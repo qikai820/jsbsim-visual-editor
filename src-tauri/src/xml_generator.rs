@@ -1213,6 +1213,89 @@ fn build_ground_reactions(groups: &std::collections::HashMap<String, Vec<&Value>
     xml_element_raw("ground_reactions", &[], Some(&content), 0)
 }
 
+fn build_mid360(params: &Value) -> Result<String, String> {
+    let ip = get_val_or(&params["ip"], "");
+    let serial = get_val_or(&params["serial"], "JSBSIM-MID360");
+    let disabled = params["disabled"].as_bool().unwrap_or(false);
+    if !disabled {
+        let address = ip.parse::<std::net::Ipv4Addr>()
+            .map_err(|_| "MID-360 需要填写仿真机本地 IPv4。")?;
+        if address.is_unspecified() || address.is_broadcast() || address.is_multicast() {
+            return Err("MID-360 需要有效的本地单播 IPv4。".into());
+        }
+        if serial.is_empty() || serial.len() > 15 ||
+            !serial.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+            return Err("MID-360 序列号须为 1～15 个英文字母、数字、连字符或下划线。".into());
+        }
+    }
+
+    let mut numbers = Vec::new();
+    for (key, default, min, max) in [
+        ("point_rate", "20000", 20_000., 200_000.),
+        ("range_m", "40", 1., 70.),
+        ("x_m", "0", -100., 100.),
+        ("y_m", "0", -100., 100.),
+        ("z_m", "0", -100., 100.),
+        ("roll_deg", "0", -180., 180.),
+        ("pitch_deg", "0", -180., 180.),
+        ("yaw_deg", "0", -180., 180.),
+    ] {
+        let text = get_val_or(&params[key], default);
+        let value = text.parse::<f64>().map_err(|_| format!("MID-360 参数无效：{key}"))?;
+        if !value.is_finite() || value < min || value > max || (key == "point_rate" && value.fract() != 0.) {
+            return Err(format!("MID-360 参数范围错误：{key}"));
+        }
+        numbers.push((key, text));
+    }
+    let mut attrs = vec![("version", "1"), ("ip", ip.as_str()), ("serial", serial.as_str())];
+    attrs.extend(numbers.iter().map(|(key, value)| (*key, value.as_str())));
+    Ok(maybe_disabled(xml_element("mid360", &attrs, None, 0), params, 0))
+}
+
+fn build_network_camera(params: &Value) -> Result<String, String> {
+    let ip = get_val_or(&params["ip"], "0.0.0.0");
+    let codec = get_val_or(&params["codec"], "mjpeg");
+    if codec != "mjpeg" && !params["disabled"].as_bool().unwrap_or(false) {
+        return Err(format!("当前摄像头镜像不支持 {codec} 编码。"));
+    }
+    if !params["disabled"].as_bool().unwrap_or(false) {
+        let address = ip.parse::<std::net::Ipv4Addr>()
+            .map_err(|_| "摄像头需要有效的监听 IPv4。")?;
+        if address.is_broadcast() || address.is_multicast() {
+            return Err("摄像头监听 IPv4 不能为广播或组播地址。".into());
+        }
+    }
+    let resolution = get_val_or(&params["resolution"], "160x120");
+    if !matches!(resolution.as_str(), "160x120" | "320x240" | "640x480") {
+        return Err("摄像头分辨率须为 160x120、320x240 或 640x480。".into());
+    }
+    let mut numbers = Vec::new();
+    for (key, default, min, max, integer) in [
+        ("port", "8088", 1., 65_535., true),
+        ("fps", "10", 1., 30., true),
+        ("quality", "75", 1., 100., true),
+        ("fov_deg", "78", 10., 160., false),
+        ("range_m", "120", 1., 2_000., false),
+        ("x_m", "0", -100., 100., false),
+        ("y_m", "0", -100., 100., false),
+        ("z_m", "0", -100., 100., false),
+        ("roll_deg", "0", -180., 180., false),
+        ("pitch_deg", "0", -180., 180., false),
+        ("yaw_deg", "0", -180., 180., false),
+    ] {
+        let text = get_val_or(&params[key], default);
+        let value = text.parse::<f64>().map_err(|_| format!("摄像头参数无效：{key}"))?;
+        if !value.is_finite() || value < min || value > max || (integer && value.fract() != 0.) {
+            return Err(format!("摄像头参数范围错误：{key}"));
+        }
+        numbers.push((key, text));
+    }
+    let mut attrs = vec![("version", "1"), ("codec", codec.as_str()),
+        ("ip", ip.as_str()), ("resolution", resolution.as_str())];
+    attrs.extend(numbers.iter().map(|(key, value)| (*key, value.as_str())));
+    Ok(maybe_disabled(xml_element("network_camera", &attrs, None, 0), params, 0))
+}
+
 fn build_external_reactions(groups: &std::collections::HashMap<String, Vec<&Value>>) -> String {
     let mut children=Vec::new();
     for node in groups.get("moving_platform").into_iter().flatten() {
@@ -2116,6 +2199,22 @@ pub fn generate_xml(data: &Value) -> Result<String, String> {
     section_content.push(build_ground_reactions(&groups));
     section_content.push(build_external_reactions(&groups));
     section_content.push(build_propulsion(&groups, data));
+    if let Some(nodes) = groups.get("mid360") {
+        if nodes.iter().filter(|node| !get_params(node)["disabled"].as_bool().unwrap_or(false)).count() > 1 {
+            return Err("每个飞机模型仅支持一个启用的 MID-360 部件。".into());
+        }
+        for node in nodes {
+            section_content.push(build_mid360(get_params(node))?);
+        }
+    }
+    if let Some(nodes) = groups.get("network_camera") {
+        if nodes.iter().filter(|node| !get_params(node)["disabled"].as_bool().unwrap_or(false)).count() > 1 {
+            return Err("每个飞机模型仅支持一个启用的摄像头部件。".into());
+        }
+        for node in nodes {
+            section_content.push(build_network_camera(get_params(node))?);
+        }
+    }
 
     let system_refs = build_system_references(&groups);
     if !system_refs.is_empty() {

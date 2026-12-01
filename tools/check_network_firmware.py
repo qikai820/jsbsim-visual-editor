@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compile the production network upgrade flow without a desktop window.
-Default: parser tests only. --apply IMAGE explicitly installs on SIM_UDP_HOST.
+Default: parser tests only. --info probes SIM_UDP_HOST without installing.
+--apply IMAGE explicitly installs on SIM_UDP_HOST.
 USB calls are disabled; network NSH and FTP implementations are production code.
 """
 from pathlib import Path
@@ -33,7 +34,8 @@ mod ftp_sync {
  pub(crate) fn use_usb()->bool{false}
 '''+auth+upload+'\n}\n'+f'#[path="{src}/model_read.rs"] mod model_read;\n#[path="{src}/romfs_network.rs"] mod romfs_network;\n#[path="{src}/firmware_update.rs"] mod firmware_update;\n'+'''
 fn main(){
- let p=std::env::args().nth(1).expect("firmware path or --rollback");
+ let p=std::env::args().nth(1).expect("firmware path, --info or --rollback");
+ if p=="--info" {println!("INFO {}",firmware_update::info().expect("probe"));return;}
  if p=="--rollback" {println!("ROLLBACK {}",firmware_update::rollback().expect("rollback"));return;}
  let report=|stage:&str,done:u64,total:u64|{println!("PROGRESS {stage} {done}/{total}");};
  let info=firmware_update::info().expect("probe");println!("INFO {info}");
@@ -48,8 +50,8 @@ with tempfile.TemporaryDirectory(prefix='network-fw-check-') as temp:
     common=['rustc','--edition=2021',str(p/'main.rs'),'-L',f'dependency={deps}','--extern',f'serde_json={lib}']
     subprocess.run(common+['--test','-o',str(p/'tests')],check=True)
     subprocess.run([str(p/'tests')],check=True)
-    if (len(sys.argv)==3 and sys.argv[1]=='--apply') or (len(sys.argv)==2 and sys.argv[1]=='--rollback'):
+    if (len(sys.argv)==3 and sys.argv[1]=='--apply') or (len(sys.argv)==2 and sys.argv[1] in ('--info','--rollback')):
         assert os.environ.get('SIM_UDP_HOST'), 'Set the explicitly authorized target IP'
         subprocess.run(common+['-o',str(p/'apply')],check=True)
-        subprocess.run([str(p/'apply'),sys.argv[2] if sys.argv[1]=='--apply' else '--rollback'],check=True)
-    else: assert len(sys.argv)==1, 'usage: check_network_firmware.py [--apply IMAGE | --rollback]'
+        subprocess.run([str(p/'apply'),sys.argv[2] if sys.argv[1]=='--apply' else sys.argv[1]],check=True)
+    else: assert len(sys.argv)==1, 'usage: check_network_firmware.py [--info | --apply IMAGE | --rollback]'

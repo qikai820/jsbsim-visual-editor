@@ -9,6 +9,8 @@ use crate::usb_file::{crc32_fold, managed_volume, UsbFileEntry};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 const READ_CHUNK: usize = 16 * 1024;
+// The board's 80-byte readline buffer needs room for newline and NUL.
+const MAX_COMMAND_BYTES: usize = 78;
 
 struct FileSession<'a, 'b> {
     nsh: &'a mut NshSession<'b>,
@@ -53,9 +55,7 @@ fn quote(path: &str) -> String {
 }
 
 fn checked(session: &mut FileSession<'_, '_>, command: &str) -> Result<String, String> {
-    // The shipping board's NSH LINE_MAX is 80, including the terminator.
-    // Oversized input is executed as separate truncated commands by readline.
-    if command.len() >= 80 { return Err("网络文件命令超过板端行长度限制".into()); }
+    if command.len() > MAX_COMMAND_BYTES { return Err("网络文件命令超过板端行长度限制".into()); }
     let output = session.command(command)?;
     if output.lines().any(|line| line.starts_with("nsh: ") || line.contains(": command not found")) {
         return Err(output.trim().to_string());
@@ -153,9 +153,89 @@ fn list_in(session: &mut FileSession<'_, '_>, path: &str) -> Result<Vec<UsbFileE
     Ok(entries)
 }
 
-pub fn list(path: &str) -> Result<Vec<UsbFileEntry>, String> {
+fn missing_entry_metadata(error: &str) -> bool {
+    error.lines().any(|line| matches!(line, "nsh: ls: stat failed: 2" | "nsh: ls: stat failed: 22"))
+}
+
+fn can_retry_listing(error: &str) -> bool {
+    missing_entry_metadata(error) || error.starts_with("ROMFS text is not UTF-8:")
+}
+
+fn parse_names(output: &[u8], root: &str, path: &str) -> Result<(Vec<(String, bool)>, usize), String> {
+    let mut lines = output.split(|&byte| byte == b'\n');
+    let header = format!("{root}:");
+    if lines.next() != Some(header.as_bytes()) {
+        return Err(format!("无法列出目录 {root}: {}", String::from_utf8_lossy(output).trim()));
+    }
+    let mut entries = Vec::new();
+    let mut skipped = 0;
+    for line in lines.filter(|line| !line.is_empty()) {
+        let Some(name) = line.strip_prefix(b" ") else {
+            return Err(format!("无法列出目录 {root}: {}", String::from_utf8_lossy(line)));
+        };
+        let directory = name.ends_with(b"/");
+        let name = name.strip_suffix(b"/").unwrap_or(name);
+        if matches!(name, b"." | b"..") { continue; }
+        if let Ok(name) = std::str::from_utf8(name) {
+            if !name.contains('/') && managed_volume(&format!("{path}/{name}")).is_ok() {
+                entries.push((name.into(), directory));
+                continue;
+            }
+        }
+        skipped += 1;
+    }
+    Ok((entries, skipped))
+}
+
+fn list_names(session: &mut FileSession<'_, '_>, path: &str) -> Result<(Vec<(String, bool)>, usize), String> {
+    let root = session.resolve(path, true)?;
+    let target = set_path(session, 'A', &root)?;
+    let output = session.nsh.command_bytes(&format!("ls {target}"))?;
+    parse_names(&output, &root, path)
+}
+
+fn plain_listing(session: &mut FileSession<'_, '_>, path: &str) -> Result<(Vec<UsbFileEntry>, usize), String> {
+    // NSH stops a detailed listing at the first entry it cannot stat.
+    let (names, mut skipped) = list_names(session, path)?;
+    let mut files = Vec::new();
+    for (name, directory) in names {
+        if directory {
+            files.push(UsbFileEntry { name, directory, size: 0, modified: None });
+        } else {
+            match stat_file(session, &format!("{path}/{name}"), &name) {
+                Ok(entry) => files.push(entry),
+                Err(error) if missing_entry_metadata(&error) => skipped += 1,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok((files, skipped))
+}
+
+fn browse_in(session: &mut FileSession<'_, '_>, path: &str) -> Result<(Vec<UsbFileEntry>, usize), String> {
+    match list_in(session, path) {
+        Ok(entries) => Ok((entries, 0)),
+        Err(error) if can_retry_listing(&error) => plain_listing(session, path),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn list(path: &str) -> Result<(Vec<UsbFileEntry>, usize), String> {
     absolute(path, true)?;
-    with_session(|session| { ensure_mounted(session, path)?; list_in(session, path) })
+    with_session(|session| { ensure_mounted(session, path)?; browse_in(session, path) })
+}
+
+fn stat_file(session: &mut FileSession<'_, '_>, path: &str, name: &str) -> Result<UsbFileEntry, String> {
+    let absolute = session.resolve(path, false)?;
+    let target = set_path(session, 'A', &absolute)?;
+    let output = checked(session, &format!("ls -l {target}"))?;
+    let mut entries = parse_listing(&output)?;
+    if entries.len() == 1 && !entries[0].directory && entries[0].name == absolute {
+        let mut entry = entries.remove(0);
+        entry.name = name.into();
+        return Ok(entry);
+    }
+    Err(format!("无法读取文件信息: {path}"))
 }
 
 fn stat_in(session: &mut FileSession<'_, '_>, path: &str) -> Result<UsbFileEntry, String> {
@@ -164,8 +244,20 @@ fn stat_in(session: &mut FileSession<'_, '_>, path: &str) -> Result<UsbFileEntry
         return Ok(UsbFileEntry { name: path.into(), directory: true, size: 0, modified: None });
     }
     let (parent, name) = path.rsplit_once('/').ok_or("invalid file path")?;
-    list_in(session, parent)?.into_iter().find(|entry| entry.name == name)
-        .ok_or_else(|| format!("文件不存在: {path} (errno 2)"))
+    let not_found = || format!("文件不存在: {path} (errno 2)");
+    match list_in(session, parent) {
+        Ok(entries) => entries.into_iter().find(|entry| entry.name == name).ok_or_else(not_found),
+        Err(error) if can_retry_listing(&error) => {
+            let (names, _) = list_names(session, parent)?;
+            let (name, directory) = names.into_iter().find(|(candidate, _)| candidate == name).ok_or_else(not_found)?;
+            if directory {
+                Ok(UsbFileEntry { name, directory, size: 0, modified: None })
+            } else {
+                stat_file(session, path, &name)
+            }
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub fn stat(path: &str) -> Result<UsbFileEntry, String> {
@@ -294,7 +386,7 @@ fn upload_in(session: &mut FileSession<'_, '_>, path: &str, reader: &mut impl Re
             size += count as u64;
             let mut offset = 0;
             while offset < count {
-                let (arguments, used) = printf_arguments(&buffer[offset..count], 79 - "printf  >> ".len() - quoted.len());
+                let (arguments, used) = printf_arguments(&buffer[offset..count], MAX_COMMAND_BYTES - "printf  >> ".len() - quoted.len());
                 if used == 0 { return Err("网络文件命令无法容纳数据".into()); }
                 checked(session, &format!("printf {arguments} >> {quoted}"))?;
                 offset += used;
@@ -482,6 +574,17 @@ mod tests {
     }
 
     #[test]
+    fn plain_listing_keeps_readable_names_after_an_invalid_fat_name() {
+        let output = b"/mnt/sdcard:\n S0\x84/\n .\n ..\n README.txt\n  folder with spaces/\n../escape\n";
+        assert!(parse_names(output, "/mnt/sdcard", "sd").is_err());
+        let output = b"/mnt/sdcard:\n S0\x84/\n .\n ..\n README.txt\n  folder with spaces/\n ../escape\n";
+        let (names, skipped) = parse_names(output, "/mnt/sdcard", "sd").unwrap();
+        assert_eq!(names, vec![("README.txt".into(), false), (" folder with spaces".into(), true)]);
+        assert_eq!(skipped, 2);
+        assert!(parse_names(b"nsh: ls: stat failed: 2\n", "/mnt/sdcard", "sd").is_err());
+    }
+
+    #[test]
     fn binary_hex_does_not_parse_the_ascii_column() {
         assert_eq!(parse_hex("/data/a at 00000000:\n0000: 61 62                                            ab\n", 2).unwrap(), b"ab");
         assert!(parse_hex("0000: 61 62                                            ab\n", 3).is_err());
@@ -500,5 +603,18 @@ mod tests {
         let (arguments, used) = printf_arguments(b"<xml>$value `text` %s</xml>\n", 40);
         assert!(!arguments.contains(['<', '>', '$', '`']));
         assert!(used > 0);
+    }
+
+    #[test]
+    fn upload_commands_leave_space_for_newline_and_nul() {
+        let staging = "\".netpart2c1\"";
+        let mut remaining = b" if itest.l *0x09100000 != 0x6b7d3d7c; then\n".as_slice();
+        while !remaining.is_empty() {
+            let budget = MAX_COMMAND_BYTES - "printf  >> ".len() - staging.len();
+            let (arguments, used) = printf_arguments(remaining, budget);
+            assert!(used > 0);
+            assert!(format!("printf {arguments} >> {staging}").len() <= 78);
+            remaining = &remaining[used..];
+        }
     }
 }

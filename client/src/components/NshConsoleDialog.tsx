@@ -16,7 +16,11 @@ export default function NshConsoleDialog({ onClose }: { onClose: () => void }) {
   const outputCache = useRef(new Uint8Array());
   const telnet = useRef(new TelnetDecoder());
   const channel = useMemo<TerminalChannel>(() => ({
-    write: data => { const bytes = new TextEncoder().encode(data); return transport.write(Uint8Array.from(Array.from(bytes).flatMap(b => b === 255 ? [255,255] : [b]))); },
+    write: data => {
+      // xterm sends a bare CR for Enter. NuttX Telnet readline submits on LF.
+      const bytes = new TextEncoder().encode(data.replace(/\r\n|\r|\n/g, '\r\n'));
+      return transport.write(bytes);
+    },
     subscribe: fn => { listeners.current.add(fn); if(outputCache.current.length)fn(outputCache.current); return () => { listeners.current.delete(fn); }; },
   }), [transport]);
   useEffect(() => {
@@ -33,11 +37,12 @@ export default function NshConsoleDialog({ onClose }: { onClose: () => void }) {
         setTarget('仿真机 '+host+' · TCP / Telnet');telnet.current=new TelnetDecoder();
         await transport.open({network:{mode:'tcpClient',host,port:endpoint!.port,localHost:'0.0.0.0',localPort:0}});
         if(!mounted){await transport.close();return;}
-        setError('');await channel.write('\r');
+        // The server sends its first prompt on connect. Wait for user input.
+        setError('');
       }catch(e){if(mounted){if(mode==='auto'){fallback=true;setLegacy(true);}else setError(String(e));}}finally{opening=false;}
     };
     void attach();const timer=setInterval(()=>void attach(),2500);
-    return()=>{mounted=false;clearInterval(timer);void transport.write(new TextEncoder().encode('\x03exit\n')).catch(()=>{}).finally(()=>transport.close().catch(()=>{}));};
+    return()=>{mounted=false;clearInterval(timer);void channel.write('\x03exit\r').catch(()=>{}).finally(()=>transport.close().catch(()=>{}));};
   },[transport,channel]);
   const beginDrag = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0 || (event.target as HTMLElement).closest('button')) return;

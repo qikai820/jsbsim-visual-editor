@@ -34,7 +34,7 @@ if(command==='simulator_network_target_get')return '127.0.0.1';
 if(command==='tool_simulator_nsh_target')return{host:'127.0.0.1',port:23};
 if(command==='nsh_execute')return 'legacy result: '+args.command+'\\n';
 if(command==='tool_transport_open'&&args.owner==='nsh'){window.rawChannel=args.onEvent;window.rawEmit=bytes=>args.onEvent.onmessage({kind:'data',sessionId:100,direction:'rx',timeMs:Date.now(),elapsedUs:1,peer:'127.0.0.1:23',datagram:false,bytes:Array.from(bytes)});window.rawEmit(text.encode('nsh> '));return{sessionId:100,path:'simulator NSH'};}
-if(command==='tool_transport_write'&&args.owner==='nsh'){const value=new TextDecoder().decode(Uint8Array.from(args.bytes));window.rawInput=(window.rawInput||'')+value;window.rawEmit(text.encode(value==='\\r'?'\\r\\nsimulator result\\r\\nnsh> ':value));return args.bytes.length;}
+if(command==='tool_transport_write'&&args.owner==='nsh'){const value=new TextDecoder().decode(Uint8Array.from(args.bytes));window.rawInput=(window.rawInput||'')+value;window.rawEmit(text.encode(value==='\\r\\n'?'\\n\\rsimulator result\\n\\rnsh> ':value));return args.bytes.length;}
 if(command==='tool_transport_open'){channel=args.onEvent;session++;window.flightHeartbeat();return{sessionId:session,path:'simulator UDP'};}
 if(command==='tool_transport_close'){window.toolClosed++;return;}
 if(command==='tool_transport_pin_peer')return;
@@ -313,6 +313,15 @@ try{
  await until('window.rawChannel && document.querySelector(".nsh-console .xterm-helper-textarea")');
  await until(`(${terminalText}).includes('nsh> ')`);
  assert.ok(await ev('window.calls.some(c=>c.command==="tool_transport_open"&&c.args.owner==="nsh"&&c.args.network.mode==="tcpClient")'));
+ assert.equal(await ev('window.rawInput || ""'),'','opening the console sends no blank command');
+ assert.deepEqual(await ev(terminalLines),['nsh> ']);
+ await ev('document.querySelector(".nsh-console .xterm-helper-textarea").focus()');
+ await send('Input.insertText',{text:'uname -a'});
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+ await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+ await until('window.rawInput === "uname -a\\r\\n"');
+ await until('('+terminalText+').includes("simulator result")');
+ assert.deepEqual(await ev(terminalLines),['nsh> uname -a','simulator result','nsh> ']);
  await ev('window.unmount()');
  await ev('window.mountReadOnlyEditor()');
  await until(`document.querySelector('[aria-label="参数新值"]')`);

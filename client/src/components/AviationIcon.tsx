@@ -21,6 +21,8 @@ const paths: Record<ComponentType, string> = {
   output: 'M3 5h10v4h8v6h-8v4H3z M16 9l4 3-4 3',
   uavcan: 'M5 5h14v14H5z M8 9h8M8 12h8M8 15h5 M3 8h2m14 0h2M3 16h2m14 0h2',
   serial_hil: 'M4 5h16v14H4z M7 9h4m-4 3h7m-7 3h3 M17 8v8m-2-2 2 2 2-2',
+  mid360: 'M4 16h16v4H4z M6 16v-4h12v4 M12 12V8m-4 4H4m12 0h4M6 7a8 8 0 0 1 12 0M9 9a4 4 0 0 1 6 0',
+  network_camera: 'M3 7h13v10H3z M16 10l5-3v10l-5-3 M7 12a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0',
   serial_sensor: 'M4 4h16v12H4z M8 8h8M8 11h5M8 16v4m8-4v4m-8 0h8',
   pwm_capture: 'M3 12h3l2-6 4 12 3-9 2 3h4',
 };

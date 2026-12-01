@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crate::model_read::{ReadControl, CHANNEL_WAIT};
 
 const PROMPT: &[u8] = b"nsh> ";
+const CLEAR_EOL: &[u8] = b"\x1b[K";
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 pub(crate) static NSH_LOCK: Mutex<()> = Mutex::new(());
 
@@ -29,7 +30,7 @@ fn read_until_progress(stream: &mut TcpStream, marker: &[u8], deadline: Instant,
         // same TCP packet. Waiting for an exact suffix then times out even
         // though the shell is already ready for the next command.
         let mut end = output.len();
-        while output[..end].ends_with(b"\x1b[K") { end -= 3; }
+        while output[..end].ends_with(CLEAR_EOL) { end -= CLEAR_EOL.len(); }
         if output[..end].ends_with(marker) { output.truncate(end); return Ok(output); }
         if Instant::now() >= deadline { return Err("NSH response timed out".into()); }
         match stream.read(&mut buffer) {
@@ -60,14 +61,37 @@ fn close_session(stream: &mut TcpStream) -> Result<(), String> {
     }
 }
 
-fn parse_response(raw: &[u8]) -> Result<String, String> {
+fn strip_command_echo<'a>(mut body: &'a [u8], command: &str) -> &'a [u8] {
+    while let Some(rest) = body.strip_prefix(CLEAR_EOL) { body = rest; }
+    if command.is_empty() { return body; }
+
+    // With readline editing enabled, the board echoes a byte and clears the
+    // tail after every character. Some builds append a line break when the
+    // command is submitted, while others start the result on the same line.
+    let mut after_echo = body;
+    for byte in command.as_bytes() {
+        let Some(rest) = after_echo.strip_prefix(std::slice::from_ref(byte))
+            .and_then(|rest| rest.strip_prefix(CLEAR_EOL)) else {
+            return body;
+        };
+        after_echo = rest;
+    }
+    after_echo.strip_prefix(b"\n\r")
+        .or_else(|| after_echo.strip_prefix(b"\r\n"))
+        .or_else(|| after_echo.strip_prefix(b"\n"))
+        .unwrap_or(after_echo)
+}
+
+fn response_bytes(raw: &[u8], command: &str) -> Result<Vec<u8>, String> {
     let body = raw.strip_suffix(PROMPT).ok_or("NSH prompt missing")?;
     let body = body.strip_suffix(b"\r").unwrap_or(body);
-    let mut body = body;
-    // NuttX echoes each typed character as a terminal clear-to-end sequence.
-    while let Some(rest) = body.strip_prefix(b"\x1b[K") { body = rest; }
-    let bytes: Vec<u8> = body.iter().copied().filter(|byte| *byte != b'\r').collect();
-    String::from_utf8(bytes).map_err(|error| format!("ROMFS text is not UTF-8: {error}"))
+    let body = strip_command_echo(body, command);
+    Ok(body.iter().copied().filter(|byte| *byte != b'\r').collect())
+}
+
+fn parse_response(raw: &[u8], command: &str) -> Result<String, String> {
+    String::from_utf8(response_bytes(raw, command)?)
+        .map_err(|error| format!("ROMFS text is not UTF-8: {error}"))
 }
 
 fn run(command: &str) -> Result<String, String> {
@@ -87,15 +111,22 @@ impl NshSession<'_> {
     }
 
     pub(crate) fn command_progress(&mut self, command: &str, timeout: Duration, progress: impl FnMut(&[u8])) -> Result<String, String> {
+        parse_response(&self.exchange(command, timeout, progress)?, command)
+    }
+
+    pub(crate) fn command_bytes(&mut self, command: &str) -> Result<Vec<u8>, String> {
+        response_bytes(&self.exchange(command, Duration::from_secs(30), |_| {})?, command)
+    }
+
+    fn exchange(&mut self, command: &str, timeout: Duration, progress: impl FnMut(&[u8])) -> Result<Vec<u8>, String> {
         if command.contains(['\n', '\r', '\0']) || command.len() >= 2048 {
             return Err("invalid or oversized NSH command".into());
         }
         self.control.check()?;
         self.stream.write_all(command.as_bytes()).and_then(|_| self.stream.write_all(b"\n"))
             .map_err(|error| format!("cannot send NSH command: {error}"))?;
-        let raw = read_until_progress(self.stream, PROMPT, Instant::now() + timeout, self.control, progress)
-            .map_err(|error| format!("NSH {}: {error}", command.split_whitespace().next().unwrap_or("command")))?;
-        parse_response(&raw)
+        read_until_progress(self.stream, PROMPT, Instant::now() + timeout, self.control, progress)
+            .map_err(|error| format!("NSH {}: {error}", command.split_whitespace().next().unwrap_or("command")))
     }
 }
 
@@ -192,7 +223,34 @@ mod tests {
 
     #[test]
     fn strips_nsh_terminal_echo_without_losing_xml_newline() {
-        assert_eq!(parse_response(b"\x1b[K\x1b[K<xml>\n\rnsh> ").unwrap(), "<xml>\n");
+        assert_eq!(parse_response(b"\x1b[K\x1b[K<xml>\n\rnsh> ", "cat file").unwrap(), "<xml>\n");
+    }
+
+    #[test]
+    fn strips_interleaved_command_echo_with_or_without_a_submitted_line_break() {
+        let command = "update --info";
+        let mut echo = Vec::new();
+        for byte in command.bytes() {
+            echo.push(byte);
+            echo.extend_from_slice(CLEAR_EOL);
+        }
+        for submitted in [b"".as_slice(), b"\n\r", b"\r\n", b"\n"] {
+            let raw = [
+                CLEAR_EOL, echo.as_slice(), submitted,
+                b"FW_UPDATE target=rk3588-opi5plus protocol=2 OPI5PLUS_FW_V1\n\r",
+                b"FW_SLOTS active=B standby=A generation=00000055\n\rnsh> ",
+            ].concat();
+            assert_eq!(parse_response(&raw, command).unwrap(),
+                "FW_UPDATE target=rk3588-opi5plus protocol=2 OPI5PLUS_FW_V1\n\
+                 FW_SLOTS active=B standby=A generation=00000055\n");
+        }
+    }
+
+    #[test]
+    fn leaves_nonmatching_prefix_and_payload_controls_intact() {
+        assert_eq!(parse_response(b"\x1b[Kc\x1b[Kx\x1b[K test\n\rnsh> ", "cat file").unwrap(),
+            "c\x1b[Kx\x1b[K test\n");
+        assert_eq!(parse_response(b"\x1b[K\n<xml>\n\rnsh> ", "cat file").unwrap(), "\n<xml>\n");
     }
 
     #[test]

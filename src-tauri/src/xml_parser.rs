@@ -1910,6 +1910,39 @@ pub fn parse_xml(xml: &str, file_map: &HashMap<String, String>) -> Result<Value,
         &mut layout,
     );
     parse_moving_platform(&fdm_config, &aircraft, &mut nodes, &mut layout);
+    for element in find_children(&fdm_config, "mid360") {
+        let mut params = json!({
+            "ip": get_attr(element, "ip").unwrap_or(""),
+            "serial": get_attr(element, "serial").unwrap_or("JSBSIM-MID360")
+        });
+        for key in ["point_rate", "range_m", "x_m", "y_m", "z_m", "roll_deg", "pitch_deg", "yaw_deg"] {
+            if let Some(value) = get_attr(element, key) {
+                params[key] = value.parse::<f64>().map(|value| json!(value)).unwrap_or_else(|_| json!(value));
+            }
+        }
+        if element.disabled { params["disabled"] = json!(true); }
+        nodes.push(json!({
+            "id": layout.next_id(), "type": "aircraftComponent", "position": layout.next_position(),
+            "data": {"label": "Livox MID-360", "componentType": "mid360", "params": params}
+        }));
+    }
+    for element in find_children(&fdm_config, "network_camera") {
+        let mut params = json!({
+            "codec": get_attr(element, "codec").unwrap_or("mjpeg"),
+            "ip": get_attr(element, "ip").unwrap_or("0.0.0.0"),
+            "resolution": get_attr(element, "resolution").unwrap_or("160x120")
+        });
+        for key in ["port", "fps", "quality", "fov_deg", "range_m", "x_m", "y_m", "z_m", "roll_deg", "pitch_deg", "yaw_deg"] {
+            if let Some(value) = get_attr(element, key) {
+                params[key] = value.parse::<f64>().map(|value| json!(value)).unwrap_or_else(|_| json!(value));
+            }
+        }
+        if element.disabled { params["disabled"] = json!(true); }
+        nodes.push(json!({
+            "id": layout.next_id(), "type": "aircraftComponent", "position": layout.next_position(),
+            "data": {"label": "摄像头", "componentType": "network_camera", "params": params}
+        }));
+    }
     parse_aerodynamics(&fdm_config, &mut nodes, &mut edges, &mut layout);
     parse_input(&fdm_config, &mut nodes, &mut layout);
     parse_output(&fdm_config, &mut nodes, &mut layout);
@@ -1986,6 +2019,35 @@ mod ownership_tests {
         graph["nodes"].as_array().unwrap().iter()
             .find(|item| item["data"]["componentType"] == component_type)
             .unwrap_or_else(|| panic!("missing component {component_type}"))
+    }
+
+    #[test]
+    fn network_camera_and_mid360_round_trip_independently() {
+        let xml = r#"<fdm_config name="Sensors" version="2.0">
+          <network_camera version="1" codec="mjpeg" port="8091" resolution="320x240"
+                          x_m="0.5" fps="12" pitch_deg="-25" />
+          <mid360 version="1" ip="127.0.0.2" y_m="0.25" />
+        </fdm_config>"#;
+        let graph = parse_xml(xml, &HashMap::new()).unwrap();
+        let saved = crate::xml_generator::generate_xml(&graph).unwrap();
+        let reloaded = parse_xml(&saved, &HashMap::new()).unwrap();
+        let camera = &node(&reloaded, "network_camera")["data"];
+        let lidar = &node(&reloaded, "mid360")["data"];
+        assert_eq!(camera["label"], "摄像头");
+        assert_eq!(camera["params"]["resolution"], "320x240");
+        assert_eq!(camera["params"]["port"].as_f64(), Some(8091.));
+        assert_eq!(camera["params"]["pitch_deg"].as_f64(), Some(-25.));
+        assert_eq!(lidar["params"]["y_m"].as_f64(), Some(0.25));
+    }
+
+    #[test]
+    fn network_camera_rejects_an_unavailable_codec() {
+        let xml = r#"<fdm_config name="Sensors" version="2.0">
+          <network_camera version="1" codec="h265" />
+        </fdm_config>"#;
+        let graph = parse_xml(xml, &HashMap::new()).unwrap();
+        let message = crate::xml_generator::generate_xml(&graph).unwrap_err();
+        assert!(message.contains("h265"));
     }
 
     #[test]

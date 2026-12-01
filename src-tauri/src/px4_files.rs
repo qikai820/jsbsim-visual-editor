@@ -4,7 +4,7 @@ use crate::px4_metadata::{decode, MAX_METADATA};
 use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
+    io::{BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -12,7 +12,55 @@ use std::{
         Mutex, OnceLock,
     },
 };
-const MAX_LOG: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_LOG: u64 = 512 * 1024 * 1024;
+
+pub(crate) struct UlogReader<R> {
+    reader: R,
+    remaining: u64,
+    payload: Vec<u8>,
+    pub(crate) truncated: bool,
+}
+
+impl<R: Read> UlogReader<R> {
+    pub(crate) fn new(mut reader: R, size: u64) -> Result<Self, String> {
+        if !(16..=MAX_LOG).contains(&size) {
+            return Err("ULog 文件大小须在 16 B～512 MiB 之间".into());
+        }
+        let mut header = [0u8; 16];
+        reader.read_exact(&mut header).map_err(|e| e.to_string())?;
+        if &header[..7] != b"ULog\x01\x12\x35" || header[7] != 1 {
+            return Err("无效或不支持的 ULog 文件头（当前支持版本 1）".into());
+        }
+        Ok(Self {
+            reader,
+            remaining: size - 16,
+            payload: Vec::new(),
+            truncated: false,
+        })
+    }
+
+    pub(crate) fn next(&mut self) -> Result<Option<(u8, &[u8])>, String> {
+        if self.remaining == 0 || self.truncated {
+            return Ok(None);
+        }
+        if self.remaining < 3 {
+            self.truncated = true;
+            return Ok(None);
+        }
+        let mut header = [0u8; 3];
+        self.reader.read_exact(&mut header).map_err(|e| e.to_string())?;
+        let len = u16::from_le_bytes([header[0], header[1]]) as usize;
+        let record_size = 3 + len as u64;
+        if record_size > self.remaining {
+            self.truncated = true;
+            return Ok(None);
+        }
+        self.payload.resize(len, 0);
+        self.reader.read_exact(&mut self.payload).map_err(|e| e.to_string())?;
+        self.remaining -= record_size;
+        Ok(Some((header[2], &self.payload)))
+    }
+}
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,7 +90,7 @@ fn u64_at(b: &[u8], at: usize) -> Option<u64> {
     b.get(at..at + 8)
         .map(|s| u64::from_le_bytes(s.try_into().unwrap()))
 }
-fn value(b: &[u8], key: &str) -> serde_json::Value {
+pub(crate) fn value(b: &[u8], key: &str) -> serde_json::Value {
     let kind = key.split_whitespace().next().unwrap_or("");
     match kind {
         "int32_t" if b.len() >= 4 => {
@@ -59,16 +107,9 @@ fn value(b: &[u8], key: &str) -> serde_json::Value {
 }
 
 pub fn inspect(path: &Path) -> Result<UlogSummary, String> {
-    let mut file = File::open(path).map_err(|e| e.to_string())?;
+    let file = File::open(path).map_err(|e| e.to_string())?;
     let size = file.metadata().map_err(|e| e.to_string())?.len();
-    if !(16..=MAX_LOG).contains(&size) {
-        return Err("ULog 文件大小须在 16 B～512 MiB 之间".into());
-    }
-    let mut header = [0u8; 16];
-    file.read_exact(&mut header).map_err(|e| e.to_string())?;
-    if &header[..7] != b"ULog\x01\x12\x35" || header[7] != 1 {
-        return Err("无效或不支持的 ULog 文件头（当前支持版本 1）".into());
-    }
+    let mut records = UlogReader::new(BufReader::new(file), size)?;
     let mut summary = UlogSummary {
         path: path.to_string_lossy().into(),
         name: path
@@ -77,32 +118,17 @@ pub fn inspect(path: &Path) -> Result<UlogSummary, String> {
             .to_string_lossy()
             .into(),
         size,
-        version: header[7],
+        version: 1,
         ..Default::default()
     };
     let mut formats = BTreeMap::<String, bool>::new();
     let mut topics = BTreeMap::<u16, (Topic, bool, Option<u64>, Option<u64>)>::new();
-    let mut position = 16;
     let mut start: Option<u64> = None;
     let mut end: Option<u64> = None;
-    while position < size {
-        if size - position < 3 {
-            summary.truncated = true;
-            break;
-        }
-        let mut h = [0u8; 3];
-        file.read_exact(&mut h).map_err(|e| e.to_string())?;
-        let len = u16::from_le_bytes([h[0], h[1]]) as usize;
-        if position + 3 + len as u64 > size {
-            summary.truncated = true;
-            break;
-        }
-        let mut b = vec![0; len];
-        file.read_exact(&mut b).map_err(|e| e.to_string())?;
-        position += 3 + len as u64;
-        match h[2] {
+    while let Some((kind, b)) = records.next()? {
+        match kind {
             b'F' => {
-                let text = String::from_utf8_lossy(&b);
+                let text = String::from_utf8_lossy(b);
                 if let Some((name, fields)) = text.split_once(':') {
                     formats.insert(
                         name.to_string(),
@@ -142,7 +168,7 @@ pub fn inspect(path: &Path) -> Result<UlogSummary, String> {
                     topics.get_mut(&u16::from_le_bytes([b[0], b[1]]))
                 {
                     topic.samples += 1;
-                    if let Some(time) = timed.then(|| u64_at(&b, 2)).flatten().filter(|t| *t > 0) {
+                    if let Some(time) = timed.then(|| u64_at(b, 2)).flatten().filter(|t| *t > 0) {
                         *first = Some(first.map_or(time, |a| a.min(time)));
                         *last = Some(last.map_or(time, |a| a.max(time)));
                         start = Some(start.map_or(time, |a| a.min(time)));
@@ -162,7 +188,7 @@ pub fn inspect(path: &Path) -> Result<UlogSummary, String> {
                     let key = String::from_utf8_lossy(&b[1..1 + n]);
                     let name = key.split_whitespace().last().unwrap_or("").to_string();
                     let val = value(&b[1 + n..], &key);
-                    if h[2] == b'P' {
+                    if kind == b'P' {
                         summary.parameters.insert(name, val);
                     } else {
                         summary.info.insert(
@@ -181,6 +207,7 @@ pub fn inspect(path: &Path) -> Result<UlogSummary, String> {
             _ => {}
         }
     }
+    summary.truncated = records.truncated;
     summary
         .topics
         .extend(topics.into_values().map(|(t, _, _, _)| t));
@@ -301,7 +328,7 @@ fn finish(id: u64) -> Result<UlogSummary, String> {
 }
 
 #[cfg(target_os = "linux")]
-async fn choose(
+pub(crate) async fn choose(
     window: tauri::WebviewWindow,
     save: bool,
     title: &str,
@@ -356,7 +383,7 @@ async fn choose(
     rx.await.map_err(|e| e.to_string())?
 }
 #[cfg(not(target_os = "linux"))]
-async fn choose(
+pub(crate) async fn choose(
     _: tauri::WebviewWindow,
     _: bool,
     _: &str,

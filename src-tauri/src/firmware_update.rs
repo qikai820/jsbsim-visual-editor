@@ -18,10 +18,10 @@ fn target() -> Result<Target, String> {
 }
 fn probe(host: Ipv4Addr) -> Result<String, String> {
     let text = romfs_network::with_host_session(host, |s| s.command("update --info"))?;
+    if text.contains("UPDATE_ERROR") { return Err(text); }
     if !text.lines().any(|line| line.trim() == "FW_UPDATE target=rk3588-opi5plus protocol=2 OPI5PLUS_FW_V1") {
         return Err("该仿真机尚未安装 RK3588 SSD 升级服务，请先安装支持在线升级的固件".into());
     }
-    if text.contains("UPDATE_ERROR") { return Err(text); }
     Ok(text)
 }
 fn info_for(t: Target) -> Result<Value, String> {

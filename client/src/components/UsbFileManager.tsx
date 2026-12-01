@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEve
 import { createPortal } from 'react-dom';
 import { useLanguage } from '../i18n';
 import {
-  getSimulatorTransportMode, isTauri, usbFileDelete, usbFileDeleteDirectory, usbFileDownload, usbFileList, usbFileListWithModified, usbFileMkdir,
+  getSimulatorTransportMode, isTauri, usbFileDelete, usbFileDeleteDirectory, usbFileDirectory, usbFileDownload, usbFileList, usbFileListWithModified, usbFileMkdir,
   listenUsbFolderUploadProgress, usbFileEditSessions, usbFileFinishEditor, usbFileOpenBuiltIn,
   usbFileOpenEditor, usbFilePing, usbFileSaveBuiltIn, usbFileSaveEditor, usbFileTransfer,
   usbFileUploadFolder, usbFileUploadLocal, usbFileWrite, usbFileStorage,
@@ -230,12 +230,13 @@ export default function UsbFileManager({ onClose }: { onClose: () => void }) {
     setSelected('');
     setLoading(true);
     setStatus(isZh ? '正在读取目录…' : 'Loading directory…');
-    void usbFileList(directory).then(files => {
+    void usbFileDirectory(directory).then(({ files, skipped, source }) => {
       if (cancelled) return;
       setEntries(files.sort((left, right) => Number(right.directory) - Number(left.directory) || left.name.localeCompare(right.name)));
-      setStatus(notice || (files.length ? '' : (isZh ? '目录为空' : 'Directory is empty')));
+      const warning = skipped ? (isZh ? `有 ${skipped} 个目录项无法读取` : `Could not read ${skipped} ${skipped === 1 ? 'entry' : 'entries'}`) : '';
+      setStatus([notice, warning].filter(Boolean).join(' · ') || (files.length ? '' : (isZh ? '目录为空' : 'Directory is empty')));
       setLoading(false);
-      if (files.length) {
+      if (files.length && source !== 'nuttx-network') {
         void usbFileListWithModified(directory).then(updated => {
           if (cancelled) return;
           const modified = new Map(updated.map(entry => [entry.name, entry.modified]));

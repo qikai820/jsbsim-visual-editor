@@ -4,6 +4,7 @@ import type { Px4Connection } from '../px4/connection';
 import { useSignalMonitorStore } from '../store/signalMonitorStore';
 import { hideTestToolbox, latestTestSnapshot, setRemoteTestController, startFlightTest, startMcpFlightTest, stopFlightTest, useFlightTestStore, type SessionState, type TestSnapshot } from './session';
 import { runOwnerNsh, setRemoteNshHandler, type NshRequest, type NshResult } from './mcpNsh';
+import { editIdentificationModel, type IdentificationEditRequest, type IdentificationEditResponse } from '../utils/modelIdentificationEditor';
 
 export const TOOLBOX_WINDOW = 'px4-toolbox';
 const EVENT = 'px4-toolbox-bridge';
@@ -13,6 +14,8 @@ type WindowView = { visible: boolean; instance: string; display: SessionState['d
 type Message = {kind:'log-command';id:string;deadline:number;request:LogRequest}|{kind:'log-result';id:string;result?:unknown;error?:string}|{ kind: 'ready'|'hidden'|'scene' } | { kind: 'view'; view: WindowView } | { kind: 'state'; state: SessionMirror } |
   { kind: 'nsh-command'; id: string; deadline: number; request: NshRequest } |
   { kind: 'nsh-result'; id: string; result?: NshResult; error?: string } |
+  { kind: 'model-identification-command'; id: string; deadline: number; request: IdentificationEditRequest } |
+  { kind: 'model-identification-result'; id: string; result?: IdentificationEditResponse; error?: string } |
   { kind: 'command'; id: string; deadline: number; action: 'start'|'stop'; dryRun?: boolean; source?: string } |
   { kind: 'result'; id: string; state: SessionMirror; result?: TestSnapshot; error?: string };
 
@@ -70,6 +73,18 @@ export async function installToolboxHost(onReady: () => void, onScene: () => voi
     if(m.kind==='state')applyMirror(m.state);
     if(m.kind==='hidden')hideTestToolbox();
     if(m.kind==='scene')onScene();
+    if (m.kind === 'model-identification-command') {
+      void (async () => {
+        try {
+          if (Date.now() > m.deadline) throw Error('模型变更请求已过期，请重新预览。');
+          const result = await editIdentificationModel(m.request);
+          await send(TOOLBOX_WINDOW, { kind: 'model-identification-result', id: m.id, result });
+        } catch (e) {
+          const error = e instanceof Error ? e.message : String(e);
+          await send(TOOLBOX_WINDOW, { kind: 'model-identification-result', id: m.id, error }).catch(() => {});
+        }
+      })();
+    }
     if(m.kind==='log-result'){const p=logPending.get(m.id);if(!p)return;logPending.delete(m.id);clearTimeout(p.timer);if(m.error)p.reject(Error(m.error));else p.resolve(m.result);}
     if(m.kind==='nsh-result'){
       const item=nshPending.get(m.id);if(!item)return;
@@ -143,3 +158,27 @@ export async function installToolboxOwner(onView:(view:WindowView)=>void) {
 }
 export const notifyToolboxHidden=()=>send('main',{kind:'hidden'});
 export const notifyToolboxScene=()=>send('main',{kind:'scene'});
+
+export async function requestToolboxIdentificationEdit(request: IdentificationEditRequest): Promise<IdentificationEditResponse> {
+  const id = crypto.randomUUID();
+  let receive: (result: IdentificationEditResponse) => void;
+  let fail: (error: unknown) => void;
+  const outcome = new Promise<IdentificationEditResponse>((resolve, reject) => {
+    receive = resolve;
+    fail = reject;
+  });
+  const stop = await listen<Message>(EVENT, ({ payload }) => {
+    if (payload.kind !== 'model-identification-result' || payload.id !== id) return;
+    if (payload.result) receive(payload.result);
+    else fail(Error(payload.error || '主窗口未返回模型变更结果。'));
+  });
+  const deadline = Date.now() + 15_000;
+  const timer = setTimeout(() => fail(Error('主窗口未及时确认，请检查当前模型后重新预览。')), 15_000);
+  try {
+    void send('main', { kind: 'model-identification-command', id, deadline, request }).catch(fail!);
+    return await outcome;
+  } finally {
+    clearTimeout(timer);
+    stop();
+  }
+}

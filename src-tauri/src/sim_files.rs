@@ -43,11 +43,15 @@ fn managed_file_path_at(path: &str, volumes: &[crate::storage_usage::StorageUsag
 }
 
 pub fn list(path: &str) -> Result<Vec<UsbFileEntry>, String> {
-    if crate::ftp_sync::use_usb() { usb::list(path) } else { network::list(path) }
+    browse(path).map(|(files, _)| files)
+}
+
+pub fn browse(path: &str) -> Result<(Vec<UsbFileEntry>, usize), String> {
+    if crate::ftp_sync::use_usb() { usb::list(path).map(|files| (files, 0)) } else { network::list(path) }
 }
 
 pub fn list_with_modified(path: &str) -> Result<Vec<UsbFileEntry>, String> {
-    if crate::ftp_sync::use_usb() { usb::list_with_modified(path) } else { network::list(path) }
+    if crate::ftp_sync::use_usb() { usb::list_with_modified(path) } else { network::list(path).map(|(files, _)| files) }
 }
 
 pub fn stat(path: &str) -> Result<UsbFileEntry, String> {

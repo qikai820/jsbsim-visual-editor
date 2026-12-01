@@ -1,0 +1,130 @@
+.px4-identification {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  background: var(--pt-bg);
+}
+
+.px4-identification-card {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 16px;
+  border: 1px solid var(--pt-line);
+  border-radius: 8px;
+  background: var(--pt-panel);
+}
+
+.px4-identification h3,
+.px4-identification p {
+  margin: 0;
+}
+
+.px4-identification p {
+  color: var(--pt-muted);
+  overflow-wrap: anywhere;
+}
+
+.px4-identification-inputs {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.px4-identification-inputs label {
+  display: grid;
+  flex: 1 1 155px;
+  gap: 5px;
+  min-width: 0;
+}
+
+.px4-identification-inputs label:first-child {
+  flex-basis: 310px;
+  flex-grow: 4;
+}
+
+.px4-identification-inputs input {
+  min-height: 33px;
+  padding: 5px 8px;
+  border: 1px solid var(--pt-line);
+  border-radius: 6px;
+  background: var(--pt-bg);
+}
+
+.px4-identification header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.px4-identification dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.px4-identification dl div {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--pt-bg);
+}
+
+.px4-identification dt {
+  color: var(--pt-muted);
+}
+
+.px4-identification dd {
+  margin: 3px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.px4-identification summary {
+  cursor: pointer;
+}
+
+.px4-identification table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.px4-identification th,
+.px4-identification td {
+  padding: 6px;
+  border-bottom: 1px solid var(--pt-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.px4-identification-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.px4-identification-preview {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--pt-line);
+  border-radius: 6px;
+}
+
+.px4-identification-preview h4 {
+  margin: 0;
+}
+
+.px4-identification-preview td {
+  overflow-wrap: anywhere;
+}
+
+.px4-identification-table-scroll {
+  max-height: 360px;
+  overflow: auto;
+}

@@ -702,9 +702,13 @@ export async function usbFilePing(): Promise<{ identity: string; source: string 
   return call('usb_file_ping');
 }
 
-export async function usbFileList(path: string): Promise<UsbFileEntry[]> {
+export async function usbFileDirectory(path: string): Promise<{ files: UsbFileEntry[]; skipped: number; source?: string }> {
   const result = await call('usb_file_list', { path });
-  return result.files || [];
+  return { files: result.files || [], skipped: result.skipped ?? 0, source: result.source };
+}
+
+export async function usbFileList(path: string): Promise<UsbFileEntry[]> {
+  return (await usbFileDirectory(path)).files;
 }
 
 export async function usbFileListWithModified(path: string): Promise<UsbFileEntry[]> {

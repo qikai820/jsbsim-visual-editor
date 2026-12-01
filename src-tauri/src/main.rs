@@ -37,6 +37,7 @@ mod model_import;
 mod remote_model;
 mod model_read;
 mod model_launch;
+mod model_identification;
 mod firmware_picker;
 mod firmware_update;
 mod px4_firmware;
@@ -1221,7 +1222,10 @@ async fn usb_file_storage() -> Result<Vec<storage_usage::StorageUsage>, String> 
 
 #[tauri::command]
 async fn usb_file_list(path: String) -> Result<serde_json::Value, String> {
-    run_blocking(move || Ok(serde_json::json!({ "path": path, "files": sim_files::list(&path)?, "source": sim_files::source() }))).await
+    run_blocking(move || {
+        let (files, skipped) = sim_files::browse(&path)?;
+        Ok(serde_json::json!({ "path": path, "files": files, "skipped": skipped, "source": sim_files::source() }))
+    }).await
 }
 
 #[tauri::command]
@@ -1801,6 +1805,8 @@ fn main() {
             px4_sitl::px4_sitl_stop,
             px4_files::px4_log_pick,
             px4_files::px4_log_inspect,
+            model_identification::identify_flight_model,
+            model_identification::save_flight_model_identification,
             px4_files::px4_parameters_save,
             px4_files::px4_metadata_decode,
             px4_files::px4_metadata_fetch,
