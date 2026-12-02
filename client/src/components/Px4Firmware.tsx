@@ -40,8 +40,9 @@ export default function Px4Firmware({disabled=false,beforeOperation,onBusyChange
   const selectedEntry=library?.entries.find(e=>e.id===selected);
   const detail:Metadata|undefined=firmware||selectedEntry;
   const selectedTarget=ports.find(p=>p.path===port);
-  const knownTarget=selectedTarget&&(isMicoAirApplication(selectedTarget)||isMicoAirBootloader(selectedTarget));
-  const mismatch=!!knownTarget&&!!detail&&detail.boardId!==MICOAIR_H743_V2_BOARD;
+  const cuavTarget=selectedTarget?.vid===0x3163&&selectedTarget.pid===0x004c;
+  const targetBoard=cuavTarget?7000:selectedTarget&&(isMicoAirApplication(selectedTarget)||isMicoAirBootloader(selectedTarget))?MICOAIR_H743_V2_BOARD:undefined;
+  const mismatch=targetBoard!==undefined&&!!detail&&detail.boardId!==targetBoard;
   const softwareAvailable=!!onSoftwareReboot&&firmware?.boardId===MICOAIR_H743_V2_BOARD&&!!selectedTarget&&isMicoAirApplication(selectedTarget);
   const archived=firmware?.libraryId?library?.entries.find(e=>e.id===firmware.libraryId):selectedEntry;
   const loadLibrary=async()=>{
@@ -161,7 +162,7 @@ export default function Px4Firmware({disabled=false,beforeOperation,onBusyChange
         <button disabled={locked} onClick={()=>void refreshPorts().catch(e=>setError(String(e)))}>刷新仿真机 USB</button>
         {!ports.length&&<p className="px4-muted">尚未发现仿真机上的 USB 飞控，请检查连接并刷新。</p>}
         {mismatch&&<p className="px4-notice error" role="alert">所选固件不支持当前飞控硬件，无法开始升级。</p>}
-        <p>{selectedTarget&&isMicoAirBootloader(selectedTarget)?'已选择 Bootloader USB，保持连接即可升级。':'手动升级会先保存固件，再提示重新插拔所选飞控 USB。MicoAir H743-v2 双向连接时可选择软件重启并升级。'}</p>
+        <p>{cuavTarget?'支持 USB 重启的仿真机会在保存固件后自动让 CUAV 7 Nano 进入 Bootloader，请保持连接。':selectedTarget&&isMicoAirBootloader(selectedTarget)?'已选择 Bootloader USB，保持连接即可升级。':'手动升级会先保存固件，再提示重新插拔所选飞控 USB。MicoAir H743-v2 双向连接时可选择软件重启并升级。'}</p>
         <label className="firmware-confirm"><input type="checkbox" checked={acknowledged} disabled={locked} onChange={e=>setAcknowledged(e.target.checked)}/>已拆桨、断开动力电源并备份参数，确认升级所选飞控。</label>
         <div className="firmware-actions">{softwareAvailable&&<button className="px4-primary" disabled={locked||!snapshot||!!statusError||!acknowledged||mismatch} onClick={()=>void start(true)}>软件重启并升级</button>}<button className={softwareAvailable?'':'px4-primary'} disabled={locked||!snapshot||!!statusError||!firmware||!port||!acknowledged||mismatch} onClick={()=>void start()}>{running?'升级进行中…':'开始升级'}</button>{snapshot?.canCancel&&<button onClick={()=>void cancel()}>取消等待</button>}</div>
         {busy==='software'&&<p role="status">正在通过 NSH 进入 Bootloader，请保持 USB 连接。</p>}

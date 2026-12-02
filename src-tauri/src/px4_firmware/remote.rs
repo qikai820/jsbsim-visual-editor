@@ -70,6 +70,7 @@ pub struct RemoteWire {
     stream: TcpStream,
     pub healthy: bool,
     pub local_flash: bool,
+    cuav_reboot: bool,
 }
 impl RemoteWire {
     pub fn connect(target: &UsbTarget) -> Result<Self, String> {
@@ -125,6 +126,9 @@ impl RemoteWire {
             local_flash: result
                 .lines()
                 .any(|l| l.trim() == "PX4_FIRMWARE_LOCAL protocol=1"),
+            cuav_reboot: result
+                .lines()
+                .any(|l| l.trim() == "PX4_FIRMWARE_CUAV_REBOOT protocol=1"),
         };
         wire.reply()?;
         Ok(wire)
@@ -161,6 +165,22 @@ impl RemoteWire {
             return Err(e.to_string());
         }
         self.reply().map(|_| ())
+    }
+    pub fn can_request_cuav_reboot(&self, target: &UsbTarget, board_id: u32) -> bool {
+        self.cuav_reboot && (target.vid, target.pid, board_id) == (0x3163, 0x004c, 7000)
+    }
+    pub fn request_cuav_reboot(&mut self) -> Result<(), String> {
+        self.stream
+            .set_read_timeout(Some(Duration::from_secs(6)))
+            .map_err(|e| e.to_string())?;
+        if let Err(e) = self.stream.write_all(&[3, 0, 0, 0, 0, 0, 0, 0, 0]) {
+            self.healthy = false;
+            return Err(e.to_string());
+        }
+        if !self.reply()?.is_empty() {
+            return Err("仿真机的 USB 重启响应无效；未擦除".into());
+        }
+        Ok(())
     }
     pub fn flash_local(
         &mut self,
@@ -375,6 +395,7 @@ mod tests {
             stream: TcpStream::connect(address).unwrap(),
             healthy: true,
             local_flash: true,
+            cuav_reboot: false,
         };
         let mut progress = Vec::new();
         wire.flash_local(&firmware, &board, &mut |stage, done, total| {
@@ -419,6 +440,7 @@ mod tests {
                 stream: TcpStream::connect(address).unwrap(),
                 healthy: true,
                 local_flash: true,
+                cuav_reboot: false,
             };
             assert!(wire
                 .flash_local(&firmware, &board, &mut |_, _, _| {})
@@ -478,6 +500,7 @@ mod tests {
             stream,
             healthy: true,
             local_flash: false,
+            cuav_reboot: false,
         };
         wire.reset().unwrap();
         wire.exchange(&[0x21], 0, Duration::from_secs(1)).unwrap();

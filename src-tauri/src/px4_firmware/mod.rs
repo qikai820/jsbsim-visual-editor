@@ -140,8 +140,19 @@ fn worker(firmware: &Firmware, target: &UsbTarget,job_id:u64) -> Result<(), Stri
     if crate::scene_telemetry::snapshots().iter().any(|s|s["state"]=="running"||s["state"]=="paused"){
         return Err("固件已保存，请先停止仿真模型；未开始刷写".into());
     }
-    update("waiting",0,0,"固件已保存到仿真机，正在等待所选飞控 Bootloader");
+    update("archive", 0, 0, "固件已保存到仿真机，正在获取所选飞控的 USB 升级连接");
     let mut wire = remote::RemoteWire::connect(target)?;
+    if cancelled() {
+        return Err("已取消等待；未擦除飞控".into());
+    }
+    let usb_reboot = wire.can_request_cuav_reboot(target, firmware.info.board_id);
+    if usb_reboot {
+        update("waiting", 0, 0, "正在通过原 USB 端口请求 CUAV 7 Nano 进入 Bootloader。");
+        wire.request_cuav_reboot()?;
+        update("waiting", 0, 0, "正在等待 CUAV 7 Nano 的 Bootloader，请保持原 USB 端口连接。");
+    } else {
+        update("waiting", 0, 0, "正在等待 Bootloader。请在仿真机原 USB 端口重启飞控进入 Bootloader。");
+    }
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut last_error = String::new();
     while Instant::now() < deadline {
@@ -190,9 +201,12 @@ fn worker(firmware: &Firmware, target: &UsbTarget,job_id:u64) -> Result<(), Stri
         }
         std::thread::sleep(Duration::from_millis(150));
     }
-    Err(format!(
-        "等待 Bootloader 超时；未擦除。请在仿真机上重新插拔飞控 USB 并刷新目标。{last_error}"
-    ))
+    let message = if usb_reboot {
+        "USB 重启请求后未能确认 Bootloader；未擦除。请查看飞控当前模式和 USB 连接。"
+    } else {
+        "等待 Bootloader 超时；未擦除。请确认飞控在原 USB 端口进入 Bootloader，再刷新目标。"
+    };
+    Err(format!("{message}{last_error}"))
 }
 
 pub fn start(selection_id: u64, target: UsbTarget) -> Result<Snapshot, String> {
