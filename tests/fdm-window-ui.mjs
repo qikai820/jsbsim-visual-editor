@@ -79,20 +79,39 @@ try {
     };
   ` });
   await send('Page.navigate', {url:baseUrl});
-  await until('document.querySelector(".sim-connection-fdm")?.textContent.includes("0.800")');
-  await evaluate('document.querySelector(".sim-connection-fdm").click()');
-  await until('document.querySelector(".sim-fdm-popup")');
-  assert.match(await evaluate('document.querySelector(".sim-fdm-stats").innerText'), /6.500/);
-  assert.equal(await evaluate('document.querySelectorAll(".sim-fdm-popup polyline").length'),2);
+  await until('document.querySelector(".sim-metric-fdm")?.textContent.includes("0.800")');
+  await evaluate('document.querySelector(".sim-runtime-metrics").click()');
+  await until('document.querySelector(".status-curve-link")');
+  await evaluate('document.querySelector(".status-curve-link").click()');
+  await until('document.querySelector(".history-plot")');
+  assert.match(await evaluate('document.querySelector(".history-readings").innerText'), /6.500/);
+  assert.equal(await evaluate('document.querySelectorAll(".history-line").length'),2);
   await send('Emulation.setDeviceMetricsOverride',{width:1400,height:900,deviceScaleFactor:1,mobile:false});
   const screenshot = await send('Page.captureScreenshot',{format:'png'});
   await writeFile('/tmp/jsbsim-fdm-window.png',Buffer.from(screenshot.data,'base64'));
   await evaluate('delete window.__status.fdmWindow; window.__status.fdmRunMs=1.25');
-  await until('document.querySelector(".sim-connection-fdm")?.textContent.includes("1.250")');
-  assert.ok(!(await evaluate('document.querySelector(".sim-connection-fdm").textContent')).includes('均值'));
+  await until('document.querySelector(".sim-metric-fdm")?.textContent.includes("1.250")');
+  await until('document.querySelector(".history-readings")?.textContent.includes("周期采样")');
+  assert.equal(await evaluate('document.querySelectorAll(".history-line").length'),1);
   await evaluate('window.__status.state="stopped"; window.__status.fdmRunMs=0; window.__status.fdmWindow={averageMs:0,maxMs:0,samples:0}');
-  await until('document.querySelector(".sim-connection-fdm")?.textContent.includes("0.000")');
-  console.log('PASS: window mean, retained 6.5 ms peak, both curves, old-firmware fallback, stopped zero. Desktop status mocked.');
+  await until('document.querySelector(".sim-metric-fdm")?.textContent.includes("0.000")');
+  async function selectMetric(label) {
+    await evaluate(`[...document.querySelectorAll('.history-tabs button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
+  }
+  const readings = 'document.querySelector(".history-readings").textContent';
+  await selectMetric('内存');
+  await until(`${readings}.includes("— %")`);
+  await evaluate('window.__status.memory={total:100,used:37,free:63,percent:37}');
+  await until(`${readings}.includes("37.0 %")`);
+  await selectMetric('日志');
+  await evaluate('window.__status.mcap={recordedBytes:4096,recording:false}');
+  await until(`${readings}.includes("4.0 KiB")`);
+  await evaluate('window.__status.healthAgeMs=5000');
+  await until(`${readings}.includes("— KiB")`);
+  await evaluate('window.__status.healthAgeMs=20; window.__status.mcap.recordedBytes=0');
+  await until(`${readings}.includes("0.0 KiB")`);
+  assert.ok(await evaluate('document.querySelector(".history-line").getAttribute("d").split("M").length >= 3'));
+  console.log('PASS: FDM mean/peak, old-firmware fallback, stopped state, memory history, MCAP stale gap and zero after recovery. Desktop status mocked.');
 } finally {
   ws?.close();
   const stopped = new Promise(resolve => chrome.once('exit', resolve));

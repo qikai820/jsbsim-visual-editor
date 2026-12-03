@@ -5,7 +5,7 @@ const source=await readFile(new URL('../client/src/voice/model.ts',import.meta.u
 const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022}}).outputText;
 const {validateAction,validatePlan,checkPlan,contextFingerprint,runVoicePlan}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 const context=()=>({binding:{instance:'01',selectedModel:'F450_PX4',busy:false},simulation:{connected:true,external:true,local:true,model:'F450_PX4',state:'running',running:true},models:['F450_PX4','ball'],scripts:['F450_PX4_lan.xml'],test:{id:1,status:'idle',name:'current',sourceHash:'original',pendingDraft:false,sourceError:'',sessionId:10},px4Config:{airframe:10016},catalogErrors:[],capturedAtMs:Date.now()});
-const plan=actions=>({id:'test',createdAtMs:Date.now(),expiresAtMs:Date.now()+60000,reply:'待确认',actions});
+const plan=actions=>{const now=Date.now();return{id:'test',createdAtMs:now,expiresAtMs:now+60000,reply:'待确认',actions};};
 for(const action of [{type:'shell',command:'bad'},{type:'stop',extra:'bad'},{type:'start_model',model:'../x'},{type:'start_test'},{type:'start_test',dryRun:'false'}])assert.throws(()=>validateAction(action));
 assert.doesNotThrow(()=>validatePlan(plan([{type:'start_test',dryRun:false}])));
 assert.throws(()=>checkPlan(plan([{type:'start_model',model:'missing'}]),context()),/不存在/);

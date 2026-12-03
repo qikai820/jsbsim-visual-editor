@@ -5,6 +5,7 @@ import { mkdtemp, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { unzipSync } from 'fflate';
 const base = process.argv[2] || 'http://127.0.0.1:5185';
 const name = `.scene-editor-test-${process.pid}`;
 const html = new URL(`../client/${name}.html`, import.meta.url);
@@ -29,7 +30,7 @@ try {
   const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++sequence; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expression => { const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw Error(JSON.stringify(r.exceptionDetails)); return r.result.value; };
   const until = async expression => { for (let i = 0; i < 150; i++) { if (await evaluate('Boolean(' + expression + ')')) return; await new Promise(r => setTimeout(r, 100)); } throw Error(`Timeout ${expression}\n${await evaluate('document.body.innerText')}\n${exceptions.join('\n')}`); };
-  const clickText = async text => { await evaluate(`(()=>{const button=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});if(!button)throw Error('No button '+${JSON.stringify(text)});button.click()})()`); if(text==='编辑场景'){await until(`document.querySelector('.scene-editor')`);await evaluate(`document.querySelectorAll('.scene-editor-section').forEach(section=>section.open=true)`);} };
+  const clickText = async (text, openSections = true) => { await evaluate(`(()=>{const button=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});if(!button)throw Error('No button '+${JSON.stringify(text)});button.click()})()`); if(text==='编辑场景' && openSections){await until(`document.querySelector('.scene-editor')`);await evaluate(`document.querySelectorAll('.scene-editor-section').forEach(section=>section.open=true)`);} };
   const screenshot = async file => { const r = await send('Page.captureScreenshot', { format: 'png' }); await writeFile(file, Buffer.from(r.data, 'base64')); };
   await send('Runtime.enable'); await send('Page.enable');
   await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: profile });
@@ -54,6 +55,10 @@ try {
         return{path:args.path,content:JSON.stringify({initial})};
       }
       if(command==='scene_upload_collision'){
+        const visual=Uint8Array.from(atob(args.visual),c=>c.charCodeAt(0));
+        const size=new DataView(visual.buffer).getUint32(12,true);
+        const gltf=JSON.parse(new TextDecoder().decode(visual.subarray(20,20+size)));
+        window.__sensorUpload={model:args.model,revision:Number(args.content.split(' ')[1]),scene:gltf.scenes[gltf.scene].name};
         let index=0;const emit=(stage,transferred)=>callbacks.get(args.onProgress.id)?.({index:index++,message:{stage,transferred,total:1048576}});
         window.__syncProgress=emit;emit('upload',524288);
         if(window.__holdSync)await new Promise(resolve=>window.__releaseSync=resolve);
@@ -67,8 +72,12 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: `${base}/${name}.html` });
   await until(`document.querySelector('.scene-empty')`);
-  await clickText('编辑场景');
+  await clickText('编辑场景', false);
   await until(`document.querySelector('.scene-editor')`);
+  const uploadSection = `[...document.querySelectorAll('.scene-editor-section')].find(section=>section.querySelector('summary').textContent==='传感器场景包')`;
+  assert.equal(await evaluate(`(${uploadSection}).open`), true, 'sensor upload is visible when the editor opens');
+  assert(await evaluate(`(${uploadSection}).innerText.includes('上传目标 voliro_t')`));
+  await evaluate(`document.querySelectorAll('.scene-editor-section').forEach(section=>section.open=true)`);
   await until(`window.__sceneRoots?.get(document.querySelector('canvas'))?.store.getState().scene.getObjectByName('scene-object-builtin-runway')`);
 
   const binary = Buffer.from(new Float32Array([0,0,0, 2,0,0, 0,2,0, 0,0, 1,0, 0,1]).buffer);
@@ -138,6 +147,7 @@ try {
   await evaluate(`document.querySelector('[data-aircraft="04"]').click()`);
   await until(`document.querySelector('.scene-editor [role=alert]')?.textContent.includes('model config unavailable')`);
   assert.deepEqual(await evaluate(geoFields),['','',''],'failed config does not silently default to zero');
+  assert(await evaluate(`(${uploadSection}).querySelector('button').disabled`), 'upload requires a scene datum');
   await evaluate(`document.querySelector('[data-aircraft="01"]').click()`);
   await until(`document.body.innerText.includes('已从 voliro_t 的初始状态自动获取')`);
   await setNumber('原点纬度',35);
@@ -344,20 +354,41 @@ try {
   assert.equal(await evaluate(`(${rootState}).scene.getObjectByName('scene-object-'+${JSON.stringify(imported[0].id)}).parent.position.y`),baseline,'telemetry cannot move scenery');
   await setNumber('飞机包络半径',.7);
   await until(`document.body.innerText.includes('当前布局尚未核对')`);
-  await evaluate(`window.__holdSync=true;window.__failSync=true`);await clickText('同步到 ball（读回校验）');
-  await until(`document.querySelector('[role=status]')?.textContent.includes('正在上传碰撞地图：0.50 / 1.00 MB')`);
-  assert(!await evaluate(`document.body.innerText.includes('正在读取模型与贴图')`),'collision sync is never labelled as model loading');
+  const uploadButton = '生成并上传传感器场景包';
+  assert(await evaluate(`(${uploadSection}).innerText.includes('上传目标 ball')`));
+  await evaluate(`window.__holdSync=true;window.__failSync=true`);await clickText(uploadButton);
+  await until(`document.querySelector('[role=status]')?.textContent.includes('正在上传传感器场景：0.50 / 1.00 MB')`);
+  const upload = await evaluate(`window.__sensorUpload`);
+  assert.equal(upload.model, 'ball');
+  assert.notEqual(upload.revision, version, 'upload uses the current scene after edits');
+  assert.equal(upload.scene, 'JSBScene_' + upload.revision.toString(16).padStart(8, '0'), 'camera GLB and collision map share a revision');
+  assert(!await evaluate(`document.body.innerText.includes('正在读取模型与贴图')`),'sensor upload is never labelled as model loading');
   assert(!await evaluate(`document.body.innerText.includes('取消加载')`),'pending remote writes cannot be locally abandoned');
   await evaluate(`window.__syncProgress('verify',0)`);
-  await until(`document.querySelector('[role=status]')?.textContent.includes('正在读回校验碰撞地图')`);
+  await until(`document.querySelector('[role=status]')?.textContent.includes('正在读回校验传感器场景')`);
   await screenshot('/tmp/jsbsim-scene-sync-progress.png');
   await evaluate(`window.__releaseSync()`);
   await until(`document.querySelector('.scene-editor-error')?.textContent.includes('readback mismatch')`);
   assert(!await evaluate(`document.querySelector('fieldset').disabled`),'failed sync restores editing');
   assert(!await evaluate(`document.body.innerText.includes('已上传并读回校验')`),'failed readback is never reported as success');
-  await evaluate(`window.__holdSync=false;window.__failSync=false`);await clickText('同步到 ball（读回校验）');
+  await evaluate(`window.__holdSync=false;window.__failSync=false`);await clickText(uploadButton);
   await until(`document.body.innerText.includes('已上传并读回校验') && !document.querySelector('fieldset').disabled`);
+  assert(await evaluate(`document.querySelector('.scene-editor [role=status]').textContent.includes('重新加载模型')`));
   await until(`document.body.innerText.includes('状态未知 / 数据过期')`);
+  await clickText('下载 ZIP');
+  await until(`document.body.innerText.includes('已导出摄像头 GLB') && !document.querySelector('fieldset').disabled`);
+  const visualName = upload.revision.toString(16).padStart(8, '0') + '.glb';
+  const zipName = 'sensor-scene.zip';
+  let zip;
+  for (let attempt = 0; attempt < 150; attempt++) {
+    if ((await readdir(profile)).includes(zipName)) { zip = await readFile(path.join(profile, zipName)); break; }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert(zip, 'ZIP is downloaded');
+  const files = unzipSync(zip);
+  assert.deepEqual(Object.keys(files).sort(), [visualName, 'scene.collision'].sort());
+  assert.equal(Number(Buffer.from(files['scene.collision']).toString().split(' ')[1]), upload.revision);
+  assert.equal(Buffer.from(files[visualName]).subarray(0, 4).toString(), 'glTF');
   // Disposal releases geometry and textures after the last owner is deleted.
   await evaluate(`(()=>{const s=${rootState},id=document.querySelector('[data-scene-object][aria-pressed=true]').dataset.sceneObject;window.__disposed={geometry:0,texture:0};s.scene.getObjectByName('scene-object-'+id).traverse(o=>{o.geometry?.addEventListener('dispose',()=>window.__disposed.geometry++);o.material?.map?.addEventListener('dispose',()=>window.__disposed.texture++)})})()`);
   await clickText('删除物体');

@@ -1,136 +1,90 @@
-import { memo } from 'react';
+import { memo, useContext, useMemo, type CSSProperties } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { AircraftNodeData } from '../../types';
+import type { AircraftNodeData, ComponentDef } from '../../types';
 import { getComponentDef } from '../../utils/componentDefs';
+import { aircraftCardWidth, aircraftOutlineSize, aircraftPresentation, AIRCRAFT_PIN_REACH } from '../../utils/componentPresentation';
+import { useDiagramNodeInternals } from '../expression/useDiagramNodeInternals';
+import { useLanguage } from '../../i18n';
 import AviationIcon from '../AviationIcon';
-import { getPwmCaptureChannels } from '../../utils/pwmCaptureConfig';
+import AircraftOutline from './AircraftOutline';
+import OriginalAircraftNode from './OriginalAircraftNode';
+import { CanvasDensityContext, RepeatedAircraftTypesContext } from './canvasDensity';
+import './aircraftCards.css';
 
-// Extract display value from param (handles both plain number and {value, unit} format)
-function displayVal(p: any): string {
-  if (p === null || p === undefined) return '0';
-  if (typeof p === 'number') return String(p);
-  if (typeof p === 'object' && 'value' in p) return String(p.value);
-  return String(p);
-}
-
-function displayUnit(p: any, fallback?: string): string | undefined {
-  if (p && typeof p === 'object' && 'unit' in p && p.unit) return p.unit;
-  return fallback;
-}
-
-function AircraftNode({ id, data, selected }: NodeProps) {
-  const nodeData = data as unknown as AircraftNodeData;
-  const def = getComponentDef(nodeData.componentType);
+function AircraftNode(props: NodeProps) {
+  const { id } = props;
+  const data = props.data as unknown as AircraftNodeData;
+  const density = useContext(CanvasDensityContext);
+  const def = getComponentDef(data.componentType);
+  // Changing interface type can replace ports even when the card size stays identical.
+  useDiagramNodeInternals(id, [density, data.componentType, data.params?.type].join('|'));
   if (!def) return null;
+  if (density === 'original') return <OriginalAircraftNode {...props} />;
 
-  const isModule = nodeData.componentType === 'system' || nodeData.componentType === 'flight_control';
-  const hasContent = isModule && nodeData.params?.channels && nodeData.params.channels !== '[]';
-  const nodeInputs = nodeData.componentType === 'uavcan' ? def.inputs : nodeData.componentType === 'output'
-    ? (nodeData.params?.type === 'HIL_GPS'
-      ? [{ id: 'gps', label: 'GPS' }]
-      : nodeData.params?.type === 'HIL_SENSOR'
-        ? [{ id: 'imu', label: 'IMU' }, { id: 'mag', label: '磁罗盘' }, { id: 'barometer', label: '气压传感器' }]
-        : (nodeData.params?.type === 'VIZTRA_UDP_JSON' || nodeData.params?.type === 'VIZTRA_UDP_QGC')
-          ? [{ id: 'viztra', label: 'Viztra 系统' }]
-        : [])
-    : def.inputs;
-
-  const hilInput = nodeData.componentType === 'input' && nodeData.params?.type === 'HIL_ACTUATOR_CONTROLS';
-  const hilOutput = nodeData.componentType === 'output' && ['HIL_SENSOR', 'HIL_GPS'].includes(String(nodeData.params?.type));
-  const hilIo = hilInput || hilOutput;
-  const transport = String(nodeData.params?.transport || 'UDP').toUpperCase();
-  const transportLabel = transport === 'AUTO' ? 'USB / 网口自动'
-    : transport === 'SERIAL' ? (String(nodeData.params?.device || '').includes('ttyACM') ? 'USB 串口' : '串口')
-    : '网口 UDP';
-  const hilTitle = hilInput ? 'PX4 执行器输入'
-    : nodeData.params?.type === 'HIL_GPS' ? 'PX4 GPS 输出' : 'PX4 传感器输出';
-  const paramEntries = hilInput || hilOutput
-    ? ['name',
-        ...(hilOutput && nodeData.params?.transport !== 'SERIAL' ? ['host'] : []),
-        ...(nodeData.params?.transport === 'AUTO' ? ['device', 'port']
-          : [nodeData.params?.transport === 'SERIAL' ? 'device' : 'port'])]
-        .map(key => [key, def.params[key]] as const)
-    : Object.entries(def.params).slice(0, 4);
-  let pwmChannels = [] as ReturnType<typeof getPwmCaptureChannels>;
-  if (nodeData.componentType === 'pwm_capture') {
-    try { pwmChannels = getPwmCaptureChannels(nodeData.params); } catch { /* invalid data is shown in the editor */ }
-  }
-
-  return (
-    <div
-      className={`aircraft-node ${selected ? 'selected' : ''} ${isModule ? 'aircraft-node-module' : ''} ${nodeData.params?.disabled ? 'module-commented' : ''}`}
-      style={{ borderColor: def.color }}
-      title={isModule ? '双击进入模块信号流画布' : undefined}
-    >
-      {/* Input handles */}
-      {nodeInputs.map((input, i) => (
-        <Handle
-          key={`in-${input.id}`}
-          type="target"
-          position={Position.Left}
-          id={input.id}
-          style={{ top: `${((i + 1) / (nodeInputs.length + 1)) * 100}%`, background: def.color }}
-          title={input.label}
-        />
-      ))}
-
-      {/* Header */}
-      {nodeData.params?.disabled && <span className="module-commented-badge">已注释</span>}
-      <div className="node-header" style={{ background: def.color }}>
-        <span className="node-icon"><AviationIcon type={nodeData.componentType} size={14} /></span>
-        <span className="node-label" title={hilIo ? String(nodeData.params?.name || '') : undefined}>{hilIo ? hilTitle : nodeData.componentType === 'input' || nodeData.componentType === 'output'
-          ? `${nodeData.componentType === 'input' ? 'Input' : 'Output'}: ${String(nodeData.params?.name || '')}`
-          : nodeData.label}</span>
-        {isModule && (
-          <span className={`node-drill-badge ${hasContent ? '' : 'node-drill-badge-empty'}`} title="双击进入">
-            ⤢
-          </span>
-        )}
-      </div>
-
-      {/* Body - parameter summary */}
-      <div className="node-body">
-        {hilIo && <div className="node-hil-transport" data-transport={transport}>{transportLabel}</div>}
-        {nodeData.componentType === 'pwm_capture' ? <>
-          <div className="node-param"><span className="param-label">捕获通道:</span><span className="param-value">{pwmChannels.length}/10</span></div>
-          <div className="node-param"><span className="param-label">设备:</span><span className="param-value">{pwmChannels.map(channel => channel.device.replace('/dev/', '')).join(', ')}</span></div>
-        </> : paramEntries.map(([key, paramDef]) => {
-          const raw = nodeData.params[key];
-          const val = key === 'transport'
-            ? transportLabel
-            : key === 'host' && !String(raw || '').trim() ? '板端默认'
-            : displayVal(raw ?? paramDef.default);
-          const unit = displayUnit(raw, paramDef.unit);
-          // Skip non-displayable params (long strings, JSON arrays)
-          if (val.length > 20 || val.startsWith('[')) return null;
-          return (
-            <div key={key} className="node-param">
-              <span className="param-label">{hilIo && key === 'device' && transport === 'AUTO' ? 'USB 设备'
-                : hilIo && key === 'baud' && transport === 'AUTO' ? 'USB 波特率'
-                : hilIo && key === 'host' ? 'UDP 目标 IP'
-                : hilIo && key === 'port' ? 'UDP 端口'
-                : key === 'name' && hilInput && transport !== 'SERIAL' ? '监听 IP' : paramDef.label}:</span>
-              <span className="param-value" title={val}>
-                {val}{unit ? ` ${unit}` : ''}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Output handles */}
-      {def.outputs.map((output, i) => (
-        <Handle
-          key={`out-${output.id}`}
-          type="source"
-          position={Position.Right}
-          id={output.id}
-          style={{ top: `${((i + 1) / (def.outputs.length + 1)) * 100}%`, background: def.color }}
-          title={output.label}
-        />
-      ))}
-    </div>
-  );
+  return <AircraftCard data={data} def={def} compact={density === 'compact'} selected={props.selected} isConnectable={props.isConnectable} />;
 }
 
+function AircraftPorts({ ports, type, isConnectable, sample, directionLabel }: {
+  ports: ComponentDef['inputs']; type: 'target' | 'source'; isConnectable: boolean; sample: boolean; directionLabel: string;
+}) {
+  if (!ports.length) return null;
+  const position = type === 'target' ? Position.Left : Position.Right;
+  return <div className={`aircraft-ports aircraft-ports-${position}`} data-multiple={ports.length > 1 || undefined}>
+    {ports.map(port => <div className="aircraft-pin" key={port.id}>
+      {sample
+        ? <i className="aircraft-pin-handle" aria-hidden="true" />
+        : <Handle type={type} position={position} id={port.id} isConnectable={isConnectable}
+            className="aircraft-pin-handle" title={port.label} aria-label={`${directionLabel} · ${port.label}`} />}
+      <span className="aircraft-pin-label" title={port.label}>{port.label}</span>
+    </div>)}
+  </div>;
+}
+
+export function AircraftCard({ data, def, compact = false, selected = false, isConnectable = true, sample = false }: {
+  data: AircraftNodeData; def: ComponentDef; compact?: boolean; selected?: boolean; isConnectable?: boolean; sample?: boolean;
+}) {
+  const { isZh } = useLanguage();
+  const { title, subtitle, tag, metrics, compactMetric, color, hil, inputs, outputs } = useMemo(() => aircraftPresentation(data, def, isZh), [data, def, isZh]);
+  const repeated = useContext(RepeatedAircraftTypesContext).has(def.type);
+  const { width, height } = aircraftOutlineSize(def.type, inputs.length, outputs.length, !!hil);
+  const drillable = ['system', 'flight_control', 'aero_coefficients'].includes(def.type);
+  const compactValue = compact && compactMetric ? [compactMetric.value, compactMetric.unit].filter(Boolean).join(' ') : '';
+  const inputLabel = isZh ? '输入' : 'Input';
+  const outputLabel = isZh ? '输出' : 'Output';
+  const openLabel = isZh ? '双击进入模块画布' : 'Double-click to open the module';
+  const tip = [title, subtitle, ...metrics.map(m => [m.label, m.value, m.unit].filter(Boolean).join(' ')),
+    ...inputs.map(p => `${inputLabel} · ${p.label}`), ...outputs.map(p => `${outputLabel} · ${p.label}`),
+    drillable ? openLabel : ''].filter(Boolean).join('\n');
+
+  return <div className={`aircraft-node aircraft-card ${compact ? 'aircraft-card-compact' : 'aircraft-card-outline'} ${selected ? 'selected' : ''}
+    ${drillable ? 'aircraft-node-module' : ''} ${data.params?.disabled ? 'module-commented' : ''}`}
+    style={{ '--component-color': color, '--standard-card-width': (compact ? aircraftCardWidth(inputs.length) : width) + 'px',
+      '--outline-height': height + 'px', '--pin-reach': AIRCRAFT_PIN_REACH + 'px' } as CSSProperties}
+    data-component={def.type} data-hil={hil ? true : undefined} title={tip}>
+    {!compact && <AircraftOutline type={def.type} />}
+    {data.params?.disabled && <span className="module-commented-badge">{isZh ? '已注释' : 'Commented Out'}</span>}
+    <AircraftPorts ports={inputs} type="target" isConnectable={isConnectable} sample={sample} directionLabel={inputLabel} />
+    <div className="aircraft-card-heading">
+      <span className="aircraft-card-icon"><AviationIcon type={def.type} piston={data.params?.engine_type === 'piston'} size={compact ? 18 : 24} /></span>
+      <div className="aircraft-card-name">
+        <span className="node-label">{title}</span>
+        {compact && (compactValue ? <span className="aircraft-card-subtitle aircraft-card-summary">
+          {subtitle !== def.type && <span className="aircraft-card-instance" title={subtitle}>{subtitle}</span>}
+          <span className="aircraft-card-reading" title={`${compactMetric.label} ${compactValue}`}>{compactValue}</span>
+        </span> : <span className="aircraft-card-subtitle" title={subtitle}>{subtitle}</span>)}
+      </div>
+      {!compact && tag && <span className="aircraft-outline-tag" data-repeated={repeated || undefined} title={subtitle}>{tag}</span>}
+        {compact && drillable && <span className="aircraft-drill" aria-label={openLabel}>⤢</span>}
+    </div>
+    <div className="aircraft-card-details">
+      {hil && <div className="node-hil-transport" data-transport={hil.transport}>{hil.label}</div>}
+      {!compact && metrics.length > 0 && <div className="aircraft-card-metrics">
+        {(hil ? metrics : metrics.slice(0, 1)).map(metric => <div key={metric.label} className="aircraft-card-metric" title={[metric.label, metric.value, metric.unit].filter(Boolean).join(' ')}>
+          <span>{metric.label}</span><strong>{metric.value}{metric.unit && <small>{metric.unit}</small>}</strong>
+        </div>)}
+      </div>}
+    </div>
+    <AircraftPorts ports={outputs} type="source" isConnectable={isConnectable} sample={sample} directionLabel={outputLabel} />
+  </div>;
+}
 export default memo(AircraftNode);

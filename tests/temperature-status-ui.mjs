@@ -66,6 +66,7 @@ try {
   await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', {source: `
     localStorage.setItem('jsbsim-simulator-transport','network');
+    localStorage.setItem('jsbsim-language','zh-CN');
     window.__calls=[]; window.__alerts=[];
     window.__health={external:true, connected:true, state:'stopped', healthAgeMs:50,
       cpuCores:[5,10,15,20,25,30,35,40], memory:{total:100,used:20,free:80,percent:20},
@@ -88,6 +89,10 @@ try {
   await until(`${cpu}?.textContent.includes('57.3°C') && ${ssd}?.textContent.includes('36.9°C')`);
   assert.match(await evaluate('document.querySelector(".sim-runtime-metrics").title'),/CPU 温度 57.3°C/);
   await evaluate('document.querySelector(".sim-runtime-metrics").click()');
+  await until('document.querySelector(".status-curve-link")');
+  await evaluate('document.querySelector(".status-curve-link").click()');
+  await until('document.querySelector(".history-overview")');
+  await evaluate('document.querySelector(".history-overview").click()');
   const chart = `document.querySelector('.sim-temperature-chart')`;
   const cpuPath = `${chart}?.querySelector('.temperature-cpuC')`;
   const ssdPath = `${chart}?.querySelector('.temperature-ssdC')`;

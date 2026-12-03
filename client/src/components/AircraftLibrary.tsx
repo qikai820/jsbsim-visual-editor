@@ -1,5 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
-import { getAircraftLibrary, loadAircraft, simListTests, ftpDownloadScript, ftpListEngineCatalog } from '../utils/tauriApi';
+import {
+  getAircraftLibrary, loadAircraft, simListTests, ftpDownloadScript, ftpListEngineCatalog,
+  modelVersionCatalog, MODEL_COMMIT_EVENT, type ModelRevision,
+} from '../utils/tauriApi';
 import { fleetSlotIds, normalizeFleetSlots, normalizeFleetInitialOverrides, normalizeFleetNetworkOverrides, readFleetModelGroups, saveFleetModelGroups, type FleetInitialOverrides, type FleetNetworkOverrides, type FleetModelGroup } from '../utils/fleetModelGroups';
 
 interface AircraftEntry {
@@ -17,6 +20,7 @@ interface AircraftEntry {
   subFileCount: number;
   subFiles: string[];
   sourceId?: string;
+  remote?: boolean;
 }
 
 const TYPE_INFO: Record<string, { icon: string; label: string; color: string }> = {
@@ -31,6 +35,7 @@ interface Props {
   onLoad: (data: any, signal: AbortSignal) => void | Promise<void>;
   onSelectForSimulation?: (aircraftId: string) => void;
   onSelectScriptForSimulation?: (scriptPath: string) => void;
+  onOpenModelVersions?: (model: string) => void;
   currentFleetSlots?: Record<string, string>;
   currentFleetInitialOverrides?: FleetInitialOverrides;
   currentFleetNetworkOverrides?: FleetNetworkOverrides;
@@ -57,9 +62,12 @@ function waitForModelLoad<T>(request: Promise<T>, stage: string, signal: AbortSi
   });
 }
 
-export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation, onSelectScriptForSimulation, currentFleetSlots, currentFleetInitialOverrides, currentFleetNetworkOverrides, onLoadFleetGroup, initialTab = 'models' }: Props) {
+export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation, onSelectScriptForSimulation,
+  onOpenModelVersions, currentFleetSlots, currentFleetInitialOverrides, currentFleetNetworkOverrides, onLoadFleetGroup, initialTab = 'models' }: Props) {
   const [tab, setTab] = useState<'models' | 'scripts' | 'engines' | 'propellers' | 'fleet'>(initialTab);
   const [library, setLibrary] = useState<AircraftEntry[]>([]);
+  const [revisions, setRevisions] = useState<Map<string, ModelRevision> | null>(null);
+  const [revisionReadFailed, setRevisionReadFailed] = useState(false);
   const [scripts, setScripts] = useState<ScriptEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -89,7 +97,22 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
 
   useEffect(() => {
     let active = true;
-    /* Both lists use the board's same USB vendor interface.  Load them in
+    let versionRequest = 0;
+    const readVersions = async () => {
+      const request = ++versionRequest;
+      try {
+        const catalog = await modelVersionCatalog();
+        if (!active || request !== versionRequest) return;
+        setRevisions(new Map(Object.entries(catalog)));
+        setRevisionReadFailed(false);
+      } catch {
+        if (!active || request !== versionRequest) return;
+        setRevisions(null);
+        setRevisionReadFailed(true);
+      }
+    };
+    window.addEventListener(MODEL_COMMIT_EVENT, readVersions);
+    /* The lists use the board's same USB vendor interface. Load them in
      * sequence so opening this dialog never creates competing file requests
      * that could delay the real-time EP2 telemetry reader. */
     (async () => {
@@ -113,8 +136,12 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
       } catch (error) {
         console.warn('NuttX 脚本库暂不可用：', error);
       }
+      if (active) await readVersions();
     })();
-    return () => { active = false; };
+    return () => {
+      active = false;
+      window.removeEventListener(MODEL_COMMIT_EVENT, readVersions);
+    };
   }, []);
 
   useEffect(() => {
@@ -139,11 +166,20 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
       if (documentXml.querySelector('parsererror')) throw new Error('XML 解析失败');
       const use = documentXml.querySelector('use'); const run = documentXml.querySelector('run');
       const detail = { ...entry, aircraft: use?.getAttribute('aircraft') || '未声明', initialize: use?.getAttribute('initialize') || '默认', start: run?.getAttribute('start') || '0', end: run?.getAttribute('end') || '未设置', dt: run?.getAttribute('dt') || '未设置', events: documentXml.querySelectorAll('event').length };
-      setScripts(current => current.map(item => item.path === entry.path ? detail : item)); setSelectedScript(detail);
+      setScripts(current => current.map(item => item.path === entry.path ? detail : item));
+      setSelectedScript(current => current?.path === entry.path ? detail : current);
     } catch (error: any) {
-      const detail = { ...entry, error: error?.message || String(error) }; setScripts(current => current.map(item => item.path === entry.path ? detail : item)); setSelectedScript(detail);
+      const detail = { ...entry, error: error?.message || String(error) };
+      setScripts(current => current.map(item => item.path === entry.path ? detail : item));
+      setSelectedScript(current => current?.path === entry.path ? detail : current);
     }
   };
+
+  const versionNumber = (model?: string) => {
+    const number = model ? revisions?.get(model)?.number : null;
+    return number ? `v${number}` : '';
+  };
+  const versionStatus = revisionReadFailed ? '读取版本失败' : revisions ? '暂无版本号' : '正在读取版本…';
 
   const filtered = library.filter(a => {
     if (typeFilter !== 'all' && a.type !== typeFilter) return false;
@@ -157,6 +193,9 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
   const visibleComponents = tab === 'engines' ? engineFiles : propellerFiles;
   const activeModel = selected && (group === 'user' ? userModels : library).some(item => item.id === selected.id) ? selected : null;
   const activeScript = selectedScript && (group === 'user' ? userScripts : scripts).some(item => item.path === selectedScript.path) ? selectedScript : null;
+  const activeModelId = activeModel && (activeModel.sourceId || activeModel.id);
+  const activeModelVersion = versionNumber(activeModelId || undefined);
+  const activeScriptModelVersion = versionNumber(activeScript?.aircraft);
   const activeFleetGroup = fleetGroups.find(item => item.id === selectedFleetGroup?.id) || null;
   const selectResource = (nextTab: typeof tab, nextGroup: typeof group) => {
     setTab(nextTab);
@@ -370,6 +409,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
             ) : tab === 'models' ? (
               visibleModels.map(a => {
                 const typeInfo = TYPE_INFO[a.type] || TYPE_INFO.fixed_wing;
+                const modelVersion = versionNumber(a.sourceId || a.id);
                 return (
                   <div
                     key={a.id}
@@ -378,7 +418,10 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
                   >
                     <span className="library-item-icon">{typeInfo.icon}</span>
                     <div className="library-item-info">
-                      <div className="library-item-name">{a.name}</div>
+                      <div className="library-model-title">
+                        <div className="library-item-name">{a.name}</div>
+                        {modelVersion && <span className="library-version-badge" title="最新提交版本">{modelVersion}</span>}
+                      </div>
                       <div className="library-item-meta">
                         <span style={{ color: typeInfo.color }}>{typeInfo.label}</span>
                         {a.author && <span>· {a.author}</span>}
@@ -389,7 +432,24 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
                   </div>
                 );
               })
-            ) : tab === 'scripts' ? visibleScripts.filter(script => !search || `${script.name} ${script.file} ${script.aircraft || ''}`.toLowerCase().includes(search.toLowerCase())).map(script => <div key={script.path} className={`library-item ${selectedScript?.path === script.path ? 'selected' : ''}`} onClick={() => void inspectScript(script)}><span className="library-item-icon">📋</span><div className="library-item-info"><div className="library-item-name">{(script.name || script.file).replace(/\.xml$/i, '')}</div><div className="library-item-meta"><span>{group === 'user' ? '用户脚本' : '测试脚本'}</span>{script.aircraft && <span>· 模型 {script.aircraft}</span>}</div></div><span className="library-item-size">XML</span></div>) : catalogLoading ? <div className="library-loading">发动机/螺旋桨库加载中...</div> : visibleComponents.filter(file => !search || file.toLowerCase().includes(search.toLowerCase())).map(file => <div key={file} className="library-item"><span className="library-item-icon">{tab === 'engines' ? '⚙️' : '🌀'}</span><div className="library-item-info"><div className="library-item-name">{file.replace(/\.xml$/i, '')}</div><div className="library-item-meta"><span>{tab === 'engines' ? '发动机 / 电机' : '螺旋桨'}</span><span>· ROMFS → SD</span></div></div><span className="library-item-size">XML</span></div>)}
+            ) : tab === 'scripts' ? visibleScripts
+              .filter(script => !search || `${script.name} ${script.file} ${script.aircraft || ''}`.toLowerCase().includes(search.toLowerCase()))
+              .map(script => {
+                const modelVersion = versionNumber(script.aircraft);
+                return <div key={script.path} className={`library-item ${selectedScript?.path === script.path ? 'selected' : ''}`}
+                  onClick={() => void inspectScript(script)}>
+                  <span className="library-item-icon">📋</span>
+                  <div className="library-item-info">
+                    <div className="library-item-name">{(script.name || script.file).replace(/\.xml$/i, '')}</div>
+                    <div className="library-item-meta">
+                      <span>{group === 'user' ? '用户脚本' : '测试脚本'}</span>
+                      {script.aircraft && <span>· 模型 {script.aircraft}</span>}
+                      {modelVersion && <span className="library-version-badge" title="关联模型最新提交版本">{modelVersion}</span>}
+                    </div>
+                  </div>
+                  <span className="library-item-size">XML</span>
+                </div>;
+              }) : catalogLoading ? <div className="library-loading">发动机/螺旋桨库加载中...</div> : visibleComponents.filter(file => !search || file.toLowerCase().includes(search.toLowerCase())).map(file => <div key={file} className="library-item"><span className="library-item-icon">{tab === 'engines' ? '⚙️' : '🌀'}</span><div className="library-item-info"><div className="library-item-name">{file.replace(/\.xml$/i, '')}</div><div className="library-item-meta"><span>{tab === 'engines' ? '发动机 / 电机' : '螺旋桨'}</span><span>· ROMFS → SD</span></div></div><span className="library-item-size">XML</span></div>)}
           </div>
 
           {tab === 'fleet' && activeFleetGroup && <div className="library-detail">
@@ -411,7 +471,9 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
               {activeModel.description && <p className="library-detail-desc">{activeModel.description}</p>}
               <div className="library-detail-grid">
                 <div><span>类型</span><strong>{TYPE_INFO[activeModel.type]?.label || activeModel.type}</strong></div>
-                <div><span>版本</span><strong>{activeModel.version || '-'}</strong></div>
+                {activeModel.remote || activeModelVersion
+                  ? <div><span>最新提交版本</span><strong>{activeModelVersion || versionStatus}</strong></div>
+                  : <div><span>XML 版本</span><strong>{activeModel.version || '—'}</strong></div>}
                 <div><span>阶段</span><strong>{activeModel.release || '-'}</strong></div>
                 <div><span>作者</span><strong>{activeModel.author || '-'}</strong></div>
                 <div><span>主文件</span><strong>{activeModel.mainFile}</strong></div>
@@ -433,6 +495,8 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
                 {loadingAircraft ? `⏳ ${loadStage}...` : '📥 加载此模型'}
               </button>
               {loadingAircraft && <button className="library-select-sim-btn" onClick={() => loadController.current?.abort()}>取消加载</button>}
+              {activeModelId && onOpenModelVersions && (activeModel.remote || activeModelVersion) &&
+                <button className="library-select-sim-btn" disabled={loadingAircraft} onClick={() => onOpenModelVersions(activeModelId)}>模型版本历史</button>}
               {group === 'nuttx' && <button className="library-select-sim-btn" onClick={() => copyModel(activeModel)}>📄 复制到用户模型并重命名</button>}
               {group === 'user' && <div className="library-user-actions"><button onClick={() => renameUserModel(activeModel)}>✎ 重命名</button><button className="library-delete-btn" onClick={() => deleteUserModel(activeModel)}>删除</button></div>}
               {onSelectForSimulation && (
@@ -447,7 +511,35 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
               )}
             </div>
           )}
-          {tab === 'scripts' && activeScript && <div className="library-detail"><div className="library-detail-header"><span className="library-detail-icon">📋</span><div><h3>{(activeScript.name || activeScript.file).replace(/\.xml$/i, '')}</h3><span className="library-detail-id">{activeScript.path}</span></div></div>{activeScript.error ? <p className="library-detail-desc">读取失败：{activeScript.error}</p> : <><div className="library-detail-grid"><div><span>关联模型</span><strong>{activeScript.aircraft || '读取中…'}</strong></div><div><span>初始化</span><strong>{activeScript.initialize || '默认'}</strong></div><div><span>开始时间</span><strong>{activeScript.start || '—'}</strong></div><div><span>结束时间</span><strong>{activeScript.end || '—'}</strong></div><div><span>仿真间隔</span><strong>{activeScript.dt || '—'}</strong></div><div><span>事件数量</span><strong>{activeScript.events ?? '—'}</strong></div></div>{group === 'nuttx' && <button className="library-select-sim-btn" onClick={() => copyScript(activeScript)}>📄 复制到用户脚本并重命名</button>}<button className="library-load-btn" disabled={!activeScript.aircraft || activeScript.aircraft === '未声明'} onClick={() => { onSelectScriptForSimulation?.(activeScript.sourcePath || activeScript.path); onClose(); }}>✎ 打开脚本编辑器</button></>}{group === 'user' && <div className="library-user-actions"><button onClick={() => renameUserScript(activeScript)}>✎ 重命名</button><button className="library-delete-btn" onClick={() => deleteUserScript(activeScript)}>删除</button></div>}</div>}
+          {tab === 'scripts' && activeScript && <div className="library-detail">
+            <div className="library-detail-header">
+              <span className="library-detail-icon">📋</span>
+              <div>
+                <h3>{(activeScript.name || activeScript.file).replace(/\.xml$/i, '')}</h3>
+                <span className="library-detail-id">{activeScript.path}</span>
+              </div>
+            </div>
+            {activeScript.error ? <p className="library-detail-desc">读取失败：{activeScript.error}</p> : <>
+              <div className="library-detail-grid">
+                <div><span>关联模型</span><strong>{activeScript.aircraft || '读取中…'}</strong></div>
+                {activeScript.aircraft && activeScript.aircraft !== '未声明' && <div>
+                  <span>关联模型最新提交版本</span><strong>{activeScriptModelVersion || versionStatus}</strong>
+                </div>}
+                <div><span>初始化</span><strong>{activeScript.initialize || '默认'}</strong></div>
+                <div><span>开始时间</span><strong>{activeScript.start || '—'}</strong></div>
+                <div><span>结束时间</span><strong>{activeScript.end || '—'}</strong></div>
+                <div><span>仿真间隔</span><strong>{activeScript.dt || '—'}</strong></div>
+                <div><span>事件数量</span><strong>{activeScript.events ?? '—'}</strong></div>
+              </div>
+              {group === 'nuttx' && <button className="library-select-sim-btn" onClick={() => copyScript(activeScript)}>📄 复制到用户脚本并重命名</button>}
+              <button className="library-load-btn" disabled={!activeScript.aircraft || activeScript.aircraft === '未声明'}
+                onClick={() => { onSelectScriptForSimulation?.(activeScript.sourcePath || activeScript.path); onClose(); }}>✎ 打开脚本编辑器</button>
+            </>}
+            {group === 'user' && <div className="library-user-actions">
+              <button onClick={() => renameUserScript(activeScript)}>✎ 重命名</button>
+              <button className="library-delete-btn" onClick={() => deleteUserScript(activeScript)}>删除</button>
+            </div>}
+          </div>}
         </div>
       </div>
     </div>

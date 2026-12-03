@@ -19,7 +19,7 @@ interface XmlSourceBrowserProps {
   title?: string;
   subtitle?: string;
   footer?: ReactNode;
-  comparisonDirection?: 'push' | 'pull';
+  comparisonDirection?: 'push' | 'pull' | 'restore';
   onClose: () => void;
 }
 
@@ -53,6 +53,7 @@ function visibleDiffRows(rows: DiffRow[], changeStarts: number[], expanded: bool
 }
 
 export default function XmlSourceBrowser({ documents, initialPath, loadRemoteContent, remoteContents, title, subtitle, footer, comparisonDirection = 'push', onClose }: XmlSourceBrowserProps) {
+  const restoring = comparisonDirection === 'restore';
   const pulling = comparisonDirection === 'pull';
   const pullLabels: Record<PullChange, string> = { added: '上位机将新增', modified: '上位机将覆盖', removed: '上位机将移除', text: '仅文本变化', same: '内容完全一致' };
   const normalized = useMemo(() => {
@@ -76,7 +77,7 @@ export default function XmlSourceBrowser({ documents, initialPath, loadRemoteCon
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteError, setRemoteError] = useState('');
   const [viewMode, setViewMode] = useState<'source' | 'split' | 'unified'>('split');
-  const [comparisonMode, setComparisonMode] = useState<'semantic' | 'text'>('semantic');
+  const [comparisonMode, setComparisonMode] = useState<'semantic' | 'text'>(restoring ? 'text' : 'semantic');
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
   const [showWhitespace, setShowWhitespace] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -131,7 +132,7 @@ export default function XmlSourceBrowser({ documents, initialPath, loadRemoteCon
     }
   }, [selected?.path, loadRemoteContent]);
   const isXml = !selected?.path.toLowerCase().endsWith('.json');
-  const missingSide = selected?.pullChange === 'removed' || selected?.pullChange === 'added';
+  const missingSide = selected?.pullChange === 'removed' || selected?.pullChange === 'added' || (restoring && !content);
   const comparison = useMemo(() => isXml && !missingSide && typeof remote === 'string' ? compareXmlContent(remote, content) : null, [isXml, content, remote, missingSide]);
   const sameXml = comparison?.equal || false;
   const semantic = comparisonMode === 'semantic' && !!comparison && !comparison.error;
@@ -185,7 +186,7 @@ export default function XmlSourceBrowser({ documents, initialPath, loadRemoteCon
               {visible.map(document => (
                 <button key={document.path} className={document.path === selected?.path ? 'selected' : ''} onClick={() => setSelectedPath(document.path)}>
                   <span>{document.category === 'main' ? '📄' : '🔗'}</span>
-                  <span><strong>{fileName(document.path)}</strong><small>{document.path}{pulling && document.pullChange ? ` · ${pullLabels[document.pullChange]}` : remoteContent[document.path] === null ? ' · 仿真机待创建' : typeof remoteContent[document.path] === 'string' && xmlContentEqual(document.content, remoteContent[document.path]!) ? ' · XML 内容一致' : document.dirty ? ' · 待同步' : ''}</small></span>
+                  <span><strong>{fileName(document.path)}</strong><small>{document.path}{restoring ? ` · ${document.category}` : pulling && document.pullChange ? ` · ${pullLabels[document.pullChange]}` : remoteContent[document.path] === null ? ' · 仿真机待创建' : typeof remoteContent[document.path] === 'string' && xmlContentEqual(document.content, remoteContent[document.path]!) ? ' · XML 内容一致' : document.dirty ? ' · 待同步' : ''}</small></span>
                 </button>
               ))}
               {!visible.length && <div className="xml-source-empty">没有匹配的 XML 文件</div>}
@@ -194,7 +195,7 @@ export default function XmlSourceBrowser({ documents, initialPath, loadRemoteCon
           <main className="xml-source-content">
             <div className="xml-source-content-head">
               <strong>{selected?.path || '暂无 XML 文件'}</strong>
-              {pulling && selected?.pullChange ? <span className={selected.pullChange === 'same' ? 'found' : 'not-found'}>{pullLabels[selected.pullChange]}</span> : typeof remote === 'string' && <span className={sameXml || !isXml && content === remote ? 'found' : 'not-found'}>{comparison?.error ? 'XML 无法解析' : sameXml ? content === remote ? '内容完全一致' : '模型语义一致，无需同步' : isXml ? '模型语义不同' : content === remote ? '内容完全一致' : '内容不同'}</span>}
+              {restoring ? <span>{selected?.category}</span> : pulling && selected?.pullChange ? <span className={selected.pullChange === 'same' ? 'found' : 'not-found'}>{pullLabels[selected.pullChange]}</span> : typeof remote === 'string' && <span className={sameXml || !isXml && content === remote ? 'found' : 'not-found'}>{comparison?.error ? 'XML 无法解析' : sameXml ? content === remote ? '内容完全一致' : '模型语义一致，无需同步' : isXml ? '模型语义不同' : content === remote ? '内容完全一致' : '内容不同'}</span>}
               <label>查找 <input value={sourceFilter} onChange={event => setSourceFilter(event.target.value)} placeholder="源码内搜索" /></label>
               {sourceFilter && <span className={sourceMatch ? 'found' : 'not-found'}>{sourceMatch ? '已找到' : '未找到'}</span>}
               {(loadRemoteContent || remoteContents) && <div className="xml-git-view-switch" role="group" aria-label="对比显示方式">
@@ -206,8 +207,8 @@ export default function XmlSourceBrowser({ documents, initialPath, loadRemoteCon
             {selected ? (
               <>
                 {remoteError && <div className="xml-source-remote-error">仿真机读取失败：{remoteError}</div>}
-                {comparison?.error && <div className="xml-source-remote-error" role="alert">{comparison.error}。{pulling ? '左侧为上位机，右侧为本次拉取版本' : '左侧为仿真机，右侧为本机'}；当前显示原始文本差异。</div>}
-                {remote === null && <div className="xml-source-remote-pending">{pulling ? '上位机当前模型中没有此文件；确认覆盖后将加入。' : '仿真机上尚无此 XML；确认上传后将创建。'}</div>}
+                {comparison?.error && <div className="xml-source-remote-error" role="alert">{comparison.error}。{restoring ? '左侧为仿真机，右侧为历史版本' : pulling ? '左侧为上位机，右侧为本次拉取版本' : '左侧为仿真机，右侧为本机'}；当前显示原始文本差异。</div>}
+                {remote === null && <div className="xml-source-remote-pending">{restoring ? '仿真机当前缺少此文件，确认恢复后将创建。' : pulling ? '上位机当前模型中没有此文件；确认覆盖后将加入。' : '仿真机上尚无此 XML；确认上传后将创建。'}</div>}
                 {selected.pullChange === 'removed' && <div className="xml-source-remote-pending">此文件仅存在于上位机当前模型中；确认覆盖后将从当前工程移除。</div>}
                 {viewMode !== 'source' && diff ? <>
                   <div className="xml-git-toolbar">
@@ -224,7 +225,7 @@ export default function XmlSourceBrowser({ documents, initialPath, loadRemoteCon
                     <div className="xml-git-nav"><button onClick={() => jumpToChange(-1)} disabled={!diff.changeStarts.length} aria-label="上一处差异">↑</button><span>{diff.changeStarts.length ? `${activeChange + 1} / ${diff.changeStarts.length}` : '0 / 0'}</span><button onClick={() => jumpToChange(1)} disabled={!diff.changeStarts.length} aria-label="下一处差异">↓</button></div>
                   </div>
                   <div className={`xml-git-scroll ${viewMode}`} ref={diffScrollRef} tabIndex={0} aria-label={`${selected.path} 差异`}>
-                    {viewMode === 'split' && <div className="xml-git-pane-head"><span>{pulling ? '上位机当前版本' : '仿真机版本'}（{semantic ? '语义规范化' : pulling ? '覆盖前' : '保存前'}）</span><span>{pulling ? '仿真机拉取版本' : '本机版本'}（{semantic ? '语义规范化' : pulling ? '待应用' : '待保存'}）</span></div>}
+                    {viewMode === 'split' && <div className="xml-git-pane-head"><span>{pulling ? '上位机当前版本' : '仿真机版本'}（{semantic ? '语义规范化' : pulling ? '覆盖前' : '保存前'}）</span><span>{restoring ? '历史版本' : pulling ? '仿真机拉取版本' : '本机版本'}（{semantic ? '语义规范化' : restoring ? '待恢复' : pulling ? '待应用' : '待保存'}）</span></div>}
                     {displayRows.map(item => 'skipped' in item ? (
                       <button className="xml-git-skipped" key={`skip-${item.index}`} onClick={() => setExpanded(true)}>··· {item.skipped} 行未改动，点击展开 ···</button>
                     ) : viewMode === 'split' ? (

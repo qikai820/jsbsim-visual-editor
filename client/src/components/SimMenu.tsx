@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { useLanguage } from '../i18n';
 import {
   simStart,
   simStop,
@@ -21,6 +22,12 @@ import { useSimSocket } from '../sim/useSimSocket';
 import { useFlowStore } from '../store/flowStore';
 import { validateXmlSource, showXmlDiagnostic } from '../utils/xmlDiagnostics';
 import { MAX_PERFORMANCE_PERIOD_SECONDS, readPerformancePeriod } from '../utils/performanceSettings';
+
+import StatusHistoryChart, { type BoardHistory, type HistoryTab } from './StatusHistoryChart';
+import StatusPopover from './StatusPopover';
+
+type StatusSource = 'board' | 'link' | 'performance' | 'log';
+type StatusPanel = { source: StatusSource; anchor: HTMLElement; tab?: HistoryTab; overview?: boolean };
 
 export interface FleetControls {
   connected: boolean;
@@ -333,6 +340,8 @@ function formatNetworkRate(bytesPerSecond: number): string {
 }
 
 export default function SimMenu({ statusOnly = false, loading: parentLoading = false, onLog, fleetControls, onOpenRemoteModel, onSyncRemoteModel, selectedModelFromLibrary = '' }: SimMenuProps) {
+  const { isZh } = useLanguage();
+  const tr = (zh: string, en: string) => isZh ? zh : en;
   const { telemetry } = useSimSocket();
   const savedTargetRef = useRef(readSavedSimulationTarget());
   const [open, setOpen] = useState(false);
@@ -346,13 +355,27 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   const [cpuLoad, setCpuLoad] = useState<number | null>(null);
   const [cpuCores, setCpuCores] = useState<number[]>([]);
   const [flightController, setFlightController] = useState<FlightControllerStatus | null>(null);
-  const [flightControllerPopupOpen, setFlightControllerPopupOpen] = useState(false);
-  const flightControllerRef = useRef<HTMLDivElement>(null);
+  const [panel, setPanel] = useState<StatusPanel | null>(null);
+  const openStatus = (source: StatusSource, anchor: HTMLElement) => {
+    setOpen(false);
+    setPanel(current => current?.source === source && current.anchor === anchor ? null : {source, anchor});
+  };
+  const returnToStatus = () => setPanel(current => current && {source: current.source, anchor: current.anchor});
+  const closeStatus = () => { panel?.anchor.focus({preventScroll:true}); setPanel(null); };
+  const chartAction = (tab: HistoryTab) => <button type="button" className="status-curve-link"
+    onClick={() => setPanel(current => current && {...current, tab})}>查看曲线详情 <span aria-hidden="true">→</span></button>;
   const [mcapStatus, setMcapStatus] = useState<McapStatus | null>(null);
   const [mcapRate, setMcapRate] = useState<number | null>(null);
   const mcapCounterRef = useRef<McapCounter | null>(null);
-  const [mcapPopupOpen, setMcapPopupOpen] = useState(false);
-  const mcapRef = useRef<HTMLDivElement>(null);
+  const [resourceHistory, setResourceHistory] = useState<BoardHistory['resources']>([]);
+  const recordResources = useCallback((memory: number | null, bytes: number | null, fresh: boolean) => {
+    const at = Date.now();
+    setResourceHistory(history => {
+      const last = history[history.length - 1];
+      if (last && at - last.at < 950 && last.memory === memory && last.bytes === bytes && last.fresh === fresh) return history;
+      return [...history.filter(sample => at - sample.at <= 121000), {at, memory, bytes, fresh}];
+    });
+  }, []);
   const [healthFresh, setHealthFresh] = useState(false);
   const [temperatures, setTemperatures] = useState<Temperatures>({ cpuC: null, ssdC: null });
   const [temperatureHistory, setTemperatureHistory] = useState<TemperatureSample[]>([]);
@@ -376,7 +399,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   const fdmSampleSourceRef = useRef<string | null>(null);
   const [simulationDt, setSimulationDt] = useState<number | null>(null);
   const [fdmHistory, setFdmHistory] = useState<{ at: number; value: number; peak: number; samples: number }[]>([]);
-  const [performancePopupOpen, setPerformancePopupOpen] = useState(false);
+  const performancePopupOpen = panel?.overview === true;
   const [hiddenPerformanceSeries, setHiddenPerformanceSeries] = useState<Record<string, boolean>>({});
   const togglePerformanceSeries = (series: string) => {
     setHiddenPerformanceSeries(hidden => ({ ...hidden, [series]: !hidden[series] }));
@@ -446,10 +469,12 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   const localLifecycleControlUntilRef = useRef(0);
   const launchInProgressRef = useRef(false);
   const crashReportedRef = useRef(false);
+  const logSink = useRef(onLog);
+  useEffect(() => { logSink.current = onLog; }, [onLog]);
   const appendLog = useCallback((message: string) => {
     const stamp = new Date().toLocaleTimeString();
-    onLog?.(`[${stamp}] ${message}`);
-  }, [onLog]);
+    logSink.current?.(`[${stamp}] ${message}`);
+  }, []);
 
   useEffect(() => {
     if (statusOnly || builtinSession) return;
@@ -522,22 +547,22 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
     }
   }, [onLog]);
 
-  const checkStatus = useCallback(async () => {
+  const checkStatus = useCallback(async (active: () => boolean) => {
     try {
       const status = await simGetStatus();
+      if (!active()) return;
       setExternal(!!status.external);
       setLocalRuntime(!!status.local);
       setConnected(!!status.connected);
       setCpuLoad(typeof status.cpu === 'number' ? status.cpu : null);
-      const cores = Array.isArray(status.cpuCores)
-        ? status.cpuCores.map((value: unknown) => Number(value)).filter(Number.isFinite)
-        : [];
+      const cores = Array.isArray(status.cpuCores) && status.cpuCores.every(value =>
+        Number.isFinite(value) && value >= 0 && value <= 100) ? status.cpuCores : [];
       setCpuCores(cores);
       // A short loss of the desktop transport must not erase the board's
       // independently reported flight-controller state. The backend marks a
       // cached record stale once it has genuinely aged out.
       setFlightController(status.flightController || null);
-      const fresh = !!status.connected && typeof status.healthAgeMs === 'number' &&
+      const fresh = !!status.connected && typeof status.healthAgeMs === 'number' && status.healthAgeMs >= 0 &&
         status.healthAgeMs <= 1500;
       setHealthFresh(fresh);
       const validTemperature = (value: unknown, min: number, max: number) =>
@@ -608,12 +633,11 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
         }
       }
       const remoteMemory = status.memory;
-      setMemory(remoteMemory && Number.isFinite(Number(remoteMemory.percent)) ? {
-        total: Number(remoteMemory.total) || 0,
-        used: Number(remoteMemory.used) || 0,
-        free: Number(remoteMemory.free) || 0,
-        percent: Number(remoteMemory.percent) || 0,
-      } : null);
+      const validMemory = remoteMemory && Number.isFinite(remoteMemory.percent) &&
+        remoteMemory.percent >= 0 && remoteMemory.percent <= 100 ? remoteMemory : null;
+      setMemory(validMemory);
+      const bytes = mcap && Number.isSafeInteger(mcap.recordedBytes) && mcap.recordedBytes >= 0 ? mcap.recordedBytes : null;
+      recordResources(fresh && validMemory ? validMemory.percent : null, bytes, fresh);
       const window = status.fdmWindow;
       const hasWindow = !!window && window.samples > 0 && Number.isFinite(window.averageMs) && Number.isFinite(window.maxMs);
       const remoteFdmRunMs = hasWindow ? window!.averageMs
@@ -623,6 +647,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       const sampleSource = `${status.model || ''}:${hasWindow ? 'window' : 'sample'}`;
       if (!fresh || status.state !== 'running') {
         fdmSampleKeyRef.current = null;
+        if (status.state !== 'running') fdmSampleSourceRef.current = null;
       } else {
         setFdmIsWindow(hasWindow);
         if (sampleSource !== fdmSampleSourceRef.current) {
@@ -642,6 +667,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
             .filter(sample => now - sample.at <= MAX_PERFORMANCE_PERIOD_SECONDS * 4 * 1000));
         }
       }
+      if (!fresh || remoteFdmRunMs == null || !Number.isFinite(remoteFdmRunMs) || remoteFdmRunMs < 0) setFdmRunMs(null);
       const remoteSimulationDt = Number(status.simulationDt);
       setSimulationDt(Number.isFinite(remoteSimulationDt) && remoteSimulationDt > 0
         ? remoteSimulationDt : null);
@@ -684,9 +710,20 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       setCurrentScript(status.script || null);
       setCurrentModel(status.model || null);
     } catch {
+      if (!active()) return;
+      setConnected(false);
+      setHealthFresh(false);
+      recordResources(null, null, false);
+      setMcapStatus(null);
+      setFdmRunMs(null);
+      setFlightController(previous => previous && !previous.status_stale ? {...previous, status_stale: true} : previous);
+      mcapCounterRef.current = null;
+      networkCounterRef.current = {};
+      networkSeenRef.current = {};
+      setNetworkRates({});
       recordTemperatures({ cpuC: null, ssdC: null });
     }
-  }, [appendLog, recordTemperatures]);
+  }, [appendLog, recordTemperatures, recordResources]);
 
   // Refresh the remote lists only when the menu is opened.
   useEffect(() => {
@@ -701,11 +738,15 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   // Keep the primary start/stop control correct even while the dropdown is
   // closed or the bridge state is changed by another client.
   useEffect(() => {
-    checkStatus();
-    // Match the board's stopped/paused task_top telemetry rate so CPU, RAM
-    // and FDM timing continue to visibly refresh when the model is idle.
-    const id = setInterval(checkStatus, 100);
-    return () => clearInterval(id);
+    let mounted = true, busy = false;
+    const poll = async () => {
+      if (busy) return;
+      busy = true;
+      try { await checkStatus(() => mounted); } finally { busy = false; }
+    };
+    void poll();
+    const id = setInterval(poll, 100);
+    return () => { mounted = false; clearInterval(id); };
   }, [checkStatus]);
 
   // The model library is also a simulation source.  Selecting an item there
@@ -752,40 +793,6 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
-
-  useEffect(() => {
-    if (!flightControllerPopupOpen) return;
-    const onDown = (event: PointerEvent) => {
-      if (!flightControllerRef.current?.contains(event.target as Node)) {
-        setFlightControllerPopupOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setFlightControllerPopupOpen(false);
-    };
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [flightControllerPopupOpen]);
-
-  useEffect(() => {
-    if (!mcapPopupOpen) return;
-    const onDown = (event: PointerEvent) => {
-      if (!mcapRef.current?.contains(event.target as Node)) setMcapPopupOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMcapPopupOpen(false);
-    };
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [mcapPopupOpen]);
 
   const runBusy = parentLoading || loading ||
     (external && connected && remoteState === 'loading');
@@ -1125,6 +1132,8 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
     (awaitingReloadTelemetry ? 'syncing' : 'offline');
   const connectionLabel = connected ? '已连接' :
     (awaitingReloadTelemetry ? '重载中' : '等待连接');
+  const connectionDescription = tr(`仿真机${connected ? '在线' : connectionLabel}，仿真目标 ${activeName || '未选择'}`,
+    `Simulator ${connected ? 'online' : awaitingReloadTelemetry ? 'reloading' : 'waiting for connection'}. Target ${activeName || 'unselected'}`);
   // On an external NuttX target this is a simulator/system status bar rather
   // than a model-only indicator.  Keep connection, CPU, RAM and the latest FDM
   // timing visible while the model is stopped so board health remains
@@ -1133,10 +1142,10 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   const showBoardStatus = statusOnly || (showRuntimeStatus && external);
   const fdmLoading = external && (launchInProgressRef.current || remoteState === 'loading');
   const chartNow = Date.now();
-  const fdmVisibleHistory = fdmHistory.filter(sample => chartNow - sample.at <= fdmWindow * 1000);
-  const cpuVisibleHistory = cpuHistory.filter(sample => chartNow - sample.at <= fdmWindow * 1000);
-  const networkVisibleHistory = networkHistory.filter(sample => chartNow - sample.at <= fdmWindow * 1000);
-  const temperatureVisibleHistory = temperatureHistory.filter(sample => chartNow - sample.at <= fdmWindow * 1000);
+  const fdmVisibleHistory = performancePopupOpen ? fdmHistory.filter(sample => chartNow - sample.at <= fdmWindow * 1000) : [];
+  const cpuVisibleHistory = performancePopupOpen ? cpuHistory.filter(sample => chartNow - sample.at <= fdmWindow * 1000) : [];
+  const networkVisibleHistory = performancePopupOpen ? networkHistory.filter(sample => chartNow - sample.at <= fdmWindow * 1000) : [];
+  const temperatureVisibleHistory = performancePopupOpen ? temperatureHistory.filter(sample => chartNow - sample.at <= fdmWindow * 1000) : [];
   const temperatureValues = temperatureVisibleHistory.flatMap(sample => [sample.cpuC, sample.ssdC])
     .filter((value): value is number => value != null);
   const temperatureMin = temperatureValues.length ? Math.min(...temperatureValues) : 20;
@@ -1148,7 +1157,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   const networkUnitLabel = networkUnitBytes === 1048576 ? 'MiB/s' : 'KiB/s';
   const networkChartMax = Math.max(0.4, Math.ceil(networkPeak / networkUnitBytes * 1.1 * 10) / 10) * networkUnitBytes;
   const cpuChartMax = Math.min(100, Math.max(5,
-    Math.ceil(Math.max(0, ...cpuVisibleHistory.flatMap(sample => sample.values)) * 1.1 / 5) * 5));
+    Math.ceil(cpuVisibleHistory.reduce((peak, sample) => Math.max(peak, ...sample.values), 0) * 1.1 / 5) * 5));
   const fdmChartMax = Math.max(0.1, ...fdmVisibleHistory.map(sample => sample.peak)) * 1.1;
   const fdmValues = fdmVisibleHistory.map(sample => sample.value);
   const fdmSampleCount = fdmVisibleHistory.reduce((sum, sample) => sum + sample.samples, 0);
@@ -1223,9 +1232,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
 
   useEffect(() => {
     if (showBoardStatus) return;
-    setPerformancePopupOpen(false);
-    setFlightControllerPopupOpen(false);
-    setMcapPopupOpen(false);
+    setPanel(null);
   }, [showBoardStatus]);
 
   const flightTransport = flightController?.network_configured ? '网口' : flightController ? 'USB' : '飞控';
@@ -1233,15 +1240,21 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
     ? flightController.network_connected : flightController?.usb_connected;
   const flightConnection = !flightController || flightController.status_stale
     ? '待更新' : flightConnected ? '已连接' : '未连接';
+  const flightDescription = tr(`${flightTransport === '飞控' ? '飞控' : `飞控 ${flightTransport}`} ${flightConnection}`,
+    `Flight Controller${flightController?.network_configured ? ' Ethernet' : flightController ? ' USB' : ''} ${
+      !flightController || flightController.status_stale ? 'awaiting status' : flightConnected ? 'connected' : 'disconnected'}`);
   const flightConnectionClass = !flightController || flightController.status_stale
     ? 'stale' : flightConnected ? 'online' : 'offline';
   const cpuPeak = healthFresh && cpuCores.length > 0 ? Math.max(...cpuCores) : null;
   const cpuSummary = cpuPeak == null ? '--' : `${cpuPeak.toFixed(1)}%`;
   const memorySummary = healthFresh && memory ? `${memory.percent.toFixed(1)}%` : '--';
-  const fdmSummary = fdmLoading ? '…' : fdmRunMs == null ? '--' : `${fdmRunMs.toFixed(3)}ms`;
-  const cpuTemperature = healthFresh && temperatures.cpuC != null ? `${temperatures.cpuC.toFixed(1)}°C` : '不可用';
-  const ssdTemperature = healthFresh && temperatures.ssdC != null ? `${temperatures.ssdC.toFixed(1)}°C` : '不可用';
-  const metricsDescription = `CPU 最高核心 ${cpuSummary}${healthFresh && cpuCores.length > 0 ? `（${cpuCores.map((value, index) => `${index}: ${value.toFixed(1)}%`).join('，')}）` : ''}；内存 ${memorySummary}${memory ? `（已用 ${(memory.used / 1048576).toFixed(1)} / ${(memory.total / 1048576).toFixed(1)} MiB）` : ''}；FDM ${fdmLoading ? '加载中' : fdmRunMs == null ? '等待更新' : `${fdmRunMs.toFixed(3)} ms`}；CPU 温度 ${cpuTemperature}（处理器温区最高值）；SSD 温度 ${ssdTemperature}。点击查看性能曲线`;
+  const fdmSummary = fdmLoading ? '…' : !healthFresh || fdmRunMs == null ? '--' : `${fdmRunMs.toFixed(3)} ms`;
+  const unavailable = tr('不可用', 'Unavailable');
+  const cpuTemperature = healthFresh && temperatures.cpuC != null ? `${temperatures.cpuC.toFixed(1)}°C` : unavailable;
+  const ssdTemperature = healthFresh && temperatures.ssdC != null ? `${temperatures.ssdC.toFixed(1)}°C` : unavailable;
+  const metricsDescription = isZh
+    ? `CPU 最高核心 ${cpuSummary}${healthFresh && cpuCores.length > 0 ? `（${cpuCores.map((value, index) => `${index}: ${value.toFixed(1)}%`).join('，')}）` : ''}；内存 ${memorySummary}${memory ? `（已用 ${(memory.used / 1048576).toFixed(1)} / ${(memory.total / 1048576).toFixed(1)} MiB）` : ''}；FDM ${fdmLoading ? '加载中' : fdmRunMs == null ? '等待更新' : `${fdmRunMs.toFixed(3)} ms`}；CPU 温度 ${cpuTemperature}（处理器温区最高值）；SSD 温度 ${ssdTemperature}。点击查看性能曲线`
+    : `Peak CPU core ${cpuSummary}, RAM ${memorySummary}, FDM ${fdmSummary}, CPU temperature ${cpuTemperature}, SSD temperature ${ssdTemperature}. Open performance charts.`;
   const mcapState = !healthFresh || !mcapStatus ? '待更新'
     : mcapStatus.stopping ? '保存中' : mcapStatus.bufferFull ? '缓存已满'
       : mcapStatus.recording ? '录制中' : '未录制';
@@ -1264,171 +1277,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
     {fleetControls.error && <div className="sim-error" role="alert">{fleetControls.error}</div>}
   </div>;
 
-  return (
-    <div className="sim-menu-wrap" ref={wrapRef}>
-      {!statusOnly && <div className={`sim-split-trigger ${running ? 'active' : ''}`}>
-        <button
-          className="sim-primary-action"
-          onClick={handlePrimaryAction}
-          disabled={runBusy}
-          title={running ? (paused ? '继续当前仿真' : '停止当前仿真') : (selectedTest || selectedModel || preparedTarget.script || preparedTarget.model ? '启动当前选择' : '选择脚本或模型')}
-        >
-          {phase === 'starting' || phase === 'loading' ? '⏳ 加载中' :
-           phase === 'stopping' ? '⏳ 停止中' :
-           running ? (paused ? '▶ 继续' : '⏹ 停止') : '▶ 开始'}
-        </button>
-        <button
-          className="sim-dropdown-toggle"
-          onClick={() => setOpen(o => !o)}
-          disabled={runBusy}
-          title="仿真菜单"
-          aria-label="打开仿真菜单"
-        >▾</button>
-      </div>}
-      {statusOnly && fleetControls && <div className={`sim-split-trigger ${fleetActive ? 'active' : ''}`}>
-        <button type="button" className="sim-primary-action"
-          disabled={!fleetControls.connected || fleetControls.busy || (fleetPrimary === 'start' && !fleetControls.configuredCount)}
-          title="控制全部仿真实例" onClick={() => { if (fleetPrimary) fleetControls.onCommand(fleetPrimary); }}>
-          {fleetControls.busy ? '⏳ 发送中' : fleetPrimary === 'stop' ? '⏹ 停止' :
-            fleetPrimary === 'resume' ? '▶ 继续' : '▶ 开始'}
-        </button>
-        <button type="button" className="sim-dropdown-toggle" title="编组操作" aria-label="打开编组操作菜单"
-          aria-expanded={open} onClick={() => setOpen(value => !value)}>▾</button>
-      </div>}
-      {statusOnly && open && fleetControls && <div className="sim-dropdown">{fleetSection}</div>}
-      {!statusOnly && (activeName || showRuntimeStatus) && (
-        <span className={`sim-target-status ${connectionClass}`} title={`${activeName || '仿真机'} · ${connectionLabel}`}>
-          {showRuntimeStatus && <span className="sim-connection-dot" role="status" aria-label={connectionLabel} />}
-          {activeName && <span className="sim-selected-target" title={activeName}>
-            {(selectedTest || preparedTarget.script || currentScript) ? '📋' : '🛩️'} {displayName}
-          </span>}
-          {showRuntimeStatus && (!activeName || !connected) && <span className="sim-connection-label">{connectionLabel}</span>}
-        </span>
-      )}
-      {showBoardStatus && (
-        <button type="button" className="sim-runtime-metrics"
-          aria-label={metricsDescription} aria-expanded={performancePopupOpen} aria-controls="sim-performance-popup"
-          title={metricsDescription}
-          onClick={() => {
-            setFlightControllerPopupOpen(false);
-            setMcapPopupOpen(false);
-            setPerformancePopupOpen(value => !value);
-          }}>
-          <span className="sim-metric-item sim-metric-cpu" aria-hidden="true">
-            <svg viewBox="0 0 20 20" focusable="false"><rect x="4.5" y="4.5" width="11" height="11" rx="2" /><rect x="8" y="8" width="4" height="4" rx=".5" /><path d="M7 1.5v3m6-3v3M7 15.5v3m6-3v3m-11.5-11h3m-3 8h3m11-8h3m-3 8h3" /></svg>
-            <span>{cpuSummary}</span>
-          </span>
-          <span className="sim-metric-item sim-metric-ram" aria-hidden="true">
-            <svg viewBox="0 0 20 20" focusable="false"><rect x="2" y="4.5" width="16" height="11" rx="2" /><rect className="sim-metric-ram-fill" x="4" y="6.5" width={healthFresh && memory ? 12 * Math.max(0, Math.min(100, memory.percent)) / 100 : 0} height="7" rx=".7" /><path d="M5 1.5v3m5-3v3m5-3v3M5 15.5v3m5-3v3m5-3v3" /></svg>
-            <span>{memorySummary}</span>
-          </span>
-          <span className="sim-metric-item sim-metric-fdm" aria-hidden="true">
-            <svg viewBox="0 0 20 20" focusable="false"><circle cx="10" cy="11" r="6.5" /><path d="M10 4.5v-3M7 1.5h6M10 11l2.8-2.8" /></svg>
-            <span>{fdmSummary}</span>
-          </span>
-          <span className="sim-metric-item sim-metric-temperature" data-testid="cpu-temperature" title="板端 CPU 温度：A55/A76 温区最高值，每 5 秒采样">
-            <span>CPU {cpuTemperature}</span>
-          </span>
-          <span className="sim-metric-item sim-metric-temperature" data-testid="ssd-temperature" title="板端 SSD 温度：NVMe SMART 综合温度，每 5 秒采样">
-            <span>SSD {ssdTemperature}</span>
-          </span>
-          <span className="sim-metric-caret" aria-hidden="true">⌄</span>
-        </button>
-      )}
-      {showBoardStatus && (
-        <div className="sim-flight-controller-anchor" ref={flightControllerRef}>
-          <button type="button" className={`sim-flight-controller ${flightConnectionClass}`}
-            aria-label={`飞控 ${flightTransport} ${flightConnection}，点击查看详情`}
-            aria-expanded={flightControllerPopupOpen} aria-controls="sim-flight-controller-popover"
-            onClick={() => {
-              setPerformancePopupOpen(false);
-              setFlightControllerPopupOpen(value => !value);
-            }}>
-            <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-              <rect x="4.5" y="4.5" width="11" height="11" rx="2" />
-              <path d="M7 1.5v3m6-3v3M7 15.5v3m6-3v3m-11.5-11h3m-3 8h3m11-8h3m-3 8h3" />
-              <circle cx="10" cy="10" r="2" />
-            </svg>
-            <span>{flightTransport} {flightConnection}</span>
-          </button>
-          {flightControllerPopupOpen && (
-            <div id="sim-flight-controller-popover" className="sim-flight-controller-popover" role="region" aria-label="飞控详细状态">
-              <div className="sim-flight-controller-popover-head">
-                <strong>飞控信息</strong>
-                <button type="button" aria-label="关闭飞控信息" onClick={() => setFlightControllerPopupOpen(false)}>×</button>
-              </div>
-              {!flightController && <p>等待仿真机上报飞控状态</p>}
-              {flightController && <>
-                {flightController.status_stale && <p>状态上报已中断 {((flightController.status_age_ms ?? 0) / 1000).toFixed(1)} 秒，等待更新</p>}
-                <dl>
-                  <dt>当前链路</dt><dd>{flightTransport}{flightTransport === '网口' ? '（UDP HIL）' : ''}</dd>
-                  <dt>网口连接</dt><dd>{flightController.status_stale ? '待更新' : flightController.network_configured == null ? '未上报' : flightController.network_connected ? '已连接' : flightController.network_configured ? '等待飞控数据' : '未启用'}</dd>
-                  {flightController.network_configured && <>
-                    <dt>飞控地址</dt><dd>{!flightController.status_stale && flightController.network_connected && flightController.network_peer?.trim() || '--'}</dd>
-                    <dt>本地 HIL 端口</dt><dd>{!flightController.status_stale && flightController.network_local_port || '--'}</dd>
-                  </>}
-                  <dt>飞控型号</dt><dd>{flightControllerModel(flightController)}</dd>
-                  <dt>Board ID</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale && flightController.board_id_available && flightController.board_id != null ? `0x${flightController.board_id.toString(16).toUpperCase().padStart(4, '0')} (${flightController.board_id})` : '--'}</dd>
-                  <dt>USB 产品名</dt><dd>{(!flightController.status_stale && flightController.usb_connected && flightController.usb_product?.trim()) || '--'}</dd>
-                  <dt>USB VID:PID</dt><dd>{flightControllerUsbId(flightController)}</dd>
-                  <dt>USB 设备路径</dt><dd>{(!flightController.status_stale && flightController.usb_connected && flightController.device_path?.trim()) || '--'}</dd>
-                  <dt>飞控固件</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? flightControllerFirmware(flightController.autopilot) : '--'}</dd>
-                  <dt>USB 连接</dt><dd>{flightController.status_stale ? '待更新' : flightController.usb_connected ? '已连接' : '未连接'}</dd>
-                  <dt>心跳</dt><dd>{flightController.status_stale ? '待更新' : flightController.heartbeat_alive ? '在线' : '离线'}</dd>
-                  <dt>已接收心跳</dt><dd>{flightController.heartbeat_count} 包</dd>
-                  <dt>最近心跳</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? `${flightController.heartbeat_age_ms} ms 前` : '--'}</dd>
-                  <dt>HIL_ACTUATOR_CONTROLS</dt><dd>{!flightController.status_stale && flightController.actuator_rate_available && Number.isFinite(flightController.actuator_rate_hz) ? `${flightController.actuator_rate_hz!.toFixed(1)} Hz` : '--'}</dd>
-                  <dt>解锁状态</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? (flightController.armed ? '已解锁' : '未解锁') : '未知'}</dd>
-                  <dt>模式</dt><dd>{flightMode(flightController)}</dd>
-                </dl>
-              </>}
-            </div>
-          )}
-        </div>
-      )}
-      {showBoardStatus && (
-        <div className="sim-mcap-anchor" ref={mcapRef}>
-          <button type="button" className={`sim-mcap-status ${!healthFresh || !mcapStatus ? 'stale' : mcapStatus.writeFailed ? 'failed' : mcapStatus.recording ? 'recording' : ''}`}
-            aria-label={`MCAP 日志${mcapState}，已录制${mcapStatus ? formatMcapBytes(mcapStatus.recordedBytes) : '待更新'}，录制速度${mcapRate == null ? '待更新' : formatNetworkRate(mcapRate)}，${mcapWriteState}，点击查看详情`}
-            aria-expanded={mcapPopupOpen} aria-controls="sim-mcap-popover"
-            title="MCAP 日志 · 点击查看录制详情"
-            onClick={() => {
-              setPerformancePopupOpen(false);
-              setFlightControllerPopupOpen(false);
-              setMcapPopupOpen(value => !value);
-            }}>
-            <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="6" /><circle cx="10" cy="10" r="3" /></svg>
-            <span className="sim-mcap-size">{mcapStatus ? formatMcapBytes(mcapStatus.recordedBytes) : '--'}</span>
-          </button>
-          {mcapPopupOpen && (
-            <div id="sim-mcap-popover" className="sim-flight-controller-popover sim-mcap-popover" role="region" aria-label="MCAP 日志状态">
-              <div className="sim-flight-controller-popover-head">
-                <strong>MCAP 日志</strong>
-                <button type="button" aria-label="关闭 MCAP 日志状态" onClick={() => setMcapPopupOpen(false)}>×</button>
-              </div>
-              {!mcapStatus && <p>等待任务机上报 MCAP 状态</p>}
-              {mcapStatus && <>
-                {mcapStatus.bufferFull && <p>日志缓存暂满，新数据可能丢弃；写盘释放空间后自动恢复。</p>}
-                <dl>
-                  <dt>录制状态</dt><dd>{mcapState}</dd>
-                  <dt>已录制数据</dt><dd>{formatMcapBytes(mcapStatus.recordedBytes)}</dd>
-                  {typeof mcapStatus.bufferCapacityBytes === 'number' && mcapStatus.bufferCapacityBytes > 0 && <>
-                    <dt>缓存占用 / 容量</dt><dd>{formatMcapBytes(mcapStatus.bufferUsedBytes ?? 0)} / {formatMcapBytes(mcapStatus.bufferCapacityBytes)}</dd>
-                    {typeof mcapStatus.writeThresholdBytes === 'number' && mcapStatus.writeThresholdBytes > 0 && <>
-                      <dt>有效写入阈值</dt><dd>{formatMcapBytes(mcapStatus.writeThresholdBytes)}</dd>
-                    </>}
-                  </>}
-                  <dt>录制速度</dt><dd>{mcapRate == null ? (mcapStatus.recording ? '计算中' : '--') : formatNetworkRate(mcapRate)}</dd>
-                  <dt>SD 写入</dt><dd>{mcapWriteState}</dd>
-                  <dt>已写入 SD</dt><dd>{formatMcapBytes(mcapStatus.writtenBytes)}</dd>
-                </dl>
-                <p className="sim-mcap-note">已录制数据为累计原始数据量。已同步写盘的数据会释放缓存，最终文件大小随压缩率变化。</p>
-              </>}
-            </div>
-          )}
-        </div>
-      )}
-      {showBoardStatus && performancePopupOpen && (
+  const overview = performancePopupOpen && (
         <div id="sim-performance-popup" className="sim-performance-popup" role="region" aria-label="性能曲线">
           <div className="sim-performance-head">
             <b>性能曲线</b>
@@ -1437,7 +1286,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
               <span>周期 {performancePeriod}s</span>
               {([1, 2, 3, 4] as const).map(multiplier => <button key={multiplier} type="button" className={fdmMultiplier === multiplier ? 'active' : ''} aria-pressed={fdmMultiplier === multiplier} onClick={() => setFdmMultiplier(multiplier)}>×{multiplier}</button>)}
             </div>
-            <button type="button" className="sim-performance-close" aria-label="收起性能曲线" onClick={() => setPerformancePopupOpen(false)}>×</button>
+            <button type="button" className="sim-performance-close" aria-label="收起性能曲线" onClick={() => setPanel(current => current && {...current, overview:false})}>×</button>
           </div>
           <div className="sim-performance-legend">
             {cpuCores.map((value, core) => <button key={core} type="button" className={`sim-performance-series core-${core}`}
@@ -1552,8 +1401,152 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
             <span>超时周期 <b>{fdmDetails.overruns ?? '--'}/{fdmDetails.samples}</b></span>
           </div>}
         </div>
-      )}
+      );
 
+  return (
+    <div className="sim-menu-wrap" ref={wrapRef}>
+      {!statusOnly && <div className={`sim-split-trigger ${running ? 'active' : ''}`}>
+        <button
+          className="sim-primary-action"
+          onClick={handlePrimaryAction}
+          disabled={runBusy}
+          title={running ? (paused ? tr('继续当前仿真', 'Resume Simulation') : tr('停止当前仿真', 'Stop Simulation'))
+            : (selectedTest || selectedModel || preparedTarget.script || preparedTarget.model ? tr('启动当前选择', 'Start Selected Target') : tr('选择脚本或模型', 'Select a Script or Model'))}
+        >
+          {phase === 'starting' || phase === 'loading' ? tr('⏳ 加载中', '⏳ Loading') :
+           phase === 'stopping' ? tr('⏳ 停止中', '⏳ Stopping') :
+           running ? (paused ? tr('▶ 继续', '▶ Resume') : tr('⏹ 停止', '⏹ Stop')) : tr('▶ 开始', '▶ Start')}
+        </button>
+        <button
+          className="sim-dropdown-toggle"
+          onClick={() => setOpen(o => !o)}
+          disabled={runBusy}
+          title={tr('仿真菜单', 'Simulation Menu')}
+          aria-label={tr('打开仿真菜单', 'Open Simulation Menu')}
+        >▾</button>
+      </div>}
+      {statusOnly && fleetControls && <div className={`sim-split-trigger ${fleetActive ? 'active' : ''}`}>
+        <button type="button" className="sim-primary-action"
+          disabled={!fleetControls.connected || fleetControls.busy || (fleetPrimary === 'start' && !fleetControls.configuredCount)}
+          title={tr('控制全部仿真实例', 'Control All Simulator Instances')} onClick={() => { if (fleetPrimary) fleetControls.onCommand(fleetPrimary); }}>
+          {fleetControls.busy ? tr('⏳ 发送中', '⏳ Sending') : fleetPrimary === 'stop' ? tr('⏹ 停止', '⏹ Stop') :
+            fleetPrimary === 'resume' ? tr('▶ 继续', '▶ Resume') : tr('▶ 开始', '▶ Start')}
+        </button>
+        <button type="button" className="sim-dropdown-toggle" title={tr('编组操作', 'Fleet Actions')} aria-label={tr('打开编组操作菜单', 'Open Fleet Actions Menu')}
+          aria-expanded={open} onClick={() => setOpen(value => !value)}>▾</button>
+      </div>}
+      {statusOnly && open && fleetControls && <div className="sim-dropdown">{fleetSection}</div>}
+      {(!statusOnly || showBoardStatus) && (activeName || showRuntimeStatus || showBoardStatus) && (
+        <button type="button" className={`sim-target-status ${connectionClass}`}
+          aria-label={connectionDescription} title={connectionDescription}
+          aria-expanded={panel?.source === 'board'} onClick={e => openStatus('board', e.currentTarget)}>
+          <span className={`sim-connection-dot ${connectionClass}`} aria-hidden="true" />
+        </button>
+      )}
+      {showBoardStatus && <>
+        <button type="button" className={`sim-flight-controller ${flightConnectionClass}`}
+          aria-label={flightDescription} title={flightDescription} aria-expanded={panel?.source === 'link'}
+          onClick={e => openStatus('link',e.currentTarget)}>
+          <svg viewBox="0 0 22 22" aria-hidden="true">
+            {flightTransport === 'USB' ? <>
+              <path d="M11 16V3m-2 2 2-2 2 2M11 12 6 9V7m5 7 5-3V8" />
+              <circle cx="6" cy="6" r="1" /><rect x="14.5" y="5" width="3" height="3" rx=".5" />
+              <circle cx="11" cy="18" r="2" />
+            </> : <path d="M3 4h16v11h-4v3H7v-3H3zM7 6v3m3-3v3m3-3v3m3-3v3" />}
+          </svg>
+        </button>
+        <button type="button" className="sim-runtime-metrics" title={metricsDescription} aria-label={metricsDescription}
+          aria-expanded={panel?.source === 'performance'} onClick={e => openStatus('performance',e.currentTarget)}>
+          <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M2 12h4l3-7 4 13 3-8 2 2h2"/></svg>
+          <span className="metric-compact">{tr('监控', 'Metrics')}</span>
+          <span className="sim-metric-cpu">CPU <b>{cpuSummary}</b></span><span className="sim-metric-ram">{tr('内存', 'RAM')} <b>{memorySummary}</b></span>
+          <span className="sim-metric-fdm">FDM <b>{fdmSummary}</b></span>
+          <span className="sim-metric-temperature" data-testid="cpu-temperature">CPU {cpuTemperature}</span>
+          <span className="sim-metric-temperature" data-testid="ssd-temperature">SSD {ssdTemperature}</span>
+          <span className="sim-metric-caret" aria-hidden="true">⌄</span>
+        </button>
+        <button type="button" className={`sim-mcap-status ${!healthFresh || !mcapStatus ? 'stale' : mcapStatus.writeFailed ? 'failed' : mcapStatus.recording ? 'recording' : ''}`}
+          aria-label={tr('MCAP 日志', 'MCAP Log')} title={tr('MCAP 日志', 'MCAP Log')} aria-expanded={panel?.source === 'log'}
+          onClick={e => openStatus('log',e.currentTarget)}>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6"/><circle cx="10" cy="10" r="3"/></svg>
+        </button>
+      </>}
+      {panel && <StatusPopover anchor={panel.anchor} wide={!!panel.tab}
+        label={performancePopupOpen ? '性能总览' : panel.tab ? '状态曲线' : {board:'仿真机状态',performance:'性能监控',link:'飞控详细状态',log:'MCAP 日志状态'}[panel.source]}
+        onClose={() => setPanel(null)} onEscape={performancePopupOpen ? () => setPanel({...panel, overview:false}) : panel.tab ? returnToStatus : closeStatus}>
+        {performancePopupOpen ? overview : panel.tab ? <StatusHistoryChart tab={panel.tab} onTab={tab => setPanel({...panel,tab})}
+          onBack={returnToStatus} onOverview={() => setPanel({...panel, overview: true})} now={chartNow} fresh={healthFresh}
+          windowStats={fdmIsWindow} history={{fdm:fdmHistory,cpu:cpuHistory,temperature:temperatureHistory,network:networkHistory,resources:resourceHistory}}/>
+        : panel.source === 'link' ? (
+            <div id="sim-flight-controller-popover" className="sim-flight-controller-popover" role="region" aria-label="飞控详细状态">
+              <div className="sim-flight-controller-popover-head">
+                <strong>飞控信息</strong>
+                <button type="button" aria-label="关闭飞控信息" onClick={closeStatus}>×</button>
+              </div>
+              {!flightController && <p>等待仿真机上报飞控状态</p>}
+              {flightController && <>
+                {flightController.status_stale && <p>状态上报已中断 {((flightController.status_age_ms ?? 0) / 1000).toFixed(1)} 秒，等待更新</p>}
+                <dl>
+                  <dt>当前链路</dt><dd>{flightTransport}{flightTransport === '网口' ? '（UDP HIL）' : ''}</dd>
+                  <dt>网口连接</dt><dd>{flightController.status_stale ? '待更新' : flightController.network_configured == null ? '未上报' : flightController.network_connected ? '已连接' : flightController.network_configured ? '等待飞控数据' : '未启用'}</dd>
+                  {flightController.network_configured && <>
+                    <dt>飞控地址</dt><dd>{!flightController.status_stale && flightController.network_connected && flightController.network_peer?.trim() || '--'}</dd>
+                    <dt>本地 HIL 端口</dt><dd>{!flightController.status_stale && flightController.network_local_port || '--'}</dd>
+                  </>}
+                  <dt>飞控型号</dt><dd>{flightControllerModel(flightController)}</dd>
+                  <dt>Board ID</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale && flightController.board_id_available && flightController.board_id != null ? `0x${flightController.board_id.toString(16).toUpperCase().padStart(4, '0')} (${flightController.board_id})` : '--'}</dd>
+                  <dt>USB 产品名</dt><dd>{(!flightController.status_stale && flightController.usb_connected && flightController.usb_product?.trim()) || '--'}</dd>
+                  <dt>USB VID:PID</dt><dd>{flightControllerUsbId(flightController)}</dd>
+                  <dt>USB 设备路径</dt><dd>{(!flightController.status_stale && flightController.usb_connected && flightController.device_path?.trim()) || '--'}</dd>
+                  <dt>飞控固件</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? flightControllerFirmware(flightController.autopilot) : '--'}</dd>
+                  <dt>USB 连接</dt><dd>{flightController.status_stale ? '待更新' : flightController.usb_connected ? '已连接' : '未连接'}</dd>
+                  <dt>心跳</dt><dd>{flightController.status_stale ? '待更新' : flightController.heartbeat_alive ? '在线' : '离线'}</dd>
+                  <dt>已接收心跳</dt><dd>{flightController.heartbeat_count} 包</dd>
+                  <dt>最近心跳</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? `${flightController.heartbeat_age_ms} ms 前` : '--'}</dd>
+                  <dt>HIL_ACTUATOR_CONTROLS</dt><dd>{!flightController.status_stale && flightController.actuator_rate_available && Number.isFinite(flightController.actuator_rate_hz) ? `${flightController.actuator_rate_hz!.toFixed(1)} Hz` : '--'}</dd>
+                  <dt>解锁状态</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? (flightController.armed ? '已解锁' : '未解锁') : '未知'}</dd>
+                  <dt>模式</dt><dd>{flightMode(flightController)}</dd>
+                </dl>
+              </>}
+              {chartAction('network')}
+            </div>
+        ) : panel.source === 'log' ? (
+            <div id="sim-mcap-popover" className="sim-flight-controller-popover sim-mcap-popover" role="region" aria-label="MCAP 日志状态">
+              <div className="sim-flight-controller-popover-head">
+                <strong>MCAP 日志</strong>
+                <button type="button" aria-label="关闭 MCAP 日志状态" onClick={closeStatus}>×</button>
+              </div>
+              {!mcapStatus && <p>等待任务机上报 MCAP 状态</p>}
+              {mcapStatus && <>
+                {mcapStatus.bufferFull && <p>日志缓存暂满，新数据可能丢弃；写盘释放空间后自动恢复。</p>}
+                <dl>
+                  <dt>录制状态</dt><dd>{mcapState}</dd>
+                  <dt>已录制数据</dt><dd>{formatMcapBytes(mcapStatus.recordedBytes)}</dd>
+                  {typeof mcapStatus.bufferCapacityBytes === 'number' && mcapStatus.bufferCapacityBytes > 0 && <>
+                    <dt>缓存占用 / 容量</dt><dd>{formatMcapBytes(mcapStatus.bufferUsedBytes ?? 0)} / {formatMcapBytes(mcapStatus.bufferCapacityBytes)}</dd>
+                    {typeof mcapStatus.writeThresholdBytes === 'number' && mcapStatus.writeThresholdBytes > 0 && <>
+                      <dt>有效写入阈值</dt><dd>{formatMcapBytes(mcapStatus.writeThresholdBytes)}</dd>
+                    </>}
+                  </>}
+                  <dt>录制速度</dt><dd>{mcapRate == null ? (mcapStatus.recording ? '计算中' : '--') : formatNetworkRate(mcapRate)}</dd>
+                  <dt>SD 写入</dt><dd>{mcapWriteState}</dd>
+                  <dt>已写入 SD</dt><dd>{formatMcapBytes(mcapStatus.writtenBytes)}</dd>
+                </dl>
+                <p className="sim-mcap-note">已录制数据为累计原始数据量。已同步写盘的数据会释放缓存，最终文件大小随压缩率变化。</p>
+              </>}
+              {chartAction('log')}
+            </div>
+        ) : <>
+          <header className="status-heading"><strong>{panel.source === 'board' ? '仿真机状态' : '性能监控'}</strong><small>{healthFresh ? '实时遥测' : '等待更新'}</small></header>
+          {panel.source === 'board' && <dl className="status-fields"><dt>仿真目标</dt><dd>{activeName || '未选择'}</dd><dt>仿真机</dt><dd>{connectionLabel}</dd></dl>}
+          <div className="status-fdm"><span>FDM 耗时</span><b>{fdmSummary}</b></div>
+          <div className="status-meter"><span>CPU 最高核心</span><b>{cpuSummary}</b><meter min="0" max="100" value={cpuPeak ?? 0} hidden={cpuPeak == null}/></div>
+          <div className="status-meter"><span>内存占用</span><b>{memorySummary}</b><meter min="0" max="100" value={memory?.percent ?? 0} hidden={!healthFresh || !memory}/></div>
+          <div className="status-temperatures"><span>CPU 温度<b>{cpuTemperature}</b></span><span>SSD 温度<b>{ssdTemperature}</b></span></div>
+          <button type="button" className="status-log-shortcut" onClick={() => setPanel({...panel, source:'log'})}>MCAP 日志 · {mcapState} ›</button>
+          {chartAction(panel.source === 'board' ? 'cpu' : 'fdm')}
+        </>}
+      </StatusPopover>}
       {!statusOnly && open && (
         <div className="sim-dropdown">
           <div className="sim-dropdown-header">

@@ -10,6 +10,7 @@ export const BUILTIN_TESTS:readonly BuiltinTest[] = [
   {id:'four_altctl',label:'四模式分组 · 定高三轴 / 每点回位零速',file:'12_four_altctl.xml'},
   {id:'four_posctl',label:'四模式分组 · 普通定点打杆 / 航向±90°',file:'13_four_posctl.xml'},
   {id:'four_vector',label:'四模式分组 · 矢量双轴速率 / 一键回平',file:'14_four_vector.xml'},
+  {id:'roll_level_90',label:'MorphQuad · 左右近 90° 保持 / 一键调平',file:'15_roll_level_90.xml'},
   {id:'complete',label:'旧固件九阶段 · 矢量 AUX 角度',file:'morphquad_complete.xml'},
   {id:'prepare',label:'手动油门起飞 · 控高悬停',file:'00_prepare_hover.xml'},
   {id:'manual_pitch',label:'普通手动 · Pitch ±45° / 5°',file:'01_manual_pitch.xml',mode:'MANUAL',axis:'pitch',input:'normal'},
@@ -133,6 +134,83 @@ function vectorRateEntry(prefix:string,height:number):TestBlock[]{
     channel(prefix+'_switch','vector-switch',100),
   ];
 }
+
+export function rollLevel90Document(height:number, automaticTakeoff = false):TestDocument {
+  if (!Number.isFinite(height) || height < 2 || height > 100) throw Error('内置测试高度须为 2～100 m');
+  const waitFor = (id:string, field:string, op:string, value:number, timeout:number) =>
+    block(id,'wait_state',{field,op,value,timeout});
+  const observe = (id:string, field:string, min:number, max:number, duration:number) =>
+    block(id,'observe',{field,min,max,duration,reference:'absolute'});
+  const mark = (id:string, text:string) => block(id,'mark',{text});
+  const takeoffTimeout = Math.max(120, Math.ceil(height / Number(DEFS.manual_takeoff.p.climb)) + 25);
+  const takeoff = automaticTakeoff ? [
+    block('broll90_takeoff_input','input_mode',{input:'normal'}),
+    channel('broll90_takeoff_vector_off','vector-switch',-100),
+    channel('broll90_takeoff_level_off','level-switch',-100),
+    block('broll90_takeoff_neutral','neutral'),
+    block('broll90_takeoff_position','mode',{mode:'POSCTL',timeout:10}),
+    block('broll90_takeoff_arm','arm',{timeout:10}),
+    block('broll90_takeoff_spool','wait',{duration:2}),
+    block('broll90_takeoff','takeoff',{altitude:height,timeout:takeoffTimeout}),
+    waitFor('broll90_takeoff_hold','mode','eq',4,30),
+  ] : preparation(height).map(step => step.type === 'manual_takeoff'
+    ? {...step, p:{...step.p, timeout:takeoffTimeout}} : step);
+  const doc:TestDocument = {
+    version:1,
+    name:`MorphQuad · 左右近 90° 保持 / 一键调平 · ${height} m`,
+    aircraft:'MorphQuad', initialize:'current-instance', duration:takeoffTimeout+(automaticTakeoff ? 100 : 70), rateHz:50,
+    throttle:0, clock:'realtime', onFinish:'land', onAbort:'land',
+    blocks:[
+      waitFor('broll90_ground','landed','eq',1,5),
+      waitFor('broll90_disarmed','armed','eq',0,3),
+      ...takeoff,
+      ...vectorRateEntry('broll90',height),
+      waitFor('broll90_initial_roll','roll-abs-deg','le',2,6),
+      waitFor('broll90_initial_pitch','pitch-abs-deg','le',2,6),
+    ],
+  };
+
+  for(const [side,sign] of [['left',-1],['right',1]] as const){
+    const id = 'broll90_'+side;
+    const label = sign < 0 ? '左滚' : '右滚';
+    doc.blocks.push(
+      mark(id+'_approach',`${label}接近 90°`),
+      channel(id+'_rate','vector-roll-rate',sign*100),
+      waitFor(id+'_near','roll-deg',sign < 0 ? 'le' : 'ge',sign*87,10),
+      channel(id+'_neutral','vector-roll-rate',0),
+      block(id+'_settle','wait',{duration:.4}),
+      mark(id+'_hold',`${label}回中保持开始`),
+      {
+        ...block(id+'_hold_checks','parallel',{join:'all',timeout:4}),
+        lanes:[
+          [observe(id+'_envelope','roll-deg',sign < 0 ? -108 : 65,sign < 0 ? -65 : 108,3)],
+          [observe(id+'_height','relative-alt-m',Math.max(.6,height-3),height+3,3)],
+        ],
+      },
+      mark(id+'_level',`${label}一键调平开始`),
+      channel(id+'_level_press','level-switch',100),
+      block(id+'_level_pulse','wait',{duration:.3}),
+      channel(id+'_level_release','level-switch',-100),
+      waitFor(id+'_level_roll','roll-abs-deg','le',2.5,12),
+      waitFor(id+'_level_pitch','pitch-abs-deg','le',2.5,6),
+      block(id+'_level_settle','wait',{duration:.6}),
+      {
+        ...block(id+'_level_checks','parallel',{join:'all',timeout:3}),
+        lanes:[
+          [observe(id+'_roll_settled','roll-deg',-4,4,2)],
+          [observe(id+'_pitch_settled','pitch-deg',-4,4,2)],
+        ],
+      },
+      mark(id+'_level_done',`${label}调平后连续稳定 2 秒`),
+    );
+  }
+
+  doc.blocks.push(channel('broll90_exit_vector','vector-switch',-100),
+    mark('broll90_finished','两侧测试结束，降落并确认着陆上锁'));
+  validateDocument(doc);
+  return doc;
+}
+
 const FOUR_MODE_GROUPS = ['manual','altctl','posctl','vector'] as const;
 function fourModeGroup(group:typeof FOUR_MODE_GROUPS[number],height:number):TestBlock[]{
   const prefix='bfour_'+group,returning=group==='manual'||group==='altctl';
@@ -192,6 +270,7 @@ export function builtinDocument(id:string,height=id.startsWith('xcd20_')?3:10):T
   if(!Number.isFinite(height)||height<2||height>100)throw Error('内置测试高度须为 2～100 m');
   const preset=BUILTIN_TESTS.find(p=>p.id===id);if(!preset)throw Error('内置测试不存在');
   if(id.startsWith('four_'))return fourModeDocument(id,height);
+  if(id==='roll_level_90')return rollLevel90Document(height);
   const doc:TestDocument={version:1,name:'',aircraft:'MorphQuad',initialize:'current-instance',duration:2440,rateHz:50,throttle:.5,clock:'realtime',onFinish:id==='complete'?'land':'hold',onAbort:'hold',blocks:[]};
   if(id==='complete'||id==='prepare'){
     doc.name=id==='complete'?`MorphQuad 完整测试 · ${height}m · 手动2s回位 · 定点打杆刹停 · 矢量±120°/10°`:`MorphQuad 手动油门起飞 ${height}m`;

@@ -567,6 +567,24 @@ pub(crate) fn html_path(directory: &Path, id: &str) -> Result<PathBuf, String> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn open_html(path: &Path) -> Result<(), String> {
+    use gtk::gio::{self, prelude::*};
+
+    // Local HTML files may be associated with an editor or another non-browser app.
+    let browser = gio::AppInfo::default_for_uri_scheme("https")
+        .or_else(|| gio::AppInfo::default_for_uri_scheme("http"))
+        .ok_or("系统未设置默认网页浏览器")?;
+    browser
+        .launch(&[gio::File::for_path(path)], None::<&gio::AppLaunchContext>)
+        .map_err(|error| format!("启动 {} 失败：{error}", browser.display_name()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_html(path: &Path) -> Result<(), String> {
+    tauri_plugin_opener::open_path(path, None::<&str>).map_err(|error| error.to_string())
+}
+
 pub(crate) fn save_latest(directory: PathBuf) -> Result<serde_json::Value, String> {
     let mut result = super::status();
     if !matches!(result.status.as_str(), "passed" | "failed" | "stopped") {
@@ -614,4 +632,15 @@ pub async fn flight_test_report_list(app: tauri::AppHandle) -> Result<Vec<Entry>
 pub async fn flight_test_report_retry(app: tauri::AppHandle, id: String) -> Result<Entry, String> {
     let directory = directory(&app)?;
     crate::run_blocking(move || retry(directory, id)).await
+}
+
+#[tauri::command]
+pub async fn flight_test_report_open(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let directory = directory(&app)?;
+    crate::run_blocking(move || {
+        let path = html_path(&directory, &id)?;
+        open_html(&path)
+            .map_err(|error| format!("无法打开报告：{error}。报告位置：{}", path.display()))
+    })
+    .await
 }

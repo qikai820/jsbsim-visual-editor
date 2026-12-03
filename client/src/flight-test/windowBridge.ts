@@ -4,14 +4,18 @@ import type { Px4Connection } from '../px4/connection';
 import { useSignalMonitorStore } from '../store/signalMonitorStore';
 import { hideTestToolbox, latestTestSnapshot, setRemoteTestController, startFlightTest, startMcpFlightTest, stopFlightTest, useFlightTestStore, type SessionState, type TestSnapshot } from './session';
 import { runOwnerNsh, setRemoteNshHandler, type NshRequest, type NshResult } from './mcpNsh';
+import { runOwnerPx4VoiceParameter, setRemotePx4VoiceParameters, type Px4VoiceParameterRequest, type Px4VoiceParameterResult } from '../px4/voiceParameters';
 import { editIdentificationModel, type IdentificationEditRequest, type IdentificationEditResponse } from '../utils/modelIdentificationEditor';
 
 export const TOOLBOX_WINDOW = 'px4-toolbox';
 const EVENT = 'px4-toolbox-bridge';
 type ContextSummary = { instance: number; disabled: boolean; bidirectional: boolean; link: { alive: boolean; hilEnabled: boolean | undefined; target: { system: number; component: number }; transport: { sessionId: number | null }; expectedHost?: string; uid: string; version: string } | null };
-export type SessionMirror = Pick<SessionState, 'snapshot'|'starting'|'stopping'|'error'|'statusError'|'runInstance'|'runOrigin'|'rcSource'|'rcSourceSwitching'|'rcSourceError'|'rcSourceStatusError'> & Partial<Pick<SessionState,'workspace'|'runDocument'|'runProgress'|'timingHistory'>> & { context: ContextSummary | null };
+export type SessionMirror = Pick<SessionState, 'snapshot'|'starting'|'stopping'|'error'|'statusError'|'runInstance'|'runOrigin'|'rcSource'|'rcSourceSwitching'|'rcSourceError'|'rcSourceStatusError'> & Partial<Pick<SessionState,'workspace'|'runDocument'|'runProgress'|'timingHistory'|'allocatorAb'>> & { context: ContextSummary | null };
 type WindowView = { visible: boolean; instance: string; display: SessionState['display']; testingRequest: number };
 type Message = {kind:'log-command';id:string;deadline:number;request:LogRequest}|{kind:'log-result';id:string;result?:unknown;error?:string}|{ kind: 'ready'|'hidden'|'scene' } | { kind: 'view'; view: WindowView } | { kind: 'state'; state: SessionMirror } |
+  { kind: 'voice-open' } |
+  { kind: 'voice-parameter-command'; id: string; deadline: number; request: Px4VoiceParameterRequest } |
+  { kind: 'voice-parameter-result'; id: string; result?: Px4VoiceParameterResult; error?: string } |
   { kind: 'nsh-command'; id: string; deadline: number; request: NshRequest } |
   { kind: 'nsh-result'; id: string; result?: NshResult; error?: string } |
   { kind: 'model-identification-command'; id: string; deadline: number; request: IdentificationEditRequest } |
@@ -23,7 +27,7 @@ export function sessionMirror(): SessionMirror {
   const s = useFlightTestStore.getState(), c = s.context;
   return { snapshot:s.snapshot, starting:s.starting, stopping:s.stopping, error:s.error, statusError:s.statusError,
     rcSource:s.rcSource,rcSourceSwitching:s.rcSourceSwitching,rcSourceError:s.rcSourceError,rcSourceStatusError:s.rcSourceStatusError,
-    workspace:s.workspace, runDocument:s.runDocument, runInstance:s.runInstance, runOrigin:s.runOrigin,
+    workspace:s.workspace, runDocument:s.runDocument, runInstance:s.runInstance, runOrigin:s.runOrigin, allocatorAb:s.allocatorAb,
     runProgress:s.runProgress, timingHistory:s.timingHistory,
     context:c ? { instance:c.instance, disabled:c.disabled, bidirectional:c.bidirectional,
       link:c.link ? { alive:c.link.alive, hilEnabled:c.link.hilEnabled, target:c.link.target, transport:{sessionId:c.link.transport.sessionId},
@@ -40,8 +44,24 @@ export function sendToolboxView() {
   return send(TOOLBOX_WINDOW, { kind:'view', view:{visible:s.toolboxVisible, instance:useSignalMonitorStore.getState().instance, display:s.display, testingRequest:s.toolboxTestingRequest} });
 }
 
-export async function installToolboxHost(onReady: () => void, onScene: () => void) {
+export async function installToolboxHost(onReady: () => void, onScene: () => void, onVoice: () => void) {
   let disposed = false;
+  const voicePending = new Map<string, { resolve:(value:Px4VoiceParameterResult)=>void; reject:(error:Error)=>void; timer:ReturnType<typeof setTimeout> }>();
+  const voiceParameter = (request: Px4VoiceParameterRequest) => new Promise<Px4VoiceParameterResult>((resolve, reject) => {
+    const id = crypto.randomUUID();
+    const timer = setTimeout(() => {
+      voicePending.delete(id);
+      reject(Error(request.kind === 'commit' ? '未收到 PX4 写入结果，请查询当前参数值' : 'PX4 工具箱未及时返回参数'));
+    }, 15_000);
+    voicePending.set(id, { resolve, reject, timer });
+    void send(TOOLBOX_WINDOW, { kind: 'voice-parameter-command', id, deadline: Date.now() + 5000, request }).catch(error => {
+      const pending = voicePending.get(id);
+      if (!pending) return;
+      voicePending.delete(id);
+      clearTimeout(pending.timer);
+      reject(error);
+    });
+  });
   const logPending=new Map<string,{resolve:(v:unknown)=>void;reject:(e:Error)=>void;timer:ReturnType<typeof setTimeout>}>();
   const log=(request:LogRequest)=>new Promise<unknown>((resolve,reject)=>{const id=crypto.randomUUID();const timer=setTimeout(()=>{logPending.delete(id);reject(Error('日志请求未确认，请查询下载状态，不要自动重试'));},70000);logPending.set(id,{resolve,reject,timer});void send(TOOLBOX_WINDOW,{kind:'log-command',id,deadline:Date.now()+5000,request}).catch(error=>{const p=logPending.get(id);if(p){logPending.delete(id);clearTimeout(p.timer);reject(error);}});});
   const nshPending = new Map<string, { resolve:(value:NshResult)=>void; reject:(error:Error)=>void; timer:ReturnType<typeof setTimeout> }>();
@@ -67,12 +87,22 @@ export async function installToolboxHost(onReady: () => void, onScene: () => voi
     if(disposed)return;
     if(m.kind==='ready'||m.kind==='state') {
       setRemoteNshHandler(nsh);setRemoteLogHandler(log);
+      setRemotePx4VoiceParameters(voiceParameter);
       setRemoteTestController({start:async(dryRun,source)=>{const result=await command('start',dryRun,source);if(!result)throw Error('工具箱未返回测试状态');return result;},stop:async()=>{await command('stop');}});
       if(m.kind==='ready'){onReady();void sendToolboxView();}
     }
     if(m.kind==='state')applyMirror(m.state);
     if(m.kind==='hidden')hideTestToolbox();
     if(m.kind==='scene')onScene();
+    if(m.kind==='voice-open')onVoice();
+    if(m.kind==='voice-parameter-result'){
+      const pending=voicePending.get(m.id);
+      if(!pending)return;
+      voicePending.delete(m.id);
+      clearTimeout(pending.timer);
+      if(m.result)pending.resolve(m.result);
+      else pending.reject(Error(m.error || 'PX4 工具箱未返回参数结果'));
+    }
     if (m.kind === 'model-identification-command') {
       void (async () => {
         try {
@@ -100,7 +130,13 @@ export async function installToolboxHost(onReady: () => void, onScene: () => voi
   const sync=()=>{void sendToolboxView().catch(()=>{});};
   const stopSession=useFlightTestStore.subscribe((s,p)=>{if(s.toolboxVisible!==p.toolboxVisible||s.toolboxTestingRequest!==p.toolboxTestingRequest||s.display!==p.display)sync();});
   const stopInstance=useSignalMonitorStore.subscribe((s,p)=>{if(s.instance!==p.instance)sync();});
-  return()=>{disposed=true;unlisten();stopSession();stopInstance();setRemoteTestController(null);setRemoteNshHandler(null);setRemoteLogHandler(null);for(const p of logPending.values()){clearTimeout(p.timer);p.reject(Error('工具箱会话已关闭'));}logPending.clear();for(const item of pending.values()){clearTimeout(item.timer);item.reject(Error('工具箱会话已关闭'));}pending.clear();for(const item of nshPending.values()){clearTimeout(item.timer);item.reject(Error('工具箱会话已关闭'));}nshPending.clear();};
+  return()=>{
+    disposed=true;unlisten();stopSession();stopInstance();setRemoteTestController(null);setRemoteNshHandler(null);setRemoteLogHandler(null);setRemotePx4VoiceParameters();
+    for(const requests of [logPending,pending,nshPending,voicePending]){
+      for(const item of requests.values()){clearTimeout(item.timer);item.reject(Error('工具箱会话已关闭'));}
+      requests.clear();
+    }
+  };
 }
 
 export async function installToolboxOwner(onView:(view:WindowView)=>void) {
@@ -108,6 +144,16 @@ export async function installToolboxOwner(onView:(view:WindowView)=>void) {
   const seen=new Set<string>();
   const unlisten=await listen<Message>(EVENT,async({payload:m})=>{
     if(disposed)return;
+    if(m.kind==='voice-parameter-command'){
+      if(seen.has(m.id))return;seen.add(m.id);
+      if(seen.size>256)seen.delete(seen.values().next().value!);
+      let result:Px4VoiceParameterResult|undefined,error:string|undefined;
+      try {
+        if(!Number.isFinite(m.deadline)||Date.now()>=m.deadline)throw Error('PX4 参数请求已过期，请重新解析');
+        result=await runOwnerPx4VoiceParameter(m.request);
+      } catch(e){error=String(e);}
+      await send('main',{kind:'voice-parameter-result',id:m.id,result,error}).catch(()=>{});
+    }
     if(m.kind==='log-command'){if(seen.has(m.id))return;seen.add(m.id);if(seen.size>256)seen.delete(seen.values().next().value!);let result:unknown,error:string|undefined;try{if(Date.now()>m.deadline)throw Error('日志操作请求已过期，未执行');result=await runOwnerLog(m.request);}catch(e){error=String(e);}await send('main',{kind:'log-result',id:m.id,result,error}).catch(()=>{});}
     if(m.kind==='nsh-command'){
       if(seen.has(m.id))return;seen.add(m.id);
@@ -158,6 +204,7 @@ export async function installToolboxOwner(onView:(view:WindowView)=>void) {
 }
 export const notifyToolboxHidden=()=>send('main',{kind:'hidden'});
 export const notifyToolboxScene=()=>send('main',{kind:'scene'});
+export const notifyToolboxVoice=()=>send('main',{kind:'voice-open'});
 
 export async function requestToolboxIdentificationEdit(request: IdentificationEditRequest): Promise<IdentificationEditResponse> {
   const id = crypto.randomUUID();

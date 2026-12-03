@@ -66,6 +66,8 @@ try {
   await send('Page.addScriptToEvaluateOnNewDocument', {source: `
     window.__calls = []; window.__alerts = [];
     window.alert = value => window.__alerts.push(value);
+    // This fixture has no local model. Start the mocked simulator's existing model.
+    window.confirm = message => message.includes('仿真机上现有的 ball');
     window.__fixture = {directory:'/tmp/xml-check',mainFile:'ball.xml',assets:[],
       files:[{name:'ball.xml',xml:'<fdm_config>\\n  <metrics></wrong>\\n</fdm_config>'}]};
     localStorage.setItem('jsbsim-last-simulation-target', JSON.stringify({script:'',model:'ball'}));
@@ -85,7 +87,7 @@ try {
     };
   `});
   await send('Page.navigate',{url:baseUrl});
-  await until('document.querySelector(".file-menu-trigger")');
+  await until('document.querySelector("[data-menu-trigger=file]")');
   const unicodePosition = await evaluate(`(async () => {
     const {validateXmlSource} = await import('/src/utils/xmlDiagnostics.ts');
     try { validateXmlSource(${JSON.stringify('<a>\r  😀<b></wrong>\r</a>')}, 'unicode.xml'); }
@@ -93,8 +95,8 @@ try {
   })()`);
   assert.match(unicodePosition, /unicode\.xml:2:7:/);
   async function openImport() {
-    await evaluate('document.querySelector(".file-menu-trigger").click()');
-    await evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]')).find(b=>/自动关联同目录|Import XML with siblings/.test(b.textContent)).click()`);
+    await evaluate('document.querySelector("[data-menu-trigger=file]").click()');
+    await evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]')).find(b=>/导入 XML 文件|Import XML File/.test(b.textContent)).click()`);
   }
   await openImport();
   await until('document.querySelector(".xml-diagnostic-dialog")');

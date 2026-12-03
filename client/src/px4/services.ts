@@ -30,36 +30,49 @@ export async function readParameter(link: Px4Connection, name: string, signal: A
   } finally { control.abort(); signal.removeEventListener('abort', cancel); }
 }
 
-export async function writeParameter(link: Px4Connection, parameter: Parameter, value: number, signal: AbortSignal, update: (parameter: Parameter) => void): Promise<Parameter> {
+export async function writeParameter(
+  link: Px4Connection, parameter: Parameter, value: number, signal: AbortSignal,
+  update: (parameter: Parameter) => void, confirmedWrite?: () => void,
+): Promise<Parameter> {
   aborted(signal, link.signal);
   if (!link.alive) throw Error('请等待飞控心跳后再写入参数');
   const expected = normalizeParameterValue(value, parameter.type, link.bytewise);
   const payload = parameterSetPayload(link.target, parameter.name, parameter.type, expected, link.bytewise);
   const control = new AbortController(), cancel = () => control.abort();
   signal.addEventListener('abort', cancel, { once: true });
-  const exchange = async (id: number, payload: Uint8Array): Promise<Parameter> => {
-    for (let attempt = 0; attempt < 3; attempt++) {
+  const exchange = async (id: number, payload: Uint8Array) => {
+    const writeOnce = id === 23 && !!confirmedWrite;
+    const attempts = writeOnce ? 1 : 3;
+    for (let attempt = 0; attempt < attempts; attempt++) {
       aborted(signal, link.signal);
       const waiting = link.wait(frame => frame.id === 22 && frame.payload[24] === parameter.type && stringAt(frame.payload, 8, 16) === parameter.name, 1000, control.signal);
       void waiting.catch(() => {});
-      await link.send(id, payload);
+      await link.send(id, payload, writeOnce ? () => { aborted(signal, link.signal); confirmedWrite(); } : undefined);
       let response;
       try { response = await waiting; }
-      catch { aborted(signal, link.signal); if (attempt < 2) continue; throw Error(`${parameter.name} 写入结果未确认，请重新读取参数核实`); }
+      catch {
+        aborted(signal, link.signal);
+        if (writeOnce) return; // Read back independently even if the write acknowledgement was lost.
+        if (attempt + 1 < attempts) continue;
+        break;
+      }
+      if (writeOnce) return;
       const actual = { ...parameter, value: parameterValue(response.payload, link.bytewise) };
       if (!Number.isFinite(actual.value)) throw Error('飞控返回了无效参数值');
       update(actual);
       if (actual.value !== expected) throw Error(`${parameter.name} 未写入目标值：请求 ${expected}，飞控返回 ${actual.value}`);
       return actual;
     }
-    throw Error('飞控参数无响应');
+    throw Error(`${parameter.name} 写入结果未确认，请重新读取参数核实`);
   };
   try {
     await exchange(23, payload);
     // A separate named read confirms the stored value after PARAM_SET acknowledgement.
     const read = new Uint8Array(20); view(read).setInt16(0, -1, true);
     read[2] = link.target.system; read[3] = link.target.component; read.set(new TextEncoder().encode(parameter.name), 4);
-    return await exchange(20, read);
+    const actual = await exchange(20, read);
+    if (!actual) throw Error('飞控未返回参数回读结果');
+    return actual;
   } finally { control.abort(); signal.removeEventListener('abort', cancel); }
 }
 

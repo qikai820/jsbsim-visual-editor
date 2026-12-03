@@ -68,6 +68,10 @@ try {
   await send('Page.addScriptToEvaluateOnNewDocument', {source: `
     localStorage.setItem('jsbsim-simulator-transport','network');
     window.__calls=[]; window.__alerts=[];
+    window.__volumes=[
+      {volume:'sd',mountPath:'/mnt/sdcard',totalBytes:null,usedBytes:null,availableBytes:null},
+      {volume:'data',mountPath:'${ssd ? '/mnt/home' : '/data'}',totalBytes:7529250816,usedBytes:146784256,availableBytes:7382466560}];
+    window.__storageReady = new Promise(resolve => { window.__releaseStorage = resolve; });
     window.__TAURI_INTERNALS__={
       metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},transformCallback:()=>1,
       invoke:async(command,args)=>{
@@ -75,14 +79,12 @@ try {
         if(command==='sim_status')return {external:true,connected:true,state:'stopped'};
         if(command==='simulator_network_target_get')return '192.168.3.82';
         if(command==='usb_file_edit_sessions')return [];
-        if(command==='usb_file_storage')return [
-          {volume:'sd',mountPath:'/mnt/sdcard',totalBytes:null,usedBytes:null,availableBytes:null},
-          {volume:'data',mountPath:'${ssd ? '/mnt/home' : '/data'}',totalBytes:7529250816,usedBytes:146784256,availableBytes:7382466560}];
+        if(command==='usb_file_storage'){ await window.__storageReady; return window.__volumes; }
         if(command==='usb_file_list'||command==='usb_file_list_with_modified'){
-          if(args.path==='sd')throw 'SD 卡未挂载，无法访问文件 (/mnt/sdcard)';
-          return {files:[{name:'emmc_test.txt',directory:false,size:13,modified:1789803300},{name:'jsbsim',directory:true,size:0}]};
+          const root=args.path.split('/')[0];
+          if(!window.__volumes.find(v=>v.volume===root)?.totalBytes)throw 'volume not mounted';
+          return {source:'nuttx-network',files:[{name:root+'.txt',directory:false,size:13,modified:1789803300},{name:'jsbsim',directory:true,size:0}]};
         }
-        if(command==='usb_file_open_builtin')return {path:args.path,content:'emmc-data-ok\\n',size:13,checksum:123};
         if(command==='usb_file_ping')return {identity:'nuttx-network-files/1',source:'nuttx-network'};
         return {};
       }
@@ -93,19 +95,46 @@ try {
   await until('Array.from(document.querySelectorAll(".file-menu-trigger")).some(b=>/Tools|工具/.test(b.textContent))');
   await evaluate('Array.from(document.querySelectorAll(".file-menu-trigger")).find(b=>/Tools|工具/.test(b.textContent)).click()');
   await evaluate('Array.from(document.querySelectorAll("[role=menuitem]")).find(b=>/Simulator Files|仿真机文件管理/.test(b.textContent)).click()');
-  await until('document.querySelector(".usb-fm-list")?.textContent.includes("emmc_test.txt")');
+  const listCalls = 'window.__calls.filter(c=>c.command==="usb_file_list").map(c=>c.args.path)';
+  const refresh = 'document.querySelector(".usb-fm-toolbar button").click()';
+  await until('window.__calls.some(c=>c.command==="usb_file_storage")');
+  assert.deepEqual(await evaluate(listCalls), []);
+  assert.doesNotMatch(await evaluate('document.querySelector(".usb-fm-volumes").textContent'), /eMMC/);
+  await evaluate('window.__releaseStorage()');
+  await until('document.querySelector(".usb-fm-list")?.textContent.includes("data.txt")');
   assert.match(await evaluate('document.querySelector(".usb-fm-header").textContent'),/网口|network/);
   assert.equal(await evaluate('document.querySelector(".usb-fm-volumes button.active strong").textContent'),ssd ? 'SSD (NVMe)' : 'eMMC (data)');
   assert.match(await evaluate('document.querySelector(".usb-fm-volumes button").textContent'),/未挂载|Not mounted/);
   assert.equal(await evaluate('document.querySelector(".usb-fm-breadcrumb").textContent'),'data');
-  assert.ok(await evaluate('window.__calls.some(c=>c.command==="usb_file_list"&&c.args.path==="data")'));
+  assert.deepEqual(await evaluate(listCalls), ['data']);
   const shot=await send('Page.captureScreenshot',{format:'png'});
   await writeFile('/tmp/jsbsim-file-manager-network.png',Buffer.from(shot.data,'base64'));
-  await evaluate('document.querySelector(".usb-fm-volumes button").click()');
-  await until('document.querySelector(".usb-fm")?.textContent.includes("SD 卡未挂载")');
+  assert.equal(await evaluate('document.querySelector(".usb-fm-volumes button").disabled'), true);
+  await evaluate('Object.assign(window.__volumes[1],{totalBytes:null,usedBytes:null,availableBytes:null})');
+  await evaluate(refresh);
+  await until('document.querySelector(".usb-fm-empty")?.textContent.match(/没有已挂载|No data volume/)');
+  assert.deepEqual(await evaluate(listCalls), ['data']);
+  assert.equal(await evaluate('document.querySelector(".usb-fm-toolbar button:nth-child(2)").disabled'), true);
+  // The current RK3588 test firmware enumerates the NVMe device and mounts only SD.
+  await evaluate('window.__volumes[1].mountPath="/mnt/home"; Object.assign(window.__volumes[0],{totalBytes:100,usedBytes:10,availableBytes:90})');
+  await evaluate(refresh);
+  await until('document.querySelector(".usb-fm-list")?.textContent.includes("sd.txt")');
+  assert.match(await evaluate('document.querySelectorAll(".usb-fm-volumes button")[1].textContent'), /SSD.*(未挂载|not mounted).*\/mnt\/home/);
+  assert.doesNotMatch(await evaluate('document.querySelector(".usb-fm-volumes").textContent'), /eMMC|\/data/);
+  assert.equal(await evaluate('document.querySelectorAll(".usb-fm-volumes button")[1].disabled'), true);
+  assert.deepEqual(await evaluate(listCalls), ['data', 'sd']);
+  await evaluate('Object.assign(window.__volumes[1],{totalBytes:1000,usedBytes:100,availableBytes:900})');
+  await evaluate(refresh);
+  await until('!document.querySelectorAll(".usb-fm-volumes button")[1].disabled');
+  assert.equal(await evaluate('document.querySelector(".usb-fm-breadcrumb").textContent'), 'sd');
   await evaluate('document.querySelectorAll(".usb-fm-volumes button")[1].click()');
-  await until('document.querySelector(".usb-fm-list")?.textContent.includes("emmc_test.txt")');
-  console.log('PASS: network label, mounted data volume selected, SD unavailable, data listing and volume switching. IPC mocked.');
+  await until('document.querySelector(".usb-fm-list")?.textContent.includes("data.txt")');
+  await evaluate('document.querySelector(".usb-fm-header button").click()');
+  await evaluate('Array.from(document.querySelectorAll(".file-menu-trigger")).find(b=>/Tools|工具/.test(b.textContent)).click()');
+  await evaluate('Array.from(document.querySelectorAll("[role=menuitem]")).find(b=>/Simulator Files|仿真机文件管理/.test(b.textContent)).click()');
+  await until('document.querySelector(".usb-fm-list")?.textContent.includes("data.txt")');
+  assert.equal(await evaluate('document.querySelector(".usb-fm-volumes button.active strong").textContent'), 'SSD (NVMe)');
+  console.log('PASS: storage discovery precedes listing, mounted volumes are browsable, unmounted SSD and empty configurations survive refresh. IPC mocked.');
 } finally {
   ws?.close();
   const stopped = new Promise(resolve => chrome.once('exit', resolve));

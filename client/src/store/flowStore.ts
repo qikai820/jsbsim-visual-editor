@@ -10,6 +10,7 @@ import {
 } from '@xyflow/react';
 import { AircraftNodeData, ComponentType, ProjectXmlFile, SubFile, SubFileType } from '../types';
 import { getComponentDef } from '../utils/componentDefs';
+import { aircraftOutlineSize, aircraftInputs, hilInterface, AIRCRAFT_PIN_REACH } from '../utils/componentPresentation';
 import type { ModelProject } from '../utils/modelChanges';
 import { defaultPwmCaptureChannel, getPwmCaptureChannels, PWM_CAPTURE_DEVICES } from '../utils/pwmCaptureConfig';
 
@@ -31,6 +32,7 @@ interface FlowState {
   addNode: (type: ComponentType, position: { x: number; y: number }) => void;
   removeNode: (id: string) => void;
   updateNodeParams: (id: string, params: Record<string, any>, options?: { draftOnly?: boolean }) => void;
+  updateNodesParams: (edits: ReadonlyMap<string, Record<string, any>>, options?: { draftOnly?: boolean }) => void;
   setSelectedNode: (id: string | null) => void;
   setFocusedNodeId: (id: string | null) => void;
   setAircraft: (aircraft: { name: string; version: string; release: string }) => void;
@@ -121,7 +123,6 @@ function compactDisplayNodes(nodes: Node<AircraftNodeData>[]): Node<AircraftNode
     if (physicalX !== null && physicalY !== null) located.push({ node, physicalX, physicalY });
     else unlocated.push(node);
   }
-  if (located.length === 0) return nodes;
 
   const physicalXs = located.map(item => item.physicalX);
   const physicalYs = located.map(item => item.physicalY);
@@ -132,7 +133,7 @@ function compactDisplayNodes(nodes: Node<AircraftNodeData>[]): Node<AircraftNode
   // One scale is applied to both axes: large aircraft shrink, small aircraft
   // grow only enough to remain legible, and X/Y proportions stay truthful.
   const scale = Math.min(820 / spanLateral, 560 / spanForward);
-  const sorted = located.map(item => ({
+  const sorted = located.length ? located.map(item => ({
     node: item.node,
     x: 80 + (item.physicalY - minPhysicalY) * scale,
     // A propeller/thruster is mounted at the same physical point as its
@@ -140,42 +141,99 @@ function compactDisplayNodes(nodes: Node<AircraftNodeData>[]): Node<AircraftNode
     // remains apparent without stacking both cards on top of each other.
     y: 60 + (maxPhysicalX - item.physicalX) * scale
       - (item.node.data.componentType === 'propeller' ? 145 : 0),
-  })).sort((a, b) => a.y - b.y || a.x - b.x);
+  })).sort((a, b) => a.y - b.y || a.x - b.x) : nodes.map(node => ({ node, ...node.position }));
   // Keep the uniformly scaled X/Y placement.  Only cards whose rectangles
   // actually overlap are nudged to the nearest free point around their
   // physical location; this avoids converting the aircraft into a row/grid.
-  const placed: typeof sorted = [];
-  const overlaps = (x: number, y: number) => placed.some(item =>
-    Math.abs(x - item.x) < 188 && Math.abs(y - item.y) < 100);
-  for (const current of sorted) {
-    const baseX = current.x, baseY = current.y;
-    if (overlaps(baseX, baseY)) {
-      for (let step = 1; step <= 48; step++) {
-        const ring = Math.ceil(step / 8);
-        const angle = (step % 8) * Math.PI / 4;
-        const candidateX = Math.max(20, baseX + Math.cos(angle) * ring * 58);
-        const candidateY = Math.max(20, baseY + Math.sin(angle) * ring * 45);
-        if (!overlaps(candidateX, candidateY)) {
-          current.x = candidateX;
-          current.y = candidateY;
-          break;
-        }
-      }
-    }
-    placed.push(current);
+  const gap = 14;
+  // Side pins and the heading/metrics share the same vertical space.
+  function cardBounds(node: Node<AircraftNodeData>) {
+    const def = getComponentDef(node.data.componentType);
+    const inputs = def ? aircraftInputs(def, node.data.params.type).length : 0;
+    const outputs = def?.outputs.length || 0;
+    const hil = !!hilInterface(node.data);
+    const { width, height } = aircraftOutlineSize(node.data.componentType, inputs, outputs, hil);
+    // All three display modes share positions. The original card has a 28px
+    // heading, up to four 16px field rows and an optional transport badge.
+    const originalRows = Math.min(4, Object.keys(def?.params || {}).length);
+    const originalHeight = 41 + originalRows * 16 + (hil ? 20 : 0);
+    return {
+      left: inputs ? -AIRCRAFT_PIN_REACH : 0,
+      right: width + (outputs ? AIRCRAFT_PIN_REACH : 0),
+      height: Math.max(height, originalHeight),
+    };
   }
-  const positions = new Map(sorted.map(item => [item.node.id, { x: item.x, y: item.y }]));
-  const aircraftRight = Math.max(...sorted.map(item => item.x)) + 220;
-  unlocated.forEach((node, index) => {
-    positions.set(node.id, {
-      x: aircraftRight + (index % 2) * 205,
-      y: 60 + Math.floor(index / 2) * 108,
-    });
-  });
+  const placed: { left: number; right: number; top: number; bottom: number }[] = [];
+  const positions = new Map<string, { x: number; y: number }>();
+  for (const current of sorted) {
+    const bounds = cardBounds(current.node);
+    const overlaps = (x: number, y: number) => placed.some(other =>
+      x + bounds.left < other.right + gap && x + bounds.right + gap > other.left &&
+      y < other.bottom + gap && y + bounds.height + gap > other.top);
+    const baseX = current.x, baseY = current.y;
+    let x = baseX, y = baseY;
+    for (let step = 1; overlaps(x, y); step++) {
+      if (step > 48) {
+        y = Math.max(...placed.map(other => other.bottom)) + gap;
+        break;
+      }
+      const ring = Math.ceil(step / 8);
+      const angle = (step % 8) * Math.PI / 4;
+      x = Math.max(20, baseX + Math.cos(angle) * ring * 58);
+      y = Math.max(20, baseY + Math.sin(angle) * ring * 45);
+    }
+    placed.push({ left: x + bounds.left, right: x + bounds.right, top: y, bottom: y + bounds.height });
+    positions.set(current.node.id, { x, y });
+  }
+  if (located.length && unlocated.length) {
+    const right = Math.max(...placed.map(item => item.right)) + gap;
+    const cards = unlocated.map(node => ({ node, ...cardBounds(node) }));
+    const columnStep = Math.max(...cards.filter((_, i) => i % 2 === 0).map(card => card.right - card.left)) + gap;
+    let y = 60;
+    for (let i = 0; i < cards.length; i += 2) {
+      const row = cards.slice(i, i + 2);
+      row.forEach((card, col) => positions.set(card.node.id, { x: right + col * columnStep - card.left, y }));
+      y += Math.max(...row.map(card => card.height)) + gap;
+    }
+  }
   return nodes.map(n => ({
     ...n,
     position: positions.get(n.id)!,
   }));
+}
+
+function applyNodeParameterPatch(
+  nodes: FlowState['nodes'], edges: Edge[], id: string, params: Record<string, any>, draftOnly: boolean,
+): FlowState['nodes'] {
+  const node = nodes.find(item => item.id === id);
+  if (!node) return nodes;
+  if (node.data.componentType === 'environment' && node.data.params.wind_profile?.active && !('wind_profile' in params) &&
+      ['wind_north_fps', 'wind_east_fps', 'wind_down_fps'].some(key => key in params))
+    params = { ...params, wind_profile: { ...node.data.params.wind_profile, active: 0 } };
+  params = synchronizeTablePatch(node.data.params, params);
+  const changedKeys = Object.keys(params).filter(key =>
+    JSON.stringify(node.data.params?.[key]) !== JSON.stringify(params[key]));
+  if (!changedKeys.length) return nodes;
+  const physical = ['engine', 'propeller'].includes(node.data.componentType);
+  const ownedPath = physical ? resolveNodeOwnedPath(node) : '';
+  const localFields = new Set(['name','location','orient','sense','p_factor','feed','file','thruster_file','_source_file','source','referencePath','disabled']);
+  const shared = Object.fromEntries(changedKeys.filter(key => !localFields.has(key) && (!key.startsWith('_') || key==='_tables')).map(key=>[key,params[key]]));
+  const linked = new Set(edges.filter(edge => edge.source===id || edge.target===id)
+    .map(edge=>edge.source===id ? edge.target : edge.source));
+  return nodes.map(n => {
+    let patch: Record<string,any> = n.id===id ? params : {};
+    // One referenced XML file defines every instance that uses it. Keep all
+    // instance cards consistent with the file that Save will actually write.
+    if (n.id!==id && ownedPath && n.data.componentType===node.data.componentType && resolveNodeOwnedPath(n)===ownedPath) patch={...shared};
+    // JSBSim uses the thruster location. The engine card displays its linked
+    // thruster's location as a convenience; update the real owner as well.
+    if (physical && linked.has(n.id) && ['engine','propeller'].includes(n.data.componentType) && changedKeys.includes('location')) patch={...patch,location:params.location};
+    const keys = Object.keys(patch);
+    if (!keys.length) return n;
+    const nextParams = { ...n.data.params, ...patch };
+    trackRuntimeDraftParameters(n.data.params, nextParams, keys, draftOnly);
+    return { ...n, data: { ...n.data, params: nextParams } };
+  });
 }
 
 export const useFlowStore = create<FlowState>((set, get) => ({
@@ -322,38 +380,15 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     });
   },
 
-  updateNodeParams: (id, params, options) => {
+  updateNodeParams: (id, params, options) => get().updateNodesParams(new Map([[id, params]]), options),
+
+  updateNodesParams: (edits, options) => {
     const state = get();
-    const node = state.nodes.find(n => n.id === id);
-    if (!node) return;
-    if (node.data.componentType === 'environment' && node.data.params.wind_profile?.active && !('wind_profile' in params) &&
-        ['wind_north_fps', 'wind_east_fps', 'wind_down_fps'].some(key => key in params))
-      params = { ...params, wind_profile: { ...node.data.params.wind_profile, active: 0 } };
-    params = synchronizeTablePatch(node.data.params, params);
-    const changedKeys = Object.keys(params).filter(key =>
-      JSON.stringify(node.data.params?.[key]) !== JSON.stringify(params[key]));
-    if (!changedKeys.length) return;
-    const physical = ['engine', 'propeller'].includes(node.data.componentType);
-    const ownedPath = physical ? resolveNodeOwnedPath(node) : '';
-    const localFields = new Set(['name','location','orient','sense','p_factor','feed','file','thruster_file','_source_file','source','referencePath','disabled']);
-    const shared = Object.fromEntries(changedKeys.filter(key => !localFields.has(key) && (!key.startsWith('_') || key==='_tables')).map(key=>[key,params[key]]));
-    const linked = new Set(state.edges.filter(edge => edge.source===id || edge.target===id)
-      .map(edge=>edge.source===id ? edge.target : edge.source));
-    const nextNodes = state.nodes.map(n => {
-      let patch: Record<string,any> = n.id===id ? params : {};
-      // One referenced XML file defines every instance that uses it. Keep all
-      // instance cards consistent with the file that Save will actually write.
-      if (n.id!==id && ownedPath && n.data.componentType===node.data.componentType && resolveNodeOwnedPath(n)===ownedPath) patch={...shared};
-      // JSBSim uses the thruster location. The engine card displays its linked
-      // thruster's location as a convenience; update the real owner as well.
-      if (physical && linked.has(n.id) && ['engine','propeller'].includes(n.data.componentType) && changedKeys.includes('location')) patch={...patch,location:params.location};
-      const keys = Object.keys(patch);
-      if (!keys.length) return n;
-      const nextParams = { ...n.data.params, ...patch };
-      trackRuntimeDraftParameters(n.data.params, nextParams, keys, options?.draftOnly === true);
-      return { ...n, data: { ...n.data, params: nextParams } };
-    });
-    set({ nodes: nextNodes });
+    let nodes = state.nodes;
+    for (const [id, params] of edits) {
+      nodes = applyNodeParameterPatch(nodes, state.edges, id, params, options?.draftOnly === true);
+    }
+    if (nodes !== state.nodes) set({ nodes });
   },
 
   restoreLayout: () => {

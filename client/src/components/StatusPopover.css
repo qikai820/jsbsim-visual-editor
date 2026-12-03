@@ -1,0 +1,41 @@
+/* The popup is portalled outside the title bar, so zoom and window edges can be accounted for independently. */
+.board-status-popover {
+  position:fixed;z-index:4800;top:0;left:0;width:316px;max-width:calc(var(--display-viewport-width,100vw) - 8px);
+  overflow:auto;overscroll-behavior:contain;padding:10px 12px;border:1px solid #cbdad8;border-radius:10px;
+  background:#fff;box-shadow:0 8px 25px #1c47421d,0 2px 6px #1c47420d;color:#26464a;font-size:12px;
+}
+.board-status-popover.wide {width:450px}
+.board-status-popover button {border:0;border-radius:5px;background:transparent;color:#315a55;cursor:pointer;font:inherit}
+.board-status-popover button:hover {background:#e8f1ee}
+.board-status-popover :is(button,svg):focus-visible {outline:2px solid #28897a;outline-offset:-2px}
+.board-status-popover .status-heading {display:flex;align-items:center;gap:8px;margin-bottom:10px;padding:2px 0 9px;border-bottom:1px solid #dfe8e5}
+.status-heading strong {font-size:14px}.status-heading small {margin-left:auto;color:#617872;font-size:10px}
+.status-heading button {padding:4px 7px;border:1px solid #cfddda;background:#f5f9f7}
+.status-fdm,.status-meter,.status-temperatures,.history-head,.history-readings {display:flex;align-items:center;justify-content:space-between;gap:6px}
+.status-fdm {padding:9px 10px;background:#edf5f2;border:1px solid #d6e6df;border-radius:6px}
+.status-fdm b {font:600 19px ui-monospace,monospace}.status-meter {flex-wrap:wrap;margin:9px 0}
+.status-meter meter {appearance:none;width:100%;height:4px;background:#edf2ef;border:none;border-radius:3px}
+.status-meter meter::-webkit-meter-bar {height:4px;background:#edf2ef;border:0}.status-meter meter::-webkit-meter-optimum-value {background:#4e9483;border-radius:3px}
+.status-temperatures {justify-content:start;margin:12px 0 6px;padding-top:9px;border-top:1px solid #dce6e2}
+.status-temperatures span {width:50%;color:#526c69;font-size:11px}.status-temperatures b {display:block;color:#26464a;font:550 15px ui-monospace,monospace;margin-top:2px}
+.status-fields {display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px;margin-bottom:10px}.status-fields dd{text-align:right;overflow-wrap:anywhere}
+.board-status-popover .status-curve-link {width:100%;display:flex;align-items:center;justify-content:space-between;background:#edf5f2;border:1px solid #c8ddd7;padding:7px 9px;margin-top:8px;color:#17665e;font-weight:600}
+.board-status-popover .status-log-shortcut {display:block;padding:5px 0}
+.board-status-popover :is(#sim-flight-controller-popover,#sim-mcap-popover) {position:static;padding:0;width:auto;max-width:none;box-shadow:none;border:0;white-space:normal}
+.board-status-popover .sim-flight-controller-popover::before {display:none}
+.board-status-popover .sim-flight-controller-popover-head button {width:24px;height:24px;font-size:15px}
+.history-tabs {display:flex;gap:2px}.history-tabs button {flex:1;min-height:27px}
+.history-tabs button[aria-pressed=true],.history-head button[aria-pressed=true] {background:#dfeee8;color:#185b50;font-weight:650}
+.history-head {margin:12px 0 4px}.history-head b {font-size:13px}.history-head div {display:flex;border:1px solid #dce6e2;border-radius:5px;padding:2px}.history-head button {font:11px ui-monospace,monospace;padding:3px 5px}
+.history-plot {display:block;width:100%;cursor:crosshair;touch-action:pan-y}.history-plot text {font:10px ui-monospace,monospace;fill:#59716e}
+.history-grid,.history-marker {stroke:#dbe5e1;stroke-dasharray:3 4}.history-marker {stroke:#8fa7a4}
+.history-line {fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.history-readings {justify-content:flex-start;flex-wrap:wrap;gap:4px 12px;margin-top:2px;border-top:1px solid #dfe8e5;padding:8px 0;font-size:11px}
+.history-readings > b {margin-right:auto}.history-readings span {display:inline-flex;align-items:center;gap:4px}.history-readings i {width:7px;height:7px;border-radius:50%}.history-readings b {font-family:ui-monospace,monospace}
+.board-status-popover .history-overview {display:block;margin-left:auto;font-size:11px;padding:3px 5px}
+@media(max-width:460px){.board-status-popover.wide{padding:8px}.history-plot text{font-size:12px}}
+.board-status-popover .sim-performance-popup {position:static;min-width:0;width:auto;max-width:none;max-height:none;height:auto;overflow:visible;resize:none;padding:0;border:0;box-shadow:none}
+.board-status-popover .sim-performance-head {cursor:default}.board-status-popover .sim-performance-series,.board-status-popover .sim-network-series {display:inline-flex;align-items:center;gap:4px;padding:3px 4px;color:var(--series-color);font-size:10px}
+.board-status-popover .sim-performance-series[aria-pressed=false],.board-status-popover .sim-network-series[aria-pressed=false] {text-decoration:line-through;opacity:.55}
+.board-status-popover .sim-performance-window button,.board-status-popover .sim-performance-close {padding:3px 5px}
+.board-status-popover .sim-performance-window .active {background:#dfeee8}

@@ -647,8 +647,64 @@ export async function ftpDownloadSimConfig(path: string): Promise<{ path: string
   return call('ftp_download_sim_config', { path });
 }
 
-export async function ftpUploadSimConfig(path: string, content: string): Promise<{ path: string; saved: boolean }> {
-  return call('ftp_upload_sim_config', { path, content });
+export async function ftpUploadSimConfig(path: string, content: string, modelBatch = false, note?: string): Promise<{ path: string; saved: boolean; revision?: ModelRevision | null }> {
+  const result = await call('ftp_upload_sim_config', { path, content, modelBatch, note });
+  if (result.revision) announceModelCommit();
+  return result;
+}
+
+export interface ModelRevision {
+  id: string;
+  number: number | null;
+  createdAtMs: number;
+}
+
+export interface ModelVersionPreview {
+  note: string;
+  count: number;
+  token: string;
+  changes: { path: string; current: string | null; target: string | null }[];
+}
+
+export const MODEL_COMMIT_NOTE_LIMIT = 160;
+export const MODEL_COMMIT_EVENT = 'jsbsim-model-versions-changed';
+
+function announceModelCommit() {
+  window.dispatchEvent(new Event(MODEL_COMMIT_EVENT));
+}
+
+export function listVersionedModels(): Promise<string[]> {
+  return call('model_versions_models');
+}
+
+export function listModelVersions(model: string): Promise<ModelRevision[]> {
+  return call('model_versions_list', { model });
+}
+
+export function modelVersionCatalog(): Promise<Record<string, ModelRevision>> {
+  return call('model_versions_catalog');
+}
+
+export async function captureModelVersion(model: string, paths: string[], note: string, phase: 'before' | 'saved' | 'manual' = 'manual'): Promise<ModelRevision> {
+  if (!isRemoteUploadEnabled()) throw new Error('请在本地配置中开启“允许写入仿真机模型”。');
+  const revision = await call('model_versions_capture', { model, paths, note, phase });
+  if (phase !== 'before') announceModelCommit();
+  return revision;
+}
+
+export function readModelVersionNote(model: string, id: string): Promise<string> {
+  return call('model_versions_note', { model, id });
+}
+
+export function previewModelVersion(model: string, id: string): Promise<ModelVersionPreview> {
+  return call('model_versions_preview', { model, id });
+}
+
+export async function restoreModelVersion(model: string, id: string, token: string): Promise<{ count: number; revision: ModelRevision | null }> {
+  if (!isRemoteUploadEnabled()) throw new Error('请在本地配置中开启“允许写入仿真机模型”。');
+  const result = await call('model_versions_restore', { model, id, token });
+  if (result.revision) announceModelCommit();
+  return result;
 }
 
 export interface SimulatorVersion {

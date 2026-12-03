@@ -89,13 +89,28 @@ fn set_file_path(session: &mut FileSession<'_, '_>, variable: char, path: &str, 
 fn ensure_mounted(session: &mut FileSession<'_, '_>, path: &str) -> Result<(), String> {
     let root = session.resolve(path.split('/').next().unwrap_or(""), true)?;
     if !session.volumes.iter().any(|volume| volume.mount_path == root && volume.total_bytes.is_some()) {
-        return Err(format!("{} 未挂载，无法访问文件 ({root})", if path.starts_with("data") { "数据分区" } else { "SD 卡" }));
+        return Err(if path.starts_with("data") {
+            "数据分区未挂载，无法访问文件".into()
+        } else {
+            format!("SD 卡未挂载，无法访问文件 ({root})")
+        });
     }
     Ok(())
 }
 
 pub fn storage() -> Result<Vec<crate::storage_usage::StorageUsage>, String> {
-    crate::romfs_network::with_session(|session| crate::storage_usage::parse(&session.command(crate::storage_usage::COMMAND)?))
+    crate::romfs_network::with_session(|session| read_storage(|cmd| session.command(cmd)))
+}
+
+fn read_storage(mut query: impl FnMut(&str) -> Result<String, String>) -> Result<Vec<crate::storage_usage::StorageUsage>, String> {
+    let mut volumes = crate::storage_usage::parse(&query(crate::storage_usage::COMMAND)?)?;
+    if let Some(data) = volumes.iter_mut().find(|v| v.volume == "data" && v.total_bytes.is_none()) {
+        // The block device identifies the expected root even when ext4 has not mounted.
+        if query("ls /dev").is_ok_and(|devices| devices.lines().any(|line| line.trim() == "nvme0n1")) {
+            data.mount_path = "/mnt/home";
+        }
+    }
+    Ok(volumes)
 }
 
 fn take_field<'a>(rest: &mut &'a str) -> &'a str {
@@ -561,6 +576,21 @@ pub fn transfer(source: &str, destination: &str, move_source: bool) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unmounted_nvme_is_identified_without_claiming_capacity() {
+        let blocks = "Size Blocks Used Available Mounted on\n8192 1887302 4806 1882496 /mnt/sdcard\n";
+        let volumes = read_storage(|cmd| match cmd {
+            crate::storage_usage::COMMAND => Ok(blocks.into()),
+            "ls /dev" => Ok("/dev:\n mmcsd0\n nvme0n1\n nvme0n1p1\n nvme0n1p2\n".into()),
+            _ => panic!("unexpected query {cmd}"),
+        }).unwrap();
+        let ssd = volumes.iter().find(|v| v.volume == "data").unwrap();
+        assert_eq!(ssd.mount_path, "/mnt/home");
+        assert_eq!(ssd.total_bytes, None);
+        let sd = volumes.iter().find(|v| v.volume == "sd").unwrap();
+        assert_eq!(sd.total_bytes, Some(15_460_777_984));
+    }
 
     #[test]
     fn parses_nuttx_names_dates_and_root_pseudo_entry() {

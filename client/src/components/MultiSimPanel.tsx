@@ -544,9 +544,16 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
     } finally { setBusy(false); }
   }
 
+  const simulatorStatus = connected ? '仿真机在线' : '等待仿真机连接';
+
   return <main className={`multi-sim-page${view === 'map' ? ' map-view' : ''}`} aria-label="多机仿真">
     <header className="multi-sim-header">
-      <div><span className="multi-sim-eyebrow">SIMULATION FLEET</span><h1>多机仿真</h1><p>{ids.length} 个实例槽位 · 当前已连接 {connectedCount} 架 · {connected ? '仿真机在线' : '等待仿真机连接'}</p></div>
+      <div>
+        <span className="multi-sim-eyebrow">SIMULATION FLEET</span><h1>多机仿真</h1>
+        <p>{ids.length} 个实例槽位 · 当前已连接 {connectedCount} 架{' '}
+          <span className={`sim-connection-dot ${connected ? 'online' : 'offline'}`} role="img" aria-label={simulatorStatus} title={simulatorStatus} />
+        </p>
+      </div>
       <div className="multi-sim-header-actions">
         <button type="button" aria-haspopup="dialog" onClick={() => gridDialogRef.current?.showModal()}>编组初始位置</button>
         <div className="multi-sim-view-tabs" role="group" aria-label="视图切换">

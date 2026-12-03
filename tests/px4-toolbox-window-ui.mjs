@@ -18,14 +18,20 @@ if(label==='main'){localStorage.clear();localStorage.setItem('jsbsim-language','
 const permissions={main:JSON.parse(await readFile('src-tauri/capabilities/default.json','utf8')).permissions,'px4-toolbox':JSON.parse(await readFile('src-tauri/capabilities/px4-toolbox.json','utf8')).permissions};
 const source=`import React,{useState}from'react';import{createRoot}from'react-dom/client';
 import Host,{NativePx4Toolbox}from'./src/components/Px4ToolboxWindow';import WindowControls from './src/components/WindowControls';
+import VoiceAssistant from './src/components/VoiceAssistant';
 import{openTestToolbox,hideTestToolbox,useFlightTestStore,startFlightTest,stopFlightTest}from'./src/flight-test/session';
-import{executeMcpRequest}from'./src/flight-test/mcp';import{useSignalMonitorStore}from'./src/store/signalMonitorStore';import{encode,Parser}from'./src/px4/protocol';
+import{executeMcpRequest}from'./src/flight-test/mcp';import{useSignalMonitorStore}from'./src/store/signalMonitorStore';import{encode,Parser,stringAt,view}from'./src/px4/protocol';
+import{requestPx4VoiceParameter}from'./src/px4/voiceParameters';
 window.label=location.search.includes('mock-toolbox')?'px4-toolbox':'main';window.__TAURI_INTERNALS__.metadata={currentWindow:{label:window.label},currentWebview:{label:window.label}};
 window.store=useFlightTestStore;window.openTesting=()=>openTestToolbox(true);window.startFromMain=()=>startFlightTest(true);window.stopFromMain=()=>stopFlightTest();window.mcp=executeMcpRequest;
 if(window.label==='main'){
  window.calls=[];window.opens=0;window.sceneCalls=0;window.nshCommands=[];let nshLine='';const parser=new Parser();window.geometry={x:2100,y:100,width:1000,height:750};let channel,seq=0;
+ window.px4Request=requestPx4VoiceParameter;window.parameterValue=Math.fround(.15);window.parameterPackets=[];window.voiceId=0;window.armed=false;
  window.snapshot={id:0,status:'idle',dryRun:true,name:'',elapsed:0,realElapsed:0,activeBlocks:[],values:{},rc:[0,0,0,.5],logs:[],exitResult:''};
- const heartbeat=()=>channel?.onmessage({kind:'data',sessionId:99,direction:'rx',peer:'127.0.0.1:40000',datagram:true,bytes:Array.from(encode(0,new Uint8Array([0,0,0,0,2,12,32,3,3]),seq++,7,1))});setInterval(heartbeat,500);
+ const rx=(id,p)=>channel?.onmessage({kind:'data',sessionId:99,direction:'rx',peer:'127.0.0.1:40000',datagram:true,bytes:Array.from(encode(id,p,seq++,7,1))});
+ const heartbeat=()=>rx(0,new Uint8Array([0,0,0,0,2,12,32|(window.armed?128:0),3,3]));
+ window.heartbeat=heartbeat;setInterval(heartbeat,500);
+ const replyParameter=name=>{const p=new Uint8Array(25);view(p).setFloat32(0,window.parameterValue,true);view(p).setUint16(4,1,true);p.set(new TextEncoder().encode(name),8);p[24]=9;rx(22,p);};
  window.px4Print=value=>{const p=new Uint8Array(54);p[0]=6;p.set(new TextEncoder().encode(value),1);channel.onmessage({kind:'data',sessionId:99,direction:'rx',peer:'127.0.0.1:40000',datagram:true,bytes:Array.from(encode(253,p,seq++,7,1))});};
  const monitor=x=>({name:'screen'+x,position:{x,y:0},size:{width:1920,height:1080},scaleFactor:1,workArea:{position:{x,y:0},size:{width:1920,height:1040}}});
  window.nshReply=text=>{const bytes=new TextEncoder().encode(text);for(let i=0;i<bytes.length;i+=70){const p=new Uint8Array(81);p[6]=10;p[8]=Math.min(70,bytes.length-i);p.set(bytes.subarray(i,i+70),9);channel.onmessage({kind:'data',sessionId:99,direction:'rx',peer:'127.0.0.1:40000',datagram:true,bytes:Array.from(encode(126,p,seq++,7,1))});}};
@@ -46,11 +52,25 @@ if(window.label==='main'){
   if(command==='plugin:window|inner_size')return{width:window.geometry.width,height:window.geometry.height};
   if(command==='plugin:window|scale_factor')return 1;
   if(command.startsWith('plugin:window|'))return;
+  if(command==='voice_config_get')return{config:{enabled:true,speakReplies:false},capabilities:{recorders:['pw-record']}};
+  if(command==='voice_record_start')return{id:++window.voiceId,maxSeconds:30};
+  if(command==='voice_transcribe')return window.transcript;
   if(command==='px4_router_read')return{simulator:'127.0.0.1',state:'running',config:{device:'/dev/ttyACM0',baud:921600,host:'127.0.0.1',qgc_port:14550,toolbox_port:14553},active_config:{device:'/dev/ttyACM0',baud:921600,host:'127.0.0.1',qgc_port:14550,toolbox_port:14553},routes:[]};
   if(command==='simulator_network_target_get')return'127.0.0.1';
   if(command==='tool_transport_open'){channel=args.onEvent;heartbeat();return{sessionId:99,path:'mock PX4'};}
   if(command==='tool_transport_write'){
-   for(const frame of parser.push(Uint8Array.from(args.bytes))){if(frame.id!==126)continue;
+   for(const frame of parser.push(Uint8Array.from(args.bytes))){
+    if(frame.id===20||frame.id===23){
+     const name=stringAt(frame.payload,frame.id===20?4:6,16);
+     if(name!=='MC_ROLLRATE_P')continue;
+     window.parameterPackets.push({id:frame.id,label,system:frame.payload[frame.id===20?2:4],component:frame.payload[frame.id===20?3:5]});
+     if(frame.id===23){
+      if(!window.ignoreParameterWrite)window.parameterValue=view(frame.payload).getFloat32(0,true);
+      if(window.dropSetAck)continue;
+     }
+     queueMicrotask(()=>replyParameter(name));continue;
+    }
+    if(frame.id!==126)continue;
     const text=new TextDecoder().decode(frame.payload.subarray(9,9+frame.payload[8]));
     if(text==='\\n'){queueMicrotask(()=>window.nshReply('\\r\\nnsh> '));continue;}
     if(text==='\\x03'){window.nshReply('\\r\\nnsh> ');continue;}
@@ -69,7 +89,8 @@ if(window.label==='main'){
   if(command==='flight_test_validate')return{events:10,properties:20};
   return null;
  };
- function Main(){const s=useFlightTestStore(),[count,setCount]=useState(0);return <div><button style={{position:'fixed',left:10,top:10}} onClick={()=>setCount(v=>v+1)}>主界面操作 {count}</button><div style={{position:'fixed',left:160,top:10}}><WindowControls/></div><Host visited={s.toolboxVisited} visible={s.toolboxVisible} onShowScene={()=>{window.sceneCalls++;hideTestToolbox();}}/></div>}
+ const voiceHost={binding:()=>({instance:String(useSignalMonitorStore.getState().instance),busy:false,selectedModel:''}),selectModel:async()=>{},syncModel:async()=>false,openToolbox:()=>openTestToolbox(),showScene:()=>{},showLogs:()=>{}};
+ function Main(){const s=useFlightTestStore(),[count,setCount]=useState(0),[voice,setVoice]=useState(false);React.useEffect(()=>{const open=()=>setVoice(true);window.addEventListener('jsbsim-voice-open',open);return()=>window.removeEventListener('jsbsim-voice-open',open);},[]);return <div><button style={{position:'fixed',left:10,top:10}} onClick={()=>setCount(v=>v+1)}>主界面操作 {count}</button><div style={{position:'fixed',left:160,top:10}}><WindowControls/></div><Host visited={s.toolboxVisited} visible={s.toolboxVisible} onShowScene={()=>{window.sceneCalls++;hideTestToolbox();}}/><VoiceAssistant open={voice} onClose={()=>setVoice(false)} host={voiceHost}/></div>}
  createRoot(document.getElementById('root')).render(<Main/>);
 }else createRoot(document.getElementById('root')).render(<NativePx4Toolbox/>);`;
 const ui=await uiBrowser(source,{setup,port:5201,width:1380,height:1000});
@@ -94,6 +115,75 @@ try{
  const busyNsh=await ev(`(async()=>{window.store.setState({starting:true});try{return await window.mcp({name:'upper_nsh_command',arguments:{command:'status'}}).then(()=>'',e=>String(e));}finally{window.store.setState({starting:false});}})()`);
  assert.match(busyNsh,/操作进行中/);
  const beforeExpired=await ev('window.nshCommands.length');await child(`window.__emit('px4-toolbox-bridge',{kind:'nsh-command',id:'expired-nsh',deadline:Date.now()-1,request:{command:'status'}})`);assert.equal(await ev('window.nshCommands.length'),beforeExpired,'expired NSH never executes');
+
+ const voiceButton=label=>`Array.from(document.querySelectorAll('.voice-assistant button')).find(b=>b.textContent===${JSON.stringify(label)})`;
+ const pressVoice=label=>ev(`${voiceButton(label)}.click()`);
+ const speak=async text=>{
+  await ev(`window.transcript=${JSON.stringify(text)}`);
+  await until(`!${voiceButton('🎙 开始录音')}?.disabled && ${voiceButton('🎙 开始录音')}`);
+  await pressVoice('🎙 开始录音');
+  await until(voiceButton('■ 停止并识别'));
+  await pressVoice('■ 停止并识别');
+ };
+ const preview='document.querySelector(\'[aria-label="PX4 参数写入预览"]\')';
+ const reply='document.querySelector(".voice-reply")?.textContent';
+ const voiceError='document.querySelector(".voice-assistant [role=alert]")?.textContent';
+ const ids=()=>ev('window.parameterPackets.map(packet=>packet.id)');
+ const writes=()=>ev('window.parameterPackets.filter(packet=>packet.id===23).length');
+ await childClick('[aria-label="PX4 参数语音操作"]');
+ await until('document.querySelector(".voice-assistant")');
+ await speak('查詢工具項選中的參數');
+ await until(`${voiceError}?.includes('选中一个参数')`);
+ assert.deepEqual(await ids(),[]);
+ await speak('查詢 P X 四 參數 M C 下劃線 R O L L R A T E 下劃線 P。');
+ await until(`${reply}?.includes('MC_ROLLRATE_P = 0.15')`);
+ assert.deepEqual(await ids(),[20]);
+ await childClick('#px4-tab-parameters');
+ await childClick('.px4-param-pick');
+ await speak('查詢工具項選中的參數');
+ await until(`${reply}?.includes('MC_ROLLRATE_P = 0.15')`);
+ assert.deepEqual(await ids(),[20,20]);
+ await speak('把 PX4 参数 MC_ROLLRATE_P 改成零点一八');
+ await until(`${preview}?.textContent.includes('0.15 → 0.18')`);
+ assert.match(await ev(`${preview}.textContent`),/SYS 7 \/ COMP 1/);
+ assert.equal(await writes(),0,'preview only reads');
+ await speak('取消写入');
+ await until(`${reply}?.includes('已放弃')`);
+ assert.equal(await writes(),0);
+ await speak('把 PX4 参数 MC_ROLLRATE_P 改成零点二');
+ await until(preview);
+ await ev('window.parameterValue=Math.fround(.17)');
+ await pressVoice('确认写入飞控');
+ await until(`${voiceError}?.includes('当前值或类型已变化')`);
+ assert.equal(await writes(),0,'write is refused after another parameter change');
+ await speak('设置 PX4 参数 MC_ROLLRATE_P 为零点二');
+ await until(preview);
+ await ev('window.armed=true;window.heartbeat()');
+ await until('document.querySelector("iframe").contentWindow.store.getState().context.link.armed===true');
+ await speak('确认写入');
+ await until(`${voiceError}?.includes('飞控已上锁')`);
+ assert.equal(await writes(),0,'write is refused after arming');
+ await ev('window.armed=false;window.heartbeat();window.parameterPackets.length=0;window.dropSetAck=true');
+ // The local recognizer returned this text for “把工具箱选中的参数改成零点二”.
+ await speak('把工具向选中的参数改成0.2。');
+ await until(`${preview}?.textContent.includes('0.17 → 0.2')`);
+ await speak('確認寫入。');
+ await until('document.querySelector(".voice-results")?.textContent.includes("已写入并回读确认：0.2")');
+ assert.deepEqual(await ids(),[20,20,23,20],'one write and an independent read even when SET ACK is absent');
+ assert.ok(await ev('window.parameterPackets.every(packet=>packet.label==="px4-toolbox" && packet.system===7 && packet.component===1)'));
+ assert.equal(await count('tool_transport_open'),1,'voice reuses the owner connection');
+ assert.equal(await count('voice_interpret'),0,'PX4 commands use only the local parser');
+ const denied=await ev(`(async()=>{
+  const p=await window.px4Request({kind:'prepare',instance:'01',name:'MC_ROLLRATE_P',value:.22});
+  window.ignoreParameterWrite=true;window.dropSetAck=false;
+  const request={kind:'commit',instance:'01',previewId:p.previewId};
+  const error=await window.px4Request(request).then(()=>'',e=>String(e));
+  const replay=await window.px4Request(request).then(()=>'',e=>String(e));
+  return{error,replay};
+ })()`);
+ assert.match(denied.error,/飞控返回/);assert.match(denied.replay,/预览已失效/);
+ assert.equal(await writes(),2,'failed readback forbids replay or automatic writes');
+ await ev(`document.querySelector('[aria-label="关闭语音助手"]').click()`);
 
  assert.equal(await ev('document.querySelector(".px4-toolbox-overlay")'),null,'main has no modal overlay');
  assert.equal(await count('tool_transport_open'),1);
@@ -163,5 +253,5 @@ try{
  await ev(`document.querySelector('iframe').style.width='1020px'`);await new Promise(r=>setTimeout(r,100));
  await writeFile('/home/qikai820/tmp/px4-toolbox-native-window-ui.png',Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
  assert.equal(await count('tool_transport_open'),1);assert.equal(await count('tool_transport_close'),0);assert.deepEqual(ui.errors,[]);
- console.log('PASS native-window UI: independent JS context, main remains usable, one connection, close/reopen/OS close preserve run, hidden-window prints, cross-window UI/MCP start and stop, expired requests, multi-monitor bounds, focused/responsive editor.');
+ console.log('PASS native-window UI: independent windows, single link, voice query, preview and spoken confirmation, stale/armed rejection, single write with readback, test/NSH routing and responsive editor.');
 }catch(error){console.error(await ev(`({calls:window.calls?.map(c=>c.command),href:document.querySelector('iframe')?.contentWindow.location.href,frame:document.querySelector('iframe')?.contentDocument?.body?.innerText,childLabel:document.querySelector('iframe')?.contentWindow.label,error:document.querySelector('iframe')?.contentWindow.store?.getState().statusError})`));throw error;}finally{await ui.close();}

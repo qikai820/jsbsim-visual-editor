@@ -6,10 +6,18 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::time::Duration;
 
-fn ethernet_broadcast(name: &str, up: bool, broadcast: bool,
-                      address: Ipv4Addr, netmask: Ipv4Addr) -> Option<Ipv4Addr> {
-    if !up || !broadcast || !(name.starts_with("en") || name.starts_with("eth")) ||
-        !address.is_private() {
+fn ethernet_broadcast(
+    name: &str,
+    up: bool,
+    broadcast: bool,
+    address: Ipv4Addr,
+    netmask: Ipv4Addr,
+) -> Option<Ipv4Addr> {
+    if !up
+        || !broadcast
+        || !(name.starts_with("en") || name.starts_with("eth"))
+        || !address.is_private()
+    {
         return None;
     }
     let mask = u32::from(netmask);
@@ -26,10 +34,13 @@ fn startup_hosts(address: Ipv4Addr, netmask: Ipv4Addr) -> Vec<Ipv4Addr> {
     // The i.MX93 and Orange Pi BSPs have fixed startup addresses. Some firmware
     // profiles do not enable UDP broadcast reception or a discovery responder.
     // Probe only these defaults on an attached subnet, never a whole IP range.
-    [Ipv4Addr::new(192, 168, 3, 82), Ipv4Addr::new(192, 168, 101, 82)]
-        .into_iter().filter(|host|
-            u32::from(*host) & u32::from(netmask) == u32::from(address) & u32::from(netmask))
-        .collect()
+    [
+        Ipv4Addr::new(192, 168, 3, 82),
+        Ipv4Addr::new(192, 168, 101, 82),
+    ]
+    .into_iter()
+    .filter(|host| u32::from(*host) & u32::from(netmask) == u32::from(address) & u32::from(netmask))
+    .collect()
 }
 
 fn local_targets() -> (Vec<Ipv4Addr>, Vec<Ipv4Addr>) {
@@ -43,23 +54,32 @@ fn local_targets() -> (Vec<Ipv4Addr>, Vec<Ipv4Addr>) {
             while let Some(interface) = current.as_ref() {
                 // getifaddrs owns these pointers until freeifaddrs below. Check
                 // both address families before interpreting sockaddr_in.
-                if !interface.ifa_name.is_null() && !interface.ifa_addr.is_null() &&
-                    !interface.ifa_netmask.is_null() &&
-                    (*interface.ifa_addr).sa_family as i32 == libc::AF_INET &&
-                    (*interface.ifa_netmask).sa_family as i32 == libc::AF_INET {
+                if !interface.ifa_name.is_null()
+                    && !interface.ifa_addr.is_null()
+                    && !interface.ifa_netmask.is_null()
+                    && (*interface.ifa_addr).sa_family as i32 == libc::AF_INET
+                    && (*interface.ifa_netmask).sa_family as i32 == libc::AF_INET
+                {
                     let name = std::ffi::CStr::from_ptr(interface.ifa_name).to_string_lossy();
                     let address = &*interface.ifa_addr.cast::<libc::sockaddr_in>();
                     let netmask = &*interface.ifa_netmask.cast::<libc::sockaddr_in>();
-                    if let Some(target) = ethernet_broadcast(&name,
+                    if let Some(target) = ethernet_broadcast(
+                        &name,
                         interface.ifa_flags & libc::IFF_UP as u32 != 0,
                         interface.ifa_flags & libc::IFF_BROADCAST as u32 != 0,
                         Ipv4Addr::from(address.sin_addr.s_addr.to_ne_bytes()),
-                        Ipv4Addr::from(netmask.sin_addr.s_addr.to_ne_bytes())) {
-                        if !addresses.contains(&target) { addresses.push(target); }
+                        Ipv4Addr::from(netmask.sin_addr.s_addr.to_ne_bytes()),
+                    ) {
+                        if !addresses.contains(&target) {
+                            addresses.push(target);
+                        }
                         for host in startup_hosts(
                             Ipv4Addr::from(address.sin_addr.s_addr.to_ne_bytes()),
-                            Ipv4Addr::from(netmask.sin_addr.s_addr.to_ne_bytes())) {
-                            if !defaults.contains(&host) { defaults.push(host); }
+                            Ipv4Addr::from(netmask.sin_addr.s_addr.to_ne_bytes()),
+                        ) {
+                            if !defaults.contains(&host) {
+                                defaults.push(host);
+                            }
                         }
                     }
                 }
@@ -82,12 +102,18 @@ fn candidates(arp: &str) -> Vec<Ipv4Addr> {
     let mut seen = HashSet::new();
     for line in arp.lines().skip(1) {
         let fields: Vec<_> = line.split_whitespace().collect();
-        if fields.len() < 6 || fields[2] != "0x2" ||
-            !(fields[5].starts_with("en") || fields[5].starts_with("eth")) {
+        if fields.len() < 6
+            || fields[2] != "0x2"
+            || !(fields[5].starts_with("en") || fields[5].starts_with("eth"))
+        {
             continue;
         }
-        let Ok(address) = fields[0].parse::<Ipv4Addr>() else { continue; };
-        if address.is_private() && seen.insert(address) { found.push(address); }
+        let Ok(address) = fields[0].parse::<Ipv4Addr>() else {
+            continue;
+        };
+        if address.is_private() && seen.insert(address) {
+            found.push(address);
+        }
     }
     found
 }
@@ -97,27 +123,49 @@ fn simulator_ftp(address: Ipv4Addr) -> bool {
     let Ok(mut stream) = TcpStream::connect_timeout(&target, Duration::from_millis(300)) else {
         return false;
     };
-    if stream.set_read_timeout(Some(Duration::from_millis(400))).is_err() { return false; }
-    if stream.set_write_timeout(Some(Duration::from_millis(400))).is_err() { return false; }
-    let Ok(read_stream) = stream.try_clone() else { return false; };
+    if stream
+        .set_read_timeout(Some(Duration::from_millis(400)))
+        .is_err()
+    {
+        return false;
+    }
+    if stream
+        .set_write_timeout(Some(Duration::from_millis(400)))
+        .is_err()
+    {
+        return false;
+    }
+    let Ok(read_stream) = stream.try_clone() else {
+        return false;
+    };
     let mut reader = BufReader::new(read_stream);
     let mut line = String::new();
     if reader.read_line(&mut line).is_err() || !line.starts_with("220 NuttX FTP Server") {
         return false;
     }
-    if stream.write_all(b"USER anonymous\r\n").is_err() { return false; }
+    if stream.write_all(b"USER anonymous\r\n").is_err() {
+        return false;
+    }
     line.clear();
-    if reader.read_line(&mut line).is_err() { return false; }
+    if reader.read_line(&mut line).is_err() {
+        return false;
+    }
     if line.starts_with("331 ") {
-        if stream.write_all(b"PASS anonymous@\r\n").is_err() { return false; }
+        if stream.write_all(b"PASS anonymous@\r\n").is_err() {
+            return false;
+        }
         line.clear();
-        if reader.read_line(&mut line).is_err() { return false; }
+        if reader.read_line(&mut line).is_err() {
+            return false;
+        }
     }
     if !line.starts_with("230 ") || stream.write_all(b"CWD /jsbsim\r\n").is_err() {
         return false;
     }
     line.clear();
-    if reader.read_line(&mut line).is_err() { return false; }
+    if reader.read_line(&mut line).is_err() {
+        return false;
+    }
     let sd_library = line.starts_with("250 ");
     let missing_sd_library = line.starts_with("550 ");
     let _ = stream.write_all(b"QUIT\r\n");
@@ -136,15 +184,22 @@ pub fn verify(address: Ipv4Addr) -> bool {
 /// neighbors. UDP telemetry establishes the connection independently of FTP,
 /// an ARP entry or broadcast reception support in the board's firmware.
 pub fn heartbeat_candidates(preferred: Option<Ipv4Addr>) -> Vec<Ipv4Addr> {
-    let mut hosts = preferred.filter(Ipv4Addr::is_private).into_iter().collect::<Vec<_>>();
+    let mut hosts = preferred
+        .filter(Ipv4Addr::is_private)
+        .into_iter()
+        .collect::<Vec<_>>();
     if let Ok(arp) = std::fs::read_to_string("/proc/net/arp") {
         for address in candidates(&arp) {
-            if !hosts.contains(&address) { hosts.push(address); }
+            if !hosts.contains(&address) {
+                hosts.push(address);
+            }
         }
     }
     let (broadcasts, defaults) = local_targets();
     for address in defaults.into_iter().chain(broadcasts) {
-        if !hosts.contains(&address) { hosts.push(address); }
+        if !hosts.contains(&address) {
+            hosts.push(address);
+        }
     }
     hosts
 }
@@ -165,7 +220,9 @@ pub fn discover(preferred: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
         return Some(address);
     }
     let arp = std::fs::read_to_string("/proc/net/arp").ok()?;
-    candidates(&arp).into_iter().find(|address| simulator_ftp(*address))
+    candidates(&arp)
+        .into_iter()
+        .find(|address| simulator_ftp(*address))
 }
 
 #[cfg(test)]
@@ -186,13 +243,36 @@ mod tests {
         // The default route can remain on Wi-Fi. Neither Ethernet subnet
         // needs a known board address or an ARP entry to receive a heartbeat.
         let mask = Ipv4Addr::new(255, 255, 255, 0);
-        assert_eq!(ethernet_broadcast("enp0s31f6", true, true,
-            Ipv4Addr::new(192, 168, 3, 109), mask), Some(Ipv4Addr::new(192, 168, 3, 255)));
-        assert_eq!(ethernet_broadcast("enp0s31f6", true, true,
-            Ipv4Addr::new(192, 168, 101, 100), mask), Some(Ipv4Addr::new(192, 168, 101, 255)));
-        assert_eq!(ethernet_broadcast("eth0", true, true,
-            Ipv4Addr::new(172, 20, 4, 1), Ipv4Addr::new(255, 255, 240, 0)),
-            Some(Ipv4Addr::new(172, 20, 15, 255)));
+        assert_eq!(
+            ethernet_broadcast(
+                "enp0s31f6",
+                true,
+                true,
+                Ipv4Addr::new(192, 168, 3, 109),
+                mask
+            ),
+            Some(Ipv4Addr::new(192, 168, 3, 255))
+        );
+        assert_eq!(
+            ethernet_broadcast(
+                "enp0s31f6",
+                true,
+                true,
+                Ipv4Addr::new(192, 168, 101, 100),
+                mask
+            ),
+            Some(Ipv4Addr::new(192, 168, 101, 255))
+        );
+        assert_eq!(
+            ethernet_broadcast(
+                "eth0",
+                true,
+                true,
+                Ipv4Addr::new(172, 20, 4, 1),
+                Ipv4Addr::new(255, 255, 240, 0)
+            ),
+            Some(Ipv4Addr::new(172, 20, 15, 255))
+        );
     }
 
     #[test]
@@ -204,9 +284,16 @@ mod tests {
         }
         assert_eq!(ethernet_broadcast("eth0", false, true, address, mask), None);
         assert_eq!(ethernet_broadcast("eth0", true, false, address, mask), None);
-        assert_eq!(ethernet_broadcast("eth0", true, true, Ipv4Addr::LOCALHOST, mask), None);
-        for mask in [Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST,
-            Ipv4Addr::new(255, 255, 255, 254), Ipv4Addr::new(255, 0, 255, 0)] {
+        assert_eq!(
+            ethernet_broadcast("eth0", true, true, Ipv4Addr::LOCALHOST, mask),
+            None
+        );
+        for mask in [
+            Ipv4Addr::UNSPECIFIED,
+            Ipv4Addr::BROADCAST,
+            Ipv4Addr::new(255, 255, 255, 254),
+            Ipv4Addr::new(255, 0, 255, 0),
+        ] {
             assert_eq!(ethernet_broadcast("eth0", true, true, address, mask), None);
         }
     }
@@ -214,10 +301,14 @@ mod tests {
     #[test]
     fn startup_fallback_does_not_require_arp_or_broadcast_support() {
         let mask = Ipv4Addr::new(255, 255, 255, 0);
-        assert_eq!(startup_hosts(Ipv4Addr::new(192, 168, 101, 100), mask),
-            vec![Ipv4Addr::new(192, 168, 101, 82)]);
-        assert_eq!(startup_hosts(Ipv4Addr::new(192, 168, 3, 109), mask),
-            vec![Ipv4Addr::new(192, 168, 3, 82)]);
+        assert_eq!(
+            startup_hosts(Ipv4Addr::new(192, 168, 101, 100), mask),
+            vec![Ipv4Addr::new(192, 168, 101, 82)]
+        );
+        assert_eq!(
+            startup_hosts(Ipv4Addr::new(192, 168, 3, 109), mask),
+            vec![Ipv4Addr::new(192, 168, 3, 82)]
+        );
         assert!(startup_hosts(Ipv4Addr::new(192, 168, 144, 200), mask).is_empty());
     }
 
@@ -226,9 +317,15 @@ mod tests {
         let telemetry = UdpSocket::bind("127.0.0.1:0").unwrap();
         let board = UdpSocket::bind("127.0.0.1:0").unwrap();
         for socket in [&telemetry, &board] {
-            socket.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
         }
-        send_heartbeat_probes(&telemetry, board.local_addr().unwrap().port(), &[Ipv4Addr::LOCALHOST]);
+        send_heartbeat_probes(
+            &telemetry,
+            board.local_addr().unwrap().port(),
+            &[Ipv4Addr::LOCALHOST],
+        );
         let mut buffer = [0u8; 64];
         let (size, peer) = board.recv_from(&mut buffer).unwrap();
         assert_eq!(&buffer[..size], b"VCMD\x07");

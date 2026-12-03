@@ -3,16 +3,16 @@
 //! NuttX already provides `ftpd_start -4`; using the host `curl` binary keeps
 //! the Tauri bundle small and avoids adding a second asynchronous runtime.
 
+use serde::Serialize;
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
-use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use serde::Serialize;
 
-use crate::usb_file;
 use crate::model_read::{ReadControl, CHANNEL_WAIT};
 use crate::transport::{self, TransportMode};
+use crate::usb_file;
 
 // NuttX ftpd and its small TCP pool are easily exhausted by several curl
 // processes connecting at once.  Serialize every FTP transaction in this
@@ -28,18 +28,26 @@ struct UsbProbe {
 static USB_PROBE: OnceLock<Mutex<UsbProbe>> = OnceLock::new();
 
 fn auto_usb_available() -> bool {
-    let probe = USB_PROBE.get_or_init(|| Mutex::new(UsbProbe {
-        usable: false,
-        checked: None,
-        file_unhealthy_until: None,
-    }));
+    let probe = USB_PROBE.get_or_init(|| {
+        Mutex::new(UsbProbe {
+            usable: false,
+            checked: None,
+            file_unhealthy_until: None,
+        })
+    });
     let Ok(mut probe) = probe.lock() else {
         return false;
     };
-    if probe.file_unhealthy_until.is_some_and(|until| Instant::now() < until) {
+    if probe
+        .file_unhealthy_until
+        .is_some_and(|until| Instant::now() < until)
+    {
         return false;
     }
-    if probe.checked.is_some_and(|checked| checked.elapsed() < Duration::from_secs(2)) {
+    if probe
+        .checked
+        .is_some_and(|checked| checked.elapsed() < Duration::from_secs(2))
+    {
         return probe.usable;
     }
 
@@ -52,16 +60,25 @@ fn auto_usb_available() -> bool {
 }
 
 fn usb_file_transport_error(error: &str) -> bool {
-    error.contains("timed out") || error.contains("USB bulk read failed") ||
-        error.contains("USB bulk write failed") || error.contains("cannot claim USB interface") ||
-        error.contains("USB device ") || error.contains("cannot initialize libusb")
+    error.contains("timed out")
+        || error.contains("USB bulk read failed")
+        || error.contains("USB bulk write failed")
+        || error.contains("cannot claim USB interface")
+        || error.contains("USB device ")
+        || error.contains("cannot initialize libusb")
 }
 
 fn mark_auto_usb_file_unhealthy() {
-    if transport::mode() != TransportMode::Auto { return; }
-    let probe = USB_PROBE.get_or_init(|| Mutex::new(UsbProbe {
-        usable: false, checked: None, file_unhealthy_until: None,
-    }));
+    if transport::mode() != TransportMode::Auto {
+        return;
+    }
+    let probe = USB_PROBE.get_or_init(|| {
+        Mutex::new(UsbProbe {
+            usable: false,
+            checked: None,
+            file_unhealthy_until: None,
+        })
+    });
     if let Ok(mut probe) = probe.lock() {
         probe.usable = false;
         probe.checked = Some(Instant::now());
@@ -80,7 +97,11 @@ pub(crate) fn use_usb() -> bool {
 }
 
 pub fn transport_source() -> &'static str {
-    if use_usb() { "usb-bulk" } else { "nuttx-ftp" }
+    if use_usb() {
+        "usb-bulk"
+    } else {
+        "nuttx-ftp"
+    }
 }
 
 #[derive(Serialize)]
@@ -97,7 +118,9 @@ pub struct LogListing {
 }
 
 fn endpoint() -> Result<String, String> {
-    if crate::sim_backend::active() { return Ok(format!("ftp://127.0.0.1:{}", crate::sim_backend::FTP_PORT)); }
+    if crate::sim_backend::active() {
+        return Ok(format!("ftp://127.0.0.1:{}", crate::sim_backend::FTP_PORT));
+    }
     // The running Tauri dev process can retain an old launcher environment
     // after a Rust hot reload. A board verified by discovery or USB readback
     // must take precedence over that stale FTP URL.
@@ -107,8 +130,8 @@ fn endpoint() -> Result<String, String> {
     if let Ok(url) = std::env::var("NUTTX_FTP_URL") {
         return Ok(url.trim_end_matches('/').to_string());
     }
-    let address = transport::network_host()
-        .ok_or("未发现网口仿真机；请检查网线和仿真机网络服务")?;
+    let address =
+        transport::network_host().ok_or("未发现网口仿真机；请检查网线和仿真机网络服务")?;
     Ok(format!("ftp://{address}"))
 }
 
@@ -119,11 +142,7 @@ fn credentials() -> String {
 }
 
 fn safe_component(value: &str) -> Result<&str, String> {
-    if value.is_empty()
-        || value.contains('/')
-        || value.contains('\\')
-        || value.contains("..")
-    {
+    if value.is_empty() || value.contains('/') || value.contains('\\') || value.contains("..") {
         return Err("invalid remote model name".into());
     }
     Ok(value)
@@ -134,9 +153,10 @@ fn is_day_directory(value: &str) -> bool {
     let full_date = bytes.len() == 10
         && bytes[4] == b'-'
         && bytes[7] == b'-'
-        && bytes.iter().enumerate().all(|(index, byte)| {
-            index == 4 || index == 7 || byte.is_ascii_digit()
-        });
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit());
 
     /* FAT 8.3 directory entries truncate "YYYY-MM-DD" to "YYYY-MM-".
      * Treat that prefix as a date directory too, otherwise completed MCAP
@@ -144,9 +164,10 @@ fn is_day_directory(value: &str) -> bool {
     let fat_date_prefix = bytes.len() == 8
         && bytes[4] == b'-'
         && bytes[7] == b'-'
-        && bytes.iter().enumerate().all(|(index, byte)| {
-            index == 4 || index == 7 || byte.is_ascii_digit()
-        });
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit());
 
     full_date || fat_date_prefix
 }
@@ -161,14 +182,20 @@ fn safe_log_path(value: &str) -> Result<&str, String> {
         [day, file] => is_day_directory(day) && safe_component(file).is_ok(),
         _ => false,
     };
-    if !valid { return Err("invalid remote log path".into()); }
+    if !valid {
+        return Err("invalid remote log path".into());
+    }
     Ok(value)
 }
 
 pub fn log_info_command(file: &str) -> Result<String, String> {
     safe_log_path(file)?;
-    if !file.ends_with(".mcap") || file.len() > 100 ||
-        !file.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b'/')) {
+    if !file.ends_with(".mcap")
+        || file.len() > 100
+        || !file
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b'/'))
+    {
         return Err("invalid MCAP log path".into());
     }
     Ok(format!("jsbsim --mcap-info {file}"))
@@ -182,8 +209,18 @@ fn curl_output_with_control(args: &[&str], control: &ReadControl) -> Result<Vec<
     let _guard = control.lock(&FTP_LOCK, CHANNEL_WAIT, "FTP")?;
     control.check()?;
     let output = Command::new("curl")
-        .args(["--fail", "--silent", "--show-error", "--noproxy", "*",
-               "--disable-epsv", "--connect-timeout", "2", "--max-time", "5"])
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--noproxy",
+            "*",
+            "--disable-epsv",
+            "--connect-timeout",
+            "2",
+            "--max-time",
+            "5",
+        ])
         .args(args)
         .output()
         .map_err(|e| format!("cannot start curl: {e}"))?;
@@ -195,7 +232,12 @@ fn curl_output_with_control(args: &[&str], control: &ReadControl) -> Result<Vec<
     Ok(output.stdout)
 }
 
-fn commit_uploaded_file(auth: &str, temporary: &str, target: &str, backup: &str) -> Result<(), String> {
+fn commit_uploaded_file(
+    auth: &str,
+    temporary: &str,
+    target: &str,
+    backup: &str,
+) -> Result<(), String> {
     // NuttX ftpd closes the control connection after a failed DELE/RNFR, even
     // when curl was told to ignore the quote failure.  Use a unique backup
     // name so every command in the normal replacement path can succeed.
@@ -205,14 +247,29 @@ fn commit_uploaded_file(auth: &str, temporary: &str, target: &str, backup: &str)
         .as_millis();
     let unique_backup = format!("{backup}.{stamp}");
     let output = Command::new("curl")
-        .args(["--fail", "--silent", "--show-error", "--noproxy", "*",
-               "--disable-epsv", "--connect-timeout", "3", "--max-time", "12",
-               "--user", auth,
-               "-Q", &format!("RNFR {target}"),
-               "-Q", &format!("RNTO {unique_backup}"),
-               "-Q", &format!("RNFR {temporary}"),
-               "-Q", &format!("RNTO {target}"),
-               &format!("{}/", endpoint()?)])
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--noproxy",
+            "*",
+            "--disable-epsv",
+            "--connect-timeout",
+            "3",
+            "--max-time",
+            "12",
+            "--user",
+            auth,
+            "-Q",
+            &format!("RNFR {target}"),
+            "-Q",
+            &format!("RNTO {unique_backup}"),
+            "-Q",
+            &format!("RNFR {temporary}"),
+            "-Q",
+            &format!("RNTO {target}"),
+            &format!("{}/", endpoint()?),
+        ])
         .output()
         .map_err(|e| format!("cannot start curl: {e}"))?;
     std::thread::sleep(Duration::from_millis(300));
@@ -225,12 +282,25 @@ fn commit_uploaded_file(auth: &str, temporary: &str, target: &str, backup: &str)
     // the socket and commit the already complete temporary file directly.
     std::thread::sleep(Duration::from_millis(500));
     let retry = Command::new("curl")
-        .args(["--fail", "--silent", "--show-error", "--noproxy", "*",
-               "--disable-epsv", "--connect-timeout", "3", "--max-time", "10",
-               "--user", auth,
-               "-Q", &format!("RNFR {temporary}"),
-               "-Q", &format!("RNTO {target}"),
-               &format!("{}/", endpoint()?)])
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--noproxy",
+            "*",
+            "--disable-epsv",
+            "--connect-timeout",
+            "3",
+            "--max-time",
+            "10",
+            "--user",
+            auth,
+            "-Q",
+            &format!("RNFR {temporary}"),
+            "-Q",
+            &format!("RNTO {target}"),
+            &format!("{}/", endpoint()?),
+        ])
         .output()
         .map_err(|e| format!("cannot start curl: {e}"))?;
     std::thread::sleep(Duration::from_millis(300));
@@ -247,18 +317,39 @@ fn verify_uploaded_file(auth: &str, path: &str, expected: &[u8]) -> Result<(), S
     verify_uploaded_file_with_progress(auth, path, expected, |_| {})
 }
 
-fn verify_uploaded_file_with_progress(auth: &str, path: &str, expected: &[u8],
-    mut progress: impl FnMut(u64)) -> Result<(), String> {
+fn verify_uploaded_file_with_progress(
+    auth: &str,
+    path: &str,
+    expected: &[u8],
+    mut progress: impl FnMut(u64),
+) -> Result<(), String> {
     let url = format!("{}{}", endpoint()?, path);
     // Collision maps can be tens of MiB. Keep a finite, size-aware budget
     // instead of applying the 15-second small-XML limit to every asset.
     let max_seconds = (15 + expected.len().div_ceil(100 * 1024)).to_string();
     let mut child = Command::new("curl")
-        .args(["--fail", "--silent", "--show-error", "--noproxy", "*",
-               "--disable-epsv", "--connect-timeout", "3", "--max-time", &max_seconds,
-               "--speed-limit", "1024", "--speed-time", "15",
-               "--user", auth, &url])
-        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--noproxy",
+            "*",
+            "--disable-epsv",
+            "--connect-timeout",
+            "3",
+            "--max-time",
+            &max_seconds,
+            "--speed-limit",
+            "1024",
+            "--speed-time",
+            "15",
+            "--user",
+            auth,
+            &url,
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|error| format!("cannot read back uploaded file: {error}"))?;
     let mut stdout = child.stdout.take().ok_or("curl stdout unavailable")?;
     let mut buffer = [0u8; 16 * 1024];
@@ -276,24 +367,39 @@ fn verify_uploaded_file_with_progress(auth: &str, path: &str, expected: &[u8],
                 }
                 offset += count;
                 if notified.elapsed() >= Duration::from_millis(100) {
-                    progress(offset as u64); notified = Instant::now();
+                    progress(offset as u64);
+                    notified = Instant::now();
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => { read_error = Some(format!("cannot read back {path}: {error}")); break; }
+            Err(error) => {
+                read_error = Some(format!("cannot read back {path}: {error}"));
+                break;
+            }
         }
     }
     drop(stdout);
-    if read_error.is_some() { let _ = child.kill(); }
-    let output = child.wait_with_output().map_err(|error| format!("cannot finish readback: {error}"))?;
-    if let Some(error) = read_error { return Err(error); }
+    if read_error.is_some() {
+        let _ = child.kill();
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("cannot finish readback: {error}"))?;
+    if let Some(error) = read_error {
+        return Err(error);
+    }
     if !output.status.success() {
-        return Err(format!("cannot read back {path}: {}",
-                           String::from_utf8_lossy(&output.stderr).trim()));
+        return Err(format!(
+            "cannot read back {path}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
     if offset != expected.len() {
-        return Err(format!("uploaded file differs on SD card: {path} (expected {} bytes, read {} bytes)",
-                           expected.len(), offset));
+        return Err(format!(
+            "uploaded file differs on SD card: {path} (expected {} bytes, read {} bytes)",
+            expected.len(),
+            offset
+        ));
     }
     progress(offset as u64);
     Ok(())
@@ -302,7 +408,10 @@ fn verify_uploaded_file_with_progress(auth: &str, path: &str, expected: &[u8],
 fn list_directory(path: &str) -> Result<Vec<String>, String> {
     let path = path.trim_matches('/');
     if use_usb() {
-        let built_in = usb_file::list(&format!("romfs/jsbsim{}{path}", if path.is_empty() { "" } else { "/" }));
+        let built_in = usb_file::list(&format!(
+            "romfs/jsbsim{}{path}",
+            if path.is_empty() { "" } else { "/" }
+        ));
         if let Err(error) = &built_in {
             if transport::mode() == TransportMode::Auto && usb_file_transport_error(error) {
                 mark_auto_usb_file_unhealthy();
@@ -310,26 +419,34 @@ fn list_directory(path: &str) -> Result<Vec<String>, String> {
                     .map_err(|ftp_error| format!("{error}; FTP fallback failed: {ftp_error}"));
             }
         }
-        let user = usb_file::list(&format!("jsbsim{}{path}", if path.is_empty() { "" } else { "/" }));
+        let user = usb_file::list(&format!(
+            "jsbsim{}{path}",
+            if path.is_empty() { "" } else { "/" }
+        ));
         let mut entries = match (built_in, user) {
-            (Ok(mut built_in), Ok(user)) => { built_in.extend(user); built_in },
+            (Ok(mut built_in), Ok(user)) => {
+                built_in.extend(user);
+                built_in
+            }
             (Ok(built_in), Err(_)) => built_in,
             (Err(_), Ok(user)) => user,
             (Err(built_in_error), Err(error)) => {
                 if transport::mode() == TransportMode::Auto {
-                    if usb_file_transport_error(&built_in_error) || usb_file_transport_error(&error) {
+                    if usb_file_transport_error(&built_in_error) || usb_file_transport_error(&error)
+                    {
                         mark_auto_usb_file_unhealthy();
                     }
                     return list_network_directory(path)
                         .map_err(|ftp_error| format!("{error}; FTP fallback failed: {ftp_error}"));
                 }
                 return Err(error);
-            },
-        }.into_iter()
-            .filter(|entry| path != "aircraft" || entry.directory)
-            .map(|entry| entry.name)
-            .filter(|name| safe_component(name).is_ok())
-            .collect::<Vec<_>>();
+            }
+        }
+        .into_iter()
+        .filter(|entry| path != "aircraft" || entry.directory)
+        .map(|entry| entry.name)
+        .filter(|name| safe_component(name).is_ok())
+        .collect::<Vec<_>>();
         entries.sort();
         entries.dedup();
         return Ok(entries);
@@ -343,23 +460,32 @@ fn list_network_directory(path: &str) -> Result<Vec<String>, String> {
     // connected, its read-only file service can supply the missing ROMFS
     // entries without changing the selected network simulation transport.
     let built_in = crate::romfs_network::list(path).or_else(|nsh_error| {
-        let usb_path = format!("romfs/jsbsim{}{path}", if path.is_empty() { "" } else { "/" });
+        let usb_path = format!(
+            "romfs/jsbsim{}{path}",
+            if path.is_empty() { "" } else { "/" }
+        );
         usb_file::list(&usb_path)
-            .map(|entries| entries.into_iter()
-                .filter(|entry| path != "aircraft" || entry.directory)
-                .map(|entry| entry.name)
-                .filter(|name| safe_component(name).is_ok())
-                .collect())
+            .map(|entries| {
+                entries
+                    .into_iter()
+                    .filter(|entry| path != "aircraft" || entry.directory)
+                    .map(|entry| entry.name)
+                    .filter(|name| safe_component(name).is_ok())
+                    .collect()
+            })
             .map_err(|usb_error| format!("NSH: {nsh_error}; USB ROMFS: {usb_error}"))
     });
     let user = list_ftp_directory(path);
     let mut entries = match (built_in, user) {
-        (Ok(mut built_in), Ok(user)) => { built_in.extend(user); built_in },
+        (Ok(mut built_in), Ok(user)) => {
+            built_in.extend(user);
+            built_in
+        }
         (Ok(built_in), Err(_)) => built_in,
         (Err(_), Ok(user)) => user,
         (Err(romfs_error), Err(ftp_error)) => {
             return Err(format!("ROMFS: {romfs_error}; FTP: {ftp_error}"));
-        },
+        }
     };
     entries.sort();
     entries.dedup();
@@ -368,7 +494,11 @@ fn list_network_directory(path: &str) -> Result<Vec<String>, String> {
 
 fn list_ftp_directory(path: &str) -> Result<Vec<String>, String> {
     let path = path.trim_matches('/');
-    let url = format!("{}/jsbsim{}{path}/", endpoint()?, if path.is_empty() { "" } else { "/" });
+    let url = format!(
+        "{}/jsbsim{}{path}/",
+        endpoint()?,
+        if path.is_empty() { "" } else { "/" }
+    );
     let auth = credentials();
     let bytes = curl_output(&["--user", &auth, "--list-only", &url])?;
     let mut entries: Vec<String> = String::from_utf8_lossy(&bytes)
@@ -387,32 +517,41 @@ fn read_usb_library(path: &str, built_in_first: bool) -> Result<String, String> 
     read_usb_library_with_control(path, built_in_first, &ReadControl::default())
 }
 
-fn read_usb_library_with_control(path: &str, built_in_first: bool, control: &ReadControl) -> Result<String, String> {
+fn read_usb_library_with_control(
+    path: &str,
+    built_in_first: bool,
+    control: &ReadControl,
+) -> Result<String, String> {
     control.check()?;
     let built_in = format!("romfs/jsbsim/{path}");
     let user = format!("jsbsim/{path}");
-    let (first, second) = if built_in_first { (&built_in, &user) } else { (&user, &built_in) };
+    let (first, second) = if built_in_first {
+        (&built_in, &user)
+    } else {
+        (&user, &built_in)
+    };
     match usb_file::read_text_with_control(first, control) {
         Ok(content) => Ok(content),
         Err(first_error) => {
             control.check()?;
             if transport::mode() == TransportMode::Auto && usb_file_transport_error(&first_error) {
                 mark_auto_usb_file_unhealthy();
-                return read_ftp_library_with_control(path, control)
-                    .map_err(|ftp_error| format!("{first_error}; FTP fallback failed: {ftp_error}"));
+                return read_ftp_library_with_control(path, control).map_err(|ftp_error| {
+                    format!("{first_error}; FTP fallback failed: {ftp_error}")
+                });
             }
             match usb_file::read_text_with_control(second, control) {
-            Ok(content) => Ok(content),
-            Err(error) if transport::mode() == TransportMode::Auto => {
-                if usb_file_transport_error(&first_error) || usb_file_transport_error(&error) {
-                    mark_auto_usb_file_unhealthy();
+                Ok(content) => Ok(content),
+                Err(error) if transport::mode() == TransportMode::Auto => {
+                    if usb_file_transport_error(&first_error) || usb_file_transport_error(&error) {
+                        mark_auto_usb_file_unhealthy();
+                    }
+                    read_ftp_library_with_control(path, control)
+                        .map_err(|ftp_error| format!("{error}; FTP fallback failed: {ftp_error}"))
                 }
-                read_ftp_library_with_control(path, control)
-                    .map_err(|ftp_error| format!("{error}; FTP fallback failed: {ftp_error}"))
+                Err(error) => Err(error),
             }
-            Err(error) => Err(error),
-            }
-        },
+        }
     }
 }
 
@@ -429,11 +568,14 @@ fn read_ftp_library_with_control(path: &str, control: &ReadControl) -> Result<St
         curl_output_with_control(&["--user", &auth, &url], control)
     };
     match sd_read() {
-        Ok(bytes) => String::from_utf8(bytes)
-            .map_err(|error| format!("remote text is not UTF-8: {error}")),
+        Ok(bytes) => {
+            String::from_utf8(bytes).map_err(|error| format!("remote text is not UTF-8: {error}"))
+        }
         Err(ftp_error) => crate::romfs_network::read_text_with_control(path, control)
-            .or_else(|nsh_error| usb_file::read_text_with_control(&format!("romfs/jsbsim/{path}"), control)
-                .map_err(|usb_error| format!("NSH: {nsh_error}; USB ROMFS: {usb_error}")))
+            .or_else(|nsh_error| {
+                usb_file::read_text_with_control(&format!("romfs/jsbsim/{path}"), control)
+                    .map_err(|usb_error| format!("NSH: {nsh_error}; USB ROMFS: {usb_error}"))
+            })
             .map_err(|romfs_error| format!("FTP: {ftp_error}; ROMFS: {romfs_error}")),
     }
 }
@@ -459,26 +601,43 @@ fn list_ftp_relative(path: &str) -> Result<Vec<String>, String> {
         let usb_entries = usb_file::list(path);
         if let Ok(entries) = usb_entries {
             return Ok(entries.into_iter().map(|entry| entry.name).collect());
-        } else { return Err(usb_entries.unwrap_err()); }
+        } else {
+            return Err(usb_entries.unwrap_err());
+        }
     }
     list_network_ftp_relative(path)
 }
 
 fn list_network_ftp_relative(path: &str) -> Result<Vec<String>, String> {
-    if !path.is_empty() { safe_relative_path(path)?; }
-    let url = format!("{}/{}", endpoint()?, if path.is_empty() { String::new() }
-                      else { format!("{}/", path.trim_matches('/')) });
+    if !path.is_empty() {
+        safe_relative_path(path)?;
+    }
+    let url = format!(
+        "{}/{}",
+        endpoint()?,
+        if path.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", path.trim_matches('/'))
+        }
+    );
     let auth = credentials();
     let bytes = curl_output(&["--user", &auth, "--list-only", &url])?;
-    Ok(String::from_utf8_lossy(&bytes).lines().map(str::trim)
+    Ok(String::from_utf8_lossy(&bytes)
+        .lines()
+        .map(str::trim)
         .filter(|name| !name.is_empty() && safe_component(name.trim_end_matches('/')).is_ok())
-        .map(|name| name.trim_end_matches('/').to_string()).collect())
+        .map(|name| name.trim_end_matches('/').to_string())
+        .collect())
 }
 
 fn log_ftp_host() -> Result<std::net::Ipv4Addr, String> {
-    if crate::sim_backend::active() { return Ok(std::net::Ipv4Addr::LOCALHOST); }
+    if crate::sim_backend::active() {
+        return Ok(std::net::Ipv4Addr::LOCALHOST);
+    }
     let url = endpoint()?;
-    url.strip_prefix("ftp://").and_then(|host| host.parse().ok())
+    url.strip_prefix("ftp://")
+        .and_then(|host| host.parse().ok())
         .ok_or_else(|| "无法通过控制台检查此 FTP 地址的日志服务".into())
 }
 
@@ -487,7 +646,10 @@ fn check_log_storage(session: &mut crate::romfs_network::NshSession<'_>) -> Resu
     // when mounting SIMDATA failed. An empty listing must not hide that failure.
     if session.command("uname -a")?.contains("orangepi-5-plus") {
         let mounts = session.command("mount")?;
-        if !mounts.lines().any(|line| line.trim() == "/mnt/home type ext4") {
+        if !mounts
+            .lines()
+            .any(|line| line.trim() == "/mnt/home type ext4")
+        {
             return Err("仿真机 SSD 数据分区未挂载（/mnt/home），暂时无法读取历史日志；请检查板端 ext4 挂载错误".into());
         }
     }
@@ -497,18 +659,22 @@ fn check_log_storage(session: &mut crate::romfs_network::NshSession<'_>) -> Resu
 fn network_log_directory() -> Result<(String, Vec<String>), String> {
     let entries = match list_network_ftp_relative("") {
         Ok(entries) => entries,
-        Err(error) if error.contains("curl: (7)") ||
-            (error.contains("curl: (28)") && error.contains("Failed to connect")) => {
+        Err(error)
+            if error.contains("curl: (7)")
+                || (error.contains("curl: (28)") && error.contains("Failed to connect")) =>
+        {
             // Recover the existing service without rebooting the simulator or
             // attempting any disk repair. Pin NSH to the failed FTP endpoint.
             crate::romfs_network::with_host_session(log_ftp_host()?, |session| {
                 check_log_storage(session)?;
                 let output = session.command("ftpd_start -4")?;
-                if output.contains("nsh:") || output.contains("failed") || output.contains("ERROR") {
+                if output.contains("nsh:") || output.contains("failed") || output.contains("ERROR")
+                {
                     return Err(format!("仿真机文件服务启动失败：{}", output.trim()));
                 }
                 Ok(())
-            }).map_err(|reason| format!("无法连接仿真机文件服务：{reason}（{error}）"))?;
+            })
+            .map_err(|reason| format!("无法连接仿真机文件服务：{reason}（{error}）"))?;
             list_network_ftp_relative("")?
         }
         Err(error) => return Err(error),
@@ -519,7 +685,9 @@ fn network_log_directory() -> Result<(String, Vec<String>), String> {
         // failure should replace an otherwise valid directory response.
         if let Ok(host) = log_ftp_host() {
             if let Err(error) = crate::romfs_network::with_host_session(host, check_log_storage) {
-                if error.starts_with("仿真机 SSD 数据分区未挂载") { return Err(error); }
+                if error.starts_with("仿真机 SSD 数据分区未挂载") {
+                    return Err(error);
+                }
             }
         }
     }
@@ -528,8 +696,12 @@ fn network_log_directory() -> Result<(String, Vec<String>), String> {
 }
 
 fn select_network_log_root(entries: &[String]) -> Result<&'static str, String> {
-    if entries.iter().any(|name| name == "LOG") { return Ok("LOG"); }
-    if entries.iter().any(|name| name == "jsbsim") { return Ok("jsbsim/LOG"); }
+    if entries.iter().any(|name| name == "LOG") {
+        return Ok("LOG");
+    }
+    if entries.iter().any(|name| name == "jsbsim") {
+        return Ok("jsbsim/LOG");
+    }
     Err("仿真机文件服务中没有日志目录（LOG 或 jsbsim/LOG）；请检查日志存储是否已挂载".into())
 }
 
@@ -550,56 +722,107 @@ fn log_name_timestamp(name: &str) -> Option<String> {
 
 fn log_info(name: String, root: &str) -> LogFileInfo {
     if use_usb() {
-        let size = usb_file::stat(&format!("LOG/{name}")).ok().map(|entry| entry.size);
-        return LogFileInfo { modified: log_name_timestamp(&name), name, size };
+        let size = usb_file::stat(&format!("LOG/{name}"))
+            .ok()
+            .map(|entry| entry.size);
+        return LogFileInfo {
+            modified: log_name_timestamp(&name),
+            name,
+            size,
+        };
     }
     let Ok(ftp_endpoint) = endpoint() else {
-        return LogFileInfo { modified: log_name_timestamp(&name), name, size: None };
+        return LogFileInfo {
+            modified: log_name_timestamp(&name),
+            name,
+            size: None,
+        };
     };
     let url = format!("{}/{root}/{}", ftp_endpoint, name);
     let auth = credentials();
     let output = Command::new("curl")
-        .args(["--silent", "--show-error", "--noproxy", "*", "--disable-epsv",
-               "--connect-timeout", "2", "--max-time", "4", "--user", &auth, "--head", &url])
+        .args([
+            "--silent",
+            "--show-error",
+            "--noproxy",
+            "*",
+            "--disable-epsv",
+            "--connect-timeout",
+            "2",
+            "--max-time",
+            "4",
+            "--user",
+            &auth,
+            "--head",
+            &url,
+        ])
         .output();
     let mut size = None;
     let mut modified = None;
     if let Ok(output) = output {
         if output.status.success() {
             for line in String::from_utf8_lossy(&output.stdout).lines() {
-                let (key, value) = match line.split_once(':') { Some(value) => value, None => continue };
-                if key.eq_ignore_ascii_case("content-length") { size = value.trim().parse().ok(); }
-                if key.eq_ignore_ascii_case("last-modified") { modified = Some(value.trim().to_string()); }
+                let (key, value) = match line.split_once(':') {
+                    Some(value) => value,
+                    None => continue,
+                };
+                if key.eq_ignore_ascii_case("content-length") {
+                    size = value.trim().parse().ok();
+                }
+                if key.eq_ignore_ascii_case("last-modified") {
+                    modified = Some(value.trim().to_string());
+                }
             }
         }
     }
-    LogFileInfo { modified: modified.or_else(|| log_name_timestamp(&name)), name, size }
+    LogFileInfo {
+        modified: modified.or_else(|| log_name_timestamp(&name)),
+        name,
+        size,
+    }
 }
 
 pub fn list_logs() -> Result<LogListing, String> {
-    let (root, entries) = if use_usb() { ("LOG".to_string(), list_ftp_relative("LOG")?) }
-                          else { network_log_directory()? };
+    let (root, entries) = if use_usb() {
+        ("LOG".to_string(), list_ftp_relative("LOG")?)
+    } else {
+        network_log_directory()?
+    };
     let mut files = Vec::new();
     for entry in entries {
         if entry.to_ascii_lowercase().ends_with(".mcap") {
             files.push(entry);
         } else if is_day_directory(&entry) {
             let day_files = list_ftp_relative(&format!("{root}/{entry}"))?;
-            files.extend(day_files.into_iter()
-                .filter(|name| name.to_ascii_lowercase().ends_with(".mcap"))
-                .map(|name| format!("{entry}/{name}")));
+            files.extend(
+                day_files
+                    .into_iter()
+                    .filter(|name| name.to_ascii_lowercase().ends_with(".mcap"))
+                    .map(|name| format!("{entry}/{name}")),
+            );
         }
     }
     files.sort();
     files.reverse();
-    Ok(LogListing { files: files.into_iter().map(|name| log_info(name, &root)).collect(), root })
+    Ok(LogListing {
+        files: files
+            .into_iter()
+            .map(|name| log_info(name, &root))
+            .collect(),
+        root,
+    })
 }
 
-pub fn log_download_directory(configured_directory: Option<&str>) -> Result<std::path::PathBuf, String> {
-    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE"))
+pub fn log_download_directory(
+    configured_directory: Option<&str>,
+) -> Result<std::path::PathBuf, String> {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
         .map_err(|_| "user home directory is not available")?;
     let requested = configured_directory.unwrap_or("~/Downloads/JSBSim-Logs");
-    let requested = requested.strip_prefix("~/").map(|tail| format!("{home}/{tail}"))
+    let requested = requested
+        .strip_prefix("~/")
+        .map(|tail| format!("{home}/{tail}"))
         .unwrap_or_else(|| requested.to_string());
     let directory = std::path::PathBuf::from(requested);
     if !directory.is_absolute() || !directory.starts_with(&home) {
@@ -608,9 +831,14 @@ pub fn log_download_directory(configured_directory: Option<&str>) -> Result<std:
     Ok(directory)
 }
 
-fn log_download_paths(file: &str, configured_directory: Option<&str>) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+fn log_download_paths(
+    file: &str,
+    configured_directory: Option<&str>,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
     let file = safe_log_path(file)?;
-    if !file.to_ascii_lowercase().ends_with(".mcap") { return Err("remote file is not MCAP".into()); }
+    if !file.to_ascii_lowercase().ends_with(".mcap") {
+        return Err("remote file is not MCAP".into());
+    }
     let directory = log_download_directory(configured_directory)?;
     let local_name = file.rsplit('/').next().ok_or("invalid remote log path")?;
     let target = directory.join(local_name);
@@ -618,21 +846,31 @@ fn log_download_paths(file: &str, configured_directory: Option<&str>) -> Result<
     Ok((target, partial))
 }
 
-pub fn log_download_partial_path(file: &str, configured_directory: Option<&str>) -> Result<std::path::PathBuf, String> {
+pub fn log_download_partial_path(
+    file: &str,
+    configured_directory: Option<&str>,
+) -> Result<std::path::PathBuf, String> {
     log_download_paths(file, configured_directory).map(|(_, partial)| partial)
 }
 
 pub fn complete_mcap_file(path: &std::path::Path) -> bool {
     use std::io::{Read, Seek, SeekFrom};
     const MAGIC: [u8; 8] = [0x89, b'M', b'C', b'A', b'P', b'0', b'\r', b'\n'];
-    if !std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file() && metadata.len() >= 16) {
+    if !std::fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.file_type().is_file() && metadata.len() >= 16)
+    {
         return false;
     }
-    let Ok(mut file) = std::fs::File::open(path) else { return false; };
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
     let mut first = [0u8; 8];
     let mut last = [0u8; 8];
-    file.read_exact(&mut first).is_ok() && file.seek(SeekFrom::End(-8)).is_ok()
-        && file.read_exact(&mut last).is_ok() && first == MAGIC && last == MAGIC
+    file.read_exact(&mut first).is_ok()
+        && file.seek(SeekFrom::End(-8)).is_ok()
+        && file.read_exact(&mut last).is_ok()
+        && first == MAGIC
+        && last == MAGIC
 }
 
 const MCAP_MAGIC: [u8; 8] = [0x89, b'M', b'C', b'A', b'P', b'0', b'\r', b'\n'];
@@ -641,7 +879,9 @@ fn check_remote_mcap_header(url: &str, auth: &str) -> Result<(), String> {
     let prefix = curl_output(&["--user", auth, "--range", "0-7", url])
         .map_err(|error| format!("读取仿真机日志文件头失败：{error}"))?;
     if prefix.as_slice() != MCAP_MAGIC {
-        return Err("仿真机上的日志文件头无效，无法用 PlotJuggler 打开（可能是存储或传输数据损坏）".into());
+        return Err(
+            "仿真机上的日志文件头无效，无法用 PlotJuggler 打开（可能是存储或传输数据损坏）".into(),
+        );
     }
     Ok(())
 }
@@ -650,17 +890,29 @@ fn check_usb_mcap_header(file: &str) -> Result<(), String> {
     let prefix = usb_file::read_prefix(&format!("LOG/{file}"), MCAP_MAGIC.len())
         .map_err(|error| format!("通过 USB 读取仿真机日志文件头失败：{error}"))?;
     if prefix.as_slice() != MCAP_MAGIC {
-        return Err("仿真机上的日志文件头无效，无法用 PlotJuggler 打开（可能是存储数据损坏）".into());
+        return Err(
+            "仿真机上的日志文件头无效，无法用 PlotJuggler 打开（可能是存储数据损坏）".into(),
+        );
     }
     Ok(())
 }
 
-pub fn download_log(file: &str, configured_directory: Option<&str>, expected_size: Option<u64>, for_viewing: bool) -> Result<String, String> {
+pub fn download_log(
+    file: &str,
+    configured_directory: Option<&str>,
+    expected_size: Option<u64>,
+    for_viewing: bool,
+) -> Result<String, String> {
     let file = safe_log_path(file)?;
     let (target, partial) = log_download_paths(file, configured_directory)?;
-    let size_matches = |path: &std::path::Path| std::fs::symlink_metadata(path).is_ok_and(|metadata|
-        metadata.file_type().is_file() && expected_size.is_none_or(|size| metadata.len() == size));
-    let usable = |path: &std::path::Path| size_matches(path) && (!for_viewing || complete_mcap_file(path));
+    let size_matches = |path: &std::path::Path| {
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+            metadata.file_type().is_file()
+                && expected_size.is_none_or(|size| metadata.len() == size)
+        })
+    };
+    let usable =
+        |path: &std::path::Path| size_matches(path) && (!for_viewing || complete_mcap_file(path));
     // Finalized MCAP names are unique. Reopening a previously downloaded log
     // must not start another multi-minute transfer from the board.
     if usable(&target) {
@@ -670,19 +922,62 @@ pub fn download_log(file: &str, configured_directory: Option<&str>, expected_siz
         .map_err(|e| format!("cannot create download directory: {e}"))?;
     let valid_partial = || usable(&partial);
     let ftp_transfer = || -> Result<(), String> {
-        let url = network_log_url(file)?; let auth = credentials();
-        match if for_viewing { check_remote_mcap_header(&url, &auth) } else { Ok(()) } {
+        let url = network_log_url(file)?;
+        let auth = credentials();
+        match if for_viewing {
+            check_remote_mcap_header(&url, &auth)
+        } else {
+            Ok(())
+        } {
             Err(error) => Err(error),
             Ok(()) => {
                 let mut result = Err("FTP 日志下载未开始".to_string());
                 for attempt in 1..=2 {
-                    let output = Command::new("curl").args(["--fail", "--silent", "--show-error", "--noproxy", "*", "--disable-epsv", "--connect-timeout", "3", "--speed-limit", "1024", "--speed-time", "30", "--user", &auth, "--output"])
-                        .arg(&partial).arg(&url).output().map_err(|e| format!("cannot start curl: {e}"))?;
-                    result = if output.status.success() && valid_partial() { Ok(()) }
-                        else if output.status.success() { Err(format!("FTP 第 {attempt} 次下载不完整{}", if for_viewing { "或 MCAP 文件头/文件尾无效" } else { "" })) }
-                        else { Err(format!("FTP 第 {attempt} 次下载失败：{}", String::from_utf8_lossy(&output.stderr).trim())) };
-                    if result.is_ok() { break; }
-                    if attempt == 1 { std::thread::sleep(Duration::from_millis(300)); }
+                    let output = Command::new("curl")
+                        .args([
+                            "--fail",
+                            "--silent",
+                            "--show-error",
+                            "--noproxy",
+                            "*",
+                            "--disable-epsv",
+                            "--connect-timeout",
+                            "3",
+                            "--speed-limit",
+                            "1024",
+                            "--speed-time",
+                            "30",
+                            "--user",
+                            &auth,
+                            "--output",
+                        ])
+                        .arg(&partial)
+                        .arg(&url)
+                        .output()
+                        .map_err(|e| format!("cannot start curl: {e}"))?;
+                    result = if output.status.success() && valid_partial() {
+                        Ok(())
+                    } else if output.status.success() {
+                        Err(format!(
+                            "FTP 第 {attempt} 次下载不完整{}",
+                            if for_viewing {
+                                "或 MCAP 文件头/文件尾无效"
+                            } else {
+                                ""
+                            }
+                        ))
+                    } else {
+                        Err(format!(
+                            "FTP 第 {attempt} 次下载失败：{}",
+                            String::from_utf8_lossy(&output.stderr).trim()
+                        ))
+                    };
+                    if result.is_ok() {
+                        break;
+                    }
+                    if attempt == 1 {
+                        std::thread::sleep(Duration::from_millis(300));
+                    }
                 }
                 result
             }
@@ -690,35 +985,63 @@ pub fn download_log(file: &str, configured_directory: Option<&str>, expected_siz
     };
     let using_usb = use_usb();
     let mut transfer = if using_usb {
-        (if for_viewing { check_usb_mcap_header(file) } else { Ok(()) }).and_then(|()|
-            usb_file::download_to(&format!("LOG/{file}"), &partial).map(|_| ()))
-    } else { ftp_transfer() };
-    if transport::mode() == TransportMode::Auto && using_usb && (transfer.is_err() || !valid_partial()) {
-        let first_error = transfer.err().unwrap_or_else(|| "USB 收到的日志不完整".into());
+        (if for_viewing {
+            check_usb_mcap_header(file)
+        } else {
+            Ok(())
+        })
+        .and_then(|()| usb_file::download_to(&format!("LOG/{file}"), &partial).map(|_| ()))
+    } else {
+        ftp_transfer()
+    };
+    if transport::mode() == TransportMode::Auto
+        && using_usb
+        && (transfer.is_err() || !valid_partial())
+    {
+        let first_error = transfer
+            .err()
+            .unwrap_or_else(|| "USB 收到的日志不完整".into());
         transfer = ftp_transfer().map_err(|error| format!("USB 通道失败：{first_error}；{error}"));
     }
-    if transport::mode() == TransportMode::Auto && !using_usb && (transfer.is_err() || !valid_partial()) {
-        let first_error = transfer.err().unwrap_or_else(|| "FTP 收到的日志不完整".into());
-        transfer = (if for_viewing { check_usb_mcap_header(file) } else { Ok(()) }).and_then(|()|
-            usb_file::download_to(&format!("LOG/{file}"), &partial).map(|_| ()))
-            .map_err(|error| format!("{first_error}；USB 备用通道失败：{error}"));
+    if transport::mode() == TransportMode::Auto
+        && !using_usb
+        && (transfer.is_err() || !valid_partial())
+    {
+        let first_error = transfer
+            .err()
+            .unwrap_or_else(|| "FTP 收到的日志不完整".into());
+        transfer = (if for_viewing {
+            check_usb_mcap_header(file)
+        } else {
+            Ok(())
+        })
+        .and_then(|()| usb_file::download_to(&format!("LOG/{file}"), &partial).map(|_| ()))
+        .map_err(|error| format!("{first_error}；USB 备用通道失败：{error}"));
     }
     if let Err(error) = transfer {
         let _ = std::fs::remove_file(&partial);
         return Err(error);
     }
-    let size = std::fs::metadata(&partial).map(|value| value.len()).unwrap_or(0);
+    let size = std::fs::metadata(&partial)
+        .map(|value| value.len())
+        .unwrap_or(0);
     if !valid_partial() {
         let _ = std::fs::remove_file(&partial);
-        return Err(format!("日志下载不完整：已收到 {size} 字节，预期 {} 字节", expected_size.map_or("未知".into(), |value| value.to_string())));
+        return Err(format!(
+            "日志下载不完整：已收到 {size} 字节，预期 {} 字节",
+            expected_size.map_or("未知".into(), |value| value.to_string())
+        ));
     }
-    std::fs::rename(&partial, &target).map_err(|e| format!("cannot finalize downloaded log: {e}"))?;
+    std::fs::rename(&partial, &target)
+        .map_err(|e| format!("cannot finalize downloaded log: {e}"))?;
     Ok(target.to_string_lossy().to_string())
 }
 
 pub fn delete_log(file: &str) -> Result<(), String> {
     let file = safe_log_path(file)?;
-    if !file.to_ascii_lowercase().ends_with(".mcap") { return Err("remote file is not MCAP".into()); }
+    if !file.to_ascii_lowercase().ends_with(".mcap") {
+        return Err("remote file is not MCAP".into());
+    }
     if use_usb() {
         return usb_file::delete(&format!("LOG/{file}"));
     }
@@ -730,14 +1053,32 @@ pub fn delete_log(file: &str) -> Result<(), String> {
     let (root, _) = network_log_directory()?;
     let command = format!("DELE /{root}/{file}");
     let output = Command::new("curl")
-        .args(["--fail", "--silent", "--show-error", "--noproxy", "*",
-               "--disable-epsv", "--connect-timeout", "3", "--max-time", "8",
-               "--user", &auth, "-Q", &command, &url])
-        .output().map_err(|e| format!("cannot start curl: {e}"))?;
-    if output.status.success() { Ok(()) }
-    else {
-        Err(format!("FTP log delete failed: {}",
-                    String::from_utf8_lossy(&output.stderr).trim()))
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--noproxy",
+            "*",
+            "--disable-epsv",
+            "--connect-timeout",
+            "3",
+            "--max-time",
+            "8",
+            "--user",
+            &auth,
+            "-Q",
+            &command,
+            &url,
+        ])
+        .output()
+        .map_err(|e| format!("cannot start curl: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "FTP log delete failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
     }
 }
 
@@ -746,7 +1087,9 @@ pub fn list_dsdl_files() -> Result<Vec<String>, String> {
     let mut queue = VecDeque::from([(root.clone(), 0usize)]);
     let mut files = Vec::new();
     while let Some((dir, depth)) = queue.pop_front() {
-        if depth > 14 || files.len() > 5000 { continue; }
+        if depth > 14 || files.len() > 5000 {
+            continue;
+        }
         let entries = match list_ftp_relative(&dir) {
             Ok(entries) => entries,
             Err(error) if dir == root => {
@@ -758,7 +1101,11 @@ pub fn list_dsdl_files() -> Result<Vec<String>, String> {
             let path = format!("{}/{}", dir, entry);
             let lower = entry.to_ascii_lowercase();
             if lower.ends_with(".dsdl") || lower.ends_with(".uavcan") {
-                files.push(path.strip_prefix(&format!("{}/", root)).unwrap_or(&path).to_string());
+                files.push(
+                    path.strip_prefix(&format!("{}/", root))
+                        .unwrap_or(&path)
+                        .to_string(),
+                );
             } else if !entry.contains('.') {
                 queue.push_back((path, depth + 1));
             }
@@ -800,6 +1147,156 @@ pub fn download_path_with_control(path: &str, control: &ReadControl) -> Result<S
     read_ftp_library_with_control(path, control)
 }
 
+/// Version archives live only on the writable SD volume. A failed listing
+/// counts as an empty history only when the parent confirms it is absent.
+pub(crate) fn sd_directory(path: &str) -> Result<Vec<String>, String> {
+    let entries = |dir: &str| list_ftp_relative(format!("jsbsim/{dir}").trim_end_matches('/'));
+    match entries(path) {
+        Ok(entries) => Ok(entries),
+        Err(error) => {
+            let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+            let siblings = if path.is_empty() {
+                if use_usb() {
+                    usb_file::list("sd")?.into_iter().map(|e| e.name).collect()
+                } else {
+                    list_network_ftp_relative("")?
+                }
+            } else {
+                sd_directory(parent)?
+            };
+            let missing = if path.is_empty() { "jsbsim" } else { name };
+            if siblings
+                .iter()
+                .any(|entry| entry.eq_ignore_ascii_case(missing))
+            {
+                Err(error)
+            } else {
+                Ok(Vec::new())
+            }
+        }
+    }
+}
+
+/// Both NuttX ftpd and the bundled PC service use Unix LIST rows.
+pub(crate) fn sd_children(path: &str) -> Result<Vec<(String, bool)>, String> {
+    if use_usb() {
+        return Ok(usb_file::list(&format!("jsbsim/{path}"))?
+            .into_iter()
+            .map(|entry| (entry.name, entry.directory))
+            .collect());
+    }
+    let url = format!("{}/jsbsim/{path}/", endpoint()?);
+    let bytes = curl_output(&["--user", &credentials(), &url])?;
+    let listing = String::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let mut entries = Vec::new();
+    for line in listing.lines() {
+        let mut rest = line.trim();
+        if rest.is_empty() {
+            continue;
+        }
+        let kind = rest.as_bytes()[0];
+        for _ in 0..8 {
+            let (_, tail) = rest
+                .split_once(char::is_whitespace)
+                .ok_or_else(|| format!("无法识别目录条目 {line}"))?;
+            rest = tail.trim_start();
+        }
+        if matches!(kind, b'd' | b'-') {
+            entries.push((rest.trim_end_matches('/').into(), kind == b'd'));
+        }
+    }
+    Ok(entries)
+}
+
+/// Used after an SD read and ROMFS fallback both failed. Ascend only if the
+/// directory itself cannot be listed, so missing nested directories are
+/// distinguished from unreadable files in an existing directory.
+pub(crate) fn library_entry_exists(path: &str) -> Result<bool, String> {
+    let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+    match list_directory(parent) {
+        Ok(entries) => Ok(entries.iter().any(|entry| entry.eq_ignore_ascii_case(name))),
+        Err(_) if !parent.is_empty() && !library_entry_exists(parent)? => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn read_sd_bytes(path: &str, limit: usize) -> Result<Vec<u8>, String> {
+    if use_usb() {
+        return usb_file::read_limited(&format!("jsbsim/{path}"), limit);
+    }
+    let url = format!("{}/jsbsim/{path}", endpoint()?);
+    curl_output(&[
+        "--user",
+        &credentials(),
+        "--max-filesize",
+        &limit.to_string(),
+        "--max-time",
+        "120",
+        &url,
+    ])
+}
+
+pub(crate) fn write_sd_archive(path: &str, bytes: &[u8]) -> Result<(), String> {
+    if use_usb() {
+        return usb_file::write_all(&format!("jsbsim/{path}"), bytes);
+    }
+    let _guard = FTP_LOCK.lock().map_err(|e| e.to_string())?;
+    let remote = format!("/jsbsim/{path}");
+    let temporary = format!(
+        "{}.up",
+        remote.strip_suffix(".gz").ok_or("版本归档扩展名无效")?
+    );
+    let auth = credentials();
+    upload_ftp_temporary_paced(
+        &auth,
+        &format!("{}{}", endpoint()?, temporary),
+        bytes,
+        1024,
+        Duration::from_millis(5),
+        |_, _| {},
+    )?;
+    verify_uploaded_file(&auth, &temporary, bytes)?;
+    // Each revision has a fresh ID. Publish only a fully transferred archive.
+    let output = Command::new("curl")
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--noproxy",
+            "*",
+            "--max-time",
+            "12",
+            "--user",
+            &auth,
+            "-Q",
+            &format!("RNFR {temporary}"),
+            "-Q",
+            &format!("RNTO {remote}"),
+            &format!("{}/", endpoint()?),
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().into());
+    }
+    verify_uploaded_file(&auth, &remote, bytes)
+}
+
+pub(crate) fn remove_versioned_file(path: &str) -> Result<(), String> {
+    if use_usb() {
+        return usb_file::delete(&format!("jsbsim/{path}"));
+    }
+    let url = format!("{}/", endpoint()?);
+    curl_output(&[
+        "--user",
+        &credentials(),
+        "-Q",
+        &format!("DELE /jsbsim/{path}"),
+        &url,
+    ])
+    .map(|_| ())
+}
+
 pub fn download_simulator_version() -> Result<String, String> {
     if use_usb() {
         return read_usb_library("VERSION.json", true);
@@ -811,18 +1308,48 @@ pub fn download_simulator_version() -> Result<String, String> {
 // Feed curl small chunks at the pace verified on the board; the caller still
 // uploads to a temporary pathname and verifies it before committing.
 fn upload_ftp_temporary(auth: &str, temp_url: &str, content: &[u8]) -> Result<(), String> {
-    upload_ftp_temporary_paced(auth, temp_url, content, 256, Duration::from_millis(60), |_, _| {})
+    upload_ftp_temporary_paced(
+        auth,
+        temp_url,
+        content,
+        256,
+        Duration::from_millis(60),
+        |_, _| {},
+    )
 }
 
-fn upload_ftp_temporary_paced(auth: &str, temp_url: &str, content: &[u8],
-    chunk_bytes: usize, chunk_delay: Duration, mut progress: impl FnMut(u64, u64)) -> Result<(), String> {
+fn upload_ftp_temporary_paced(
+    auth: &str,
+    temp_url: &str,
+    content: &[u8],
+    chunk_bytes: usize,
+    chunk_delay: Duration,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<(), String> {
     let chunks = content.len().div_ceil(chunk_bytes) as u64;
     let max_seconds = (chunks * chunk_delay.as_millis() as u64 / 1000 + 30).to_string();
     let mut child = Command::new("curl")
-        .args(["--fail", "--silent", "--show-error", "--noproxy", "*",
-               "--disable-epsv", "--connect-timeout", "3", "--max-time", &max_seconds,
-               "--user", auth, "--ftp-create-dirs", "--upload-file", "-", temp_url])
-        .stdin(Stdio::piped()).stderr(Stdio::piped()).spawn()
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--noproxy",
+            "*",
+            "--disable-epsv",
+            "--connect-timeout",
+            "3",
+            "--max-time",
+            &max_seconds,
+            "--user",
+            auth,
+            "--ftp-create-dirs",
+            "--upload-file",
+            "-",
+            temp_url,
+        ])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("cannot start curl: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("curl stdin unavailable")?;
     let mut write_error = None;
@@ -836,7 +1363,8 @@ fn upload_ftp_temporary_paced(auth: &str, temp_url: &str, content: &[u8],
         }
         transferred += chunk.len() as u64;
         if notified.elapsed() >= Duration::from_millis(100) || transferred == content.len() as u64 {
-            progress(transferred, content.len() as u64); notified = Instant::now();
+            progress(transferred, content.len() as u64);
+            notified = Instant::now();
         }
         if index + 1 < chunks as usize {
             std::thread::sleep(chunk_delay);
@@ -845,8 +1373,10 @@ fn upload_ftp_temporary_paced(auth: &str, temp_url: &str, content: &[u8],
     drop(stdin);
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     if let Some(error) = write_error {
-        return Err(format!("FTP upload stream failed: {error}; {}",
-                           String::from_utf8_lossy(&output.stderr).trim()));
+        return Err(format!(
+            "FTP upload stream failed: {error}; {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
@@ -865,7 +1395,9 @@ pub fn upload_file(path: &str, content: &str) -> Result<(), String> {
     if use_usb() {
         return usb_file::write_all(&format!("jsbsim/{path}"), content.as_bytes());
     }
-    let _guard = FTP_LOCK.lock().map_err(|e| format!("FTP lock poisoned: {e}"))?;
+    let _guard = FTP_LOCK
+        .lock()
+        .map_err(|e| format!("FTP lock poisoned: {e}"))?;
     let remote = format!("/jsbsim/{}", path);
     let temporary = format!("{}.upload", remote);
     let backup = format!("{}.bak", remote);
@@ -880,30 +1412,54 @@ pub fn upload_file(path: &str, content: &str) -> Result<(), String> {
 }
 
 #[derive(Clone, Serialize)]
-pub struct AssetUploadProgress { pub stage: &'static str, pub transferred: u64, pub total: u64 }
+pub struct AssetUploadProgress {
+    pub stage: &'static str,
+    pub transferred: u64,
+    pub total: u64,
+}
 
 pub fn upload_model_asset(model: &str, name: &str, content: &[u8]) -> Result<(), String> {
     upload_model_asset_with_progress(model, name, content, |_| {})
 }
 
-pub fn upload_model_asset_with_progress(model: &str, name: &str, content: &[u8],
-    mut progress: impl FnMut(AssetUploadProgress)) -> Result<(), String> {
+pub fn upload_model_asset_with_progress(
+    model: &str,
+    name: &str,
+    content: &[u8],
+    mut progress: impl FnMut(AssetUploadProgress),
+) -> Result<(), String> {
     let model = safe_component(model)?;
-    if name.is_empty() || name.split('/').any(|part| {
-        part.is_empty() || safe_component(part).is_err() ||
-        !part.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
-    }) || name.to_ascii_lowercase().ends_with(".xml") {
+    if name.is_empty()
+        || name.split('/').any(|part| {
+            part.is_empty()
+                || safe_component(part).is_err()
+                || !part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        })
+        || name.to_ascii_lowercase().ends_with(".xml")
+    {
         return Err(format!("invalid model asset path: {name}"));
     }
     let path = format!("jsbsim/aircraft/{model}/{name}");
     let total = content.len() as u64;
-    let mut report = |stage, transferred| progress(AssetUploadProgress { stage, transferred, total });
+    let mut report = |stage, transferred| {
+        progress(AssetUploadProgress {
+            stage,
+            transferred,
+            total,
+        })
+    };
     report("waiting", 0);
     if use_usb() {
         // write_all already commits and reads back every byte. A second
         // read_all duplicated the whole map transfer and its memory use.
         usb_file::write_all_with_progress(&path, content, |done, total| {
-            if done == total { report("verify", 0); } else { report("upload", done); }
+            if done == total {
+                report("verify", 0);
+            } else {
+                report("upload", done);
+            }
         })?;
         report("verify", total);
         return Ok(());
@@ -916,11 +1472,19 @@ pub fn upload_model_asset_with_progress(model: &str, name: &str, content: &[u8],
     let temp_url = format!("{}{}", endpoint()?, temporary);
     // Use the same bounded bursts as the large firmware transfer. The XML
     // pacing (256 B / 60 ms) takes over 80 minutes for a 20 MiB map.
-    upload_ftp_temporary_paced(&auth, &temp_url, content, 1024, Duration::from_millis(5),
-        |done, _| report("upload", done))?;
+    upload_ftp_temporary_paced(
+        &auth,
+        &temp_url,
+        content,
+        1024,
+        Duration::from_millis(5),
+        |done, _| report("upload", done),
+    )?;
 
     report("verify_temporary", 0);
-    verify_uploaded_file_with_progress(&auth, &temporary, content, |done| report("verify_temporary", done))?;
+    verify_uploaded_file_with_progress(&auth, &temporary, content, |done| {
+        report("verify_temporary", done)
+    })?;
     report("commit", 0);
     commit_uploaded_file(&auth, &temporary, &remote, &backup)?;
     report("verify", 0);
@@ -930,10 +1494,19 @@ pub fn upload_model_asset_with_progress(model: &str, name: &str, content: &[u8],
 
 fn safe_config_path(path: &str) -> Result<&str, String> {
     let path = safe_relative_path(path)?.trim_matches('/');
-    let valid = path == "config/global.json" ||
-        (path.starts_with("config/models/") && path.ends_with(".json") &&
-         safe_component(path.trim_start_matches("config/models/").trim_end_matches(".json")).is_ok());
-    if valid { Ok(path) } else { Err("invalid simulation config path".into()) }
+    let valid = path == "config/global.json"
+        || (path.starts_with("config/models/")
+            && path.ends_with(".json")
+            && safe_component(
+                path.trim_start_matches("config/models/")
+                    .trim_end_matches(".json"),
+            )
+            .is_ok());
+    if valid {
+        Ok(path)
+    } else {
+        Err("invalid simulation config path".into())
+    }
 }
 
 pub fn download_config(path: &str) -> Result<String, String> {
@@ -954,7 +1527,9 @@ pub fn upload_config(path: &str, content: &str) -> Result<(), String> {
     if use_usb() {
         return usb_file::write_all(&format!("jsbsim/{path}"), content.as_bytes());
     }
-    let _guard = FTP_LOCK.lock().map_err(|e| format!("FTP lock poisoned: {e}"))?;
+    let _guard = FTP_LOCK
+        .lock()
+        .map_err(|e| format!("FTP lock poisoned: {e}"))?;
     let remote = format!("/jsbsim/{path}");
     let temporary = format!("{remote}.upload");
     let backup = format!("{remote}.bak");
@@ -975,9 +1550,12 @@ pub fn list_models() -> Result<Vec<String>, String> {
 /// a failed read. NuttX can return ENOTDIR for a missing model directory.
 pub fn list_xml_parent(parent: &str) -> Result<Option<Vec<String>>, String> {
     let parts: Vec<&str> = parent.split('/').collect();
-    if parts.is_empty() || parts.len() > 6 || parts.iter().any(|part| safe_component(part).is_err()) ||
-        (parts.len() > 1 && parts[0] != "aircraft" && parts != ["config", "models"]) ||
-        (parts.len() == 1 && !matches!(parts[0], "aircraft" | "systems" | "engine" | "scripts")) {
+    if parts.is_empty()
+        || parts.len() > 6
+        || parts.iter().any(|part| safe_component(part).is_err())
+        || (parts.len() > 1 && parts[0] != "aircraft" && parts != ["config", "models"])
+        || (parts.len() == 1 && !matches!(parts[0], "aircraft" | "systems" | "engine" | "scripts"))
+    {
         return Err("unsupported XML parent directory".into());
     }
     for depth in 1..parts.len() {
@@ -986,14 +1564,20 @@ pub fn list_xml_parent(parent: &str) -> Result<Option<Vec<String>>, String> {
             Ok(entries) => entries,
             Err(error) if parts == ["config", "models"] => {
                 let root = list_directory("")?;
-                if !root.iter().any(|entry| entry.eq_ignore_ascii_case("config")) {
+                if !root
+                    .iter()
+                    .any(|entry| entry.eq_ignore_ascii_case("config"))
+                {
                     return Ok(None);
                 }
                 return Err(error);
             }
             Err(error) => return Err(error),
         };
-        if !entries.iter().any(|entry| entry.eq_ignore_ascii_case(parts[depth])) {
+        if !entries
+            .iter()
+            .any(|entry| entry.eq_ignore_ascii_case(parts[depth]))
+        {
             return Ok(None);
         }
     }
@@ -1003,22 +1587,28 @@ pub fn list_xml_parent(parent: &str) -> Result<Option<Vec<String>>, String> {
 pub fn list_scripts() -> Result<Vec<String>, String> {
     // A board may have aircraft models without a scripts directory. Treat
     // that optional directory as empty, while preserving genuine FTP errors.
-    if !list_directory("")?.iter().any(|name| name.eq_ignore_ascii_case("scripts")) {
+    if !list_directory("")?
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case("scripts"))
+    {
         return Ok(Vec::new());
     }
-    Ok(list_directory("scripts")?.into_iter()
+    Ok(list_directory("scripts")?
+        .into_iter()
         .filter(|name| name.ends_with(".xml"))
         .collect())
 }
 
 pub fn list_systems() -> Result<Vec<String>, String> {
-    Ok(list_directory("systems")?.into_iter()
+    Ok(list_directory("systems")?
+        .into_iter()
         .filter(|name| name.to_ascii_lowercase().ends_with(".xml"))
         .collect())
 }
 
 pub fn list_engines() -> Result<Vec<String>, String> {
-    Ok(list_directory("engine")?.into_iter()
+    Ok(list_directory("engine")?
+        .into_iter()
         .filter(|name| name.to_ascii_lowercase().ends_with(".xml"))
         .collect())
 }
@@ -1026,7 +1616,11 @@ pub fn list_engines() -> Result<Vec<String>, String> {
 pub fn list_engine_catalog() -> Result<(Vec<String>, Vec<String>), String> {
     let mut engines = Vec::new();
     let mut propellers = Vec::new();
-    let user_engine_names = if use_usb() { Vec::new() } else { list_ftp_directory("engine").unwrap_or_default() };
+    let user_engine_names = if use_usb() {
+        Vec::new()
+    } else {
+        list_ftp_directory("engine").unwrap_or_default()
+    };
     for name in list_engines()? {
         let xml = if use_usb() {
             read_usb_library(&format!("engine/{name}"), true)?.to_ascii_lowercase()
@@ -1037,9 +1631,12 @@ pub fn list_engine_catalog() -> Result<(Vec<String>, Vec<String>), String> {
         };
         if xml.contains("<propeller") {
             propellers.push(name);
-        } else if xml.contains("<piston_engine") || xml.contains("<turbine_engine")
-            || xml.contains("<turboprop_engine") || xml.contains("<rocket_engine")
-            || xml.contains("<electric_engine") {
+        } else if xml.contains("<piston_engine")
+            || xml.contains("<turbine_engine")
+            || xml.contains("<turboprop_engine")
+            || xml.contains("<rocket_engine")
+            || xml.contains("<electric_engine")
+        {
             engines.push(name);
         }
     }
@@ -1073,9 +1670,13 @@ pub fn upload_model(model: &str, xml: &str) -> Result<(), String> {
     let model = safe_component(model)?;
     if use_usb() {
         return usb_file::write_all(
-            &format!("jsbsim/aircraft/{model}/{model}.xml"), xml.as_bytes());
+            &format!("jsbsim/aircraft/{model}/{model}.xml"),
+            xml.as_bytes(),
+        );
     }
-    let _guard = FTP_LOCK.lock().map_err(|e| format!("FTP lock poisoned: {e}"))?;
+    let _guard = FTP_LOCK
+        .lock()
+        .map_err(|e| format!("FTP lock poisoned: {e}"))?;
     let remote_dir = format!("/jsbsim/aircraft/{}", model);
     let target = format!("{}/{}.xml", remote_dir, model);
     let backup = format!("{}.bak", target);
@@ -1099,17 +1700,30 @@ mod tests {
 
     #[test]
     fn log_paths_follow_the_ftp_storage_layout() {
-        assert_eq!(select_network_log_root(&["jsbsim".into(), "LOG".into()]).unwrap(), "LOG");
-        assert_eq!(select_network_log_root(&["jsbsim".into()]).unwrap(), "jsbsim/LOG");
+        assert_eq!(
+            select_network_log_root(&["jsbsim".into(), "LOG".into()]).unwrap(),
+            "LOG"
+        );
+        assert_eq!(
+            select_network_log_root(&["jsbsim".into()]).unwrap(),
+            "jsbsim/LOG"
+        );
         assert!(select_network_log_root(&[]).is_err());
     }
 
     #[test]
     fn log_info_only_accepts_shell_safe_log_paths() {
-        assert_eq!(log_info_command("2026-09-27/jsbsim_quadrot_1790467200.mcap").unwrap(),
-                   "jsbsim --mcap-info 2026-09-27/jsbsim_quadrot_1790467200.mcap");
-        for path in ["../private.mcap", "2026-09-27/a;reboot.mcap", "x/../../y.mcap",
-                     "2026-09-27/a file.mcap", "2026-09-27/a.active"] {
+        assert_eq!(
+            log_info_command("2026-09-27/jsbsim_quadrot_1790467200.mcap").unwrap(),
+            "jsbsim --mcap-info 2026-09-27/jsbsim_quadrot_1790467200.mcap"
+        );
+        for path in [
+            "../private.mcap",
+            "2026-09-27/a;reboot.mcap",
+            "x/../../y.mcap",
+            "2026-09-27/a file.mcap",
+            "2026-09-27/a.active",
+        ] {
             assert!(log_info_command(path).is_err(), "accepted {path}");
         }
     }
@@ -1131,7 +1745,8 @@ mod tests {
         std::fs::write(&path, [magic, magic].concat()).unwrap();
         assert!(complete_mcap_file(&path));
         std::fs::remove_file(&path).unwrap();
-        #[cfg(unix)] {
+        #[cfg(unix)]
+        {
             std::os::unix::fs::symlink("/dev/null", &path).unwrap();
             assert!(!complete_mcap_file(&path));
             std::fs::remove_file(&path).unwrap();
@@ -1141,84 +1756,145 @@ mod tests {
 
 /// Firmware-only FTP account stages in RAM, independently of SIMDATA.
 /// Pin the host chosen before upload; do not rediscover or fall back mid-update.
-pub(crate) fn upload_firmware(host: std::net::Ipv4Addr, bytes: &[u8], progress: impl FnMut(u64)) -> Result<(), String> {
+pub(crate) fn upload_firmware(
+    host: std::net::Ipv4Addr,
+    bytes: &[u8],
+    progress: impl FnMut(u64),
+) -> Result<(), String> {
     upload_firmware_at((host, 21).into(), "nuttx.bin", bytes, progress)
 }
 
-fn upload_firmware_at(address: std::net::SocketAddr, file_name: &str, bytes: &[u8], mut progress: impl FnMut(u64)) -> Result<(), String> {
+fn upload_firmware_at(
+    address: std::net::SocketAddr,
+    file_name: &str,
+    bytes: &[u8],
+    mut progress: impl FnMut(u64),
+) -> Result<(), String> {
     use std::io::{BufRead, BufReader};
-    use std::net::{SocketAddr, TcpStream, Shutdown};
-    fn reply(control: &mut BufReader<TcpStream>) -> Result<(u16,String),String> {
-        let mut result=String::new();
-        let mut code=None;
+    use std::net::{Shutdown, SocketAddr, TcpStream};
+    fn reply(control: &mut BufReader<TcpStream>) -> Result<(u16, String), String> {
+        let mut result = String::new();
+        let mut code = None;
         for _ in 0..32 {
-            let mut line=String::new();
-            let n=control.read_line(&mut line).map_err(|e|e.to_string())?;
-            if n==0 || n>4096 {return Err("Invalid FTP reply".into());}
-            if line.len()>=4 && line.as_bytes()[..3].iter().all(u8::is_ascii_digit) {
-                let value=line[..3].parse::<u16>().map_err(|e|e.to_string())?;
-                if code.is_none() {code=Some(value);}
-                if code==Some(value) && line.as_bytes()[3]==b' ' {result.push_str(&line);return Ok((value,result));}
+            let mut line = String::new();
+            let n = control.read_line(&mut line).map_err(|e| e.to_string())?;
+            if n == 0 || n > 4096 {
+                return Err("Invalid FTP reply".into());
+            }
+            if line.len() >= 4 && line.as_bytes()[..3].iter().all(u8::is_ascii_digit) {
+                let value = line[..3].parse::<u16>().map_err(|e| e.to_string())?;
+                if code.is_none() {
+                    code = Some(value);
+                }
+                if code == Some(value) && line.as_bytes()[3] == b' ' {
+                    result.push_str(&line);
+                    return Ok((value, result));
+                }
             }
             result.push_str(&line);
         }
         Err("FTP reply too long".into())
     }
-    fn command(control:&mut BufReader<TcpStream>,command:&str,allowed:&[u16])->Result<String,String> {
-        control.get_mut().write_all(format!("{command}\r\n").as_bytes()).map_err(|e|e.to_string())?;
-        let (code,text)=reply(control)?;
-        if !allowed.contains(&code) {return Err(format!("FTP rejected command ({code})"));}
+    fn command(
+        control: &mut BufReader<TcpStream>,
+        command: &str,
+        allowed: &[u16],
+    ) -> Result<String, String> {
+        control
+            .get_mut()
+            .write_all(format!("{command}\r\n").as_bytes())
+            .map_err(|e| e.to_string())?;
+        let (code, text) = reply(control)?;
+        if !allowed.contains(&code) {
+            return Err(format!("FTP rejected command ({code})"));
+        }
         Ok(text)
     }
-    let _guard=FTP_LOCK.lock().map_err(|e|e.to_string())?;
-    let socket=TcpStream::connect_timeout(&address,Duration::from_secs(3)).map_err(|e|e.to_string())?;
-    socket.set_read_timeout(Some(Duration::from_secs(30))).map_err(|e|e.to_string())?;
-    socket.set_write_timeout(Some(Duration::from_secs(10))).map_err(|e|e.to_string())?;
-    let mut control=BufReader::new(socket);
-    if reply(&mut control)?.0!=220 {return Err("FTP not ready".into());}
-    let auth=format!("{}:{}",
-        std::env::var("NUTTX_FW_FTP_USER").unwrap_or_else(|_|"firmware".into()),
-        std::env::var("NUTTX_FW_FTP_PASSWORD").or_else(|_|std::env::var("NUTTX_FTP_PASSWORD")).unwrap_or_else(|_|"abc123".into()));
-    let (user,password)=auth.split_once(':').ok_or("Invalid FTP credentials")?;
-    if [user,password].iter().any(|s|s.contains(['\r','\n'])) {return Err("Invalid FTP credentials".into());}
-    let response=command(&mut control,&format!("USER {user}"),&[230,331])?;
-    if response.starts_with("331") {command(&mut control,&format!("PASS {password}"),&[230])?;}
-    command(&mut control,"TYPE I",&[200])?;
+    let _guard = FTP_LOCK.lock().map_err(|e| e.to_string())?;
+    let socket =
+        TcpStream::connect_timeout(&address, Duration::from_secs(3)).map_err(|e| e.to_string())?;
+    socket
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .map_err(|e| e.to_string())?;
+    socket
+        .set_write_timeout(Some(Duration::from_secs(10)))
+        .map_err(|e| e.to_string())?;
+    let mut control = BufReader::new(socket);
+    if reply(&mut control)?.0 != 220 {
+        return Err("FTP not ready".into());
+    }
+    let auth = format!(
+        "{}:{}",
+        std::env::var("NUTTX_FW_FTP_USER").unwrap_or_else(|_| "firmware".into()),
+        std::env::var("NUTTX_FW_FTP_PASSWORD")
+            .or_else(|_| std::env::var("NUTTX_FTP_PASSWORD"))
+            .unwrap_or_else(|_| "abc123".into())
+    );
+    let (user, password) = auth.split_once(':').ok_or("Invalid FTP credentials")?;
+    if [user, password].iter().any(|s| s.contains(['\r', '\n'])) {
+        return Err("Invalid FTP credentials".into());
+    }
+    let response = command(&mut control, &format!("USER {user}"), &[230, 331])?;
+    if response.starts_with("331") {
+        command(&mut control, &format!("PASS {password}"), &[230])?;
+    }
+    command(&mut control, "TYPE I", &[200])?;
     // NuttX may reset the connection on MKD of an existing directory.
     // Probe it first so another upgrade can reuse a previous RAM staging area.
-    let cwd=command(&mut control,"CWD fireware",&[250,550])?;
+    let cwd = command(&mut control, "CWD fireware", &[250, 550])?;
     if cwd.starts_with("550") {
-        command(&mut control,"MKD fireware",&[257,250])?;
-        command(&mut control,"CWD fireware",&[250])?;
+        command(&mut control, "MKD fireware", &[257, 250])?;
+        command(&mut control, "CWD fireware", &[250])?;
     }
-    let pasv=command(&mut control,"PASV",&[227])?;
-    let tuple=pasv.split_once('(').and_then(|(_,r)|r.split_once(')')).map(|(v,_)|v).ok_or("Invalid FTP passive reply")?;
-    let values=tuple.split(',').map(|s|s.trim().parse::<u8>()).collect::<Result<Vec<_>,_>>().map_err(|_|"Invalid FTP passive port")?;
-    if values.len()!=6 {return Err("Invalid FTP passive reply".into());}
-    let port=u16::from(values[4])*256+u16::from(values[5]);
-    if port==0 {return Err("Invalid FTP passive port".into());}
+    let pasv = command(&mut control, "PASV", &[227])?;
+    let tuple = pasv
+        .split_once('(')
+        .and_then(|(_, r)| r.split_once(')'))
+        .map(|(v, _)| v)
+        .ok_or("Invalid FTP passive reply")?;
+    let values = tuple
+        .split(',')
+        .map(|s| s.trim().parse::<u8>())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "Invalid FTP passive port")?;
+    if values.len() != 6 {
+        return Err("Invalid FTP passive reply".into());
+    }
+    let port = u16::from(values[4]) * 256 + u16::from(values[5]);
+    if port == 0 {
+        return Err("Invalid FTP passive port".into());
+    }
     // Pin data connection to the verified board instead of trusting PASV's IP.
-    let mut data=TcpStream::connect_timeout(&SocketAddr::new(address.ip(),port),Duration::from_secs(3)).map_err(|e|e.to_string())?;
-    data.set_nodelay(true).map_err(|e|e.to_string())?;
-    data.set_write_timeout(Some(Duration::from_secs(10))).map_err(|e|e.to_string())?;
-    command(&mut control,&format!("STOR {file_name}"),&[125,150])?;
-    let mut done=0u64;let mut notified=0u64;
+    let mut data =
+        TcpStream::connect_timeout(&SocketAddr::new(address.ip(), port), Duration::from_secs(3))
+            .map_err(|e| e.to_string())?;
+    data.set_nodelay(true).map_err(|e| e.to_string())?;
+    data.set_write_timeout(Some(Duration::from_secs(10)))
+        .map_err(|e| e.to_string())?;
+    command(&mut control, &format!("STOR {file_name}"), &[125, 150])?;
+    let mut done = 0u64;
+    let mut notified = 0u64;
     // Firmware stages in RAM, not the slower model filesystem. Match the
     // board's 16 KiB FTP buffer while retaining a 5 ms polling drain interval.
     // The old 1 KiB bursts capped uploads at 200 KiB/s regardless of link speed.
     for chunk in bytes.chunks(16 * 1024) {
-        data.write_all(chunk).map_err(|e|e.to_string())?;
-        done+=chunk.len() as u64;
-        if done-notified>=65536 || done==bytes.len() as u64 {progress(done);notified=done;}
+        data.write_all(chunk).map_err(|e| e.to_string())?;
+        done += chunk.len() as u64;
+        if done - notified >= 65536 || done == bytes.len() as u64 {
+            progress(done);
+            notified = done;
+        }
         if done < bytes.len() as u64 {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    data.shutdown(Shutdown::Write).map_err(|e|e.to_string())?;
+    data.shutdown(Shutdown::Write).map_err(|e| e.to_string())?;
     drop(data);
-    let (code,_)=reply(&mut control)?;
-    if code!=226 && code!=250 {return Err(format!("FTP upload incomplete ({code})"));}
-    command(&mut control,"QUIT",&[221])?;
+    let (code, _) = reply(&mut control)?;
+    if code != 226 && code != 250 {
+        return Err(format!("FTP upload incomplete ({code})"));
+    }
+    command(&mut control, "QUIT", &[221])?;
     Ok(())
 }
 
@@ -1238,7 +1914,9 @@ mod firmware_upload_tests {
             let expected_server = expected.clone();
             let board = std::thread::spawn(move || {
                 let (mut socket, _) = listener.accept().unwrap();
-                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
                 let mut control = BufReader::new(socket.try_clone().unwrap());
                 socket.write_all(b"220 Fixture ready\r\n").unwrap();
                 let data_listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1247,41 +1925,67 @@ mod firmware_upload_tests {
                 let mut stor_count = 0;
                 loop {
                     let mut line = String::new();
-                    if control.read_line(&mut line).unwrap() == 0 { break; }
-                    let response = if line.starts_with("USER ") { "331 Password required\r\n".into() }
-                    else if line.starts_with("PASS ") { "230 Logged in\r\n".into() }
-                    else { match line.trim() {
-                        "TYPE I" => "200 Binary\r\n".into(),
-                        "CWD fireware" => "250 Already exists\r\n".into(),
-                        // A different advertised IP must not redirect the upload.
-                        "PASV" => format!("227 Passive (192,0,2,123,{},{})\r\n", port / 256, port % 256),
-                        "STOR speed-check.tmp" => {
-                            stor_count += 1;
-                            socket.write_all(b"150 Send data\r\n").unwrap();
-                            let (mut data, _) = data_listener.accept().unwrap();
-                            data.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                            data.read_to_end(&mut bytes).unwrap();
-                            format!("{completion} Transfer finished\r\n")
-                        },
-                        "QUIT" => { socket.write_all(b"221 Bye\r\n").unwrap(); break; },
-                        other => panic!("unexpected FTP command: {other}"),
-                    }};
+                    if control.read_line(&mut line).unwrap() == 0 {
+                        break;
+                    }
+                    let response = if line.starts_with("USER ") {
+                        "331 Password required\r\n".into()
+                    } else if line.starts_with("PASS ") {
+                        "230 Logged in\r\n".into()
+                    } else {
+                        match line.trim() {
+                            "TYPE I" => "200 Binary\r\n".into(),
+                            "CWD fireware" => "250 Already exists\r\n".into(),
+                            // A different advertised IP must not redirect the upload.
+                            "PASV" => format!(
+                                "227 Passive (192,0,2,123,{},{})\r\n",
+                                port / 256,
+                                port % 256
+                            ),
+                            "STOR speed-check.tmp" => {
+                                stor_count += 1;
+                                socket.write_all(b"150 Send data\r\n").unwrap();
+                                let (mut data, _) = data_listener.accept().unwrap();
+                                data.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                                data.read_to_end(&mut bytes).unwrap();
+                                format!("{completion} Transfer finished\r\n")
+                            }
+                            "QUIT" => {
+                                socket.write_all(b"221 Bye\r\n").unwrap();
+                                break;
+                            }
+                            other => panic!("unexpected FTP command: {other}"),
+                        }
+                    };
                     socket.write_all(response.as_bytes()).unwrap();
                 }
                 assert_eq!(stor_count, 1, "failed transfers must not be replayed");
-                assert_eq!(bytes, expected_server, "server must receive every byte including the final partial chunk");
+                assert_eq!(
+                    bytes, expected_server,
+                    "server must receive every byte including the final partial chunk"
+                );
             });
             let mut events = Vec::new();
             let started = Instant::now();
-            let result = upload_firmware_at(address, "speed-check.tmp", &expected, |done| events.push(done));
+            let result = upload_firmware_at(address, "speed-check.tmp", &expected, |done| {
+                events.push(done)
+            });
             let elapsed = started.elapsed();
             board.join().unwrap();
-            if completion == 226 { result.unwrap(); }
-            else { assert!(result.unwrap_err().contains("incomplete (451)")); }
-            assert!(elapsed < Duration::from_secs(3), "1 MiB upload still has the old 200 KiB/s ceiling: {elapsed:?}");
+            if completion == 226 {
+                result.unwrap();
+            } else {
+                assert!(result.unwrap_err().contains("incomplete (451)"));
+            }
+            assert!(
+                elapsed < Duration::from_secs(3),
+                "1 MiB upload still has the old 200 KiB/s ceiling: {elapsed:?}"
+            );
             assert_eq!(events.last().copied(), Some(expected.len() as u64));
             assert!(events.windows(2).all(|pair| pair[0] < pair[1]));
-            assert!(events.iter().any(|&done| done > 0 && done < expected.len() as u64));
+            assert!(events
+                .iter()
+                .any(|&done| done > 0 && done < expected.len() as u64));
         }
     }
 }

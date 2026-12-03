@@ -13,6 +13,8 @@ import './UsbFileManager.css';
 const UsbTextEditor = lazy(() => import('./UsbTextEditor'));
 
 type Volume = 'sd' | 'data';
+type Location = { volume: Volume | null; segments: string[] };
+const rootLocation: Location = { volume: null, segments: [] };
 const DOWNLOAD_DIRECTORY_KEY = 'jsbsim-usb-download-directory';
 const UPLOAD_PATH_KEY = 'jsbsim-usb-upload-path';
 const UPLOAD_FOLDER_PATH_KEY = 'jsbsim-usb-upload-folder-path';
@@ -81,10 +83,8 @@ const MIN_WINDOW_HEIGHT = 320;
 
 export default function UsbFileManager({ onClose }: { onClose: () => void }) {
   const { isZh } = useLanguage();
-  const [volume, setVolume] = useState<Volume>('sd');
+  const [{ volume, segments }, setLocation] = useState<Location>(rootLocation);
   const [transportMode, setTransportMode] = useState(getSimulatorTransportMode);
-  const initialVolumeChosen = useRef(false);
-  const [segments, setSegments] = useState<string[]>([]);
   const [entries, setEntries] = useState<UsbFileEntry[]>([]);
   const [selected, setSelected] = useState<string>('');
   const [folderName, setFolderName] = useState('');
@@ -103,7 +103,8 @@ export default function UsbFileManager({ onClose }: { onClose: () => void }) {
   const [loading, setLoading] = useState(false);
   const [revision, setRevision] = useState(0);
   const [storage, setStorage] = useState<UsbStorageUsage[]>([]);
-  const [storageLoading, setStorageLoading] = useState(true);
+  const [storageRevision, setStorageRevision] = useState(-1);
+  const storageLoading = storageRevision !== revision;
   const [storageError, setStorageError] = useState('');
   const [windowRect, setWindowRect] = useState<WindowRect | null>(null);
   const windowRef = useRef<HTMLDivElement>(null);
@@ -115,6 +116,8 @@ export default function UsbFileManager({ onClose }: { onClose: () => void }) {
   const refreshNotice = useRef('');
   const editorRevision = useRef(0);
   const directory = [volume, ...segments].join('/');
+  const activeDirectory = !storageLoading && volume ? directory : null;
+  const canBrowse = !!activeDirectory && !loading;
   const beginWindowGesture = (event: ReactPointerEvent<HTMLElement>, mode: WindowGesture['mode']) => {
     if (event.button !== 0 || (mode === 'drag' && (event.target as HTMLElement).closest('button, input, select, textarea'))) return;
     const rect = windowRef.current?.getBoundingClientRect();
@@ -200,44 +203,50 @@ export default function UsbFileManager({ onClose }: { onClose: () => void }) {
     setRevision(value => value + 1);
   }, []);
   useEffect(() => {
-    const changed = () => { setTransportMode(getSimulatorTransportMode()); initialVolumeChosen.current = false; refresh(); };
+    const changed = () => {
+      setTransportMode(getSimulatorTransportMode());
+      setLocation(rootLocation);
+      setClipboard(null);
+      refresh();
+    };
     window.addEventListener('jsbsim-local-settings-changed', changed);
     return () => window.removeEventListener('jsbsim-local-settings-changed', changed);
   }, [refresh]);
   useEffect(() => {
     let cancelled = false;
-    setStorageLoading(true);
     setStorageError('');
     void usbFileStorage().then(result => {
       if (!cancelled) {
         setStorage(result);
-        if (!initialVolumeChosen.current) {
-          initialVolumeChosen.current = true;
-          if (!result.find(item => item.volume === 'sd')?.totalBytes && result.find(item => item.volume === 'data')?.totalBytes) {
-            setVolume('data'); setSegments([]);
-          }
-        }
+        const mounted = result.filter(item => item.totalBytes != null);
+        setLocation(current => {
+          if (mounted.some(item => item.volume === current.volume)) return current;
+          const preferred = mounted.find(item => item.mountPath === '/mnt/home') ?? mounted[0];
+          return { volume: preferred?.volume ?? null, segments: [] };
+        });
       }
     }).catch(error => {
-      if (!cancelled) { setStorage([]); setStorageError(errorText(error)); }
-    }).finally(() => { if (!cancelled) setStorageLoading(false); });
+      if (!cancelled) { setStorage([]); setStorageError(errorText(error)); setLocation(rootLocation); }
+    }).finally(() => { if (!cancelled) setStorageRevision(revision); });
     return () => { cancelled = true; };
   }, [revision]);
   useEffect(() => {
+    setSelected('');
+    setEntries([]);
+    if (!activeDirectory) { setLoading(false); return; }
     let cancelled = false;
     const notice = refreshNotice.current;
     refreshNotice.current = '';
-    setSelected('');
     setLoading(true);
     setStatus(isZh ? '正在读取目录…' : 'Loading directory…');
-    void usbFileDirectory(directory).then(({ files, skipped, source }) => {
+    void usbFileDirectory(activeDirectory).then(({ files, skipped, source }) => {
       if (cancelled) return;
       setEntries(files.sort((left, right) => Number(right.directory) - Number(left.directory) || left.name.localeCompare(right.name)));
       const warning = skipped ? (isZh ? `有 ${skipped} 个目录项无法读取` : `Could not read ${skipped} ${skipped === 1 ? 'entry' : 'entries'}`) : '';
       setStatus([notice, warning].filter(Boolean).join(' · ') || (files.length ? '' : (isZh ? '目录为空' : 'Directory is empty')));
       setLoading(false);
       if (files.length && source !== 'nuttx-network') {
-        void usbFileListWithModified(directory).then(updated => {
+        void usbFileListWithModified(activeDirectory).then(updated => {
           if (cancelled) return;
           const modified = new Map(updated.map(entry => [entry.name, entry.modified]));
           setEntries(current => current.map(entry => ({ ...entry, modified: modified.get(entry.name) ?? entry.modified })));
@@ -249,16 +258,15 @@ export default function UsbFileManager({ onClose }: { onClose: () => void }) {
       setStatus(`${isZh ? '读取失败' : 'Could not list files'}: ${errorText(error)}`);
     }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [directory, isZh, revision]);
+  }, [activeDirectory, isZh, revision]);
 
   const chooseVolume = (next: Volume) => {
     if (busy) return;
-    setVolume(next);
-    setSegments([]);
+    setLocation({ volume: next, segments: [] });
   };
   const openDirectory = (name: string) => {
     if (busy) return;
-    setSegments(value => [...value, name]);
+    setLocation({ volume, segments: [...segments, name] });
   };
   const createFolder = async () => {
     const name = folderName.trim();
@@ -610,7 +618,7 @@ export default function UsbFileManager({ onClose }: { onClose: () => void }) {
   const showContextMenu = (event: MouseEvent, entry: UsbFileEntry | null) => {
     event.preventDefault();
     event.stopPropagation();
-    if (busy) return;
+    if (busy || !canBrowse) return;
     if (entry) setSelected(entry.name);
     setContextMenu({
       x: Math.max(8, Math.min(event.clientX, window.innerWidth - 208)),
@@ -626,6 +634,10 @@ export default function UsbFileManager({ onClose }: { onClose: () => void }) {
     onClose();
   };
 
+  const directoryStatus = storageLoading ? (isZh ? '正在识别存储设备…' : 'Checking storage…')
+    : !volume ? storageError || (isZh ? '没有已挂载的数据盘或 SD 卡' : 'No data volume or SD card is mounted')
+    : loading ? (isZh ? '读取中…' : 'Loading…') : status;
+
   return createPortal(<div className="usb-fm-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) closeManager(); }}>
     <div className="usb-fm" ref={windowRef} style={windowRect ? { position: 'fixed', ...windowRect } : undefined} role="dialog" aria-label={isZh ? '仿真机文件管理' : 'Simulator Files'}>
     <header className="usb-fm-header" onPointerDown={event => beginWindowGesture(event, 'drag')} onPointerMove={updateWindowGesture} onPointerUp={endWindowGesture} onPointerCancel={endWindowGesture}>
@@ -636,13 +648,19 @@ export default function UsbFileManager({ onClose }: { onClose: () => void }) {
       {(['sd', 'data'] as const).map(key => {
         const usage = storage.find(item => item.volume === key);
         const known = usage?.totalBytes != null && usage.totalBytes > 0 && usage.usedBytes != null && usage.availableBytes != null;
+        const ssd = usage?.mountPath === '/mnt/home';
+        const mountPath = key === 'sd' || ssd || known ? usage?.mountPath : undefined;
+        const label = key === 'sd' ? 'SD' : ssd ? 'SSD (NVMe)'
+          : known && usage.mountPath === '/data' ? 'eMMC (data)' : (isZh ? '数据盘' : 'Data volume');
         const percent = known ? Math.min(100, Math.max(0, usage.usedBytes! / usage.totalBytes! * 100)) : null;
         const unavailable = storageLoading ? (isZh ? '正在读取容量…' : 'Loading capacity…')
           : storageError ? (isZh ? '容量读取失败，点击刷新重试' : 'Capacity unavailable; refresh to retry')
+          : ssd ? (isZh ? '已检测到 SSD，数据分区未挂载' : 'SSD detected, data partition not mounted')
           : (isZh ? '未挂载或存储不可用' : 'Not mounted or unavailable');
-        return <button key={key} className={volume === key ? 'active' : ''} onClick={() => chooseVolume(key)} disabled={busy}
-          aria-pressed={volume === key} title={storageError || usage?.mountPath}>
-          <span className="usb-fm-volume-title"><strong>{key === 'sd' ? 'SD' : usage?.mountPath === '/mnt/home' ? 'SSD (NVMe)' : 'eMMC (data)'}</strong>
+        return <button key={key} className={volume === key ? 'active' : ''} onClick={() => chooseVolume(key)}
+          disabled={busy || storageLoading || (!known && !storageError)}
+          aria-pressed={volume === key} title={storageError || mountPath}>
+          <span className="usb-fm-volume-title"><strong>{label}</strong>
             {percent !== null && <small>{percent.toFixed(1)}% {isZh ? '已用' : 'used'}</small>}</span>
           <span className="usb-fm-volume-capacity">{known
             ? `${isZh ? '已用' : 'Used'} ${formatSize(usage.usedBytes!)} / ${isZh ? '总容量' : 'Total'} ${formatSize(usage.totalBytes!)}`
@@ -650,20 +668,20 @@ export default function UsbFileManager({ onClose }: { onClose: () => void }) {
           <span className="usb-fm-volume-meter" aria-hidden="true"><i style={{ width: `${percent ?? 0}%` }} /></span>
           <small className="usb-fm-volume-free">{known
             ? `${isZh ? '可用' : 'Free'} ${formatSize(usage.availableBytes!)}${storageLoading ? (isZh ? ' · 刷新中…' : ' · Refreshing…') : ''}`
-            : key === 'sd' ? '/mnt/sdcard' : '/data'}</small>
+            : mountPath}</small>
         </button>;
       })}
     </div>
     <nav className="usb-fm-breadcrumb" aria-label={isZh ? '当前路径' : 'Current path'}>
-      <button onClick={() => setSegments([])} disabled={busy}>{volume}</button>
+      {volume && <button onClick={() => setLocation({ volume, segments: [] })} disabled={busy}>{volume}</button>}
       {segments.map((part, index) => <span key={`${index}-${part}`}>
-        <b>/</b><button onClick={() => setSegments(segments.slice(0, index + 1))} disabled={busy}>{part}</button>
+        <b>/</b><button onClick={() => setLocation({ volume, segments: segments.slice(0, index + 1) })} disabled={busy}>{part}</button>
       </span>)}
     </nav>
     <div className="usb-fm-toolbar">
       <button onClick={() => refresh()} disabled={busy || loading}>↻ {isZh ? '刷新' : 'Refresh'}</button>
-      <button onClick={() => void upload()} disabled={busy || loading}>↑ {isZh ? '上传文件' : 'Upload'}</button>
-      <button onClick={() => void uploadFolder()} disabled={busy || loading}>↑ {isZh ? '上传文件夹' : 'Upload folder'}</button>
+      <button onClick={() => void upload()} disabled={busy || !canBrowse}>↑ {isZh ? '上传文件' : 'Upload'}</button>
+      <button onClick={() => void uploadFolder()} disabled={busy || !canBrowse}>↑ {isZh ? '上传文件夹' : 'Upload folder'}</button>
       <button onClick={() => void openBuiltIn()} disabled={busy || !selectedEntry || selectedEntry.directory}>✎ {isZh ? '内置编辑' : 'Edit here'}</button>
       <button onClick={() => void openEditor()} disabled={busy || !selectedEntry || selectedEntry.directory}>↗ {isZh ? '电脑打开' : 'Open on computer'}</button>
       <button onClick={() => void download()} disabled={busy || !selectedEntry || selectedEntry.directory}>↓ {isZh ? '下载' : 'Download'}</button>
@@ -682,7 +700,7 @@ export default function UsbFileManager({ onClose }: { onClose: () => void }) {
     {clipboard && <div className="usb-fm-action">
       <span>{clipboard.move ? (isZh ? '移动' : 'Move') : (isZh ? '拷贝' : 'Copy')}: {clipboard.source} → {directory}/</span>
       <label>{isZh ? '目标名称' : 'Target name'} <input value={pasteName} onChange={event => setPasteName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void paste(); }} disabled={busy} /></label>
-      <button onClick={() => void paste()} disabled={busy || loading || !validName(pasteName.trim())}>{isZh ? '粘贴' : 'Paste'}</button>
+      <button onClick={() => void paste()} disabled={busy || !canBrowse || !validName(pasteName.trim())}>{isZh ? '粘贴' : 'Paste'}</button>
       <button onClick={() => setClipboard(null)} disabled={busy}>{isZh ? '取消' : 'Cancel'}</button>
     </div>}
     {editorSessions.length > 0 && <div className="usb-fm-edit-sessions" aria-label={isZh ? '电脑编辑记录' : 'Computer editor sessions'}>
@@ -697,19 +715,19 @@ export default function UsbFileManager({ onClose }: { onClose: () => void }) {
     </div>}
     <div className="usb-fm-list" role="listbox" aria-label={isZh ? '文件列表' : 'Files'} onContextMenu={event => showContextMenu(event, null)}>
       <div className="usb-fm-columns" aria-hidden="true"><span /><span>{isZh ? '名称' : 'Name'}</span><span>{isZh ? '大小' : 'Size'}</span><span>{isZh ? '修改时间' : 'Modified'}</span><span /></div>
-      {segments.length > 0 && <button className="usb-fm-row" onClick={() => setSegments(value => value.slice(0, -1))} disabled={busy}><span>↰</span><strong>..</strong><small /><time /><span /></button>}
+      {segments.length > 0 && <button className="usb-fm-row" onClick={() => setLocation({ volume, segments: segments.slice(0, -1) })} disabled={busy}><span>↰</span><strong>..</strong><small /><time /><span /></button>}
       {entries.map(entry => <button key={entry.name} className={`usb-fm-row ${selected === entry.name ? 'selected' : ''}`}
         onClick={() => setSelected(entry.name)} onDoubleClick={() => entry.directory ? openDirectory(entry.name) : void openBuiltIn(entry)} onContextMenu={event => showContextMenu(event, entry)} disabled={busy} role="option" aria-selected={selected === entry.name}>
         <span>{entry.directory ? '📁' : '📄'}</span><strong>{entry.name}</strong><small>{entry.directory ? '' : formatSize(entry.size)}</small>
         <time>{formatModified(entry.modified, isZh)}</time>
         {entry.directory && <span className="usb-fm-open" onClick={event => { event.stopPropagation(); openDirectory(entry.name); }}>›</span>}
       </button>)}
-      {!loading && entries.length === 0 && <div className="usb-fm-empty">{status || (isZh ? '目录为空' : 'Directory is empty')}</div>}
+      {!loading && entries.length === 0 && <div className="usb-fm-empty">{directoryStatus || (isZh ? '目录为空' : 'Directory is empty')}</div>}
     </div>
     <footer className="usb-fm-footer">
-      <label>{isZh ? '新建目录' : 'New folder'} <input ref={folderInput} value={folderName} onChange={event => setFolderName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void createFolder(); }} placeholder={isZh ? '目录名' : 'Folder name'} disabled={busy} /></label>
-      <button onClick={() => void createFolder()} disabled={busy || !folderName.trim()}>{isZh ? '创建' : 'Create'}</button>
-      <span aria-live="polite">{loading ? (isZh ? '读取中…' : 'Loading…') : status}</span>
+      <label>{isZh ? '新建目录' : 'New folder'} <input ref={folderInput} value={folderName} onChange={event => setFolderName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void createFolder(); }} placeholder={isZh ? '目录名' : 'Folder name'} disabled={busy || !canBrowse} /></label>
+      <button onClick={() => void createFolder()} disabled={busy || !canBrowse || !folderName.trim()}>{isZh ? '创建' : 'Create'}</button>
+      <span aria-live="polite">{directoryStatus}</span>
     </footer>
     {contextMenu && <div className="usb-fm-context-overlay" onMouseDown={() => setContextMenu(null)} onContextMenu={event => { event.preventDefault(); setContextMenu(null); }}>
       <div className="usb-fm-context" role="menu" style={{ left: contextMenu.x, top: contextMenu.y }} onMouseDown={event => event.stopPropagation()}>

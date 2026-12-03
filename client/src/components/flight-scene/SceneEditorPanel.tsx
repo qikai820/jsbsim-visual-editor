@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { SceneEditor } from './useSceneEditor';
+import { IEA_22MW_BLADE_NAME, type SceneEditor } from './useSceneEditor';
 import type { SceneModelOrigin } from './useSceneModelOrigin';
 import { defaultSceneTransform, MAX_VISUAL_GROUND_OFFSET_M, sceneObjectVisible, type Triple } from '../../sim/sceneDocument';
 import { isTauri } from '../../utils/tauriApi';
@@ -26,6 +26,7 @@ export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, scen
   const modelInput = useRef<HTMLInputElement>(null), folderInput = useRef<HTMLInputElement>(null), sceneInput = useRef<HTMLInputElement>(null);
   const [onlineUrl, setOnlineUrl] = useState(''), [replaceScenery, setReplaceScenery] = useState(true);
   const selected = editor.document.objects.find(object => object.id === editor.selectedId);
+  const hasGeoreference = !!editor.document.georeference;
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const row = list.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
@@ -42,6 +43,20 @@ export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, scen
     {editor.error && <p className="scene-editor-message scene-editor-error" role="alert">{editor.error}</p>}
     {editor.notice && <p className="scene-editor-message" role="status">{editor.notice}</p>}
     <fieldset disabled={editor.busy}>
+      <details className="scene-editor-section" open>
+        <summary>传感器场景包</summary>
+        <p className="scene-muted">{model ? <>上传目标 <strong>{model}</strong></> : '请选择要上传的仿真模型。'}</p>
+        {!hasGeoreference && <p className="scene-muted">请先在“仿真碰撞地图”中设置场景原点和基准海拔。</p>}
+        {!isTauri && <p className="scene-muted">上传需要在桌面上位机中操作。</p>}
+        <div className="scene-editor-actions">
+          <button className="scene-action" disabled={!isTauri || !model || !hasGeoreference}
+            onClick={() => void editor.uploadSensorScene(model)}>生成并上传传感器场景包</button>
+          <button className="scene-action" disabled={!hasGeoreference}
+            onClick={() => void editor.exportSensors()}>下载 ZIP</button>
+        </div>
+        <p className="scene-muted">从当前布局生成摄像头 GLB 和 MID-360 碰撞地图。上传并读回校验后，重新加载目标模型以应用。</p>
+        <p className="scene-muted">运行端：{sceneLoaded === 1 ? `已加载碰撞地图版本 ${sceneRevision ?? "未知"} · ${editor.collisionVersion !== null && editor.collisionVersion === sceneRevision ? "与本次导出一致" : "当前布局尚未核对"} · 接触 ${sceneContacts ?? "未知"}` : sceneLoaded === -1 ? "地图加载失败" : sceneLoaded === 0 ? "未加载碰撞地图" : "状态未知 / 数据过期"}</p>
+      </details>
       {selected && <section>
         <label className="scene-editor-name">物体名称<input aria-label="物体名称" maxLength={200} value={selected.name} onChange={event => editor.updateObject(selected.id, { name: event.target.value })} /></label>
         {selected.builtin === 'f35' && <p className="scene-muted">F-35A 写实模型，起落架已放下。作者 shangus930 · CC BY 4.0；可独立调整停放位置。</p>}
@@ -63,6 +78,10 @@ export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, scen
           <button className="scene-action scene-object-delete" onClick={() => editor.removeObject(selected.id)}>删除物体</button></div>
         <p className="scene-muted">拖动三轴手柄编辑，或输入数值。X 向东、Y 向上、Z 向南，位置相对场景原点的参考地面；旋转顺序 XYZ。变换会用于下一次碰撞地图导出。</p>
       </section>}
+      <details className="scene-editor-section"><summary>物体库</summary>
+        <button className="scene-action" disabled={editor.document.objects.length >= 1000}
+          onClick={() => void editor.addWindTurbineBlade()}>添加 {IEA_22MW_BLADE_NAME}</button>
+      </details>
       <details className="scene-editor-section"><summary>场景与资源</summary>
         <label className="scene-editor-name">场景名称<input aria-label="场景名称" maxLength={200} value={editor.document.name} onChange={event => editor.updateDocument({ name: event.target.value })} /></label>
         <div className="scene-editor-actions">
@@ -108,8 +127,6 @@ export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, scen
         <label>视景地面高度偏移 / m<NumberField label="视景地面高度偏移" min={-MAX_VISUAL_GROUND_OFFSET_M} max={MAX_VISUAL_GROUND_OFFSET_M}
           step={.01} value={editor.document.visualGroundOffsetM ?? 0} onChange={value => editor.updateDocument({ visualGroundOffsetM: value })} /></label>
         <p className="scene-muted">正值抬高视景地面、缩短显示距离；负值降低地面。修改后自动保存在本机，下次打开自动恢复；仅调整画面，不改变仿真碰撞地图。</p>
-        <p className="scene-muted">运行端：{sceneLoaded === 1 ? `已加载版本 ${sceneRevision ?? "未知"} · ${editor.collisionVersion !== null && editor.collisionVersion === sceneRevision ? "与本次导出一致" : "当前布局尚未核对"} · 接触 ${sceneContacts ?? "未知"}` : sceneLoaded === -1 ? "地图加载失败" : sceneLoaded === 0 ? "未加载碰撞地图" : "状态未知 / 数据过期"}</p>
-        <button className="scene-action" disabled={!isTauri || !model} onClick={() => void editor.syncCollision(model)}>同步到 {model || "所选模型"}（读回校验）</button>
         <button className="scene-action" onClick={editor.exportCollision}>导出仿真碰撞地图</button>
         <p className="scene-muted">CG 球形包络，起落架保留原接地点；不是精确机体或损伤模型。导出不代表已加载。物体编辑后必须重新导出并加载。远景背景、阴影与网格辅助线不参与碰撞。</p>
       </details>

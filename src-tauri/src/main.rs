@@ -35,6 +35,7 @@ mod nsh_tcp;
 mod px4_router;
 mod model_import;
 mod remote_model;
+mod model_versions;
 mod model_read;
 mod model_launch;
 mod model_identification;
@@ -66,15 +67,6 @@ use tauri::{Emitter, Manager};
 #[tauri::command]
 async fn scene_import_directory(window: tauri::WebviewWindow) -> Result<Option<Vec<scene_files::SceneSourceFile>>, String> {
     scene_files::pick_directory(window).await
-}
-
-#[tauri::command]
-async fn flight_test_report_open(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    let directory = flight_test::report::directory(&app)?;
-    run_blocking(move || {
-        let path = flight_test::report::html_path(&directory, &id)?;
-        tauri_plugin_opener::open_path(path, None::<&str>).map_err(|e| e.to_string())
-    }).await
 }
 
 // ── Shared application state ────────────────────────────────────────────────
@@ -1121,18 +1113,65 @@ async fn ftp_download_dsdl(file: String) -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+async fn model_versions_models() -> Result<Vec<String>, String> {
+    run_blocking(model_versions::models).await
+}
+
+#[tauri::command]
+async fn model_versions_list(model: String) -> Result<Vec<model_versions::Revision>, String> {
+    run_blocking(move || model_versions::list(&model)).await
+}
+
+#[tauri::command]
+async fn model_versions_catalog() -> Result<std::collections::BTreeMap<String, model_versions::Revision>, String> {
+    run_blocking(|| if external_sim_mode() { model_versions::catalog() } else { Ok(Default::default()) }).await
+}
+
+#[tauri::command]
+async fn model_versions_capture(model: String, paths: Vec<String>, note: String, phase: model_versions::Phase) -> Result<model_versions::Revision, String> {
+    run_blocking(move || model_versions::capture(&model, paths, note, phase)).await
+}
+
+#[tauri::command]
+async fn model_versions_note(model: String, id: String) -> Result<String, String> {
+    run_blocking(move || model_versions::note(&model, &id)).await
+}
+
+#[tauri::command]
+async fn model_versions_preview(model: String, id: String) -> Result<model_versions::Preview, String> {
+    run_blocking(move || model_versions::preview(&model, &id)).await
+}
+
+#[tauri::command]
+async fn model_versions_restore(model: String, id: String, token: String) -> Result<model_versions::RestoreResult, String> {
+    run_blocking(move || model_versions::restore(&model, &id, &token)).await
+}
+
+#[tauri::command]
 async fn ftp_upload_file(path: String, content: String) -> Result<serde_json::Value, String> {
     run_blocking(move || {
+        let _lock = model_versions::MODEL_WRITE.lock().map_err(|e| e.to_string())?;
         ftp_sync::upload_file(&path, &content)?;
         Ok(serde_json::json!({ "path": path, "uploaded": true, "source": ftp_sync::transport_source() }))
     }).await
 }
 
 #[tauri::command]
-async fn scene_upload_collision(model: String, content: String,
+async fn scene_upload_collision(model: String, content: String, visual: Option<String>,
     on_progress: tauri::ipc::Channel<ftp_sync::AssetUploadProgress>) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let revision = scene_collision::validate(&content)?;
+        static SCENE_SYNC: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _sync = SCENE_SYNC.lock().map_err(|_| "场景传输锁不可用".to_string())?;
+        if let Some(encoded) = visual {
+            use base64::{engine::general_purpose::STANDARD, Engine};
+            if encoded.len() > 128 * 1024 * 1024 { return Err("视觉场景超过 96 MiB".into()); }
+            let data = STANDARD.decode(encoded.as_bytes()).map_err(|_| "视觉场景编码无效".to_string())?;
+            scene_collision::validate_visual(&data, revision)?;
+            ftp_sync::upload_model_asset_with_progress(&model, &format!("{revision:08x}.glb"), &data, |progress| {
+                let _ = on_progress.send(progress);
+            })?;
+        }
         ftp_sync::upload_model_asset_with_progress(&model, "scene.collision", content.as_bytes(), |progress| {
             let _ = on_progress.send(progress);
         })?;
@@ -1184,6 +1223,7 @@ async fn ftp_download_script(file: String) -> Result<serde_json::Value, String> 
 #[tauri::command]
 async fn ftp_upload_model(model: String, xml: String) -> Result<serde_json::Value, String> {
     run_blocking(move || {
+        let _lock = model_versions::MODEL_WRITE.lock().map_err(|e| e.to_string())?;
         ftp_sync::upload_model(&model, &xml)?;
         Ok(serde_json::json!({ "model": model, "uploaded": true }))
     }).await
@@ -1198,10 +1238,10 @@ async fn ftp_download_sim_config(path: String) -> Result<serde_json::Value, Stri
 }
 
 #[tauri::command]
-async fn ftp_upload_sim_config(path: String, content: String) -> Result<serde_json::Value, String> {
+async fn ftp_upload_sim_config(path: String, content: String, model_batch: Option<bool>, note: Option<String>) -> Result<serde_json::Value, String> {
     run_blocking(move || {
-        ftp_sync::upload_config(&path, &content)?;
-        Ok(serde_json::json!({"path": path, "saved": true}))
+        let revision = model_versions::save_config(&path, &content, model_batch.unwrap_or(false), note.as_deref().unwrap_or(""))?;
+        Ok(serde_json::json!({"path": path, "saved": true, "revision": revision}))
     }).await
 }
 
@@ -1595,14 +1635,37 @@ fn main() {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    use gtk::{gio, prelude::*};
+
+    #[cfg(target_os = "linux")]
+    let desktop_activation = {
+        // Register before Tauri creates a window or opens the telemetry socket.
+        let application = gio::Application::new(
+            Some("com.jsbsim.visual_editor.Launcher"),
+            gio::ApplicationFlags::empty(),
+        );
+        match application.register(gio::Cancellable::NONE) {
+            Ok(()) if application.is_remote() => {
+                application.activate();
+                return;
+            }
+            Ok(()) => Some(application),
+            Err(error) => {
+                eprintln!("Desktop activation unavailable: {error}");
+                None
+            }
+        }
+    };
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             local_sim::initialize(app.handle());
+            let sim_client = sim_client::SimClient::new(5801);
             if let Err(error) = mcp::start(app.handle().clone()) {
                 eprintln!("MCP bridge unavailable: {error}");
             }
-            let sim_client = sim_client::SimClient::new(5801);
             let app_handle = app.handle().clone();
 
             // Spawn telemetry broadcast task
@@ -1724,6 +1787,13 @@ fn main() {
             ftp_download_log,
             ftp_delete_log,
             ftp_download_dsdl,
+            model_versions_models,
+            model_versions_list,
+            model_versions_catalog,
+            model_versions_capture,
+            model_versions_note,
+            model_versions_preview,
+            model_versions_restore,
             ftp_upload_file,
             scene_upload_collision,
             ftp_upload_model_assets,
@@ -1761,6 +1831,7 @@ fn main() {
             firmware_rollback,
             px4_firmware::px4_firmware_ports,
             px4_firmware::px4_firmware_status,
+            px4_firmware::px4_firmware_reserve_for_test,
             px4_firmware::px4_firmware_pick,
             px4_firmware::px4_firmware_remote,
             px4_firmware::px4_firmware_start,
@@ -1787,7 +1858,7 @@ fn main() {
             flight_test::flight_test_report,
             flight_test::report::flight_test_report_list,
             flight_test::report::flight_test_report_retry,
-            flight_test_report_open,
+            flight_test::report::flight_test_report_open,
             px4_files::px4_log_begin,
             px4_files::px4_log_begin_managed,
             px4_files::px4_log_transfer_error,
@@ -1825,6 +1896,9 @@ fn main() {
             serial_assistant_export,
         ])
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                px4_firmware::release_test_reservation(window.label());
+            }
             // A hidden toolbox must not keep the process and HIL session alive
             // after the user closes the main application window.
             if window.label() == "main"
@@ -1840,7 +1914,17 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
+        .run(move |app, event| {
+            #[cfg(target_os = "linux")]
+            if matches!(event, tauri::RunEvent::Ready) {
+                if let (Some(activation), Some(window)) =
+                    (&desktop_activation, app.get_webview_window("main"))
+                {
+                    if let Ok(window) = window.gtk_window() {
+                        activation.connect_activate(move |_| window.present());
+                    }
+                }
+            }
             if let tauri::RunEvent::ExitRequested { api, .. } = &event {
                 if px4_firmware::busy() {
                     api.prevent_exit();

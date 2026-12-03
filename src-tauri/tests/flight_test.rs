@@ -481,6 +481,78 @@ fn four_mode_template_sequences_all_axes_with_one_shared_origin() {
     assert!(e.inputs().unwrap().is_empty());
 }
 #[test]
+fn roll_level_template_holds_each_side_before_requesting_level() {
+    let source = include_str!("../../examples/flight-tests/morphquad-attitude/15_roll_level_90.xml");
+    let script = flight_test::xml::parse(source).unwrap();
+    let mut engine = flight_test::engine::Engine::new(script);
+    engine.set("test/runtime/ready", 1.);
+    let mut mode = 1.;
+    let mut armed = false;
+    let mut landed = true;
+    let mut roll = 0.0_f64;
+    let mut leveling = false;
+    let mut previous_level = false;
+    let mut held = 0.0;
+    let mut requests = Vec::new();
+    let dt = 0.02;
+
+    for step in 0..3000 {
+        let (_, channels) = engine.mapped_channel_outputs(7, [13, 14, 8]).unwrap();
+        let rate = channels[12].unwrap_or(0.);
+        let level = channels[7] == Some(1.);
+        if level && !previous_level {
+            assert_eq!(rate, 0.);
+            assert!(roll.abs() >= 87. && held >= 3.);
+            requests.push(roll.signum());
+            leveling = true;
+        }
+        previous_level = level;
+        if rate.abs() > 0. {
+            roll += rate * 20. * dt;
+            held = 0.;
+        } else if leveling {
+            roll -= roll.signum() * roll.abs().min(20. * dt);
+            leveling = roll != 0.;
+            held = 0.;
+        } else if roll.abs() >= 87. {
+            held += dt;
+        }
+
+        angle_feedback(&mut engine, mode, [1., 0., 0., 0.], [0.; 3]);
+        for (key, value) in [
+            ("test/fc/armed", armed as u8 as f64),
+            ("test/fc/landed", landed as u8 as f64),
+            ("test/fc/relative-alt-m", if landed { 0. } else { 10. }),
+            ("test/fc/roll-deg", roll),
+            ("test/fc/roll-abs-deg", roll.abs()),
+            ("test/fc/pitch-deg", 0.),
+            ("test/fc/pitch-abs-deg", 0.),
+        ] {
+            engine.set(key, value);
+        }
+        engine.tick(step as f64 * dt).unwrap();
+        assert!(!engine.failed(), "{:?}", engine.messages);
+        if engine.done() {
+            break;
+        }
+        for command in engine.commands().unwrap() {
+            match command.kind {
+                1 => armed = true,
+                3 => mode = command.argument,
+                _ => panic!("unexpected state command"),
+            }
+            engine.set(&format!("{}/status", command.owner), 1.);
+        }
+        if engine.inputs().unwrap().iter().any(|input| input.owner.contains("bprepare_manual_takeoff")) {
+            landed = false;
+        }
+    }
+    assert!(engine.done());
+    assert_eq!(requests, [-1., 1.]);
+    assert!(roll.abs() <= 2.5);
+}
+
+#[test]
 fn attitude_quaternion_sweeps_cross_ninety_and_use_mode_specific_manual_channels(){
     for mode in [1.,2.,3.] {for axis in [0,1] {for sign in [-1.,1.] {
         let limit=if mode==3.{120.}else{45.};let mut e=engine("attitude");

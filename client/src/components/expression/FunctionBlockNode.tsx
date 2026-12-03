@@ -12,7 +12,7 @@ function FunctionBlockNode(node: NodeProps) {
     : ['property', 'function_ref'].includes(exprNode.kind) ? exprNode.name?.split('/').pop() : undefined;
   return <OperatorBlock node={node} kind={exprNode.kind} value={value}
     table={exprNode.kind === 'table' ? exprNode : undefined} inputs={inputs} outputs={['out-0']}
-    title={exprNode.name || blockDef.label}>
+    title={exprNode.name || blockDef.label} caption={blockDef.label}>
     {blockDef.inputCount === 'variable' && <div className="fn-block-add-port" data-action="add-input" title="增加输入端口">+</div>}
   </OperatorBlock>;
 }

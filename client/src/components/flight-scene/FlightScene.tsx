@@ -97,8 +97,8 @@ function WindStatus({ pose, instance, demo, now }: { pose?: ScenePose; instance:
   </div>;
 }
 
-export default function FlightScene({ onClose, slots = {}, initialSelected = '01', onMonitorTargetChange, toolbarHost, monitorKeys }: {
-  onClose: () => void; slots?: Record<string, string>; initialSelected?: string;
+export default function FlightScene({ onClose, active = true, slots = {}, initialSelected = '01', onMonitorTargetChange, toolbarHost, monitorKeys }: {
+  onClose: () => void; active?: boolean; slots?: Record<string, string>; initialSelected?: string;
   onMonitorTargetChange?: (target: SceneMonitorTarget | null) => void;
   toolbarHost?: HTMLElement | null;
   monitorKeys?: string[];
@@ -135,12 +135,19 @@ export default function FlightScene({ onClose, slots = {}, initialSelected = '01
   useEffect(() => { void preloadMovingPlatformAsset().catch(() => {}); }, []);
   const groundPlane = useRef<{ feed: FlightSceneFeed; altitude: number | null }>({ feed, altitude: null });
   useEffect(() => {
+    if (!active) return;
     const listener = () => setVisible(!document.hidden);
+    listener();
     document.addEventListener('visibilitychange', listener);
     return () => document.removeEventListener('visibilitychange', listener);
-  }, []);
-  useEffect(() => { const timer = window.setInterval(() => setRevision(v => v + 1), 200); return () => clearInterval(timer); }, []);
+  }, [active]);
   useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => setRevision(v => v + 1), 200);
+    return () => clearInterval(timer);
+  }, [active]);
+  useEffect(() => {
+    if (!active) return;
     let alive = true;
     const stops: (() => void)[] = [];
     if (demo) {
@@ -157,7 +164,7 @@ export default function FlightScene({ onClose, slots = {}, initialSelected = '01
     // Local JSBSim processes and older desktops still publish the ordinary event.
     register(listenTelemetry(packet => { if (alive) feed.ingest(packet, performance.now(), 'fallback'); }, false));
     return () => { alive = false; for (const stop of stops) stop(); };
-  }, [demo, demoPaused, feed]);
+  }, [active, demo, demoPaused, feed]);
 
   const now = performance.now();
   const entry = feed.aircraft.get(selected), pose = entry?.latest;
@@ -166,11 +173,12 @@ export default function FlightScene({ onClose, slots = {}, initialSelected = '01
   const platformProbe = !!selectedModel && pose?.platformAvailable !== false && pose?.platformEnabled === undefined;
   const monitorExtras = useMemo(() => [...customKeys, ...(platformEnabled ? PLATFORM_SIGNAL_KEYS : platformProbe ? ['moving-platform/enabled'] : [])], [platformEnabled, platformProbe, customSignature]);
   const monitorSignature = monitorExtras.join('\n');
-  const modelOrigin = useSceneModelOrigin(selectedModel, !demo, editor.applyModelOrigin, captureGroundOrigin(entry, now));
+  const modelOrigin = useSceneModelOrigin(selectedModel, active && !demo, editor.applyModelOrigin, captureGroundOrigin(entry, now));
   useEffect(() => {
+    if (!active) return;
     onMonitorTargetChange?.(demo ? null : { instance: selected, model: selectedModel, platformEnabled, extraKeys: monitorSignature ? monitorSignature.split('\n') : [] });
     return () => onMonitorTargetChange?.(null);
-  }, [onMonitorTargetChange, demo, selected, selectedModel, platformEnabled, monitorSignature]);
+  }, [active, onMonitorTargetChange, demo, selected, selectedModel, platformEnabled, monitorSignature]);
   const online = [...feed.aircraft.values()].filter(item => fresh(item.latest, now)).length;
   const ids = [...new Set([...Object.keys(slots).filter(id => slots[id]), ...feed.aircraft.keys()])].sort();
   const selectedFresh = fresh(pose, now);
@@ -182,7 +190,7 @@ export default function FlightScene({ onClose, slots = {}, initialSelected = '01
     else if (demo && feed.origin && ground !== null) editor.applyModelOrigin({ ...feed.origin, altitude: ground });
   }, [feed, revision, editor.document.georeference, ground, demo, editor.applyModelOrigin]);
   useEffect(() => {
-    if (!import.meta.env.DEV || import.meta.env.VITE_SCENE_DIAGNOSTICS !== '1') return;
+    if (!active || !import.meta.env.DEV || import.meta.env.VITE_SCENE_DIAGNOSTICS !== '1') return;
     const publish = () => {
       const measured = feed.aircraft.get(selected)?.latest, monitorState = useSignalMonitorStore.getState();
       const observed = monitorState.running[selected];
@@ -196,7 +204,7 @@ export default function FlightScene({ onClose, slots = {}, initialSelected = '01
     };
     const timer = window.setInterval(publish, 1000);
     return () => clearInterval(timer);
-  }, [feed, selected, demo]);
+  }, [active, feed, selected, demo]);
   // Keep the field at the last known elevation when property samples expire.
   // Fresh AGL still requires a known current ground value in the inspector.
   if (groundPlane.current.feed !== feed) groundPlane.current = { feed, altitude: null };
@@ -219,6 +227,9 @@ export default function FlightScene({ onClose, slots = {}, initialSelected = '01
   const editScene = () => { const enabled = !editor.enabled; editor.setEnabled(enabled); setFocus(false); setPanel(enabled ? 'editor' : null); };
   const toggleTrend = () => { setFocus(false); setDisplay(current => ({ ...current, trend: !current.trend })); };
   const openInstruments = (hud = false, index = valueSelected) => { setFocus(false); setHudSettings(hud); setValueSelected(index); setPanel('instruments'); };
+  // The workspace keeps the editor session, but releases the WebGL canvas
+  // and the live scene subscriptions while another workspace is active.
+  if (!active) return null;
   const plan = sceneMonitorPlan({ instance: selected, model: selectedModel, platformEnabled, extraKeys: monitorExtras });
   const subscribed = new Set((monitorKeys ?? mergeSceneMonitorKeys([], plan.keys, plan.reserved)).map(canonicalMonitorProperty));
   const platformChannelsAvailable = PLATFORM_SIGNAL_KEYS.every(key => subscribed.has(canonicalMonitorProperty(key)));
@@ -226,18 +237,31 @@ export default function FlightScene({ onClose, slots = {}, initialSelected = '01
   const rightOpen = !focus && (panel === 'telemetry' || panel === 'instruments' || editor.enabled && panel === 'editor');
   const testVisible = testDisplay !== 'hidden' && !focus && !editor.enabled && !['aircraft', 'layers', 'settings'].includes(panel ?? '');
   const restoreTest = () => { setFocus(false); setPanel(null); editor.setEnabled(false); setTestDisplay('compact'); };
+  const paused = demo ? demoPaused : pose?.state === 'paused';
+  const pauseAction = paused ? '继续' : '暂停';
+  const pauseLabel = `${pauseAction} ${selected}`;
+  const pauseDisabled = !demo && (!selectedFresh || busy || !['running', 'paused'].includes(pose?.state ?? ''));
+  const editLabel = editor.enabled ? '完成编辑' : '编辑场景';
+  const focusLabel = focus ? '退出专注' : '专注';
+  const toggleFocus = () => setFocus(value => !value);
   const toolbar = <div className={`scene-toolbar ${toolbarHost ? 'scene-toolbar-embedded' : ''}`}>
       <div className="scene-breadcrumb"><button onClick={onClose} title="返回模型编辑" aria-label="返回模型编辑">←</button><strong>飞行视景</strong></div>
-      <select className="scene-aircraft-select" aria-label="选择视景飞行器" value={selected} onChange={event => setSelected(event.target.value)}>
+      <select className="scene-aircraft-select" aria-label="选择视景飞行器" title={`${selected} · ${selectedModel || '等待飞机'}`} value={selected} onChange={event => setSelected(event.target.value)}>
         {!ids.includes(selected) && <option value={selected}>{selected} · 等待飞机</option>}
         {ids.map(id => <option key={id} value={id}>{id} · {feed.aircraft.get(id)?.latest.model || slots[id]}</option>)}
       </select>
       <span className={`scene-state ${selectedFresh ? 'online' : ''}`}><i />{state}</span>
-      <button className="scene-action" disabled={!demo && (!selectedFresh || busy || !['running', 'paused'].includes(pose?.state ?? ''))} onClick={() => void command()}>{(demo ? demoPaused : pose?.state === 'paused') ? '▶ 继续' : 'Ⅱ 暂停'}<small> {selected}</small></button>
+      <button className="scene-action scene-pause-toggle" aria-label={pauseLabel} title={pauseLabel}
+        disabled={pauseDisabled} onClick={command}>
+        <span aria-hidden="true">{paused ? '▶' : 'Ⅱ'}<span className="scene-pause-label"> {pauseAction}</span></span><small aria-hidden="true"> {selected}</small>
+      </button>
       <div className="scene-toolbar-right">
-        <button className={`scene-action ${editor.enabled ? 'active' : ''}`} aria-pressed={editor.enabled} onClick={editScene}>{editor.enabled ? '完成编辑' : '编辑场景'}</button>
-        <button className="scene-action scene-focus-toggle" aria-pressed={focus} onClick={() => setFocus(value => !value)}><SceneIcon name="focus" />{focus ? '退出专注' : '专注'}</button>
+        <button className={`scene-action ${editor.enabled ? 'active' : ''}`} aria-pressed={editor.enabled} onClick={editScene}>{editLabel}</button>
+        <button className="scene-action scene-focus-toggle" aria-pressed={focus} onClick={toggleFocus}><SceneIcon name="focus" />{focusLabel}</button>
         <details className="scene-more" onClick={event => { if ((event.target as Element).closest('button')) event.currentTarget.open = false; }}><summary aria-label="更多视景操作">•••</summary><div>
+          <button className="scene-more-pause-action" disabled={pauseDisabled} onClick={command}>{pauseLabel}</button>
+          <button className="scene-more-compact-action" aria-pressed={editor.enabled} onClick={editScene}>{editLabel}</button>
+          <button className="scene-more-compact-action" aria-pressed={focus} onClick={toggleFocus}>{focusLabel}</button>
           <button onClick={() => { feed.clearTrails(); setRevision(v => v + 1); }}>清除航迹</button>
           <button onClick={toggleDemo}>{demo ? '退出演示' : '演示场景'}</button>
           <button onClick={() => togglePanel('settings')}>视图设置</button>

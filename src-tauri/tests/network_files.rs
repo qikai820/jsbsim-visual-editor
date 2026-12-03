@@ -23,6 +23,31 @@ mod ftp_sync {
 }
 
 #[test]
+#[ignore = "read-only; requires SIM_UDP_HOST pointing to an Orange Pi with an NVMe SSD"]
+fn live_orangepi_file_manager_storage() {
+    let host = std::env::var("SIM_UDP_HOST").unwrap().parse().unwrap();
+    transport::set_mode("network").unwrap();
+    let mounts = romfs_network::with_host_session(host, |session| {
+        assert!(session.command("ls /dev")?.lines().any(|line| line.trim() == "nvme0n1"));
+        session.command("mount")
+    }).unwrap();
+    let volumes = sim_files::storage().unwrap();
+    let data = volumes.iter().find(|v| v.volume == "data").unwrap();
+    assert_eq!(data.mount_path, "/mnt/home");
+    for volume in volumes {
+        let mounted = mounts.lines().any(|line| line.split_whitespace().next() == Some(volume.mount_path));
+        assert_eq!(volume.total_bytes.is_some(), mounted);
+        if mounted {
+            let entries = sim_files::list(volume.volume).unwrap();
+            println!("{}: {} bytes, {} entries", volume.mount_path, volume.total_bytes.unwrap(), entries.len());
+        } else {
+            assert!(sim_files::list(volume.volume).unwrap_err().contains("未挂载"));
+            println!("{}: unmounted", volume.mount_path);
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires the explicitly selected simulator; reads mounted roots and router config only"]
 fn live_firmware_file_picker_roots() {
     transport::set_mode("network").unwrap();

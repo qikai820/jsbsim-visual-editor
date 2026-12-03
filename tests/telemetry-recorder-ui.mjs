@@ -83,9 +83,17 @@ try {
     };
   `});
   await send('Page.navigate',{url:baseUrl});
-  await until('Array.from(document.querySelectorAll(".file-menu-trigger")).some(b => /Tools|工具/.test(b.textContent))');
+  await until('document.querySelector("[data-menu-trigger=tools]")');
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:540,deviceScaleFactor:1,mobile:false});
+  await evaluate('document.querySelector("[data-menu-trigger=compact]").click()');
+  await until('document.activeElement === document.querySelector(".menu-file .command-action")');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowLeft',windowsVirtualKeyCode:37});
+  await until('document.querySelector(".menu-tools .telemetry-record-menuitem")');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',windowsVirtualKeyCode:27});
+  await until('document.activeElement.dataset.menuTrigger === "compact" && !document.querySelector(".toolbar-dropdown")');
   async function openRecorder() {
-    await evaluate('Array.from(document.querySelectorAll(".file-menu-trigger")).find(b => /Tools|工具/.test(b.textContent)).click()');
+    await evaluate('document.querySelector("[data-menu-trigger=compact]").click()');
+    await evaluate('document.querySelector(".command-categories button:last-child").click()');
     await evaluate('document.querySelector(".telemetry-record-menuitem").click()');
   }
   assert.equal(await evaluate('document.querySelectorAll(".telemetry-record-trigger").length'),0);

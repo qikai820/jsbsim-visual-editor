@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { WebviewWindow, getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { availableMonitors, currentMonitor, PhysicalPosition } from '@tauri-apps/api/window';
-import { installToolboxHost, installToolboxOwner, notifyToolboxHidden, notifyToolboxScene, sendToolboxView, TOOLBOX_WINDOW } from '../flight-test/windowBridge';
+import { installToolboxHost, installToolboxOwner, notifyToolboxHidden, notifyToolboxScene, notifyToolboxVoice, sendToolboxView, TOOLBOX_WINDOW } from '../flight-test/windowBridge';
 import { hideTestToolbox, setRemoteTestController, useFlightTestStore } from '../flight-test/session';
 import Px4Toolbox from './Px4Toolbox';
 import WindowControls from './WindowControls';
@@ -39,11 +39,16 @@ export default function Px4ToolboxWindowHost({visible,visited,onShowScene}:{visi
   const native=isNativeToolboxHost(),[error,setError]=useState(''),[retry,setRetry]=useState(0);
   const openRequest=useFlightTestStore(s=>s.toolboxOpenRequest);
   const onScene=useRef(onShowScene);onScene.current=onShowScene;
+  const openVoice=()=>window.dispatchEvent(new CustomEvent('jsbsim-voice-open',{detail:'operation'}));
   const hostReady=useRef<Promise<void>>(Promise.resolve());
   useEffect(()=>{
     if(!native)return;
     let disposed=false,stop:(()=>void)|undefined;
-    hostReady.current=installToolboxHost(()=>setError(''),()=>onScene.current()).then(fn=>{if(disposed)fn();else stop=fn;}).catch(e=>setError(String(e)));
+    hostReady.current=installToolboxHost(()=>setError(''),()=>onScene.current(),()=>{
+      openVoice();
+      const main=getCurrentWebviewWindow();
+      void main.unminimize().then(()=>main.setFocus()).catch(e=>setError(String(e)));
+    }).then(fn=>{if(disposed)fn();else stop=fn;}).catch(e=>setError(String(e)));
     return()=>{disposed=true;stop?.();};
   },[native]);
   useEffect(()=>{
@@ -55,7 +60,7 @@ export default function Px4ToolboxWindowHost({visible,visited,onShowScene}:{visi
     }).catch(e=>{if(!disposed)setError('无法打开 PX4 独立窗口：'+String(e));});
     return()=>{disposed=true;};
   },[native,visited,visible,retry,openRequest]);
-  if(!native)return visited?<Px4Toolbox visible={visible} onClose={hideTestToolbox} onShowScene={onShowScene}/>:null;
+  if(!native)return visited?<Px4Toolbox visible={visible} onClose={hideTestToolbox} onShowScene={onShowScene} onOpenVoice={()=>{hideTestToolbox();openVoice();}}/>:null;
   return error&&visible?<div className="px4-window-error" role="alert">{error}<button onClick={()=>setRetry(v=>v+1)}>重试打开</button><button onClick={hideTestToolbox}>关闭</button></div>:null;
 }
 
@@ -84,7 +89,7 @@ export function NativePx4Toolbox(){
   },[]);
   const scene=()=>{void notifyToolboxScene().then(()=>hide()).catch(e=>setError(String(e)));};
   const maximize=()=>{void getCurrentWebviewWindow().toggleMaximize().catch(e=>setError(String(e)));};
-  return <div className="px4-toolbox-native-root">{error&&<div className="px4-notice error" role="alert">{error}</div>}<Px4Toolbox nativeWindow visible={visible} onClose={()=>void hide()} onShowScene={scene}
+  return <div className="px4-toolbox-native-root">{error&&<div className="px4-notice error" role="alert">{error}</div>}<Px4Toolbox nativeWindow visible={visible} onClose={()=>void hide()} onShowScene={scene} onOpenVoice={()=>void notifyToolboxVoice().catch(e=>setError(String(e)))}
     windowControls={<WindowControls onClose={hide}/>} onWindowMaximize={maximize}
     onWindowDrag={event=>{if(event.button!==0||(event.target as HTMLElement).closest('button,input,select,textarea,a'))return;event.preventDefault();void getCurrentWebviewWindow().startDragging().catch(e=>setError(String(e)));}}/>
     {(['North','NorthEast','East','SouthEast','South','SouthWest','West','NorthWest'] as const).map(direction=><div key={direction} className={'px4-window-resize px4-resize-'+direction} aria-hidden="true" onPointerDown={event=>{if(event.button!==0)return;event.preventDefault();event.stopPropagation();void getCurrentWebviewWindow().startResizeDragging(direction).catch(e=>setError(String(e)));}}/>)}</div>;

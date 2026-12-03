@@ -35,7 +35,7 @@ export interface SignalGraph {
 }
 
 function signalNodeSize(node: any): { width: number; height: number } {
-  if (node.data?.kind === 'signal') return { width: 126, height: 30 };
+  if (node.data?.kind === 'signal') return { width: 126, height: 36 };
   const type = node.data?.itemType;
   const inputs = Math.max(1, node.data?.inputs?.length || 0);
   if (type === 'pure_gain' || type === 'scheduled_gain') return { width: 62, height: 46 };

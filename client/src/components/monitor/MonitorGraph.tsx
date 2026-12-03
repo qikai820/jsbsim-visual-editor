@@ -120,7 +120,7 @@ export function useMonitorGraph(graph: string, originalNodes: Node[], originalEd
   const stableTaps = tapsRef.current.taps;
   const context = useMemo(() => ({ graph, bindings, taps: stableTaps, updateTaps }), [graph, bindings, stableTaps, updateTaps]);
   return {
-    nodes, edges, context,
+    nodes, edges, context, scopes: current,
     filterChanges: (changes: NodeChange[]): NodeChange[] => {
       const observerChanges = changes.filter(change => 'id' in change && observerIds.has(change.id));
       if (observerChanges.length) setObserverState(previous => {
@@ -148,7 +148,7 @@ export function MonitorGraphProvider({ value, children }: { value: GraphContext;
 }
 export function MonitorBranch(props: EdgeProps) {
   const [path] = getSmoothStepPath(props);
-  return <BaseEdge id={props.id} path={path} style={{ stroke: '#0891b2', strokeDasharray: '5 3' }} />;
+  return <BaseEdge id={props.id} path={path} style={{ stroke: '#0891b2', strokeDasharray: '5 3', ...props.style }} />;
 }
 export function PlainSignalEdge(props: EdgeProps) {
   const [path, x, y] = getSmoothStepPath(props);

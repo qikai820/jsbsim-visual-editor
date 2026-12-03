@@ -10,7 +10,7 @@ window.channelFeedback=()=>{result={...result,values:{'test/output/rc18-norm':.7
 window.receiverFeedback=ready=>{result={...result,status:ready?'running':'preflight',values:{'test/receiver/ready':ready?1:0}};};
 window.archiveEntries=[];window.setArchive=state=>{result={...result,archive:{id:'test-123-1',state,error:state==='failed'?'目录无法写入':null}};};
 window.native=async(command,args)=>{window.calls.push({command,args});if(command==='flight_test_rc_source_status')return{selected:window.rcSelected,actual:window.rcSelected,ready:true,supported:true,switching:false,idleSending:true,feedbackAgeMs:20,reason:''};if(command==='flight_test_status')return {...result};if(command==='flight_test_validate'){const xml=new DOMParser().parseFromString(args.source,'application/xml');if(xml.querySelector('parsererror'))throw Error('invalid XML');return{events:xml.querySelectorAll('event').length,properties:xml.querySelectorAll('run > property').length};}if(command==='flight_test_start'){window.started=args;result={...result,id:result.id+1,status:'running',dryRun:args.options.dryRun,name:'test',activeBlocks:['b2','b3','b4'],rc:[.2,0,-.15,.5]};return{...result};}if(command==='flight_test_stop'){result={...result,status:'stopped',activeBlocks:[],rc:[0,0,0,.5],exitResult:'测试退出已确认'};return{...result};}if(command==='flight_test_report')return{format:'px4-jsbsim-flight-test',sourceXml:window.started.source,result};if(command==='flight_test_report_list')return window.archiveEntries;if(command==='flight_test_report_retry'){window.setArchive('ready');return{...result.archive};}if(command==='flight_test_report_open'){window.openedReport=args.id;return;}if(command==='serial_assistant_export'){window.exported={kind:args.kind,text:new TextDecoder().decode(Uint8Array.from(args.bytes))};return '/tmp/flight-test.'+(args.kind==='flight-test-report'?'json':'xml');}return null;};
-function App(){const[online,setOnline]=useState(false);window.online=v=>setOnline(v);return <div className="px4-toolbox" style={{width:'min(1280px,100%)',height:850}}><Workbench link={{alive:online,hilEnabled:online,armed:false,target:{system:7,component:1},transport:{sessionId:42}}} instance={1} bidirectional={true} disabled={false} onRunning={v=>{window.busy=v;}} beforeRun={async()=>{window.before++;}}/></div>;}
+function App(){const[online,setOnline]=useState(false);window.online=v=>setOnline(v);return <div className="px4-toolbox" style={{width:'min(1280px,100%)',height:850}}><Workbench link={{alive:online,hilEnabled:online,armed:false,target:{system:7,component:1},transport:{sessionId:42}}} instance={1} bidirectional={true} disabled={false} onRunning={v=>{window.busy=v;}} onAllocatorAb={async height=>{window.abHeight=height;}} beforeRun={async()=>{window.before++;}}/></div>;}
 createRoot(document.getElementById('root')).render(<App/>);`;
 const ui=await uiBrowser(source,{setup,port:5194,width:1400,height:1000});const{ev,send,until,click}=ui;
 const toolbarButton=name=>`Array.from(document.querySelectorAll('.ft-toolbar button')).find(b=>b.textContent===${JSON.stringify(name)})`;
@@ -203,5 +203,16 @@ try{
  assert.ok(await ev(`document.querySelector('[aria-label="航向步进反馈"]').textContent.includes('0.40')`));
  await click(`Array.from(document.querySelectorAll('.ft-statusbar button')).find(b=>b.textContent==='终止')`);await until('window.busy===false');
  const fourScreenshot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true});await writeFile('/home/qikai820/tmp/flight-test-four-mode-template-ui.png',Buffer.from(fourScreenshot.data,'base64'));
+ await click(toolbarButton('模板'));
+ await ev(`window.change(document.querySelector('[aria-label="选择内置测试"]'),'roll_level_90');`);
+ const abButton=`Array.from(document.querySelectorAll('.ft-presets button')).find(b=>b.textContent==='运行分配器 A/B')`;
+ await until(`!${abButton}.disabled`);
+ await ev(`window.rcSelected=1;`);
+ await until(`${abButton}.disabled`);
+ await ev(`window.rcSelected=0; window.change(document.querySelector('[aria-label="内置测试目标高度"]'),12);`);
+ await until(`!${abButton}.disabled`);
+ await click(abButton);
+ await until('window.abHeight===12');
+ assert.equal(await ev(`document.querySelector('.ft-name').value.includes('完整四模式')`),true,'A/B uses the selected template without replacing the workspace');
  assert.equal(ui.errors.length,0,JSON.stringify(ui.errors));console.log('PASS: integrated UI, XML editing/roundtrip, drag/nesting, altitude and channel settings/feedback, rotor mode presets, run locking, stop, offline/live gating and report.');
 }finally{await ui.close();}

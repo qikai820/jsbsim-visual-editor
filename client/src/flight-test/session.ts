@@ -14,7 +14,8 @@ export type TestReportArchive = { id: string; state: 'saving' | 'ready' | 'faile
 export type TestSnapshot = {
   id: number; status: string; name: string; dryRun: boolean; elapsed: number; realElapsed: number;
   startedAtUnixMs?: number; runElapsed?: number; progress?: FlowProgress | null; archive?: TestReportArchive;
-  binding?: { sessionId: number; system: number; component: number; instance: number; model: string; peer: string } | null;
+  binding?: { sessionId: number; system: number; component: number; instance: number; model: string; peer: string; hardwareUid?: string | null } | null;
+  outcome?: { executionStatus: string; exitState: string; policy: string | null; reason?: string };
   rc: number[]; activeBlocks: string[]; values: Record<string, number>;
   logs: Array<{ time: number; level: string; message: string }>; exitResult: string;
 };
@@ -25,6 +26,11 @@ export type TestContext = {
 };
 export type RcSourceStatus = { mode?:number|null; selected: 0|1|null; actual: 0|1|null; ready: boolean; supported: boolean;
   switching: boolean; idleSending: boolean; feedbackAgeMs: number|null; reason: string };
+export type AllocatorAbStatus = {
+  active: boolean;
+  message: string;
+  rounds: Array<{ side: 0 | 1; reportId: string; logId: number; lockConfirmedAfterWait?: boolean }>;
+};
 export const testStatusLabels: Record<string, string> = {
   idle: '就绪', preflight: '运行前检查', running: '执行中', exiting: '确认退出状态', passed: '完成', failed: '失败', stopped: '已停止',
 };
@@ -58,6 +64,7 @@ export interface SessionState {
   runProgress: RunProgressPlan | null; timingHistory: TimingHistory;
   display: TestDisplay; toolboxVisible: boolean; toolboxVisited: boolean; toolboxTestingRequest: number; toolboxOpenRequest: number;
   runOrigin: 'ui' | 'mcp' | null;
+  allocatorAb: AllocatorAbStatus | null;
   rcSource: RcSourceStatus|null; rcSourceSwitching: boolean; rcSourceError: string; rcSourceStatusError: string;
 }
 export const useFlightTestStore = create<SessionState>(() => ({
@@ -65,10 +72,10 @@ export const useFlightTestStore = create<SessionState>(() => ({
   context: null, runDocument: null, runInstance: null, display: initialDisplay(),
   runProgress: null, timingHistory: readTestTimingHistory(savedTestText(TEST_TIMING_STORAGE)),
   toolboxVisible: false, toolboxVisited: false, toolboxTestingRequest: 0, toolboxOpenRequest: 0,
-  runOrigin: null,
+  runOrigin: null, allocatorAb: null,
   rcSource: null, rcSourceSwitching: false, rcSourceError: '', rcSourceStatusError: '',
 }));
-export const sessionIsActive = (state: SessionState) => state.starting || state.stopping || testIsActive(state.snapshot);
+export const sessionIsActive = (state: SessionState) => state.starting || state.stopping || testIsActive(state.snapshot) || !!state.allocatorAb?.active;
 export function setTestDisplay(display: TestDisplay) {
   useFlightTestStore.setState({ display });
   try { localStorage.setItem(DISPLAY_STORAGE, display); } catch { /* Keep the current window usable. */ }
@@ -182,6 +189,37 @@ export async function startFlightTest(dryRun: boolean) {
   const workspace = state.workspace;
   return startSource(workspace.source, dryRun, copy(workspace.document), 'ui', workspace.raw ? null : copy(workspace.document));
 }
+
+let allocatorAbAbort: AbortController | null = null;
+export async function runAllocatorAbSession(run: (signal: AbortSignal) => Promise<void>) {
+  const state = useFlightTestStore.getState(), context = state.context;
+  if (remoteController || sessionIsActive(state) || state.rcSourceSwitching || !context || context.disabled) {
+    throw Error('工具箱正在执行其他操作，未开始分配器 A/B 测试');
+  }
+  const abort = new AbortController();
+  allocatorAbAbort = abort;
+  useFlightTestStore.setState({ allocatorAb: { active: true, message: '正在检查分配器 A/B 测试条件…', rounds: [] },
+    error: '', runInstance: context.instance });
+  try { await run(abort.signal); }
+  finally {
+    allocatorAbAbort = null;
+    useFlightTestStore.setState(s => ({ allocatorAb: s.allocatorAb && { ...s.allocatorAb, active: false } }));
+  }
+}
+
+export function startAllocatorAbRound(document: TestDocument, link: Px4Connection, signal: AbortSignal) {
+  const state = useFlightTestStore.getState();
+  if (allocatorAbAbort?.signal !== signal || signal.aborted || state.starting || state.stopping || testIsActive(state.snapshot)
+    || state.context?.link !== link || state.context.instance !== state.runInstance) throw Error('分配器 A/B 轮次已取消，或飞控连接和实例已变化');
+  return startSource(compileTest(document), false, document, 'ui', document, signal);
+}
+
+export async function readAllocatorAbRound(id: number) {
+  const snapshot = await invoke<TestSnapshot>('flight_test_status');
+  if (snapshot.id !== id) throw Error('当前测试已切换到其他轮次');
+  acceptSnapshot(snapshot);
+  return snapshot;
+}
 // MCP enters through the same UI reservation and beforeRun handover as a click.
 // The editor's workspace/draft is never overwritten by an external script.
 export async function startMcpFlightTest(source: string, dryRun: boolean) {
@@ -196,13 +234,13 @@ export async function startMcpFlightTest(source: string, dryRun: boolean) {
   const metadata=documentFromXml(source);
   return startSource(source, dryRun, metadata, 'mcp',metadata);
 }
-async function startSource(source: string, dryRun: boolean, document: TestDocument | null, origin: 'ui' | 'mcp', runDocument = document) {
+async function startSource(source: string, dryRun: boolean, document: TestDocument | null, origin: 'ui' | 'mcp', runDocument = document, signal?: AbortSignal) {
   const previous = useFlightTestStore.getState();
   const context = previous.context;
   if (!context) throw Error('请先打开 PX4 工具箱选择测试实例');
   commandEpoch++;
   useFlightTestStore.setState({ starting: true, error: '', runInstance: context.instance,
-    runDocument, runOrigin: origin });
+    runDocument, runOrigin: origin, allocatorAb: signal ? previous.allocatorAb : null });
   try {
     await context.beforeRun();
     const current = useFlightTestStore.getState().context;
@@ -212,6 +250,7 @@ async function startSource(source: string, dryRun: boolean, document: TestDocume
       aircraftLabel: document?.aircraft,
       stageLabels: runDocument?.blocks.map(testStepLabel) ?? [],
     };
+    if (signal?.aborted) throw Error('分配器 A/B 轮次已取消');
     const snapshot = await invoke<TestSnapshot>('flight_test_start', { source, progressRoots: progress?.roots, reportMetadata, options: {
       dryRun, rcEmulation: usesMappedVectorRates(source), sessionId: context.link?.transport.sessionId ?? null, system: context.link?.target.system ?? 0,
       component: context.link?.target.component ?? 1, instance: context.instance, rateHz: document?.rateHz ?? 50,
@@ -227,8 +266,23 @@ async function startSource(source: string, dryRun: boolean, document: TestDocume
     throw e;
   } finally { useFlightTestStore.setState({ starting: false }); }
 }
+export async function stopAllocatorAbRound(id: number) {
+  const snapshot = await readAllocatorAbRound(id);
+  if (testIsActive(snapshot)) {
+    acceptSnapshot(await invoke<TestSnapshot>('flight_test_stop', { id }));
+  }
+}
+
 export async function stopFlightTest() {
   const state = useFlightTestStore.getState();
+  if (state.allocatorAb?.active) {
+    if (remoteController) {
+      try { await remoteCommand('stopping', () => remoteController!.stop()); } catch { /* Keep the visible error. */ }
+    } else {
+      allocatorAbAbort?.abort();
+    }
+    return;
+  }
   if (state.stopping || state.starting || !testIsActive(state.snapshot)) return;
   if (remoteController) {
     try { await remoteCommand('stopping', () => remoteController!.stop()); } catch { /* Keep the existing visible error and retry action. */ }

@@ -69,7 +69,8 @@ try {
   await send('Page.addScriptToEvaluateOnNewDocument', {source: `
     localStorage.clear();
     localStorage.setItem('jsbsim-simulator-transport','network');
-    window.__calls=[]; window.__alerts=[]; window.__failure=true; window.__releases={};
+    window.__calls=[]; window.__alerts=[]; window.__failure=true; window.__releases={}; window.__catalogNumber=4;
+    const revision=()=>({id:'v'+window.__catalogNumber+'-1a23b507f1a-63928abc',number:window.__catalogNumber,createdAtMs:Date.now()});
     window.alert=message=>window.__alerts.push(message);
     const setTimeoutOriginal=window.setTimeout.bind(window);
     window.setTimeout=(callback,delay,...args)=>setTimeoutOriginal(callback,
@@ -80,9 +81,14 @@ try {
         window.__calls.push({command,args});
         if(command==='sim_status')return {external:true,connected:true,state:'stopped'};
         if(command==='sim_list_models')return {models:[]};
-        if(command==='sim_list_tests')return {tests:[]};
+        if(command==='sim_list_tests')return {tests:[{name:'hover',file:'hover.xml',path:'scripts/hover.xml'}]};
+        if(command==='ftp_download_script')return {xml:'<runscript><use aircraft="voliro_t"/></runscript>'};
         if(command==='sim_list_instances')return {instances:[]};
-        if(command==='get_aircraft_library')return {library:[{id:'voliro_t',name:'voliro_t',type:'fixed_wing',size:0,subFiles:[]}]};
+        if(command==='get_aircraft_library')return {library:[{id:'voliro_t',name:'voliro_t',type:'fixed_wing',size:0,subFiles:[],remote:true}]};
+        if(command==='model_versions_models')return ['voliro_t'];
+        if(command==='model_versions_catalog')return {voliro_t:revision()};
+        if(command==='model_versions_list')return args.model==='voliro_t'?[revision()]:[];
+        if(command==='model_versions_note')return '更新悬停前馈';
         if(command==='load_aircraft'){
           if(window.__holdModel)await new Promise(resolve=>{
             window.__release=resolve; window.__releases[args.requestId]=resolve;
@@ -116,6 +122,21 @@ try {
   const target = ()=>evaluate('localStorage.getItem("jsbsim-remote-model")');
   const start = ()=>evaluate('document.querySelector(".library-load-btn").click()');
   await openLibrary();
+  await until('document.querySelector(".library-item .library-version-badge")?.textContent==="v4"');
+  assert.match(await evaluate('document.querySelector(".library-detail-grid").textContent'), /最新提交版本v4/);
+  await evaluate('[...document.querySelectorAll(".library-detail button")].find(b=>b.textContent==="模型版本历史").click()');
+  await until('document.querySelector("dialog[open] .model-version-description")?.textContent.includes("更新悬停前馈")');
+  assert.match(await evaluate('document.querySelector("dialog[open]").textContent'), /v4/);
+  await evaluate('document.querySelector("dialog[open] header button").click()');
+  await until('!document.querySelector("dialog[open]")');
+  await evaluate('window.__catalogNumber=5;window.dispatchEvent(new Event("jsbsim-model-versions-changed"));');
+  await until('document.querySelector(".library-item .library-version-badge")?.textContent==="v5"');
+  await evaluate('[...document.querySelectorAll(".library-resource-tabs button")].find(b=>b.textContent.includes("NuttX 脚本库")).click()');
+  await until('document.querySelector(".library-item-name")?.textContent==="hover"');
+  await evaluate('document.querySelector(".library-item").click()');
+  await until('document.querySelector(".library-detail-grid")?.textContent.includes("关联模型最新提交版本v5")');
+  await evaluate('[...document.querySelectorAll(".library-resource-tabs button")].find(b=>b.textContent.includes("NuttX 模型库")).click()');
+  await evaluate('document.querySelector(".library-item").click()');
   const initialTarget=await target();
   await start();
   await until('document.querySelector(".library-load-error")');
@@ -175,7 +196,7 @@ try {
   await until('!document.querySelector(".library-modal")');
   assert.equal(await target(),'voliro_t');
   assert.deepEqual(await evaluate('window.__alerts'),[]);
-  console.log('PASS: failure stays inline; cancel, close and timeout ignore late results; model reads send request-specific backend cancellation; retry succeeds. Desktop IPC mocked.');
+  console.log('PASS: model and script library show model versions, history displays the commit note, and version labels refresh after a commit. Load errors, cancel, timeout and retry remain covered. Desktop IPC mocked.');
 } finally {
   ws?.close();
   const stopped = new Promise(resolve => chrome.once('exit', resolve));

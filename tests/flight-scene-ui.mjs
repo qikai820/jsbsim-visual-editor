@@ -295,6 +295,26 @@ try {
   await connectRoots();
   await until(`document.querySelector('[data-testid=flight-scene]')`);
   assert.ok(await evaluate(`!!(document.querySelector('.sim-runtime-metrics') && document.querySelector('.sim-flight-controller') && document.querySelector('.sim-mcap-status'))`), 'scene retains board performance, flight controller and MCAP status');
+  const toolbarFits = `(() => {
+    const toolbar = document.querySelector('.toolbar-scene');
+    const bounds = toolbar.getBoundingClientRect();
+    const selector = '.workspace-menu-trigger,.scene-breadcrumb,.scene-aircraft-select,.scene-state,.scene-pause-toggle,.scene-toolbar-right>button,.scene-more>summary,.command-menus .file-menu-trigger,.sim-menu-wrap>button,.toolbar-right>button,.native-window-controls>button';
+    const controls = [...toolbar.querySelectorAll(selector)].map(element => element.getBoundingClientRect())
+      .filter(rect => rect.width && rect.height).sort((a, b) => a.left - b.left);
+    return toolbar.offsetHeight <= 48 && controls.every((rect, index) =>
+      rect.left >= bounds.left && rect.right <= bounds.right &&
+      Math.abs((rect.top + rect.bottom) / 2 - (bounds.top + bounds.bottom) / 2) <= 2 &&
+      (!index || rect.left >= controls[index - 1].right - 0.5));
+  })()`;
+  for (const width of [1600, 1200, 980, 760, 390]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`new Promise(resolve => requestAnimationFrame(() => resolve(true)))`);
+    assert.ok(await evaluate(toolbarFits), `scene toolbar fits one row at ${width}px`);
+  }
+  await evaluate(`document.querySelector('.scene-more > summary').click()`);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.scene-more[open] .scene-more-compact-action')].filter(button => button.getBoundingClientRect().width > 0).map(button => button.textContent)`), ['编辑场景', '专注']);
+  await evaluate(`document.querySelector('.scene-more > summary').click()`);
+  await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
   await evaluate(`document.querySelector('.sim-flight-controller').click()`);
   assert.ok(await evaluate(`!!document.querySelector('[aria-label="飞控详细状态"]')`), 'flight controller details open in scene mode');
   await evaluate(`document.querySelector('[aria-label="关闭飞控信息"]').click()`);
@@ -303,10 +323,10 @@ try {
   await new Promise(r => setTimeout(r, 1500));
   await screenshot('/tmp/jsbsim-flight-scene-app.png');
   await evaluate(`document.querySelector('.workspace-menu-trigger').click()`);
-  await clickText('✎ 模型编辑');
+  await clickText('模型编辑');
   await until(`!document.querySelector('[data-testid=flight-scene]')`);
   await evaluate(`document.querySelector('.workspace-menu-trigger').click()`);
-  await clickText('◈ 飞行视景');
+  await clickText('飞行视景');
   await until(`document.querySelector('[data-testid=flight-scene]')`);
   assert.ok(await evaluate(`!!(document.querySelector('.sim-flight-controller') && document.querySelector('.sim-runtime-metrics') && document.querySelector('.sim-mcap-status'))`), 'board status remains available after returning to scene');
   await until(`(${assetStates}).length===6 && (${assetStates}).every(asset=>asset.state==='ready')`);

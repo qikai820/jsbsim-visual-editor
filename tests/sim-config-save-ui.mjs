@@ -83,7 +83,10 @@ try {
         if (command === 'ftp_upload_sim_config') {
           window.__uploads.push(args);
           return new Promise((resolve,reject) => {
-            window.__saveSuccess = () => {window.__stored=args.content;resolve({path:args.path,saved:true});};
+            window.__saveSuccess = () => {
+              window.__stored=args.content;
+              resolve({path:args.path,saved:true,revision:{id:'fixture',number:4,createdAtMs:Date.now()}});
+            };
             window.__saveFailure = () => reject('USB transport busy: lock wait timed out');
           });
         }
@@ -110,7 +113,7 @@ try {
   const workspace = `document.querySelector('.workspace-menu-trigger')`;
   await until(workspace);
   await evaluate(`${workspace}.click()`);
-  const open = `[...document.querySelectorAll('button')].find(el => el.textContent.trim() === '⚙ Simulation')`;
+  const open = `[...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'Simulation')`;
   await until(open);
   await evaluate(`${open}.click()`);
   await until(`document.querySelector('.sim-config-dialog footer')?.textContent.includes('Current configuration')`);
@@ -210,6 +213,12 @@ try {
     field.dispatchEvent(new Event('input', {bubbles:true}));
   })()`);
   const save = `document.querySelector('.sim-config-dialog footer .primary')`;
+  const note = `document.querySelector('.sim-config-dialog footer .model-commit-note input')`;
+  await evaluate(`(() => {
+    const field = ${note};
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Adjust MCAP buffering');
+    field.dispatchEvent(new Event('input', {bubbles:true}));
+  })()`);
   await until(`!${save}.disabled`);
   await evaluate(`${save}.click()`);
   await until(`window.__uploads.length === 1`);
@@ -223,6 +232,7 @@ try {
   assert.match(await evaluate(`document.querySelector('.sim-config-dialog footer').textContent`), /Save failed; edits retained.*lock wait timed out/);
   assert.equal(await evaluate(`${rate}.value`), '400');
   assert.equal(await evaluate(`${threshold}.value`), '6.5', 'failed saves retain the threshold edit');
+  assert.equal(await evaluate(`${note}.value`), 'Adjust MCAP buffering');
   await evaluate(`${save}.click()`);
   await until('window.__uploads.length === 2');
   await evaluate('window.__saveSuccess()');
@@ -234,7 +244,8 @@ try {
   assert.equal(await evaluate('JSON.parse(window.__stored).runtime.dt'), 0.004);
   assert.equal(await evaluate('JSON.parse(window.__stored).runtime.displayRateHz'),50);
   assert.equal(await evaluate('JSON.parse(window.__stored).diagnostics.usbDebugPrint'), true);
-  assert.match(await evaluate(`document.querySelector('.sim-config-dialog footer').textContent`), /Saved and verified/);
+  assert.equal(await evaluate('window.__uploads[1].note'), 'Adjust MCAP buffering');
+  assert.match(await evaluate(`document.querySelector('.sim-config-dialog footer').textContent`), /Saved and verified.*Committed v4/);
   const shot = await send('Page.captureScreenshot', {format:'png'});
   await writeFile('/tmp/jsbsim-config-save-ui.png', Buffer.from(shot.data, 'base64'));
   await evaluate(`document.querySelector('.sim-config-dialog > header > button').click()`);

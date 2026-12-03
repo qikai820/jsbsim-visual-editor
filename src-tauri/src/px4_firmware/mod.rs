@@ -49,6 +49,7 @@ struct State {
     staged: Option<(Selection, Arc<Firmware>)>,
     snapshot: Snapshot,
     cancelled: bool,
+    test_owner: Option<String>,
 }
 fn state() -> &'static Mutex<State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
@@ -231,6 +232,9 @@ pub fn start(selection_id: u64, target: UsbTarget) -> Result<Snapshot, String> {
     if s.snapshot.running {
         return Err("已有固件升级正在进行".into());
     }
+    if s.test_owner.is_some() {
+        return Err("分配器 A/B 测试正在使用飞控，未开始固件升级".into());
+    }
     let (selection, firmware) = s
         .staged
         .as_ref()
@@ -307,6 +311,28 @@ pub async fn px4_firmware_ports() -> Result<Vec<UsbTarget>, String> {
 pub fn px4_firmware_status() -> Result<Snapshot, String> {
     status()
 }
+#[tauri::command]
+pub fn px4_firmware_reserve_for_test(window: tauri::WebviewWindow, reserved: bool) -> Result<(), String> {
+    if !reserved {
+        release_test_reservation(window.label());
+        return Ok(());
+    }
+    let mut s = state().lock().map_err(|e| e.to_string())?;
+    if s.snapshot.running || s.test_owner.is_some() {
+        return Err("固件升级或分配器 A/B 测试正在进行".into());
+    }
+    s.test_owner = Some(window.label().to_owned());
+    Ok(())
+}
+
+pub(crate) fn release_test_reservation(window: &str) {
+    if let Ok(mut s) = state().lock() {
+        if s.test_owner.as_deref() == Some(window) {
+            s.test_owner = None;
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn px4_firmware_start(selection_id: u64, target: UsbTarget) -> Result<Snapshot, String> {
     crate::run_blocking(move || start(selection_id, target)).await

@@ -1,11 +1,11 @@
 //! Read the board's read-only JSBSim ROMFS through its NSH Telnet service.
 //! NuttX FTP exposes the SD card but cannot change into /romfs on this board.
 
+use crate::model_read::{ReadControl, CHANNEL_WAIT};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use crate::model_read::{ReadControl, CHANNEL_WAIT};
 
 const PROMPT: &[u8] = b"nsh> ";
 const CLEAR_EOL: &[u8] = b"\x1b[K";
@@ -13,15 +13,30 @@ const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 pub(crate) static NSH_LOCK: Mutex<()> = Mutex::new(());
 
 fn safe_path(path: &str) -> Result<(), String> {
-    if path.len() > 240 || path.starts_with('/') || path.contains('\\') ||
-        path.split('/').any(|part| part.is_empty() || part == "." || part == ".." ||
-            !part.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))) {
+    if path.len() > 240
+        || path.starts_with('/')
+        || path.contains('\\')
+        || path.split('/').any(|part| {
+            part.is_empty()
+                || part == "."
+                || part == ".."
+                || !part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        })
+    {
         return Err("invalid ROMFS path".into());
     }
     Ok(())
 }
 
-fn read_until_progress(stream: &mut TcpStream, marker: &[u8], deadline: Instant, control: &ReadControl, mut progress: impl FnMut(&[u8])) -> Result<Vec<u8>, String> {
+fn read_until_progress(
+    stream: &mut TcpStream,
+    marker: &[u8],
+    deadline: Instant,
+    control: &ReadControl,
+    mut progress: impl FnMut(&[u8]),
+) -> Result<Vec<u8>, String> {
     let mut output = Vec::new();
     let mut buffer = [0u8; 4096];
     loop {
@@ -30,53 +45,81 @@ fn read_until_progress(stream: &mut TcpStream, marker: &[u8], deadline: Instant,
         // same TCP packet. Waiting for an exact suffix then times out even
         // though the shell is already ready for the next command.
         let mut end = output.len();
-        while output[..end].ends_with(CLEAR_EOL) { end -= CLEAR_EOL.len(); }
-        if output[..end].ends_with(marker) { output.truncate(end); return Ok(output); }
-        if Instant::now() >= deadline { return Err("NSH response timed out".into()); }
+        while output[..end].ends_with(CLEAR_EOL) {
+            end -= CLEAR_EOL.len();
+        }
+        if output[..end].ends_with(marker) {
+            output.truncate(end);
+            return Ok(output);
+        }
+        if Instant::now() >= deadline {
+            return Err("NSH response timed out".into());
+        }
         match stream.read(&mut buffer) {
             Ok(0) => return Err("NSH connection closed before prompt".into()),
             Ok(length) => {
                 progress(&buffer[..length]);
                 output.extend_from_slice(&buffer[..length]);
-                if output.len() > MAX_RESPONSE { return Err("NSH response exceeds 2 MiB".into()); }
+                if output.len() > MAX_RESPONSE {
+                    return Err("NSH response exceeds 2 MiB".into());
+                }
             }
-            Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {},
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
             Err(error) => return Err(format!("cannot read NSH response: {error}")),
         }
     }
 }
 
 fn close_session(stream: &mut TcpStream) -> Result<(), String> {
-    stream.write_all(b"exit\n").map_err(|error| format!("cannot exit NSH: {error}"))?;
+    stream
+        .write_all(b"exit\n")
+        .map_err(|error| format!("cannot exit NSH: {error}"))?;
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut buffer = [0u8; 1024];
     loop {
-        if Instant::now() >= deadline { return Err("NSH exit timed out".into()); }
+        if Instant::now() >= deadline {
+            return Err("NSH exit timed out".into());
+        }
         match stream.read(&mut buffer) {
             Ok(0) => return Ok(()),
-            Ok(_) => {},
-            Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {},
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
             Err(error) => return Err(format!("cannot finish NSH session: {error}")),
         }
     }
 }
 
 fn strip_command_echo<'a>(mut body: &'a [u8], command: &str) -> &'a [u8] {
-    while let Some(rest) = body.strip_prefix(CLEAR_EOL) { body = rest; }
-    if command.is_empty() { return body; }
+    while let Some(rest) = body.strip_prefix(CLEAR_EOL) {
+        body = rest;
+    }
+    if command.is_empty() {
+        return body;
+    }
 
     // With readline editing enabled, the board echoes a byte and clears the
     // tail after every character. Some builds append a line break when the
     // command is submitted, while others start the result on the same line.
     let mut after_echo = body;
     for byte in command.as_bytes() {
-        let Some(rest) = after_echo.strip_prefix(std::slice::from_ref(byte))
-            .and_then(|rest| rest.strip_prefix(CLEAR_EOL)) else {
+        let Some(rest) = after_echo
+            .strip_prefix(std::slice::from_ref(byte))
+            .and_then(|rest| rest.strip_prefix(CLEAR_EOL))
+        else {
             return body;
         };
         after_echo = rest;
     }
-    after_echo.strip_prefix(b"\n\r")
+    after_echo
+        .strip_prefix(b"\n\r")
         .or_else(|| after_echo.strip_prefix(b"\r\n"))
         .or_else(|| after_echo.strip_prefix(b"\n"))
         .unwrap_or(after_echo)
@@ -95,8 +138,8 @@ fn parse_response(raw: &[u8], command: &str) -> Result<String, String> {
 }
 
 fn run(command: &str) -> Result<String, String> {
-    let host = crate::transport::network_host()
-        .ok_or("未发现网口仿真机；请检查网线和仿真机网络服务")?;
+    let host =
+        crate::transport::network_host().ok_or("未发现网口仿真机；请检查网线和仿真机网络服务")?;
     run_on_host(host, command)
 }
 
@@ -110,29 +153,57 @@ impl NshSession<'_> {
         self.command_progress(command, Duration::from_secs(30), |_| {})
     }
 
-    pub(crate) fn command_progress(&mut self, command: &str, timeout: Duration, progress: impl FnMut(&[u8])) -> Result<String, String> {
+    pub(crate) fn command_progress(
+        &mut self,
+        command: &str,
+        timeout: Duration,
+        progress: impl FnMut(&[u8]),
+    ) -> Result<String, String> {
         parse_response(&self.exchange(command, timeout, progress)?, command)
     }
 
     pub(crate) fn command_bytes(&mut self, command: &str) -> Result<Vec<u8>, String> {
-        response_bytes(&self.exchange(command, Duration::from_secs(30), |_| {})?, command)
+        response_bytes(
+            &self.exchange(command, Duration::from_secs(30), |_| {})?,
+            command,
+        )
     }
 
-    fn exchange(&mut self, command: &str, timeout: Duration, progress: impl FnMut(&[u8])) -> Result<Vec<u8>, String> {
+    fn exchange(
+        &mut self,
+        command: &str,
+        timeout: Duration,
+        progress: impl FnMut(&[u8]),
+    ) -> Result<Vec<u8>, String> {
         if command.contains(['\n', '\r', '\0']) || command.len() >= 2048 {
             return Err("invalid or oversized NSH command".into());
         }
         self.control.check()?;
-        self.stream.write_all(command.as_bytes()).and_then(|_| self.stream.write_all(b"\n"))
+        self.stream
+            .write_all(command.as_bytes())
+            .and_then(|_| self.stream.write_all(b"\n"))
             .map_err(|error| format!("cannot send NSH command: {error}"))?;
-        read_until_progress(self.stream, PROMPT, Instant::now() + timeout, self.control, progress)
-            .map_err(|error| format!("NSH {}: {error}", command.split_whitespace().next().unwrap_or("command")))
+        read_until_progress(
+            self.stream,
+            PROMPT,
+            Instant::now() + timeout,
+            self.control,
+            progress,
+        )
+        .map_err(|error| {
+            format!(
+                "NSH {}: {error}",
+                command.split_whitespace().next().unwrap_or("command")
+            )
+        })
     }
 }
 
-pub(crate) fn with_session<T>(operation: impl FnOnce(&mut NshSession<'_>) -> Result<T, String>) -> Result<T, String> {
-    let host = crate::transport::network_host()
-        .ok_or("未发现网口仿真机；请检查网线和仿真机网络服务")?;
+pub(crate) fn with_session<T>(
+    operation: impl FnOnce(&mut NshSession<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let host =
+        crate::transport::network_host().ok_or("未发现网口仿真机；请检查网线和仿真机网络服务")?;
     with_host_session(host, operation)
 }
 
@@ -140,26 +211,53 @@ fn run_on_host(host: Ipv4Addr, command: &str) -> Result<String, String> {
     with_host_session(host, |session| session.command(command))
 }
 
-pub(crate) fn with_host_session<T>(host: Ipv4Addr, operation: impl FnOnce(&mut NshSession<'_>) -> Result<T, String>) -> Result<T, String> {
+pub(crate) fn with_host_session<T>(
+    host: Ipv4Addr,
+    operation: impl FnOnce(&mut NshSession<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     with_host_session_control(host, &ReadControl::default(), operation)
 }
 
-fn with_host_session_control<T>(host: Ipv4Addr, control: &ReadControl, operation: impl FnOnce(&mut NshSession<'_>) -> Result<T, String>) -> Result<T, String> {
+fn with_host_session_control<T>(
+    host: Ipv4Addr,
+    control: &ReadControl,
+    operation: impl FnOnce(&mut NshSession<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     let _guard = control.lock(&NSH_LOCK, CHANNEL_WAIT, "NSH")?;
     control.check()?;
-    let port = if crate::sim_backend::active() { crate::sim_backend::NSH_PORT } else {
-        std::env::var("NSH_TELNET_PORT").ok().and_then(|value| value.parse::<u16>().ok()).unwrap_or(23)
+    let port = if crate::sim_backend::active() {
+        crate::sim_backend::NSH_PORT
+    } else {
+        std::env::var("NSH_TELNET_PORT")
+            .ok()
+            .and_then(|value| value.parse::<u16>().ok())
+            .unwrap_or(23)
     };
     let address = SocketAddr::from((host, port));
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(2))
         .map_err(|error| format!("cannot connect to board ROMFS via NSH: {error}"))?;
-    stream.set_read_timeout(Some(Duration::from_millis(250))).map_err(|error| error.to_string())?;
-    stream.set_write_timeout(Some(Duration::from_secs(3))).map_err(|error| error.to_string())?;
-    stream.set_nodelay(true).map_err(|error| error.to_string())?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(250)))
+        .map_err(|error| error.to_string())?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(3)))
+        .map_err(|error| error.to_string())?;
+    stream
+        .set_nodelay(true)
+        .map_err(|error| error.to_string())?;
     let result = (|| {
-        read_until_progress(&mut stream, PROMPT, Instant::now() + Duration::from_secs(3), control, |_| {})
-            .map_err(|error| format!("NSH handshake: {error}"))?;
-        operation(&mut NshSession { stream: &mut stream, control })
+        read_until_progress(
+            &mut stream,
+            PROMPT,
+            Instant::now() + Duration::from_secs(3),
+            control,
+            |_| {},
+        )
+        .map_err(|error| format!("NSH handshake: {error}"))?;
+        operation(&mut NshSession {
+            stream: &mut stream,
+            control,
+        })
     })();
     // Abruptly closing a Telnet session can stop this board's telnetd task.
     // Always send exit and wait for EOF, even when the command has failed.
@@ -175,21 +273,31 @@ fn with_host_session_control<T>(host: Ipv4Addr, control: &ReadControl, operation
 /// Probe a candidate directly: resolving the target here would recurse into
 /// discovery. FTP is rooted at the SD card, which may have no user library.
 pub fn verify_library(host: Ipv4Addr) -> bool {
-    let Ok(output) = run_on_host(host, "ls /romfs/jsbsim") else { return false; };
+    let Ok(output) = run_on_host(host, "ls /romfs/jsbsim") else {
+        return false;
+    };
     let entries: Vec<_> = output.lines().map(str::trim).collect();
-    entries.contains(&"/romfs/jsbsim:") &&
-        entries.contains(&"aircraft/") && entries.contains(&"engine/")
+    entries.contains(&"/romfs/jsbsim:")
+        && entries.contains(&"aircraft/")
+        && entries.contains(&"engine/")
 }
 
 pub fn list(path: &str) -> Result<Vec<String>, String> {
-    if !path.is_empty() { safe_path(path)?; }
-    let directory = if path.is_empty() { "/romfs/jsbsim".to_string() }
-                    else { format!("/romfs/jsbsim/{path}") };
+    if !path.is_empty() {
+        safe_path(path)?;
+    }
+    let directory = if path.is_empty() {
+        "/romfs/jsbsim".to_string()
+    } else {
+        format!("/romfs/jsbsim/{path}")
+    };
     let output = run(&format!("ls {directory}"))?;
     let header = format!("{directory}:\n");
-    let body = output.strip_prefix(&header)
+    let body = output
+        .strip_prefix(&header)
         .ok_or_else(|| format!("cannot list board ROMFS {directory}: {}", output.trim()))?;
-    let mut entries: Vec<String> = body.lines()
+    let mut entries: Vec<String> = body
+        .lines()
         .map(str::trim)
         .filter(|line| path != "aircraft" || line.ends_with('/'))
         .map(|line| line.trim_end_matches('/'))
@@ -208,9 +316,11 @@ pub fn read_text(path: &str) -> Result<String, String> {
 pub fn read_text_with_control(path: &str, control: &ReadControl) -> Result<String, String> {
     safe_path(path)?;
     control.check()?;
-    let host = crate::transport::network_host()
-        .ok_or("未发现网口仿真机；请检查网线和仿真机网络服务")?;
-    let output = with_host_session_control(host, control, |session| session.command(&format!("cat /romfs/jsbsim/{path}")))?;
+    let host =
+        crate::transport::network_host().ok_or("未发现网口仿真机；请检查网线和仿真机网络服务")?;
+    let output = with_host_session_control(host, control, |session| {
+        session.command(&format!("cat /romfs/jsbsim/{path}"))
+    })?;
     if output.is_empty() || output.starts_with("cat: ") || output.starts_with("nsh: ") {
         return Err(format!("cannot read board ROMFS {path}: {}", output.trim()));
     }
@@ -223,7 +333,10 @@ mod tests {
 
     #[test]
     fn strips_nsh_terminal_echo_without_losing_xml_newline() {
-        assert_eq!(parse_response(b"\x1b[K\x1b[K<xml>\n\rnsh> ", "cat file").unwrap(), "<xml>\n");
+        assert_eq!(
+            parse_response(b"\x1b[K\x1b[K<xml>\n\rnsh> ", "cat file").unwrap(),
+            "<xml>\n"
+        );
     }
 
     #[test]
@@ -236,21 +349,31 @@ mod tests {
         }
         for submitted in [b"".as_slice(), b"\n\r", b"\r\n", b"\n"] {
             let raw = [
-                CLEAR_EOL, echo.as_slice(), submitted,
+                CLEAR_EOL,
+                echo.as_slice(),
+                submitted,
                 b"FW_UPDATE target=rk3588-opi5plus protocol=2 OPI5PLUS_FW_V1\n\r",
                 b"FW_SLOTS active=B standby=A generation=00000055\n\rnsh> ",
-            ].concat();
-            assert_eq!(parse_response(&raw, command).unwrap(),
+            ]
+            .concat();
+            assert_eq!(
+                parse_response(&raw, command).unwrap(),
                 "FW_UPDATE target=rk3588-opi5plus protocol=2 OPI5PLUS_FW_V1\n\
-                 FW_SLOTS active=B standby=A generation=00000055\n");
+                 FW_SLOTS active=B standby=A generation=00000055\n"
+            );
         }
     }
 
     #[test]
     fn leaves_nonmatching_prefix_and_payload_controls_intact() {
-        assert_eq!(parse_response(b"\x1b[Kc\x1b[Kx\x1b[K test\n\rnsh> ", "cat file").unwrap(),
-            "c\x1b[Kx\x1b[K test\n");
-        assert_eq!(parse_response(b"\x1b[K\n<xml>\n\rnsh> ", "cat file").unwrap(), "\n<xml>\n");
+        assert_eq!(
+            parse_response(b"\x1b[Kc\x1b[Kx\x1b[K test\n\rnsh> ", "cat file").unwrap(),
+            "c\x1b[Kx\x1b[K test\n"
+        );
+        assert_eq!(
+            parse_response(b"\x1b[K\n<xml>\n\rnsh> ", "cat file").unwrap(),
+            "\n<xml>\n"
+        );
     }
 
     #[test]

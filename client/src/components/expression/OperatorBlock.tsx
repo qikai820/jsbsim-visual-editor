@@ -12,9 +12,9 @@ export function DiagramPort({ id, output = false, top = 50, title }: { id: strin
     style={{ top: `${top}%` }} title={title} />;
 }
 
-export default function OperatorBlock({ node, kind, value, table, inputs, outputs = ['out'], title, children }: {
+export default function OperatorBlock({ node, kind, value, table, inputs, outputs = ['out'], title, caption, children }: {
   node: NodeProps; kind: string; value?: string; table?: ExprTable; inputs: { id: string; title?: string }[];
-  outputs?: string[]; title?: string; children?: ReactNode;
+  outputs?: string[]; title?: string; caption?: string; children?: ReactNode;
 }) {
   const { id, selected, data, width, height } = node;
   const resizing = useStore(s => s.nodeLookup.get(id)?.resizing ?? false);
@@ -53,9 +53,12 @@ export default function OperatorBlock({ node, kind, value, table, inputs, output
         style: { ...n.style, width: undefined, height: undefined }, data: { ...n.data, manualSize: undefined },
       }))}>自动尺寸</button>
     </NodeToolbar>}
-    <div className="diagram-symbol-center"><OperatorSymbol kind={kind} value={value} table={table} /></div>
+    <div className="diagram-symbol-center">
+      <OperatorSymbol kind={kind} value={value} table={table} />
+      {caption && <span className="diagram-caption">{caption}</span>}
+      {children}
+    </div>
     {inputs.map((p, i) => <DiagramPort key={p.id} id={p.id} top={(i + 1) * 100 / (inputs.length + 1)} title={p.title} />)}
     {outputs.map((port, i) => <DiagramPort key={port} id={port} output top={(i + 1) * 100 / (outputs.length + 1)} />)}
-    {children}
   </div>;
 }

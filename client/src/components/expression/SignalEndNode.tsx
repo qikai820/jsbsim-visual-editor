@@ -17,7 +17,7 @@ function shortName(s: string): string {
 function SignalEndNode({ id, data, selected }: NodeProps) {
   const d = data as SignalEndData;
   const isSource = d.signalRole === 'source';
-  const color = isSource ? '#10b981' : '#f59e0b';
+  const color = isSource ? '#16796d' : '#62519c';
   useDiagramNodeInternals(id, JSON.stringify([d.signalName, isSource]));
 
   return (
@@ -29,6 +29,7 @@ function SignalEndNode({ id, data, selected }: NodeProps) {
       {!isSource && (
         <DiagramPort id="in" />
       )}
+      <span className="sig-end-role">{isSource ? '信号源' : '信号输出'}</span>
       <span className="sig-end-label">{shortName(d.signalName)}</span>
       {isSource && d.initialValue !== undefined && <span className="sig-end-tooltip" role="tooltip">
         <strong>{d.signalName}</strong>

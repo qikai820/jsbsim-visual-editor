@@ -92,6 +92,11 @@ try{
  const regression=builtinDocument('posctl_regression'),regressionBlocks=flatten(regression.blocks);
  assert.equal(regression.onFinish,'land');assert.equal(regressionBlocks.filter(n=>n.type==='pulse').length,4);
  assert(regressionBlocks.filter(n=>n.type==='loop').every(n=>n.p.count===1));
+ const roll90=builtinDocument('roll_level_90'),roll90Blocks=flatten(roll90.blocks);
+ assert.equal(roll90.onFinish,'land');assert.equal(roll90.onAbort,'land');
+ assert.deepEqual(roll90Blocks.filter(n=>n.id.endsWith('_near')).map(n=>n.p.value),[-87,87]);
+ assert.deepEqual(roll90Blocks.filter(n=>n.id.endsWith('_envelope')).map(n=>n.p.duration),[3,3]);
+ assert.equal(roll90Blocks.filter(n=>n.type==='channel'&&n.p.channel==='level-switch'&&n.p.value===100).length,2);
  assert.deepEqual(all.filter(n=>n.type==='mode').map(n=>n.p.mode),['MANUAL','MANUAL','MANUAL','MANUAL','ALTCTL','ALTCTL','POSCTL','POSCTL','POSCTL','POSCTL']);
  const ground=all.find(n=>n.id==='bground');assert.equal(ground.type,'branch');assert(ground.yes.some(n=>n.type==='arm'));assert(all.some(n=>n.type==='manual_takeoff'));assert(!all.some(n=>n.type==='takeoff'));assert(!ground.no.some(n=>n.type==='arm'||n.type==='takeoff'));
  assert(all.filter(n=>n.type==='input_mode').some(n=>n.p.input==='vector'));

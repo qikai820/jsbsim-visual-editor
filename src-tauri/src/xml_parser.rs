@@ -1932,6 +1932,11 @@ pub fn parse_xml(xml: &str, file_map: &HashMap<String, String>) -> Result<Value,
             "ip": get_attr(element, "ip").unwrap_or("0.0.0.0"),
             "resolution": get_attr(element, "resolution").unwrap_or("160x120")
         });
+        for key in ["renderer", "dma"] {
+            if let Some(value) = get_attr(element, key) {
+                params[key] = json!(value);
+            }
+        }
         for key in ["port", "fps", "quality", "fov_deg", "range_m", "x_m", "y_m", "z_m", "roll_deg", "pitch_deg", "yaw_deg"] {
             if let Some(value) = get_attr(element, key) {
                 params[key] = value.parse::<f64>().map(|value| json!(value)).unwrap_or_else(|_| json!(value));
@@ -2023,31 +2028,37 @@ mod ownership_tests {
 
     #[test]
     fn network_camera_and_mid360_round_trip_independently() {
-        let xml = r#"<fdm_config name="Sensors" version="2.0">
-          <network_camera version="1" codec="mjpeg" port="8091" resolution="320x240"
-                          x_m="0.5" fps="12" pitch_deg="-25" />
+        for codec in ["mjpeg", "h264", "h265"] {
+            let dma = if codec == "mjpeg" { "off" } else { "on" };
+            let xml = format!(r#"<fdm_config name="Sensors" version="2.0">
+          <network_camera version="1" codec="{codec}" port="8091" resolution="1920x1080"
+                          x_m="0.5" fps="12" pitch_deg="-25" renderer="raster" dma="{dma}" />
           <mid360 version="1" ip="127.0.0.2" y_m="0.25" />
-        </fdm_config>"#;
-        let graph = parse_xml(xml, &HashMap::new()).unwrap();
-        let saved = crate::xml_generator::generate_xml(&graph).unwrap();
-        let reloaded = parse_xml(&saved, &HashMap::new()).unwrap();
-        let camera = &node(&reloaded, "network_camera")["data"];
-        let lidar = &node(&reloaded, "mid360")["data"];
-        assert_eq!(camera["label"], "摄像头");
-        assert_eq!(camera["params"]["resolution"], "320x240");
-        assert_eq!(camera["params"]["port"].as_f64(), Some(8091.));
-        assert_eq!(camera["params"]["pitch_deg"].as_f64(), Some(-25.));
-        assert_eq!(lidar["params"]["y_m"].as_f64(), Some(0.25));
+        </fdm_config>"#);
+            let graph = parse_xml(&xml, &HashMap::new()).unwrap();
+            let saved = crate::xml_generator::generate_xml(&graph).unwrap();
+            let reloaded = parse_xml(&saved, &HashMap::new()).unwrap();
+            let camera = &node(&reloaded, "network_camera")["data"];
+            let lidar = &node(&reloaded, "mid360")["data"];
+            assert_eq!(camera["label"], "摄像头");
+            assert_eq!(camera["params"]["resolution"], "1920x1080");
+            assert_eq!(camera["params"]["codec"], codec);
+            assert_eq!(camera["params"]["renderer"], "raster");
+            assert_eq!(camera["params"]["dma"], dma);
+            assert_eq!(camera["params"]["port"].as_f64(), Some(8091.));
+            assert_eq!(camera["params"]["pitch_deg"].as_f64(), Some(-25.));
+            assert_eq!(lidar["params"]["y_m"].as_f64(), Some(0.25));
+        }
     }
 
     #[test]
-    fn network_camera_rejects_an_unavailable_codec() {
+    fn network_camera_rejects_an_unknown_codec() {
         let xml = r#"<fdm_config name="Sensors" version="2.0">
-          <network_camera version="1" codec="h265" />
+          <network_camera version="1" codec="fake" />
         </fdm_config>"#;
         let graph = parse_xml(xml, &HashMap::new()).unwrap();
         let message = crate::xml_generator::generate_xml(&graph).unwrap_err();
-        assert!(message.contains("h265"));
+        assert!(message.contains("fake"));
     }
 
     #[test]

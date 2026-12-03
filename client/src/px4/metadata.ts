@@ -1,4 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
+import { normalizeParameterValue } from './protocol';
 export type ParameterMeta = {
   name: string; category: string; group: string; shortDesc: string; longDesc: string;
   type?: string; default?: number; min?: number; max?: number; units?: string; rebootRequired: boolean; readOnly: boolean;
@@ -54,3 +55,15 @@ export function parseMetadata(content: string, source: MetadataSource): Metadata
   return new MetadataCatalog(json.parameters, source);
 }
 export const metadataLabel = (source: MetadataSource) => ({ bundled: '内置参考库', vehicle: '飞控元数据', cache: '飞控匹配缓存', import: '本地导入' })[source.kind];
+
+export function validateParameterEdit(value: number, type: number, bytewise: boolean, meta?: ParameterMeta) {
+  if (meta?.readOnly) throw Error('固件标记为只读');
+  const normalized = normalizeParameterValue(value, type, bytewise);
+  const comparable = (number: number) => type === 9 ? Math.fround(number) : number;
+  const defined = (meta?.default !== undefined && comparable(meta.default) === normalized)
+    || meta?.values.some(option => comparable(option.value) === normalized);
+  if (!defined && ((meta?.min !== undefined && normalized < comparable(meta.min))
+    || (meta?.max !== undefined && normalized > comparable(meta.max))))
+    throw Error(`超出固件允许范围 ${meta?.min ?? '未指定'} ～ ${meta?.max ?? '未指定'}`);
+  return normalized;
+}

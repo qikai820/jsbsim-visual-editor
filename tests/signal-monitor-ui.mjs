@@ -93,7 +93,25 @@ try {
   await until(`document.querySelectorAll('.diagram-block.pending-sync').length===0`);
   await evaluate(`window.__view('module')`);
   await until('document.querySelectorAll(".react-flow__edge").length >= 3');
-  await evaluate(`window.__wireEvent=(type,offset=0)=>{const paths=[...document.querySelectorAll('.react-flow__edge path.bp-add-hit, .react-flow__edge-interaction')].filter(p=>!p.closest('.react-flow__edge').classList.contains('react-flow__edge-monitorBranch')), path=paths.find(p=>p.closest('.react-flow__edge').dataset.id===window.__wireId)||paths[0];window.__wireId=path.closest('.react-flow__edge').dataset.id;const mid=path.getTotalLength()/2, toScreen=p=>new DOMPoint(p.x,p.y).matrixTransform(path.getScreenCTM()), screen=toScreen(path.getPointAtLength(mid)), a=toScreen(path.getPointAtLength(Math.max(0,mid-2))), b=toScreen(path.getPointAtLength(Math.min(path.getTotalLength(),mid+2))), dx=b.x-a.x,dy=b.y-a.y,n=Math.hypot(dx,dy)||1;window.__wirePoint={x:screen.x,y:screen.y};path.dispatchEvent(new MouseEvent(type,{bubbles:true,clientX:screen.x-dy/n*offset,clientY:screen.y+dx/n*offset}));}`);
+  await evaluate(`window.__wireEvent=(type,offset=0)=>{
+    const paths=[...document.querySelectorAll('.react-flow__edge path.bp-add-hit, .react-flow__edge-interaction')]
+      .filter(p=>!p.closest('.react-flow__edge').classList.contains('react-flow__edge-monitorBranch'));
+    const path=paths.find(p=>p.closest('.react-flow__edge').dataset.id===window.__wireId)||paths[0];
+    window.__wireId=path.closest('.react-flow__edge').dataset.id;
+    const length=path.getTotalLength(), matrix=path.getScreenCTM();
+    const at=d=>{const p=path.getPointAtLength(d);return new DOMPoint(p.x,p.y).matrixTransform(matrix)};
+    // Offset from a straight run. At a short elbow the nearest point to an
+    // offset click can legitimately be on the neighbouring segment.
+    const radius=Math.min(length/6,12/Math.hypot(matrix.a,matrix.b));
+    const middle=[.5,.25,.75,.125,.875].map(f=>length*f).find(d=>{
+      const a=at(d-radius),b=at(d+radius);
+      return Math.hypot(b.x-a.x,b.y-a.y)>=radius*2*Math.hypot(matrix.a,matrix.b)-.02;
+    })??length/2;
+    const screen=at(middle),a=at(middle-radius),b=at(middle+radius);
+    const dx=b.x-a.x,dy=b.y-a.y,n=Math.hypot(dx,dy)||1;
+    window.__wirePoint={x:screen.x,y:screen.y};
+    path.dispatchEvent(new MouseEvent(type,{bubbles:true,clientX:Math.round(screen.x-dy/n*offset),clientY:Math.round(screen.y+dx/n*offset)}));
+  }`);
   await evaluate(`window.__tapDistance=()=>{const edge=[...document.querySelectorAll('.react-flow__edge')].find(e=>e.dataset.id===window.__wireId),path=edge?.querySelector('path.react-flow__edge-path, path.bp-add-hit'),tap=document.querySelector('[data-testid=monitor-tap]');if(!path||!tap)return Infinity;const r=tap.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,m=path.getScreenCTM(),length=path.getTotalLength(),steps=Math.max(1,Math.min(20000,Math.ceil(length*Math.hypot(m.a,m.b)*2)));let best=Infinity;for(let i=0;i<=steps;i++){const p=path.getPointAtLength(length*i/steps),s=new DOMPoint(p.x,p.y).matrixTransform(m);best=Math.min(best,Math.hypot(x-s.x,y-s.y));}return best;}`);
   await evaluate(`window.__wireEvent('dblclick')`);
   await until('document.querySelectorAll("[data-testid=signal-value-label]").length===1');

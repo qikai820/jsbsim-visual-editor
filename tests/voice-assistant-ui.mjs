@@ -18,10 +18,14 @@ const host={binding:()=>({instance:'01',selectedModel:'ball',busy:false}),select
 window.flow=useFlowStore;
 const node=(id,componentType,label,params)=>({id,type:'aircraftNode',position:{x:0,y:0},data:{componentType,label,params}});
 useFlowStore.getState().loadProject({aircraft:{name:'ball',version:'2.0',release:'PRODUCTION'},edges:[],nodes:[
- node('mass','fuselage','机身',{emptywt:{value:6,unit:'LBS'}}),
+ node('mass','fuselage','机身',{emptywt:{value:6,unit:'LBS'},cg:{x:2,y:-2,z:4,unit:'IN',name:'CG'}}),
  node('tensor','inertia','惯量',{ixx:4,iyy:8,izz:10,ixy:0,ixz:0,iyz:0}),
- node('atmosphere','environment','环境',{wind_east_fps:2,wind_north_fps:1,wind_down_fps:0,wind_profile:{active:1}}),
- node('wing-a','wing','左机翼',{wingarea:2}),node('wing-b','wing','右机翼',{wingarea:3})
+ node('atmosphere','environment','环境',{wind_east_fps:2,wind_north_fps:1,wind_down_fps:0,wind_profile:{active:1},relative_humidity_pct:40}),
+ node('wing-a','wing','左机翼',{wingarea:2}),node('wing-b','wing','右机翼',{wingarea:3}),
+ node('tail','htail','平尾',{area:{value:4,unit:'FT2'}}),
+ node('motor-a','engine','一号电机',{file:'motor',engine_type:'brushless_dc',velocityconstant:400,coilresistance:0.08,coilresistance_unit:'OHMS'}),
+ node('motor-b','engine','二号电机',{file:'motor',engine_type:'brushless_dc',velocityconstant:400,coilresistance:0.08,coilresistance_unit:'OHMS'}),
+ node('prop','propeller','前桨',{file:'prop',diameter:15,diameter_unit:'IN',numblades:2})
 ]});
 const simulationNative=window.native;
 window.native=async(command,args)=>{
@@ -123,12 +127,73 @@ try{
  await until(`document.querySelector('[aria-label="语音执行结果"]')?.textContent.includes('东向风')`);
  assert.ok(Math.abs(await param('atmosphere','wind_east_fps')-5*3.28084)<1e-10);
  assert.equal((await param('atmosphere','wind_profile')).active,0);
+
+ await type('查看机身有哪些可编辑参数');
+ await until(`document.querySelector('.voice-reply')?.textContent.includes('重心位置 X 2 IN')`);
+ await ev(`window.transcript='把重心X坐标，改成二点五四厘米，把重心Z轴改成负五点零八厘米，并把平尾面积调到一平方米。'`);
+ await transcribe();
+ await until(`${speechPreview}?.querySelectorAll('li').length===3`);
+ assert.deepEqual(await param('mass','cg'),{x:2,y:-2,z:4,unit:'IN',name:'CG'});
+ assert.deepEqual(await param('tail','area'),{value:4,unit:'FT2'});
+ await ev(`window.modelWrites=0;window.flow.subscribe((state,previous)=>{if(state.nodes!==previous.nodes)window.modelWrites++;})`);
+ await type('确认修改');
+ await until(`document.querySelector('[aria-label="语音执行结果"]')?.textContent.includes('平尾')`);
+ assert.equal(await ev('window.modelWrites'),1);
+ assert.deepEqual(await param('mass','cg'),{x:1,y:-2,z:-2,unit:'IN',name:'CG'});
+ assert.deepEqual(await param('tail','area'),{value:10.7639,unit:'FT2'});
+
+ await type('把空重改为5千克，然后把相对湿度设成百分之一百一十');
+ await until(`document.querySelector('[role="alert"]')?.textContent.includes('不能大于')`);
+ assert.equal(await ev(`Boolean(${speechPreview})`),false);
+ assert.equal(await ev('window.modelWrites'),1);
+ assert.equal((await param('mass','emptywt')).value,8);
+ await type('把相对湿度增加五个百分点');
+ await until(`${speechPreview}?.textContent.includes('40 % → 45 %')`);
+ await ev(`window.transcript='取消修改。'`);await transcribe();
+ await until(`document.querySelector('.voice-reply')?.textContent.includes('已放弃')`);
+ assert.equal(await param('atmosphere','relative_humidity_pct'),40);
+
+ await type('把电机KV设为450KV');
+ await until(`document.querySelector('[role="alert"]')?.textContent.includes('多个匹配模块')`);
+ await type('把一号电机KV设为450KV，把二号电机KV设为420KV');
+ await until(`document.querySelector('[role="alert"]')?.textContent.includes('出现多次')`);
+ await type('把前桨叶片数改为三点五');
+ await until(`document.querySelector('[role="alert"]')?.textContent.includes('必须是整数')`);
+ await type('把一号电机KV设为450KV，并把前桨直径改成四十厘米');
+ await until(`${speechPreview}?.textContent.includes('由 2 个模块共用')`);
+ await ev(`window.flow.getState().updateNodeParams('motor-b',{coilresistance:0.1},{draftOnly:true})`);
+ await press('确认修改');
+ await until(`document.querySelector('[role="alert"]')?.textContent.includes('已变化')`);
+ assert.equal(await param('motor-a','velocityconstant'),400);
+ assert.equal(await param('prop','diameter'),15);
+ await type('设置一号电机转速常数为四百五十转每伏，同时把二号电机电阻改成零点零六欧姆');
+ await until(`${speechPreview}?.querySelectorAll('li').length===2`);
+ await press('确认修改');
+ await until(`document.querySelector('[aria-label="语音执行结果"]')?.textContent.includes('450 RPM/V')`);
+ for(const id of ['motor-a','motor-b']){
+  assert.equal(await param(id,'velocityconstant'),450);
+  assert.equal(await param(id,'coilresistance'),0.06);
+  assert.equal(await param(id,'coilresistance_unit'),'OHMS');
+ }
+
+ // Transcripts observed from the local ASR service with a spoken-command WAV.
+ await ev(`window.flow.getState().updateNodeParams('atmosphere',{wind_east_fps:1},{draftOnly:true});
+   window.transcript='把機身孔中改成3.2千克然後把東向風速改成每秒5米';`);
+ await transcribe();
+ await until(`${speechPreview}?.querySelectorAll('li').length===2 && ${speechPreview}.textContent.includes('“孔中”解析为空重')`);
+ await ev(`window.transcript='確認修改。'`);await transcribe();
+ await until(`document.querySelector('[aria-label="语音执行结果"]')?.textContent.includes('空重')`);
+ assert.ok(Math.abs((await param('mass','emptywt')).value-3.2*2.20462)<1e-10);
+ assert.ok(Math.abs(await param('atmosphere','wind_east_fps')-5*3.28084)<1e-10);
+ assert.equal(await ev(`${runtimeEdits}.length`),2);
  assert.equal(await ev(`window.calls.filter(c=>c.command==='voice_interpret').length`),modelCalls);
  assert.equal(await controlCalls(),0);
  await ev(`(()=>{const {aircraft,nodes,edges,subFiles,xmlFiles,loadProject}=window.flow.getState();
    loadProject(JSON.parse(JSON.stringify({aircraft,nodes,edges,subFiles,xmlFiles})));})()`);
  assert.equal(await param('tensor','ixx'),4.4);
  assert.ok(Math.abs(await param('atmosphere','wind_east_fps')-5*3.28084)<1e-10);
+ assert.equal(await param('motor-b','velocityconstant'),450);
+ assert.equal((await param('mass','cg')).z,-2);
  assert.equal(ui.errors.length,0);console.log('Voice UI PASS: configuration, credential privacy, preview before control, edit/cancel invalidation, read actions, service failures');
- console.log('Voice parameter UI PASS: offline queries, units, ambiguity, stale preview, project data round trip, spoken confirmation and isolated runtime batches');
+ console.log('Voice parameter UI PASS: queries, units, atomic multi-edit, spoken and typed confirmation, shared XML targets, stale previews and isolated runtime batches');
 }finally{await ui.close();}

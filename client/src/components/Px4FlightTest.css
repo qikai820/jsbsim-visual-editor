@@ -74,6 +74,9 @@
 .ft-files{width:210px;display:flex;flex-direction:column;gap:7px}.ft-files>header{margin-bottom:3px}.ft-files>button{text-align:left;justify-content:flex-start}
 .ft-results{padding:0;flex-shrink:0;max-height:190px;min-height:40px;overflow:hidden;background:var(--pt-panel)}
 .ft-results .ft-statusbar{display:flex;flex-wrap:wrap;align-items:center;gap:7px 10px;padding:6px 10px;min-height:40px}
+.ft-ab-state{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:6px 10px;border-bottom:1px solid var(--pt-border, #555);color:var(--pt-muted)}
+.ft-ab-state>span{flex:1 1 230px;overflow-wrap:anywhere}
+.ft-ab-state button{white-space:nowrap;font-size:11px}
 .ft-statusbar>b{font-weight:500}.ft-statusbar>time{color:var(--pt-muted);font-variant-numeric:tabular-nums}.ft-statusbar>span{color:var(--pt-muted);flex:1;min-width:0;max-height:34px;overflow:auto}
 .ft-statusbar>time{white-space:nowrap}
 .ft-statusbar>div{display:flex;align-items:center;gap:5px;margin-left:auto}.flight-test .ft-statusbar button{white-space:nowrap;font-size:11px}

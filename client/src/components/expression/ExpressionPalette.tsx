@@ -1,3 +1,5 @@
+import AviationIcon from '../AviationIcon';
+import OperatorSymbol from './OperatorSymbol';
 import { BLOCK_DEFS } from '../../utils/expressionConverter';
 
 const CATEGORIES = [
@@ -24,7 +26,7 @@ export default function ExpressionPalette({ onAddBlock }: ExpressionPaletteProps
       <div style={{ padding: '2px 6px', fontSize: 9, color: 'var(--text-muted)' }}>
         点击或拖拽添加到画布
       </div>
-      <button className="expr-palette-item monitor-palette-button" draggable onDragStart={event => handleDragStart(event, 'scope')} onClick={() => onAddBlock('scope')}>∿ 示波器 Scope</button>
+      <button className="expr-palette-item monitor-palette-button" draggable onDragStart={event => handleDragStart(event, 'scope')} onClick={() => onAddBlock('scope')}><AviationIcon type="scope" size={17} /> 示波器 Scope</button>
       {CATEGORIES.map(cat => {
         const blocks = Object.values(BLOCK_DEFS).filter(b => b.category === cat.key);
         if (blocks.length === 0) return null;
@@ -42,7 +44,7 @@ export default function ExpressionPalette({ onAddBlock }: ExpressionPaletteProps
                   onDragStart={(e) => handleDragStart(e, b.kind)}
                   title={`${b.label} (点击或拖拽)`}
                 >
-                  <span className="expr-palette-icon">{b.icon}</span>
+                  <OperatorSymbol kind={b.kind} />
                   <span className="expr-palette-name">{b.label}</span>
                 </button>
               ))}

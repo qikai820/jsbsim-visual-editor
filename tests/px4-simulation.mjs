@@ -11,13 +11,13 @@ try {
     const values = new Map();
     return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key), values };
   };
-  function fixture({ hitl = 0, gps = 201, armed = false, uid = 42n, rejectWrite = false, saveFails = false, rebootResult = 0, lostAck = false, noReboot = false, differentUid = false, sameLink = false } = {}) {
+  function fixture({ hitl = 0, gps = 201, armed = false, uid = 42n, rejectWrite = false, saveFails = false, rebootResult = 0, lostAck = false, noReboot = false, differentUid = false, sameLink = false, transportOnly = false } = {}) {
     const storage = memory(), params = new Map([['SYS_HITL', hitl], ['GPS_1_CONFIG', gps]]), events = [], progress = [];
     let current, sequence = 0;
     const shell = { saveParameters: async () => { events.push(['save']); if (saveFails) throw Error('save failed'); } };
     const emit = (link, id, payload) => link.transport.onPacket(encode(id, payload, sequence++, 7, 1));
     const heartbeat = (link, mode) => { const p = new Uint8Array([0, 0, 0, 0, 2, 12, mode, 3, 3]); emit(link, 0, p); };
-    function connect(mode, hardwareUid = uid) {
+    function connect(mode, hardwareUid = uid, uptime = 60000) {
       const link = new Px4Connection({ system: 7, component: 1 });
       link.transport.onStatus(true); heartbeat(link, mode);
       const attitude = new Uint8Array(28); view(attitude).setUint32(0, 60000, true); emit(link, 30, attitude);
@@ -28,6 +28,7 @@ try {
         if (id === 20) { const name = stringAt(p, 4, 16); events.push(['read', name]); if (params.has(name)) param(name); }
         if (id === 23) { const name = stringAt(p, 6, 16); events.push(['write', name, view(p).getInt32(0, true)]); if (!rejectWrite) params.set(name, view(p).getInt32(0, true)); param(name); }
         if (id === 76 && view(p).getUint16(28, true) === 512 && view(p).getFloat32(0, true) === 148) { const r = new Uint8Array(78); view(r).setBigUint64(8, hardwareUid, true); emit(link, 148, r); }
+        if (id === 76 && view(p).getUint16(28, true) === 512 && view(p).getFloat32(0, true) === 2) { const r = new Uint8Array(12); view(r).setUint32(8, uptime, true); emit(link, 2, r); }
         if (id === 76 && view(p).getUint16(28, true) === 246) {
           events.push(['reboot', Array.from(p)]);
           assert.equal(view(p).getFloat32(0, true), 1); assert.equal(p[30], 7); assert.equal(p[31], 1);
@@ -36,10 +37,11 @@ try {
             if (params.get('SYS_HITL') > 0) params.set('GPS_1_CONFIG', 0);
             if (sameLink) {
               heartbeat(link, params.get('SYS_HITL') > 0 ? 32 : 0);
+              uptime = 10;
               const attitude = new Uint8Array(28); view(attitude).setUint32(0, 10, true); emit(link, 30, attitude);
             } else {
               link.transport.onStatus(false);
-              current = connect(params.get('SYS_HITL') > 0 ? 32 : 0, differentUid ? 43n : hardwareUid);
+              current = connect(params.get('SYS_HITL') > 0 ? 32 : 0, differentUid ? 43n : hardwareUid, transportOnly ? 60100 : 10);
             }
           }, 20);
         }
@@ -68,6 +70,14 @@ try {
     await assert.rejects(rebootFlightController(f.options(false)), reason);
     assert.equal(reboots(f).length, settings.armed ? 0 : 1); assert.equal(writes(f).length, 0);
   }
+  for (const settings of [{}, { sameLink: true }, { lostAck: true }]) {
+    const f = fixture(settings);
+    await rebootFlightController({ ...f.options(false), requireBootReset: true });
+    assert.equal(reboots(f).length, 1);
+  }
+  const relayed = fixture({ transportOnly: true });
+  await assert.rejects(rebootFlightController({ ...relayed.options(false), requireBootReset: true }), /确认超时/);
+  assert.equal(reboots(relayed).length, 1, 'a new transport with the old uptime cannot complete or resend the batch reboot');
 
   const normal = fixture();
   assert.match(await switchSimulationMode(normal.options(true)), /已进入仿真模式/);

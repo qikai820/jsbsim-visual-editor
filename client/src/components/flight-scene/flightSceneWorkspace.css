@@ -17,13 +17,60 @@
 .scene-more>div{position:absolute;right:0;top:calc(100% + 7px);z-index:80;padding:5px;width:190px;background:#fff;border:1px solid #dce4ee;border-radius:6px;box-shadow:0 8px 24px #14273e26}
 .scene-more>div>button{display:block;width:100%;text-align:left;padding:9px;border:0;border-radius:4px;background:transparent;color:#43556c;cursor:pointer;font-size:12px}
 .scene-more>div>button:hover{background:#edf4ff}
-.toolbar-scene{padding:5px 8px;min-height:44px;height:auto}
-.toolbar-scene .toolbar-center{flex:1;min-width:0;gap:5px;flex-wrap:wrap}
-.toolbar-scene .toolbar-left:empty{display:none}
-.toolbar-scene .scene-toolbar-host{flex:1;min-width:420px}
+.scene-more :is(.scene-more-compact-action,.scene-more-pause-action){display:none}
+.toolbar.editor-toolbar.toolbar-scene{grid-template-columns:minmax(0,1fr) auto}
+.toolbar.editor-toolbar.toolbar-scene > .toolbar-content{grid-column:1;grid-row:1;flex-wrap:nowrap}
+.toolbar.editor-toolbar.toolbar-scene > .native-window-controls{grid-column:2;grid-row:1}
+.toolbar-scene .toolbar-center{flex-wrap:nowrap}
+.toolbar-scene .toolbar-right{flex:none;flex-wrap:nowrap}
+.toolbar-scene .toolbar-center > :is(.file-menu-anchor,.command-menus,.sim-menu-wrap){flex:none}
+.toolbar-scene .toolbar-center > .sim-menu-wrap{flex-wrap:nowrap;padding-top:0;border-top:0}
+.toolbar-scene .scene-toolbar-host{flex:1;min-width:0}
 .toolbar-scene .scene-toolbar-embedded{padding:0;min-height:32px;border:0;background:transparent;flex-wrap:nowrap;width:100%}
-.toolbar-scene .toolbar-center>.file-menu-anchor>.file-menu-trigger,.toolbar-scene .toolbar-center>button{height:30px;min-height:30px;padding:0 7px;font-size:11px}
-.toolbar-scene .sim-runtime-metrics{font-size:11px;gap:6px;padding:0 6px}
+.toolbar-scene .scene-toolbar-embedded > :not(.scene-aircraft-select){flex:none}
+.toolbar-scene .scene-aircraft-select{min-width:56px;text-overflow:ellipsis}
+.toolbar-scene .toolbar-center>.file-menu-anchor>.file-menu-trigger{height:30px;min-height:30px;padding:0 7px;font-size:11px}
+.toolbar-scene .command-menus .file-menu-trigger > .command-icon{display:none}
+@container command-strip (max-width:1200px){
+  .toolbar-scene .toolbar-right,.toolbar-scene .sim-metric-fdm{display:none}
+  .toolbar-scene .toolbar-dropdown .compact-mcp{display:flex}
+  .toolbar-scene .sim-runtime-metrics :is(.sim-metric-cpu,.sim-metric-ram){display:inline}
+}
+@container command-strip (max-width:1090px){
+  .toolbar-scene .command-menus .compact-menu-anchor{display:none}
+  .toolbar-scene .command-menus > .file-menu-anchor > .file-menu-trigger{display:inline-flex}
+}
+@container command-strip (max-width:1000px){
+  .toolbar-scene .scene-breadcrumb > strong,.toolbar-scene .scene-toolbar .scene-state,
+  .toolbar-scene .sim-runtime-metrics :is(.sim-metric-cpu,.sim-metric-ram){display:none}
+  .toolbar-scene .sim-runtime-metrics .metric-compact{display:inline}
+}
+@container command-strip (max-width:760px){
+  .toolbar.editor-toolbar.toolbar-scene{padding:4px 6px;gap:4px;min-height:41px}
+  .toolbar-scene .scene-toolbar-embedded{gap:4px}
+  .toolbar-scene .scene-toolbar-right > button,.toolbar-scene .scene-pause-toggle :is(.scene-pause-label,small){display:none}
+  .toolbar-scene .scene-more .scene-more-compact-action{display:block}
+  .toolbar-scene .scene-more > div{left:0;right:auto}
+}
+@container command-strip (max-width:460px){
+  .toolbar.editor-toolbar.toolbar-scene{padding-inline:4px;gap:3px}
+  .toolbar-scene .toolbar-center{gap:2px}
+  .toolbar-scene .scene-toolbar-embedded{gap:3px}
+  .toolbar-scene .scene-breadcrumb,.toolbar-scene .sim-runtime-metrics .metric-compact{display:none}
+  .toolbar-scene .scene-more > summary{padding-inline:6px}
+  .toolbar-scene .command-menus > .file-menu-anchor > .file-menu-trigger{width:28px;padding:0;gap:2px}
+  .toolbar-scene .command-menus .file-menu-trigger > span{display:none}
+  .toolbar-scene .command-menus .file-menu-trigger > .command-icon{display:block}
+  .toolbar-scene .toolbar-center > .sim-menu-wrap{gap:1px}
+  .toolbar-scene .sim-menu-wrap > :is(.sim-target-status,.sim-flight-controller,.sim-runtime-metrics,.sim-mcap-status){width:24px;padding:0;justify-content:center}
+}
+@container command-strip (max-width:360px){
+  .toolbar-scene .scene-pause-toggle{display:none}
+  .toolbar-scene .scene-more .scene-more-pause-action{display:block}
+  .toolbar-scene .scene-aircraft-select{min-width:48px;padding-inline:3px}
+  .toolbar-scene .scene-more > summary{padding-inline:4px}
+  .toolbar-scene .toolbar-center > .command-menus{padding-inline:1px}
+}
 .flight-scene-immersive .scene-layout{position:relative;min-width:0}
 .flight-scene-immersive .scene-main{padding:0;gap:0;transition:margin-right .15s ease}
 .flight-scene-immersive .scene-viewport{min-height:0;border:0;border-radius:0;container-type:inline-size}
@@ -116,12 +163,12 @@
   .scene-minimap-toggle{top:222px;bottom:auto}
   .flight-scene-immersive .scene-minimap{top:260px}
 }
-@media(max-width:1180px){.toolbar-scene .scene-toolbar .scene-breadcrumb{display:none}.toolbar-scene .scene-toolbar-host{min-width:350px}.toolbar-scene .scene-toolbar .scene-state{display:none}.scene-round-hud text,.scene-round-hud .scene-hud-heading{font-size:20px}}
+@media(max-width:1180px){.scene-round-hud text,.scene-round-hud .scene-hud-heading{font-size:20px}}
 @media(max-width:760px){
   .scene-toolbar .scene-state{display:none}.scene-toolbar{gap:5px}.scene-aircraft-select{max-width:140px}.scene-toolbar-right{margin-left:auto}
   .scene-panel-docked>.scene-main{margin-right:0}
   .flight-scene-immersive .scene-inspector,.scene-editor-container{width:min(310px,calc(100% - 60px))}
   .flight-scene-immersive .scene-status>span:nth-child(3),.flight-scene-immersive .scene-status>span:nth-child(4),.flight-scene-immersive .scene-status>span:nth-child(5),.flight-scene-immersive .scene-status>small{display:none}
-  .toolbar-scene .scene-toolbar-host{min-width:min(350px,100%)}.toolbar-scene .scene-toolbar-embedded{flex-wrap:wrap}.scene-trend-drawer{height:135px}
+  .scene-trend-drawer{height:135px}
 }
 @media(prefers-reduced-motion:reduce){.flight-scene-immersive .scene-main{transition:none}}

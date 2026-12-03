@@ -161,13 +161,14 @@ function tiled(ctx: CanvasRenderingContext2D, image: HTMLImageElement, width: nu
 }
 
 /** Fill existing maps so materials, uniforms and GPU texture identities persist. */
-export function loadSceneSurfaceTextures(maps: SceneSurfaceTextures) {
-  let active = true;
+export function loadSceneSurfaceTextures(maps: SceneSurfaceTextures, settled?: () => void) {
+  let active = true, pending = 0;
+  const done = () => { if (--pending === 0 && active) settled?.(); };
   const images: HTMLImageElement[] = [];
   const context = (map: CanvasTexture) => (map.image as HTMLCanvasElement).getContext('2d')!;
   function load(file: string, asset: string, targets: CanvasTexture[], paint: (image: HTMLImageElement) => void, folder = 'polyhaven') {
     const source = folder === 'polyhaven' ? 'polyHaven' : folder;
-    const image = new Image(); images.push(image);
+    const image = new Image(); images.push(image); pending++;
     for (const map of targets) map.userData[source] = { asset, state: 'loading' };
     image.onload = () => {
       if (!active) return;
@@ -176,9 +177,9 @@ export function loadSceneSurfaceTextures(maps: SceneSurfaceTextures) {
         for (const map of targets) { map.needsUpdate = true; map.userData[source].state = 'ready'; }
       } catch {
         for (const map of targets) map.userData[source].state = 'fallback';
-      }
+      } finally { done(); }
     };
-    image.onerror = () => { if (active) for (const map of targets) map.userData[source].state = 'fallback'; };
+    image.onerror = () => { if (active) for (const map of targets) map.userData[source].state = 'fallback'; done(); };
     image.src = `${import.meta.env.BASE_URL}scenery/${folder}/${file}`;
   }
   for (const key of ['foliage', 'hangar', 'turf'] as const) {

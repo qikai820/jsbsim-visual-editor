@@ -1255,8 +1255,8 @@ fn build_mid360(params: &Value) -> Result<String, String> {
 fn build_network_camera(params: &Value) -> Result<String, String> {
     let ip = get_val_or(&params["ip"], "0.0.0.0");
     let codec = get_val_or(&params["codec"], "mjpeg");
-    if codec != "mjpeg" && !params["disabled"].as_bool().unwrap_or(false) {
-        return Err(format!("当前摄像头镜像不支持 {codec} 编码。"));
+    if !matches!(codec.as_str(), "mjpeg" | "h264" | "h265") && !params["disabled"].as_bool().unwrap_or(false) {
+        return Err(format!("摄像头编码格式无效：{codec}"));
     }
     if !params["disabled"].as_bool().unwrap_or(false) {
         let address = ip.parse::<std::net::Ipv4Addr>()
@@ -1266,8 +1266,8 @@ fn build_network_camera(params: &Value) -> Result<String, String> {
         }
     }
     let resolution = get_val_or(&params["resolution"], "160x120");
-    if !matches!(resolution.as_str(), "160x120" | "320x240" | "640x480") {
-        return Err("摄像头分辨率须为 160x120、320x240 或 640x480。".into());
+    if !matches!(resolution.as_str(), "160x120" | "320x240" | "640x480" | "1920x1080") {
+        return Err("摄像头分辨率须为 160x120、320x240、640x480 或 1920x1080。".into());
     }
     let mut numbers = Vec::new();
     for (key, default, min, max, integer) in [
@@ -1292,6 +1292,14 @@ fn build_network_camera(params: &Value) -> Result<String, String> {
     }
     let mut attrs = vec![("version", "1"), ("codec", codec.as_str()),
         ("ip", ip.as_str()), ("resolution", resolution.as_str())];
+    for (key, allowed) in [("renderer", ["raster", "compute"]), ("dma", ["on", "off"])] {
+        if let Some(value) = params[key].as_str() {
+            if !allowed.contains(&value) {
+                return Err(format!("摄像头参数无效：{key}"));
+            }
+            attrs.push((key, value));
+        }
+    }
     attrs.extend(numbers.iter().map(|(key, value)| (*key, value.as_str())));
     Ok(maybe_disabled(xml_element("network_camera", &attrs, None, 0), params, 0))
 }

@@ -2,13 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { voiceCancel,voiceGetConfig,voiceInterpret,voiceProbe,voiceRecordCancel,voiceRecordStart,voiceSaveConfig,voiceSynthesize,voiceTranscribe,type VoiceConfiguration } from '../voice/api';
 import { checkPlan,describeAction,isLocalVoiceRead,isReadOnly,matchLocalVoiceAction,runVoicePlan,validatePlan,voiceInterpretationContext,type StepResult,type VoiceConfig,type VoiceContext,type VoicePlan } from '../voice/model';
 import { collectVoiceContext,executeVoiceAction,executeVoiceReadAction,readVoiceContext,type VoiceHost } from '../voice/runtime';
-import { commitVoiceParameterEdit,isParameterConfirmation,prepareVoiceParameterCommand,type VoiceParameterEdit } from '../voice/modelParameters';
+import { commitVoiceParameterEdit,isParameterCancellation,isParameterConfirmation,isParameterFollowUpPrefix,prepareVoiceParameterCommand,type VoiceParameterEdit } from '../voice/modelParameters';
+import { parsePx4VoiceParameter } from '../voice/px4Parameters';
+import { requestPx4VoiceParameter, type Px4VoiceParameterPreview, type Px4VoiceParameterResult } from '../px4/voiceParameters';
+import { formatParameterValue } from '../px4/protocol';
 import VoiceSettingsForm from './VoiceSettingsForm';
 import './VoiceAssistant.css';
 
 type Phase='idle'|'starting_recording'|'recording'|'transcribing'|'context'|'thinking'|'executing'|'speaking'|'saving'|'probing';
 const phaseLabels:Record<Phase,string>={idle:'就绪',starting_recording:'打开麦克风',recording:'正在录音',transcribing:'识别语音',context:'读取当前上下文',thinking:'大模型解析中',executing:'执行操作中',speaking:'语音播报中',saving:'保存配置',probing:'检查服务连接'};
-type Pending={kind:'simulation';plan:VoicePlan;context:VoiceContext}|{kind:'parameter';edit:VoiceParameterEdit};
+type Pending={kind:'simulation';plan:VoicePlan;context:VoiceContext}|{kind:'parameter';edit:VoiceParameterEdit}|
+  {kind:'px4-parameter';preview:Px4VoiceParameterPreview;instance:string};
+const px4ValueText=(result:Px4VoiceParameterResult,value=result.value)=>
+  [formatParameterValue(value,result.type),result.units].filter(Boolean).join(' ');
 export default function VoiceAssistant({open,onClose,host,onExecutingChange}:{open:boolean;onClose:()=>void;host:VoiceHost;onExecutingChange?:(busy:boolean)=>void}){
   const hostRef=useRef(host);hostRef.current=host;
   const [tab,setTab]=useState<'operation'|'settings'>('operation'),[settings,setSettings]=useState<VoiceConfiguration>(),[draft,setDraft]=useState<VoiceConfig>();
@@ -20,12 +26,12 @@ export default function VoiceAssistant({open,onClose,host,onExecutingChange}:{op
   const cancel=useCallback((keepParameterEdit=false)=>{
     epoch.current++;if(request.current){void voiceCancel(request.current).catch(()=>{});request.current='';}
     if(recording.current){void voiceRecordCancel(recording.current.id).catch(()=>{});recording.current=undefined;}
-    clearTimeout(autoStop.current);stopAudio();setPending(current=>keepParameterEdit&&current?.kind==='parameter'?current:undefined);setPhase('idle');
+    clearTimeout(autoStop.current);stopAudio();setPending(current=>keepParameterEdit&&current?.kind!=='simulation'?current:undefined);setPhase('idle');
   },[]);
   useEffect(()=>()=>{cancel();},[cancel]);
   useEffect(()=>{onExecutingChange?.(executionBusy);return()=>onExecutingChange?.(false);},[executionBusy,onExecutingChange]);
   useEffect(()=>{if(!open){cancel();return;}let disposed=false;setConfigLoading(true);void voiceGetConfig().then(async value=>{if(!disposed&&value.recordingId&&!recording.current)await voiceRecordCancel(value.recordingId);if(!disposed){setSettings(value);setDraft(value.config);}}).catch(e=>{if(!disposed){setSettings(undefined);setDraft(undefined);setError(String(e));}}).finally(()=>{if(!disposed)setConfigLoading(false);});return()=>{disposed=true;};},[open,cancel]);
-  useEffect(()=>{const show=(event:Event)=>{if((event as CustomEvent).detail==='settings'){cancel();setTab('settings');}};window.addEventListener('jsbsim-voice-open',show);return()=>window.removeEventListener('jsbsim-voice-open',show);},[cancel]);
+  useEffect(()=>{const show=(event:Event)=>{const detail=(event as CustomEvent).detail;if(detail==='settings'||detail==='operation'){cancel();setTab(detail);}};window.addEventListener('jsbsim-voice-open',show);return()=>window.removeEventListener('jsbsim-voice-open',show);},[cancel]);
   useEffect(()=>{if(phase!=='recording')return;const timer=setInterval(()=>setElapsed(recording.current?(Date.now()-recording.current.started)/1000:0),200);return()=>clearInterval(timer);},[phase]);
   const speak=async(message:string,token:number)=>{
     if(!settings?.config.speakReplies||token!==epoch.current)return;
@@ -40,7 +46,15 @@ export default function VoiceAssistant({open,onClose,host,onExecutingChange}:{op
     try{
       if(value.kind==='parameter'){
         const message=commitVoiceParameterEdit(value.edit,hostRef.current.binding());
-        results.push({action:value.edit.summary,ok:true,message});setSteps(results);
+        results.push({action:value.edit.changes.join('；'),ok:true,message});setSteps(results);
+      }else if(value.kind==='px4-parameter'){
+        const binding=hostRef.current.binding();
+        if(binding.instance!==value.instance||Date.now()>=value.preview.expiresAt)throw Error('实例已变化或 PX4 参数预览已过期，请重新解析');
+        const actual=await requestPx4VoiceParameter({kind:'commit',instance:value.instance,previewId:value.preview.previewId});
+        if(token!==epoch.current)return;
+        if(actual.kind!=='written')throw Error('PX4 工具箱未确认写入结果');
+        const message=`${actual.name} 已写入并回读确认：${px4ValueText(actual)}${actual.rebootRequired?'。需重启飞控后生效。':''}`;
+        results.push({action:actual.target,ok:true,message});setSteps(results);
       }else await runVoicePlan(value.plan,value.context,{
         current:()=>readVoiceContext(hostRef.current,{models:value.context.models,scripts:value.context.scripts,errors:value.context.catalogErrors}),
         binding:()=>hostRef.current.binding(),cancelled:()=>epoch.current!==token,
@@ -57,14 +71,33 @@ export default function VoiceAssistant({open,onClose,host,onExecutingChange}:{op
     cancel();const token=epoch.current;setError('');setSpeechError('');setReply('');setSteps([]);
     try{
       if(confirmingParameter){
-        if(pending?.kind!=='parameter')throw Error('当前没有待确认的参数修改');
+        if(pending?.kind!=='parameter'&&pending?.kind!=='px4-parameter')throw Error('当前没有待确认的参数修改');
         await execute(pending,token);return;
       }
-      if(pending?.kind==='parameter'&&/^(取消|取消修改|放弃|放弃修改)[。.!！]?$/.test(input.trim())){setReply('已放弃参数修改');return;}
+      if((pending?.kind==='parameter'||pending?.kind==='px4-parameter')&&isParameterCancellation(input)){
+        const message='已放弃参数修改';
+        setReply(message);await speak(message,token);return;
+      }
+      const px4=parsePx4VoiceParameter(input,hostRef.current.binding().instance,fromSpeech);
+      if(px4){
+        setPhase('context');
+        const result=await requestPx4VoiceParameter(px4);
+        if(token!==epoch.current)return;
+        setPhase('idle');
+        if(result.kind==='preview'){
+          setPending({kind:'px4-parameter',preview:result,instance:px4.instance});
+          await speak(`准备写入 PX4 参数 ${result.name}。原值 ${px4ValueText(result)}，新值 ${px4ValueText(result,result.next)}。请确认写入。`,token);
+        }else{
+          const message=`${result.target} · ${result.name} = ${px4ValueText(result)}`;
+          setReply(message);await speak(message,token);
+        }
+        return;
+      }
       const parameter=prepareVoiceParameterCommand(input,hostRef.current.binding(),fromSpeech);
       if(parameter){
         if(parameter.type==='edit_model_parameter'){
-          setPending({kind:'parameter',edit:parameter});await speak(`${parameter.summary}。请确认修改。`,token);
+          setPending({kind:'parameter',edit:parameter});
+          await speak(`已预览 ${parameter.changes.length} 项模型参数修改。${parameter.changes.join('。')}。请确认修改。`,token);
         }else{setReply(parameter.reply);await speak(parameter.reply,token);}
         return;
       }
@@ -110,23 +143,31 @@ export default function VoiceAssistant({open,onClose,host,onExecutingChange}:{op
     <div className="voice-content">
       {error&&<p className="voice-error" role="alert">{error}</p>}
       {tab==='settings'?(draft?<><VoiceSettingsForm value={draft} onChange={setDraft} onSave={()=>void save()} onProbe={()=>void check()} busy={busy||executionBusy} recorders={settings?.capabilities.recorders||[]}/>{probe&&<pre className="voice-probe" role="status">{probe}</pre>}</>:<p>正在读取语音配置…</p>):<>
-        {!enabled&&<p className="voice-notice">尚未启用。请在“服务配置”中填写已部署的大模型和语音识别地址，启用并保存。</p>}
+        {!enabled&&<p className="voice-notice">尚未启用。请在“服务配置”中配置语音识别地址，启用并保存。模型参数指令在本机解析。</p>}
         <div className="voice-buttons"><button className={'voice-record'+(phase==='recording'?' recording':'')} disabled={!enabled||busy&&phase!=='recording'||executionBusy} onClick={()=>void(phase==='recording'?finishRecording():startRecording())}>{phase==='recording'?'■ 停止并识别':'🎙 开始录音'}</button>{phase!=='idle'&&<button onClick={()=>cancel()}>{phase==='executing'?'取消后续操作':'取消'}</button>}</div>
-        <label className="voice-instruction">识别文字 / 文字指令<textarea aria-label="语音指令文字" rows={4} disabled={busy} value={text} placeholder="例如：这个模块有哪些参数；把空机质量改成3.2千克；查询当前仿真状态" onChange={e=>{cancel();setText(e.target.value);setReply('');}}/></label>
+        <label className="voice-instruction">识别文字 / 文字指令<textarea aria-label="语音指令文字" rows={4} disabled={busy} value={text} placeholder="例如：把空重改成3.2千克，再把翼展改成2米" onChange={e=>{const input=e.target.value;cancel(isParameterFollowUpPrefix(input));setText(input);setReply('');}}/></label>
         <div className="voice-buttons"><button className="voice-primary" disabled={!enabled||busy||!text.trim()||executionBusy} onClick={()=>void analyze()}>解析指令</button><small>改参数和运行操作会先预览。</small></div>
         {reply&&<div className="voice-reply" role="status"><p>{reply}</p></div>}
         {pending?.kind==='simulation'&&<section className="voice-preview" aria-label="语音操作预览"><b>待执行操作</b><ol>{pending.plan.actions.map((a,i)=><li key={i}>{describeAction(a)}</li>)}</ol><small>实例 {pending.context.binding.instance} · 有效 60 秒。预览后改变连接或运行状态，需要重新解析。</small>{pending.plan.actions.some(a=>a.type==='start_test')&&<p>当前测试脚本：{pending.context.test.name}</p>}{pending.plan.actions.some(a=>a.type==='start_px4')&&<pre className="voice-probe">{JSON.stringify(pending.context.px4Config,null,2)||'尚未保存软件飞控配置'}</pre>}<div className="voice-buttons"><button className="voice-primary" disabled={busy||executionBusy} onClick={()=>void execute(pending,epoch.current)}>执行上述操作</button><button onClick={()=>cancel()}>放弃</button></div></section>}
         {pending?.kind==='parameter'&&<section className="voice-preview" aria-label="参数修改预览">
           <b>{pending.edit.aircraft.name} · 编辑器草稿</b>
-          <p>{pending.edit.summary}</p>
+          <ul>{pending.edit.changes.map((change,index)=><li key={index}>{change}</li>)}</ul>
           {pending.edit.notes.map(note=><p key={note}>{note}</p>)}
-          <small>预览有效 60 秒。也可再次录音说“确认修改”。</small>
+          <small>预览有效 60 秒。可点击确认，或再次录音说“确认修改”或“取消修改”。</small>
           <div className="voice-buttons"><button className="voice-primary" disabled={busy||executionBusy} onClick={()=>void execute(pending,epoch.current)}>确认修改</button><button onClick={()=>cancel()}>放弃</button></div>
+        </section>}
+        {pending?.kind==='px4-parameter'&&<section className="voice-preview" aria-label="PX4 参数写入预览">
+          <b>写入 PX4 · {pending.preview.name}</b>
+          <p>{pending.preview.target}</p>
+          <p>{px4ValueText(pending.preview)} → {px4ValueText(pending.preview,pending.preview.next)}</p>
+          {pending.preview.rebootRequired&&<p>此参数需重启飞控后生效。</p>}
+          <small>预览有效 60 秒。可再次录音说“确认写入”或“取消写入”。</small>
+          <div className="voice-buttons"><button className="voice-primary" disabled={busy||executionBusy} onClick={()=>void execute(pending,epoch.current)}>确认写入飞控</button><button onClick={()=>cancel()}>放弃</button></div>
         </section>}
         {!!steps.length&&<section className="voice-results" aria-label="语音执行结果"><b>执行结果</b>{steps.map((s,i)=><div key={i} className={s.ok?'':'voice-error'}><strong>{s.ok?'✓':'×'} {s.action}</strong><p>{s.message}</p></div>)}</section>}
         {speechError&&<div className="voice-notice"><p>{speechError}</p>{player.current&&<button onClick={()=>{setSpeechError('');setPhase('speaking');void player.current?.play().catch(e=>{setSpeechError(String(e));setPhase('idle');});}}>播放播报</button>}</div>}
         {executionBusy&&<p className="voice-notice">已提交的操作可能继续完成；取消只阻止后续步骤。</p>}
-        <p className="voice-scope">可查询和修改编辑器中的空重、主惯量、机翼几何和恒定风速。选中模块可指定同名参数的修改对象。</p>
+        <p className="voice-scope">说“这个模块有哪些参数”可查询所选模型模块。也可以在 PX4 工具箱点选参数，再说“查询工具箱选中的参数”。</p>
       </>}
     </div>
   </aside>;

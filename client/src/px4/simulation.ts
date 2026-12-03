@@ -10,6 +10,7 @@ export type FlightControllerRebootOptions = {
   signal: AbortSignal;
   progress: (message: string) => void;
   timeoutMs?: number;
+  requireBootReset?: boolean;
 };
 export type SimulationSwitchOptions = {
   enabled: boolean;
@@ -35,7 +36,7 @@ function assertDisarmed(link: Px4Connection, signal: AbortSignal) {
   if (!link.alive || Date.now() - link.lastHeartbeat > 2500 || link.armed === undefined) throw Error('请等待飞控最新心跳后操作');
   if (link.armed) throw Error('飞控已解锁，请先上锁后操作');
 }
-async function deviceUid(link: Px4Connection, signal: AbortSignal): Promise<string> {
+export async function readFlightControllerUid(link: Px4Connection, signal: AbortSignal): Promise<string> {
   for (let attempt = 0; attempt < 3; attempt++) {
     aborted(signal, link.signal);
     const control = new AbortController(), cancel = () => control.abort();
@@ -54,7 +55,14 @@ async function deviceUid(link: Px4Connection, signal: AbortSignal): Promise<stri
   }
   throw Error('无法识别飞控硬件');
 }
-async function reboot(link: Px4Connection, signal: AbortSignal): Promise<boolean> {
+async function readBootTime(link: Px4Connection, signal: AbortSignal): Promise<number> {
+  const waiting = link.wait(frame => frame.id === 2 && view(frame.payload).getUint32(8, true) > 0, 1500, signal);
+  void waiting.catch(() => {});
+  await link.requestMessage(2);
+  return view((await waiting).payload).getUint32(8, true);
+}
+
+async function reboot(link: Px4Connection, signal: AbortSignal, checkTarget: () => void): Promise<boolean> {
   assertDisarmed(link, signal);
   const control = new AbortController(), cancel = () => control.abort();
   signal.addEventListener('abort', cancel, { once: true });
@@ -63,7 +71,11 @@ async function reboot(link: Px4Connection, signal: AbortSignal): Promise<boolean
       && (f.payload[8] === 0 || f.payload[8] === 254) && (f.payload[9] === 0 || f.payload[9] === 190), 2000, control.signal);
     void waiting.catch(() => {});
     // Send once: retrying an uncertain reboot can restart a newly booted flight controller.
-    await link.send(76, command(link.target, 246, [1]));
+    checkTarget();
+    await link.send(76, command(link.target, 246, [1]), () => {
+      assertDisarmed(link, signal);
+      checkTarget();
+    });
     let result: number;
     try { result = (await waiting).payload[2]; }
     catch { aborted(signal); return false; } // ACK can be lost when the USB device restarts.
@@ -75,10 +87,14 @@ async function reboot(link: Px4Connection, signal: AbortSignal): Promise<boolean
 async function rebootAndWait(options: FlightControllerRebootOptions, link: Px4Connection, uid: string, verify?: (current: Px4Connection) => Promise<void>): Promise<void> {
   const { getLink, signal, progress } = options;
   assertDisarmed(link, signal);
+  const bootBefore = options.requireBootReset ? await readBootTime(link, signal) : null;
   const previous = { heartbeat: link.heartbeatGeneration, boot: link.bootGeneration, hil: link.hilEnabled };
   const sentAt = Date.now();
+  const sentMonotonic = performance.now();
   progress('正在发送飞控重启指令…');
-  const accepted = await reboot(link, signal);
+  const accepted = await reboot(link, signal, () => {
+    if (getLink() !== link) throw Error('飞控连接已变化，未发送重启指令');
+  });
   progress(accepted ? '飞控已接受重启，等待重新连接…' : '重启回执未收到，正在检查飞控是否重启…');
   const deadline = sentAt + (options.timeoutMs ?? 90000);
   let lastError = '';
@@ -86,12 +102,24 @@ async function rebootAndWait(options: FlightControllerRebootOptions, link: Px4Co
     aborted(signal);
     const current = getLink();
     if (current?.alive && current.lastHeartbeat > sentAt) {
-      const restarted = current !== link || current.heartbeatGeneration !== previous.heartbeat || current.bootGeneration !== previous.boot
+      let restarted = current !== link || current.heartbeatGeneration !== previous.heartbeat || current.bootGeneration !== previous.boot
         || current.hilEnabled !== previous.hil;
+      if (bootBefore !== null) {
+        // A new UDP peer or heartbeat gap by itself does not establish a reboot.
+        const boot = await readBootTime(current, signal).catch(() => undefined);
+        aborted(signal);
+        const uptimeWindow = performance.now() - sentMonotonic + 2000;
+        restarted = boot !== undefined && boot + 1000 < bootBefore
+          && boot <= uptimeWindow && ((boot - bootBefore) >>> 0) > uptimeWindow;
+      }
       if (restarted) {
         try {
           progress('飞控已重新连接，正在核实状态…');
-          if (await deviceUid(current, signal) !== uid) throw Error('重新连接的是另一块飞控，未确认本次重启');
+          if (await readFlightControllerUid(current, signal) !== uid) throw Error('重新连接的是另一块飞控，未确认本次重启');
+          if (options.requireBootReset) {
+            assertDisarmed(current, signal);
+            if (getLink() !== current) throw Error('重启确认期间飞控连接已变化');
+          }
           await verify?.(current);
           return;
         } catch (e) {
@@ -111,7 +139,7 @@ export async function rebootFlightController(options: FlightControllerRebootOpti
   if (!link) throw Error('请先连接飞控');
   assertDisarmed(link, options.signal);
   options.progress('正在确认飞控身份…');
-  const uid = await deviceUid(link, options.signal);
+  const uid = await readFlightControllerUid(link, options.signal);
   await rebootAndWait(options, link, uid);
   return '飞控已重启并重新连接，硬件身份已确认';
 }
@@ -122,7 +150,7 @@ export async function switchSimulationMode(options: SimulationSwitchOptions): Pr
   if (!link || !shell) throw Error('请先连接飞控');
   assertDisarmed(link, signal);
   progress('正在读取飞控配置…');
-  const uid = await deviceUid(link, signal), hitl = await readParameter(link, 'SYS_HITL', signal);
+  const uid = await readFlightControllerUid(link, signal), hitl = await readParameter(link, 'SYS_HITL', signal);
   if (hitl.type !== 6) throw Error('SYS_HITL 参数类型不受支持');
   parameter(hitl);
   const backup = loadBackup(storage, uid);

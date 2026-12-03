@@ -7,6 +7,11 @@ export default defineConfig({
   plugins: [react()],
   worker: { format: 'iife' },
   root: 'client',
+  optimizeDeps: {
+    // Load sensor export dependencies before the lazy flight-scene workspace
+    // opens, so Vite does not invalidate modules while scenery is being edited.
+    include: ['fflate', 'meshoptimizer', 'three/examples/jsm/exporters/GLTFExporter.js'],
+  },
   // Tauri expects a fixed port for the dev server
   server: {
     port: 5174,

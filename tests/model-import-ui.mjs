@@ -103,13 +103,13 @@ try {
     };
   ` });
   await send('Page.navigate', { url: baseUrl });
-  const fileMenu = `Array.from(document.querySelectorAll('.file-menu-trigger')).find(button => /📁 (File|文件)/.test(button.textContent))`;
+  const fileMenu = `document.querySelector('[data-menu-trigger="file"]')`;
   await until(fileMenu);
   async function openImport(folder = false) {
     await evaluate(`${fileMenu}.click()`);
     await evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]')).find(button => ${folder
       ? '/导入 XML 目录|Import XML folder/.test(button.textContent)'
-      : '/自动关联同目录|Import XML with siblings/.test(button.textContent)'}).click()`);
+      : '/导入 XML 文件|Import XML File/.test(button.textContent)'}).click()`);
   }
   await openImport();
   await until('document.querySelector(".model-import-dialog")');
@@ -157,7 +157,7 @@ try {
   assert.equal(await evaluate('window.__calls.filter(call => call.command === "select_model_import").at(-1).args.initialDirectory'), directory);
   async function openFirmwarePage() {
     await evaluate(`document.querySelector('.workspace-menu-trigger').click()`);
-    await evaluate(`Array.from(document.querySelectorAll('button')).find(button => /⚙ (Simulation|仿真配置)/.test(button.textContent)).click()`);
+    await evaluate(`Array.from(document.querySelectorAll('button')).find(button => /^(Simulation|仿真配置)$/.test(button.textContent)).click()`);
     await until('document.querySelector(".sim-config-overlay")');
     await evaluate(`Array.from(document.querySelectorAll('.sim-config-overlay button')).find(button => /Upgrade Firmware|升级固件/.test(button.textContent)).click()`);
     await until('document.querySelector(".firmware-file-picker")');

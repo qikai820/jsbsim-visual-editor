@@ -13,3 +13,9 @@
 .model-pull-dialog footer button.primary { border-color: #367aca; background: #367aca; color: #fff; }
 .model-pull-dialog button:disabled { opacity: .5; cursor: default; }
 .model-pull-dialog :focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+.model-pull-body input { min-width: 0; padding: 9px; border: 1px solid #b9cbdc; border-radius: 6px; font: inherit; }
+.model-version-description { display: grid; gap: 4px; padding: 9px 10px; background: #f2f6fa; border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
+.model-version-description span { color: #475569; font-weight: 600; }
+.model-version-description p { white-space: pre-wrap; }
+.model-version-diff { position: fixed; inset: 0; margin: 0; padding: 0; border: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; background: transparent; }
+.model-version-diff::backdrop { background: transparent; }

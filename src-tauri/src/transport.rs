@@ -1,7 +1,7 @@
 //! Runtime selection for every board communication channel.
 
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,12 +35,20 @@ static MODE: OnceLock<AtomicU8> = OnceLock::new();
 static NETWORK_HOST_OVERRIDE: OnceLock<Mutex<Option<Ipv4Addr>>> = OnceLock::new();
 
 pub fn network_host_override() -> Option<Ipv4Addr> {
-    *NETWORK_HOST_OVERRIDE.get_or_init(|| Mutex::new(None)).lock().ok()?
+    *NETWORK_HOST_OVERRIDE
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()?
 }
 
 pub fn set_network_host_override(address: Ipv4Addr) {
-    if crate::sim_backend::active() { return; }
-    if let Ok(mut current) = NETWORK_HOST_OVERRIDE.get_or_init(|| Mutex::new(None)).lock() {
+    if crate::sim_backend::active() {
+        return;
+    }
+    if let Ok(mut current) = NETWORK_HOST_OVERRIDE
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+    {
         *current = Some(address);
     }
 }
@@ -48,11 +56,18 @@ pub fn set_network_host_override(address: Ipv4Addr) {
 /// Explicit configuration wins; otherwise reuse a learned address or inspect
 /// existing Ethernet neighbors for the NuttX FTP service.
 pub fn network_host() -> Option<Ipv4Addr> {
-    if crate::sim_backend::active() { return Some(Ipv4Addr::LOCALHOST); }
-    if let Some(host) = std::env::var("SIM_UDP_HOST").ok().and_then(|value| value.parse().ok()) {
+    if crate::sim_backend::active() {
+        return Some(Ipv4Addr::LOCALHOST);
+    }
+    if let Some(host) = std::env::var("SIM_UDP_HOST")
+        .ok()
+        .and_then(|value| value.parse().ok())
+    {
         return Some(host);
     }
-    if let Some(host) = network_host_override() { return Some(host); }
+    if let Some(host) = network_host_override() {
+        return Some(host);
+    }
     let host = crate::network_discovery::discover(None)?;
     set_network_host_override(host);
     Some(host)
@@ -70,7 +85,9 @@ fn state() -> &'static AtomicU8 {
 }
 
 pub fn mode() -> TransportMode {
-    if crate::sim_backend::active() { return TransportMode::Network; }
+    if crate::sim_backend::active() {
+        return TransportMode::Network;
+    }
     match state().load(Ordering::Relaxed) {
         1 => TransportMode::Network,
         2 => TransportMode::Usb,
@@ -100,7 +117,10 @@ mod tests {
     #[test]
     fn accepts_ui_modes_and_legacy_network_aliases() {
         assert_eq!(TransportMode::parse("auto"), Some(TransportMode::Auto));
-        assert_eq!(TransportMode::parse("network"), Some(TransportMode::Network));
+        assert_eq!(
+            TransportMode::parse("network"),
+            Some(TransportMode::Network)
+        );
         assert_eq!(TransportMode::parse("ftp"), Some(TransportMode::Network));
         assert_eq!(TransportMode::parse("usb"), Some(TransportMode::Usb));
         assert_eq!(TransportMode::parse("serial"), None);

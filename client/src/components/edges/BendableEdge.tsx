@@ -32,12 +32,18 @@ export default function BendableEdge(props: EdgeProps) {
   };
 
   if (bps.length === 0) {
+    // Spread automatic bends before a shared destination. Keep room for both
+    // horizontal pin stubs even when the source and target are close together.
+    const lane = data?.aircraftLane as { index: number; count: number } | undefined;
+    const gap = targetX - sourceX;
+    const centerX = lane && gap > 40
+      ? (sourceX + targetX) / 2 + lane.index * Math.min(11, (gap - 40) / lane.count) : undefined;
     const [path, lx, ly] = getSmoothStepPath({
-      sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition,
+      sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, centerX,
     });
     return (
       <>
-        <BaseEdge id={id} path={path} labelX={lx} labelY={ly} label={label} markerEnd={markerEnd} />
+        <BaseEdge id={id} style={props.style} path={path} labelX={lx} labelY={ly} label={label} markerEnd={markerEnd} />
         <path d={path} className="bp-add-hit" fill="none" stroke="transparent" strokeWidth={14} onDoubleClick={addBp} />
       </>
     );
@@ -48,7 +54,7 @@ export default function BendableEdge(props: EdgeProps) {
   const mid = polylinePointAt(pts, 0.5);
   return (
     <>
-      <BaseEdge id={id} path={path} labelX={mid.x} labelY={mid.y} label={label} markerEnd={markerEnd} />
+      <BaseEdge id={id} style={props.style} path={path} labelX={mid.x} labelY={mid.y} label={label} markerEnd={markerEnd} />
       <path d={path} className="bp-add-hit" fill="none" stroke="transparent" strokeWidth={14} onDoubleClick={addBp} />
       {selected && <BendpointHandles bendpoints={bps} onChange={setBps} />}
     </>

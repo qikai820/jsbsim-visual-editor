@@ -1,6 +1,8 @@
 // Exercise real ReactFlow HIL nodes and the property editor; no hardware I/O.
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { uiBrowser } from './support/ui-browser.mjs';
 const source = `
 import React from 'react';import{createRoot}from'react-dom/client';
@@ -11,7 +13,7 @@ import{useFlowStore}from'./src/store/flowStore';import{restoreHilTransport}from'
 const nodes=[['input','HIL_ACTUATOR_CONTROLS','AUTO'],['output','HIL_SENSOR','AUTO'],['output','HIL_GPS','AUTO'],['output','HIL_SENSOR','SERIAL'],['output','HIL_GPS','UDP']].map(([componentType,type,transport],i)=>({id:'hil-'+i,type:'aircraftComponent',position:{x:20+i*190,y:30},data:{label:'PX4',componentType,params:{type,transport,name:componentType==='input'?'0.0.0.0':'PX4',device:'/dev/ttyACM0',baud:'921600',host:'192.168.101.100',port:14560,rate:250}}}));
 useFlowStore.setState({nodes,edges:[],selectedNodeId:'hil-0'});window.__nodes=()=>useFlowStore.getState().nodes;
 function Harness(){const nodes=useFlowStore(s=>s.nodes);return <div style={{display:'flex',height:'100vh'}}><div style={{width:1000,height:550}}><ReactFlow nodes={nodes} edges={[]} nodeTypes={{aircraftComponent:AircraftNode}} minZoom={1} maxZoom={1}/></div><div style={{width:360,height:'100vh',overflow:'auto'}}><PropertyPanel/></div></div>};createRoot(document.getElementById('root')).render(<Harness/>);`;
-const ui=await uiBrowser(source,{port:5197,width:1400,height:800});
+const ui=await uiBrowser(source,{port:5197,width:1400,height:800,setup:`localStorage.setItem('jsbsim-language','zh-CN');`});
 const {ev,until,send}=ui;
 try {
  await until(`document.querySelectorAll('.node-hil-transport').length===5`);
@@ -32,6 +34,6 @@ try {
  const recovered=await ev(`(()=>{const nodes=window.__nodes().slice(0,3).map((n,i)=>({...n,position:{x:21+i,y:83+i},data:{...n.data,params:{...n.data.params,transport:undefined,device:undefined,baud:undefined,rate:123}}}));const xml='<fdm_config>'+nodes.map(n=>'<'+n.data.componentType+' name="'+n.data.params.name+'" type="'+n.data.params.type+'" transport="AUTO" device="/dev/ttyACM0" baud="921600"/>').join('')+'</fdm_config>';const project={nodes,edges:[],aircraft:{name:'MorphQuad'},xmlFiles:[{category:'main',path:'main.xml',currentXml:xml,originalXml:xml}],xmlEditBaseline:{nodes,edges:[],aircraft:{name:'MorphQuad'}}};const out=window.__restore(project);return{nodes:out.nodes,baseline:out.xmlEditBaseline.nodes,explicit:window.__restore({...project,nodes:[{...nodes[0],data:{...nodes[0].data,params:{...nodes[0].data.params,transport:'UDP'}}}]}).nodes[0].data.params.transport}})()`);
  for(const [i,n] of recovered.nodes.entries()){assert.equal(n.data.params.transport,'AUTO');assert.equal(n.data.params.device,'/dev/ttyACM0');assert.equal(n.data.params.baud,'921600');assert.equal(n.data.params.rate,123);assert.deepEqual(n.position,{x:21+i,y:83+i});assert.equal(recovered.baseline[i].data.params.transport,'AUTO');}
  assert.equal(recovered.explicit,'UDP');
- await send('Page.captureScreenshot',{format:'png'}).then(r=>writeFile('/home/qikai820/tmp/morphquad-auto-hil-20261117/canvas-display/hil-transport-canvas.png',Buffer.from(r.data,'base64')));
+ await send('Page.captureScreenshot',{format:'png'}).then(r=>writeFile(join(tmpdir(),'jsbsim-hil-transport-canvas.png'),Buffer.from(r.data,'base64')));
  console.log('PASS: three AUTO HIL nodes expose USB and UDP, serial/UDP labels remain distinct, property changes update the canvas, and legacy cached graphs recover missing endpoints without overwriting edits');
 }finally{await ui.close();}

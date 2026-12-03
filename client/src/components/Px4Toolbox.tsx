@@ -19,9 +19,11 @@ import Px4Messages from './Px4Messages';
 import Px4Sitl from './Px4Sitl';
 import Px4Firmware from './Px4Firmware';
 import { sessionIsActive, useFlightTestStore } from '../flight-test/session';
+import { startAllocatorAb } from '../flight-test/allocatorAb';
 import { registerLogOwner, validateLogRequest } from '../flight-test/mcpLogs';
 import { registerNshOwner, validateNshRequest } from '../flight-test/mcpNsh';
 import { usePx4Router } from '../px4/router';
+import { createPx4VoiceParameterHandler, registerPx4VoiceParameterOwner } from '../px4/voiceParameters';
 import './Px4Toolbox.css';
 
 type LibraryItem = { path: string; name: string; size: number; source: 'downloaded' | 'local'; stamp?: string };
@@ -33,7 +35,7 @@ const logTime = (n: number) => n ? new Date(n*1000).toLocaleString('zh-CN', { ho
 const valueText = (p: Parameter) => p.type === 9 ? String(Number(p.value.toPrecision(7))) : String(p.value);
 const typeText: Record<number,string> = { 1:'UINT8',2:'INT8',3:'UINT16',4:'INT16',5:'UINT32',6:'INT32',9:'FLOAT' };
 
-export default function Px4Toolbox({ onClose, visible = true, onShowScene, nativeWindow = false, windowControls, onWindowDrag, onWindowMaximize }: { onClose: () => void; visible?: boolean; onShowScene?: () => void; nativeWindow?: boolean; windowControls?:ReactNode; onWindowDrag?:(event:PointerEvent<HTMLElement>)=>void; onWindowMaximize?:()=>void }) {
+export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpenVoice, nativeWindow = false, windowControls, onWindowDrag, onWindowMaximize }: { onClose: () => void; visible?: boolean; onShowScene?: () => void; onOpenVoice?: () => void; nativeWindow?: boolean; windowControls?:ReactNode; onWindowDrag?:(event:PointerEvent<HTMLElement>)=>void; onWindowMaximize?:()=>void }) {
   const nodes = useFlowStore(s => s.nodes), selectedInstance = useSignalMonitorStore(s => s.instance);
   const sourceSwitching = useFlightTestStore(s=>s.rcSourceSwitching);
   const testRunning = useFlightTestStore(sessionIsActive), runInstance = useFlightTestStore(s => s.runInstance);
@@ -146,7 +148,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, nativ
   useEffect(() => {
     let disposed = false, opening = false, owned: Px4Connection | null = null, unsubscribeMessages: (() => void) | undefined;
     px4Messages.clear();
-    operation.current?.abort(); metadataAbort.current?.abort(); setParameters([]); setExpected(null); setParameterComplete(false); setLogs([]); setLogExpected(null); setSelectedLog(''); setSummary(undefined); setCatalog(bundled.current);
+    operation.current?.abort(); metadataAbort.current?.abort(); setParameters([]); setSelectedParam(''); setExpected(null); setParameterComplete(false); setLogs([]); setLogExpected(null); setSelectedLog(''); setSummary(undefined); setCatalog(bundled.current);
     const attach = async () => {
       if (disposed || opening || !routerReady) return;
       // Fast Refresh can preserve a connection created before heartbeat state was added.
@@ -159,7 +161,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, nativ
       try {
         unsubscribeMessages?.(); px4Messages.resetAssembly();
         await owned?.close();
-        if (owned) { if (!rebootOperation.current) operation.current?.abort(); metadataAbort.current?.abort(); setParameters([]);setExpected(null);setParameterComplete(false);setLogs([]);setLogExpected(null);setSelectedLogs([]);setCatalog(bundled.current); }
+        if (owned) { if (!rebootOperation.current) operation.current?.abort(); metadataAbort.current?.abort(); setParameters([]);setSelectedParam('');setExpected(null);setParameterComplete(false);setLogs([]);setLogExpected(null);setSelectedLogs([]);setCatalog(bundled.current); }
         const host = await invoke<string|null>('simulator_network_target_get').catch(()=>null);
         if (disposed) return;
         const connection = new Px4Connection({system:0,component:0},host||undefined), terminal = new Px4Shell(connection); let initialized = false;
@@ -187,14 +189,33 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, nativ
   useEffect(()=>{
     if(visible&&tab==='nsh'&&alive&&source.bidirectional&&shell&&!shell.active&&!testRunning&&!sourceSwitching&&!firmwareBusy)void shell.open().catch(e=>{if(mounted.current)setError(String(e));});
   },[visible,tab,alive,shell,source.bidirectional,testRunning,sourceSwitching,firmwareBusy]);
-  const run = async (kind: string, task: (signal: AbortSignal) => Promise<void>) => {
-    if (firmwareBusyRef.current) return;
-    if (sessionIsActive(useFlightTestStore.getState())) return;
-    if (operation.current && !operation.current.signal.aborted) return;
+  const runExclusive = useCallback(async <T,>(kind: string, task: (signal: AbortSignal) => Promise<T>) => {
+    if (firmwareBusyRef.current || sessionIsActive(useFlightTestStore.getState()) || (operation.current && !operation.current.signal.aborted))
+      throw Error('其他飞控操作进行中，请等待完成');
     const abort = new AbortController(); operation.current = abort; setBusy(kind); setError(''); setMessage('');
-    try { await task(abort.signal); } catch (e) { if (mounted.current) { if (abort.signal.aborted) setMessage('操作已取消'); else setError(String(e)); } }
+    try { return await task(abort.signal); } catch (e) {
+      if (mounted.current) { if (abort.signal.aborted) setMessage('操作已取消'); else setError(String(e)); }
+      throw e;
+    }
     finally { if (operation.current === abort) { operation.current = undefined; if (mounted.current) setBusy(''); } }
+  }, []);
+  const run = async (kind: string, task: (signal: AbortSignal) => Promise<void>) => {
+    await runExclusive(kind, task).catch(() => {});
   };
+  const currentVoiceContext = { instance, sourceIdentity, source: source.name, bidirectional: source.bidirectional, catalog,
+    selectedParameter: parameters.some(parameter => parameter.name === selectedParam) ? selectedParam : '' };
+  const voiceContext = useRef(currentVoiceContext);
+  voiceContext.current = currentVoiceContext;
+  useEffect(() => registerPx4VoiceParameterOwner(createPx4VoiceParameterHandler(() => {
+    const state = useFlightTestStore.getState();
+    return { ...voiceContext.current, link: linkRef.current,
+      blocked: firmwareBusyRef.current || sessionIsActive(state) || state.rcSourceSwitching };
+  }, runExclusive, (connection, parameter) => {
+    if (!mounted.current || linkRef.current !== connection) return;
+    setParameters(values => values.some(item => item.name === parameter.name)
+      ? values.map(item => item.name === parameter.name ? parameter : item)
+      : [...values, parameter]);
+  })), [runExclusive]);
   useEffect(()=>registerNshOwner(async request=>{
     if(firmwareBusyRef.current)throw Error('PX4 固件升级进行中，未发送 NSH 命令');
     const valid=validateNshRequest(request),current=useFlightTestStore.getState();
@@ -304,6 +325,16 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, nativ
     const item: LibraryItem = { path:s.path,name:s.name,size:s.size,source,stamp:log?stamp(log):undefined };
     setLibrary(items => [item,...items.filter(i => i.path!==s.path)].slice(0,64)); setSummary(s); setSelectedLog('local:'+s.path); setDetailTab('overview');
   };
+  const runAllocatorAb = (height: number) => {
+    if (operation.current || firmwareBusyRef.current) throw Error('其他飞控操作正在进行');
+    metadataAbort.current?.abort();
+    return startAllocatorAb(height, {
+      getLink: () => linkRef.current,
+      getShell: () => shellRef.current,
+      relayHost: logDownloadHost,
+      logSaved: (saved, log) => addLibrary(saved, 'downloaded', log),
+    });
+  };
   const inspectLocal = async (item:LibraryItem) => {
     const generation = ++summaryGeneration.current; setSelectedLog('local:'+item.path); setSummary(undefined); setSummaryBusy(true);
     try { const s = await invoke<UlogSummary>('px4_log_inspect', { path:item.path }); if (mounted.current && generation === summaryGeneration.current) setSummary(s); }
@@ -380,7 +411,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, nativ
   const selectedRemote = selectedLog.startsWith('remote:') ? logs.find(l => l.id===Number(selectedLog.slice(7))) : undefined;
   return <div className={'px4-toolbox-overlay'+(nativeWindow?' px4-native-window':'')} hidden={!visible} role="dialog" aria-modal="false" aria-label="PX4 工具箱" onKeyDown={e=>e.stopPropagation()}>
     <section className={'px4-toolbox'+(tab==='testing'?' px4-testing':'')+(tab==='testing'&&testFocus?' px4-test-focus':'')}>
-      <header className="px4-toolbox-head" onPointerDown={onWindowDrag} onDoubleClick={event=>{if(!(event.target as HTMLElement).closest('button,input,select'))onWindowMaximize?.();}}><div><h2>PX4 工具箱</h2><small>实例 {instance}{link?.target.system?' · SYS '+link.target.system:''} · {alive?'PX4 在线':'等待 PX4'}{link?.hilEnabled?' · HIL':''}</small></div><div className="px4-window-actions"><button type="button" aria-expanded={connectionOpen} onClick={()=>setConnectionOpen(v=>!v)}>连接与仿真</button><div className="px4-title-controls">{windowControls||<button type="button" aria-label="关闭 PX4 工具箱" title="隐藏工具箱，测试继续运行" onClick={onClose}>×</button>}</div></div></header>
+      <header className="px4-toolbox-head" onPointerDown={onWindowDrag} onDoubleClick={event=>{if(!(event.target as HTMLElement).closest('button,input,select'))onWindowMaximize?.();}}><div><h2>PX4 工具箱</h2><small>实例 {instance}{link?.target.system?' · SYS '+link.target.system:''} · {alive?'PX4 在线':'等待 PX4'}{link?.hilEnabled?' · HIL':''}</small></div><div className="px4-window-actions"><button type="button" aria-expanded={connectionOpen} onClick={()=>setConnectionOpen(v=>!v)}>连接与仿真</button>{onOpenVoice&&<button type="button" aria-label="PX4 参数语音操作" onClick={onOpenVoice}>语音</button>}<div className="px4-title-controls">{windowControls||<button type="button" aria-label="关闭 PX4 工具箱" title="隐藏工具箱，测试继续运行" onClick={onClose}>×</button>}</div></div></header>
       <div className="px4-connectbar" hidden={tab==='sitl'||tab==='firmware'||(tab==='testing'||tab==='identification')&&!connectionOpen}><span className={'px4-status '+(alive?'connected':'')}>{alive?'● 仿真机 PX4 数据在线':'◌ 等待仿真机 PX4 数据'}</span><span className="px4-muted">{source.service?'常驻服务':'实例 '+instance}{link?.target.system?' · SYS '+link.target.system+' / COMP '+link.target.component:''}{link?.version?' · PX4 '+link.version:''}</span><span className="px4-endpoint">{source.name} · {sourceState}</span>{sources.length>1&&<select disabled={!!busy} aria-label="仿真机转发来源" value={source.key} onChange={e=>setSourceKey(e.target.value)}>{sources.map(s=><option key={s.key} value={s.key}>{s.name} · {s.id}</option>)}</select>}</div>
       <div className="px4-simulationbar" aria-label="飞控仿真模式" hidden={tab==='sitl'||tab==='firmware'||(tab==='testing'||tab==='identification')&&!connectionOpen}>
         <div><b>{!simulationStateKnown?'飞控模式待确认':link?.hilEnabled?'仿真模式 · HIL':'正常模式'}</b><small id="px4-simulation-hint" aria-live="polite">{simulationUnavailable || '切换模式后自动重启飞控'}</small></div>
@@ -441,7 +472,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, nativ
       </section>
       <section role="tabpanel" id="px4-panel-messages" aria-labelledby="px4-tab-messages" hidden={tab!=='messages'} className="px4-panel"><Px4Messages messages={px4Messages} online={alive} visible={visible&&tab==='messages'}/></section>
       <section role="tabpanel" id="px4-panel-nsh" aria-labelledby="px4-tab-nsh" hidden={tab!=='nsh'} className="px4-panel px4-nsh-panel"><div className="px4-nsh-heading"><div><b>NuttX NSH 控制台</b><small>仿真机转发 · PX4 {link?.target.system?'SYS '+link.target.system+' / COMP '+link.target.component:'等待识别'} · MAVLink Shell</small></div>{busy==='mcp-nsh'&&<button onClick={()=>operation.current?.abort()}>取消 MCP 命令</button>}<small>{busy==='mcp-nsh'?'MCP 命令执行中，终端输入暂不可用':controllerRestarting?'飞控操作进行中，终端输入暂不可用':shell?.active&&alive?'交互会话已就绪':'等待仿真机终端数据'}</small></div><NshTerminal channel={shell||EMPTY_CHANNEL} connected={!!shell?.active&&alive&&!busy} historyKey={`px4-nsh-history-${link?.target.system??0}-${link?.target.component??0}`}/></section>
-      <section role="tabpanel" id="px4-panel-testing" aria-labelledby="px4-tab-testing" hidden={tab!=='testing'} className="px4-panel ft-panel"><Px4FlightTest link={link||null} instance={Number(instance)} bidirectional={source.bidirectional} disabled={!!operationBusy||firmwareBusy} beforeRun={beforeTestRun} onShowScene={onShowScene} onFocusChange={setTestFocus}/></section>
+      <section role="tabpanel" id="px4-panel-testing" aria-labelledby="px4-tab-testing" hidden={tab!=='testing'} className="px4-panel ft-panel"><Px4FlightTest link={link||null} instance={Number(instance)} bidirectional={source.bidirectional} disabled={!!operationBusy||firmwareBusy} beforeRun={beforeTestRun} onAllocatorAb={runAllocatorAb} onShowScene={onShowScene} onFocusChange={setTestFocus}/></section>
       <section role="tabpanel" id="px4-panel-identification" aria-labelledby="px4-tab-identification" hidden={tab!=='identification'} className="px4-panel"><Px4ModelIdentification nativeWindow={nativeWindow}/></section>
       <section role="tabpanel" id="px4-panel-forwarding" aria-labelledby="px4-tab-forwarding" hidden={tab!=='forwarding'} className="px4-panel"><Px4RouterSettings router={router} disabled={!!busy}/></section>
       <section role="tabpanel" id="px4-panel-sitl" aria-labelledby="px4-tab-sitl" hidden={tab!=='sitl'} className="px4-panel">{sitlOpened&&<Px4Sitl disabled={!!busy}/>}</section>

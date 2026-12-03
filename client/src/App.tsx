@@ -20,6 +20,7 @@ import { resolveNodeOwnedPath, useFlowStore } from './store/flowStore';
 import { cachedEditBaseline } from './utils/modelChanges';
 import type { ComponentType } from './types';
 import './App.css';
+import './components/EditorToolbar.css';
 import './components/monitor/monitor.css';
 import ScopeWindow from './components/monitor/ScopeWindow';
 import { useSignalMonitor } from './sim/useSignalMonitor';
@@ -257,6 +258,8 @@ function AppContent() {
     const requested = new URLSearchParams(window.location.search).get('workspace');
     return requested === 'multi' || requested === 'scene' ? requested : 'editor';
   });
+  const [sceneOpened, setSceneOpened] = useState(workspace === 'scene');
+  useEffect(() => { if (workspace === 'scene') setSceneOpened(true); }, [workspace]);
   const [multiConfigEdited, setMultiConfigEdited] = useState(false);
   const [fleetBusy, setFleetBusy] = useState(false);
   const [fleetError, setFleetError] = useState('');
@@ -276,6 +279,7 @@ function AppContent() {
   const { telemetry, connected } = useSimSocket();
   const [sceneMonitorTarget, setSceneMonitorTarget] = useState<SceneMonitorTarget | null>(null);
   const [sceneToolbarHost, setSceneToolbarHost] = useState<HTMLDivElement | null>(null);
+  const [canvasStatusHost, setCanvasStatusHost] = useState<HTMLDivElement | null>(null);
   // Test observations share the existing simulator monitor. Their freshness
   // must not depend on whether the optional 3-D view is open.
   const testDocument = useFlightTestStore(state => state.starting || testIsActive(state.snapshot) ? state.runDocument : null);
@@ -815,14 +819,15 @@ function AppContent() {
       </details>}
       {showLogCenter && <LogCenter onClose={() => setShowLogCenter(false)} />}
       <div className="main-content">
-        {workspace === 'scene' ? (
-          <Suspense fallback={<div style={{ padding: 24 }}>加载飞行视景…</div>}>
-            <FlightScene slots={instanceSlots} initialSelected={multiSelectedInstance}
+        {(workspace === 'scene' || sceneOpened) && (
+          <Suspense fallback={workspace === 'scene' ? <div style={{ padding: 24 }}>加载飞行视景…</div> : null}>
+            <FlightScene active={workspace === 'scene'} slots={instanceSlots} initialSelected={multiSelectedInstance}
               toolbarHost={sceneToolbarHost} monitorKeys={monitorTarget ? monitorKeys : []}
               onMonitorTargetChange={setSceneMonitorTarget}
               onClose={() => setWorkspace('editor')} />
           </Suspense>
-        ) : workspace === 'multi' ? (
+        )}
+        {workspace === 'scene' ? null : workspace === 'multi' ? (
           <MultiSimPanel connected={connected} singleTelemetry={telemetry} onFleetStateChange={setFleetState}
             selected={multiSelectedInstance} onSelect={setMultiSelectedInstance}
             slots={instanceSlots} onSlotsChange={change => {
@@ -908,7 +913,7 @@ function AppContent() {
           <>
             <Palette onDragStart={handleDragStart} collapsed={paletteCollapsed} onToggle={() => setPaletteCollapsed(value => !value)} width={paletteWidth}
               onResizeStart={e => { e.preventDefault(); paletteResize.current = { x: e.clientX, width: paletteWidth }; }} />
-            <Canvas dragType={dragType} onDragStart={handleDragStart} />
+            <Canvas dragType={dragType} onDragStart={handleDragStart} statusHost={canvasStatusHost} />
           </>
         )}
         <div className="right-workspace-dock">
@@ -942,7 +947,10 @@ function AppContent() {
         </div>
       </div>
 
-      {workspace !== 'scene' && <RuntimeTuningPanel />}
+      {workspace !== 'scene' && <footer className="app-status-bar editor-status-bar">
+        <RuntimeTuningPanel />
+        <div className="canvas-status-host" ref={setCanvasStatusHost} />
+      </footer>}
       {monitorWindow && <ScopeWindow key={monitorWindow} />}
       {monitorError && <div className="monitor-connection-hint" style={{ bottom: 80 }}>{monitorError}<button onClick={() => useSignalMonitorStore.setState({ error: '' })}>关闭</button></div>}
       {armedScope && <div className="monitor-connection-hint">点击任意信号线，接入示波器通道<button onClick={() => useSignalMonitorStore.setState({ armedScope: null })}>取消 / Esc</button></div>}

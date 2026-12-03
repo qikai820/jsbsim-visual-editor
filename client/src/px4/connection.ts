@@ -82,7 +82,11 @@ export class Px4Connection {
       void this.send(0, p).catch(e => this.onError(String(e))); this.onChange();
     }, 1000);
   }
-  async send(id: number, payload: Uint8Array) { await this.pinning; await this.transport.write(encode(id, payload, this.sequence++)); }
+  async send(id: number, payload: Uint8Array, beforeSend?: () => void) {
+    await this.pinning;
+    beforeSend?.();
+    await this.transport.write(encode(id, payload, this.sequence++));
+  }
   async requestMessage(id: number) { await this.send(76, command(this.target, 512, [id])); }
   wait(predicate: (frame: Frame) => boolean, timeout: number, signal?: AbortSignal): Promise<Frame> {
     return new Promise((resolve, reject) => {

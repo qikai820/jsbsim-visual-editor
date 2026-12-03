@@ -99,7 +99,18 @@ try {
     const graph = ${JSON.stringify(graph)};
     window.__graph = graph;
     window.__files = Object.fromEntries(graph.xmlFiles.map(file => [file.path, file.originalXml]));
-    window.__writes = []; window.__alerts = []; window.__failRead = ''; window.__failWrite = ''; window.__badReadback = ''; window.__holdWrite = false;
+    window.__versions = []; window.__restores = 0; window.__writes = []; window.__alerts = []; window.__failRead = ''; window.__failWrite = ''; window.__badReadback = ''; window.__holdWrite = false;
+    const revisionMeta = ({ id, number, createdAtMs }) => ({ id, number, createdAtMs });
+    const addRevision = (note, phase) => {
+      const createdAtMs = Date.now();
+      const number = phase === 'before' ? null : (window.__versions.find(v=>v.number)?.number ?? 0) + 1;
+      const nonce = window.__versions.length.toString(16).padStart(8,'0');
+      const stamp = createdAtMs.toString(16);
+      const id = number === null ? stamp+'-12345678-'+nonce : 'v'+number+'-'+stamp+'-'+nonce;
+      const revision = {id,number,createdAtMs,note,phase,files:{...window.__files}};
+      window.__versions.unshift(revision);
+      return revisionMeta(revision);
+    };
     window.confirm = () => true; window.alert = message => window.__alerts.push(message);
     if (!localStorage.getItem('jsbsim-quota-reload-fixture')) {
       localStorage.setItem('jsbsim-language', 'zh-CN'); localStorage.setItem('jsbsim-cache-version', '2');
@@ -109,6 +120,26 @@ try {
     }
     window.__TAURI_INTERNALS__ = { metadata: { currentWindow:{label:'main'}, currentWebview:{label:'main'} }, transformCallback:()=>1,
       invoke: async (command, args) => {
+        if (command === 'model_versions_capture') {
+          if (window.__failArchive || (window.__failSavedArchive && args.phase === 'saved')) throw new Error('SD archive unavailable');
+          return addRevision(args.note, args.phase);
+        }
+        if (command === 'model_versions_models') return ['test'];
+        if (command === 'model_versions_list') return window.__versions.map(revisionMeta);
+        if (command === 'model_versions_note') return window.__versions.find(v=>v.id===args.id).note;
+        if (command === 'model_versions_preview') {
+          const v=window.__versions.find(v=>v.id===args.id);
+          const changes=Object.entries(v.files).filter(([path,value])=>window.__files[path]!==value)
+            .map(([path,target])=>({path,target,current:window.__files[path]??null}));
+          return {note:v.note,count:Object.keys(v.files).length,changes,token:JSON.stringify(window.__files)};
+        }
+        if (command === 'model_versions_restore') {
+          if(args.token!==JSON.stringify(window.__files)) throw new Error('files changed');
+          const target = window.__versions.find(v=>v.id===args.id);
+          window.__restores++;
+          window.__files={...target.files};
+          return {count:1,revision:addRevision('恢复到 v'+target.number,'restore')};
+        }
         if (command === 'load_aircraft') {
           const documents=Object.fromEntries(Object.entries(window.__files).filter(([path])=>path!==window.__failRead));
           const result=await fetch(${JSON.stringify(backendUrl)}, {method:'POST',body:JSON.stringify({command:'load_model',args:{model:args.aircraftId,documents}})}).then(r=>r.json());
@@ -202,8 +233,8 @@ try {
     assert.ok(Math.abs(layout.content.right - layout[panel].right - 8) < 1, `${panel} aligns with the workspace right edge`);
   };
   const toggleDisplay = async label => {
-    await evaluate(`[...document.querySelectorAll('.toolbar button')].find(button=>button.textContent.includes('显示')).click()`);
-    const item = `[...document.querySelectorAll('.toolbar [role="menuitem"]')].find(button=>button.textContent.includes(${JSON.stringify(label)}))`;
+    await evaluate(`document.querySelector('[data-menu-trigger=view]').click()`);
+    const item = `[...document.querySelectorAll('.toolbar [role^="menuitem"]')].find(button=>button.textContent.includes(${JSON.stringify(label)}))`;
     await until(item);
     await evaluate(`${item}.click()`);
   };
@@ -353,8 +384,8 @@ try {
   await new Promise(resolve => setTimeout(resolve, 3800));
   assert.match(await evaluate(`document.querySelector('.model-sync-bar').textContent`), /需要保存到仿真机/);
   atWorkspaceTop('hud', await dockLayout());
-  await evaluate(`[...document.querySelectorAll('.toolbar button')].find(button=>button.textContent.includes('📁 文件')).click()`);
-  await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find(button=>button.textContent.trim()==='💾 保存').click()`);
+  await evaluate(`document.querySelector('[data-menu-trigger=file]').click()`);
+  await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find(button=>button.textContent.trim()==='保存工程').click()`);
   await until(`window.__alerts.some(message=>message.includes('工程已保存'))`);
   assert.ok(await evaluate(`Boolean(document.querySelector('.model-sync-bar'))`),'Saving a local project does not mark the simulator as saved');
   // Discard has its own confirmation and never uploads or reloads the model.
@@ -387,6 +418,13 @@ try {
   await evaluate(`document.querySelector('.model-sync-review-footer button').click()`);
   await until(`!document.querySelector('.model-sync-review-footer')`);
   assert.ok(await evaluate(`Boolean(document.querySelector('.model-sync-bar'))`));
+  assert.equal(await evaluate('window.__versions.length'), 0, 'Cancelled review creates no version');
+  await evaluate(`window.__failArchive=true;document.querySelector('.model-sync-bar .model-sync-save').click()`);
+  await until(`document.querySelector('.model-sync-review-footer')`);
+  await evaluate(`document.querySelector('.model-sync-review-footer .primary').click()`);
+  await until(`document.querySelector('.model-sync-error')?.textContent.includes('SD archive unavailable')`);
+  assert.equal(await evaluate('window.__writes.length'), 0);
+  await evaluate('window.__failArchive=false');
   // Read failures leave every remote file untouched.
   await evaluate(`window.__failRead='systems/Sensor.xml';document.querySelector('.model-sync-bar .model-sync-save').click()`);
   await until(`document.querySelector('.model-sync-error')?.textContent.includes('USB timeout')`);
@@ -399,6 +437,8 @@ try {
   assert.equal(await evaluate(`window.__writes.length`), 4);
   const written = await evaluate(`window.__writes`);
   for (const file of written) assert.equal(file.content, docs[file.path], `preview and upload agree for ${file.path}`);
+  assert.equal(await evaluate('window.__versions.find(v=>v.phase==="saved").number'), 1);
+  assert.equal(await evaluate('window.__versions.find(v=>v.phase==="before").number'), null);
   // Undo across a successful save edits the model while retaining the latest
   // verified source snapshots; it must not restore stale source-only history.
   await evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true}))`);
@@ -455,8 +495,20 @@ try {
   await evaluate(`document.querySelector('.model-sync-bar .model-sync-save').click()`);
   await until(`document.querySelector('.model-sync-review-footer')`);
   assert.ok(await evaluate(`document.querySelector('.xml-source-browser').textContent.includes('test.json')`),'environment JSON is reviewable before save');
-  await evaluate(`document.querySelector('.model-sync-review-footer .primary').click()`);
+  const enterNote = (selector, value) => evaluate(`(()=>{
+    const input = document.querySelector(${JSON.stringify(selector)});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  const environmentCommit = '更新侧风参数';
+  await enterNote('.model-sync-review-footer input', environmentCommit);
+  await evaluate(`window.__failSavedArchive=true;document.querySelector('.model-sync-review-footer .primary').click()`);
+  await until(`document.querySelector('.model-sync-error')?.textContent.includes('版本提交失败')`);
+  const writesBeforeArchiveRetry = await evaluate('window.__writes.length');
+  await evaluate(`window.__failSavedArchive=false;document.querySelector('.model-sync-bar .model-sync-save').click()`);
   await until(`!document.querySelector('.model-sync-bar')`);
+  assert.equal(await evaluate('window.__writes.length'), writesBeforeArchiveRetry);
+  assert.equal(await evaluate('window.__versions[0].note'), environmentCommit);
   const config=await evaluate(`JSON.parse(window.__files['config/models/test.json'])`);
   assert.equal(config.environment.windNorthFps,20);assert.equal(config.environment.windEastFps,3);
   assert.equal(config.environment.customField,17);assert.equal(config.runtime.dt,.004);assert.equal(config.diagnostics.usbDebugPrint,true);
@@ -493,10 +545,38 @@ try {
   // prepared local graph against a staged remote graph before replacing it.
   await send('Emulation.setDeviceMetricsOverride', {width:1500,height:1000,deviceScaleFactor:1,mobile:false});
   const fileAction = async label => {
-    await evaluate(`[...document.querySelectorAll('.toolbar button')].find(b=>b.textContent.includes('📁 文件')).click()`);
+    await evaluate(`document.querySelector('[data-menu-trigger=file]').click()`);
     await until(`document.querySelector('[role="menuitem"]')`);
     await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find(b=>b.textContent.includes(${JSON.stringify(label)})).click()`);
   };
+  assert.ok(await evaluate("window.__versions.some(v=>v.phase==='before') && window.__versions.some(v=>v.phase==='saved')"));
+  await fileAction('模型版本历史');
+  const versions = 'dialog[aria-label="模型版本历史"]';
+  await until(`document.querySelector('${versions} select')?.options.length>0 && !document.querySelector('${versions} select').disabled`);
+  await until(`document.querySelector('${versions} .model-version-description')?.textContent.includes(${JSON.stringify(environmentCommit)})`);
+  const manualNote = '风场标定基线';
+  await enterNote(`${versions} input`, manualNote);
+  await evaluate(`[...document.querySelectorAll('${versions} footer button')].find(b=>b.textContent==='提交当前版本').click()`);
+  await until(`window.__versions[0].phase==='manual' && document.querySelector('${versions} [role=status]')?.textContent.includes('已提交模型版本 v')`);
+  assert.equal(await evaluate('window.__versions[0].note'), manualNote);
+  const rawPath='aircraft/test/test.xml';
+  const initialSource=await evaluate(`window.__files[${JSON.stringify(rawPath)}]`);
+  await evaluate(`window.__files[${JSON.stringify(rawPath)}]+='<!-- compare version -->';document.querySelector('${versions} footer .primary').click()`);
+  await until(`document.querySelector('.model-version-diff .xml-git-pane-head')?.textContent.includes('历史版本')`);
+  assert.match(await evaluate(`document.querySelector('.model-version-diff .xml-source-header').textContent`), /v\d+.*风场标定基线/);
+  assert.equal(await evaluate('window.__restores'),0,'Comparing history is read-only');
+  await evaluate(`document.querySelector('.model-version-diff footer button').click()`);
+  await until(`document.querySelector('${versions} select')`);
+  assert.equal(await evaluate('window.__restores'),0,'Going back cancels restore');
+  await evaluate(`document.querySelector('${versions} footer .primary').click()`);
+  await until(`document.querySelector('.model-version-diff footer .primary')`);
+  await evaluate(`document.querySelector('.model-version-diff footer .primary').click()`);
+  await until(`document.querySelector('${versions} [role=status]')?.textContent.includes('已恢复并回读')`);
+  assert.equal(await evaluate('window.__restores'),1);
+  assert.match(await evaluate('window.__versions[0].note'), /^恢复到 v\d+$/);
+  assert.equal(await evaluate(`window.__files[${JSON.stringify(rawPath)}]`),initialSource);
+  await evaluate(`document.querySelector('${versions} header button').click()`);
+  await until(`!document.querySelector('${versions}')`);
   const openPull = async () => {
     await fileAction('从仿真机拉取模型');
     await until(`document.querySelector('.model-pull-dialog[open]')`);

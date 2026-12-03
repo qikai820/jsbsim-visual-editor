@@ -5,7 +5,7 @@
 .monitor-scope-channels{max-height:220px;overflow-y:auto}.monitor-scope-value small{max-width:78px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.monitor-tap{width:20px;height:20px;display:grid;place-items:center;cursor:pointer;outline:none}.monitor-tap-dot{width:6px;height:6px;border-radius:50%;background:#0891b2}.monitor-tap:hover .monitor-tap-dot,.monitor-tap:focus-visible .monitor-tap-dot{box-shadow:0 0 0 4px #67e8f980}
 .monitor-value-label strong,.monitor-scope-value strong{font:700 14px ui-monospace,monospace;color:#164e63;font-variant-numeric:tabular-nums}
 .monitor-window-tools .float-input{width:86px;background:#273449;border:1px solid #475569;border-radius:4px;color:#e2e8f0;padding:4px 8px}.monitor-window button:disabled{opacity:.45;cursor:default}
-.monitor-scope{width:150px;min-width:150px;border-width:1px;border-radius:6px;font-size:11px}
+.monitor-scope{width:150px;min-width:150px;border:1px solid #bfccd7;border-radius:7px;font-size:11px}
 .monitor-scope-title{height:27px;box-sizing:border-box;padding:2px 4px 2px 7px;border-radius:5px 5px 0 0;gap:3px}
 .monitor-scope-title>span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .monitor-scope-actions{flex-shrink:0;gap:1px;border:0;padding:0}
@@ -22,3 +22,26 @@
 
 .monitor-window-grip{font-size:22px;cursor:move;user-select:none;color:#94a3b8}.monitor-window header{cursor:move}.monitor-window header>input{min-width:80px}.monitor-window header>span{white-space:nowrap}
 @media(max-width:900px){.monitor-window-backdrop{padding:64px 12px 24px}.monitor-window{width:calc(100vw - 24px)}}
+
+.monitor-scope-heading { display: flex; align-items: center; gap: 4px; color: #16796d; }
+.monitor-scope-heading svg { flex: none; }
+.monitor-scope-heading > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.monitor-scope .monitor-scope-title { background: #f1f7f5; border-bottom: 1px solid #dbe7e3; }
+.monitor-scope .react-flow__handle-left { background: white; border: 1.5px solid #16796d; border-radius: 50%; }
+.monitor-scope.monitor-scope-outline {
+  position: relative; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  padding: 8px 5px 6px; min-height: 62px; color: #20433f;
+}
+.monitor-scope-outline > :not(svg, .react-flow__handle) { position: relative; }
+.monitor-scope-outline .monitor-scope-title { padding-right: 2px; background: transparent; border: 0; }
+.monitor-scope-outline .monitor-scope-heading { color: var(--component-color); }
+.monitor-scope-outline .monitor-scope-empty { box-sizing: border-box; padding: 4px 6px; min-height: 22px; line-height: 14px; }
+.monitor-scope-outline::before {
+  content: ''; position: absolute; top: 22px; right: 100%; width: var(--pin-reach); height: 2px; background: var(--component-color);
+}
+.monitor-scope.monitor-scope-outline .react-flow__handle-left {
+  top: 23px; left: calc(0px - var(--pin-reach)); transform: translateY(-50%);
+  box-sizing: border-box; width: 8px; height: 8px; box-shadow: none; border-color: var(--component-color);
+}
+.monitor-scope-outline .react-flow__handle-left::after { content: ''; position: absolute; inset: -4px -6px; }
+.react-flow__node.selected .monitor-scope { box-shadow: 0 0 0 2px #1460a233; }

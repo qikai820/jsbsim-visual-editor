@@ -1,3 +1,5 @@
+import AviationIcon from '../AviationIcon';
+import OperatorSymbol from './OperatorSymbol';
 import { useState, useCallback, useRef, useMemo, useEffect, Component, type ReactNode } from 'react';
 import {
   ReactFlow, Background, Controls, MiniMap, SelectionMode,
@@ -1486,7 +1488,7 @@ function SignalPalette({ onAdd }: { onAdd: (type: string) => void }) {
   return (
     <div className="expr-palette">
       <div className="expr-palette-title">组件</div>
-      <button className="expr-palette-item monitor-palette-button" draggable onDragStart={event => { event.dataTransfer.setData('application/signal-component', 'scope'); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => onAdd('scope')}>∿ 示波器 Scope</button>
+      <button className="expr-palette-item monitor-palette-button" draggable onDragStart={event => { event.dataTransfer.setData('application/signal-component', 'scope'); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => onAdd('scope')}><AviationIcon type="scope" size={17} /> 示波器 Scope</button>
       <div className="expr-palette-items">
         {COMPONENT_PALETTE.map(type => {
           const meta = COMPONENT_META[type] || { label: type, icon: '•', color: '#64748b' };
@@ -1503,7 +1505,7 @@ function SignalPalette({ onAdd }: { onAdd: (type: string) => void }) {
               }}
               title={`添加 ${meta.label}`}
             >
-              <span style={{ color: meta.color }}>{meta.icon}</span> {meta.label}
+              <OperatorSymbol kind={type} /> {meta.label}
             </button>
           );
         })}

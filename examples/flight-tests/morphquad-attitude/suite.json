@@ -191,6 +191,30 @@
       "sharedRecovery": true
     },
     {
+      "file": "15_roll_level_90.xml",
+      "name": "MorphQuad · 左右近 90° 保持 / 一键调平 · 10 m",
+      "bytes": 183712,
+      "presetId": "roll_level_90",
+      "executionCounts": {
+        "wait_state": 11,
+        "input_mode": 2,
+        "channel": 15,
+        "neutral": 2,
+        "branch": 1,
+        "throttle": 3,
+        "mode": 3,
+        "arm": 1,
+        "wait": 7,
+        "assert": 1,
+        "manual_takeoff": 1,
+        "parallel": 5,
+        "manual_recover": 1,
+        "altitude": 1,
+        "mark": 9,
+        "observe": 8
+      }
+    },
+    {
       "file": "morphquad_complete.xml",
       "name": "MorphQuad 完整测试 · 10m · 手动2s回位 · 定点打杆刹停 · 矢量±120°/10°",
       "bytes": 2601171,

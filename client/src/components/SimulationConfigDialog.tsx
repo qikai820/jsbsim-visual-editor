@@ -6,7 +6,7 @@ import { withoutAutomaticRuntimeTuning } from '../sim/runtimeTuningOrigin';
 import { environmentEdits, environmentFields, projectModelNames } from '../sim/runtimeParameters';
 import { submitRuntimeEdits, useRuntimeTuningStore, refreshRuntimeSnapshot } from '../store/runtimeTuningStore';
 import { useEffect, useMemo, useState } from 'react';
-import { firmwareRollback, firmwareInfo, type FirmwareInfo, firmwareApply, firmwareStage, firmwareStageFile, selectFirmwareFile, isTauri, ftpDownloadSimConfig, ftpUploadSimConfig, simInstanceSnapshot, ftpGetSimulatorVersion, listenFirmwareProgress, getPlotJugglerRate, setPlotJugglerRate, readSimulatorNetwork, setSimulatorNetwork, SimulatorVersion, type FirmwareSelection, type SimulatorNetworkInterface } from '../utils/tauriApi';
+import { firmwareRollback, firmwareInfo, type FirmwareInfo, firmwareApply, firmwareStage, firmwareStageFile, selectFirmwareFile, isTauri, ftpDownloadSimConfig, ftpUploadSimConfig, MODEL_COMMIT_NOTE_LIMIT, simInstanceSnapshot, ftpGetSimulatorVersion, listenFirmwareProgress, getPlotJugglerRate, setPlotJugglerRate, readSimulatorNetwork, setSimulatorNetwork, SimulatorVersion, type FirmwareSelection, type SimulatorNetworkInterface } from '../utils/tauriApi';
 import { useLanguage } from '../i18n';
 import { useSimSocket } from '../sim/useSimSocket';
 import { fleetSlotIds, modelGeocentricToGpsLatitude } from '../utils/fleetModelGroups';
@@ -118,6 +118,7 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
   const [baseline, setBaseline] = useState('');
   const [status, setStatus] = useState(tr('正在读取仿真机配置…', 'Reading simulator configuration…'));
   const [saving, setSaving] = useState(false);
+  const [commitNote, setCommitNote] = useState('');
   const [simulatorPosition, setSimulatorPosition] = useState<DefaultPosition | null>(null);
   const [simulatorPositionBaseline, setSimulatorPositionBaseline] = useState('');
   const [simulatorPositionMessage, setSimulatorPositionMessage] = useState('');
@@ -486,9 +487,12 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
     setSaving(true);
     setStatus(tr('正在写入仿真机SD卡并回读校验…', 'Writing to simulator SD card and verifying…'));
     try {
-      await ftpUploadSimConfig(path, serialized);
+      const { revision } = await ftpUploadSimConfig(path, serialized, false, commitNote.trim());
       setBaseline(serialized);
-      setStatus(tr('已保存并回读校验；环境实时应用结果见调参提示，其他配置重新加载后生效', 'Saved and verified; see live tuning status for environment edits. Reload to apply other settings'));
+      setCommitNote('');
+      const saved = tr('已保存并回读校验', 'Saved and verified');
+      const version = revision?.number ? ` · ${tr('已提交', 'Committed')} v${revision.number}` : '';
+      setStatus(`${saved}${version}${tr('。环境实时应用结果见调参提示，其他配置重新加载后生效。', '. See live tuning status for environment edits. Reload to apply other settings.')}`);
     } catch (error: any) {
       setStatus(`${tr('保存失败，修改已保留', 'Save failed; edits retained')}: ${error?.message || error}`);
     } finally {
@@ -676,7 +680,27 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
           </section>}
         </main>
       </div>
-      <footer><span role="status">{tab === '固件升级' ? firmwareStatus : tab === '系统设置' ? networkStatus : status}</span>{tab === '系统设置' ? <div><button type="button" className="primary" disabled={!networkCanSave} onClick={() => void applyNetwork()}>{networkSaving ? tr('保存中…', 'Saving…') : tr('保存并应用', 'Save & Apply')}</button></div> : tab !== '固件升级' && <div><button disabled={saving} onClick={()=>setConfig(defaults)}>{tr('恢复默认值','Restore Defaults')}</button><button className="primary" disabled={saving || serialized === baseline} onClick={()=>void save()}>{saving?tr('保存中…','Saving…'):tr('保存到仿真机','Save to Simulator')}</button></div>}</footer>
+      <footer>
+        <span role="status">{tab === '固件升级' ? firmwareStatus : tab === '系统设置' ? networkStatus : status}</span>
+        {tab === '系统设置' ? <div>
+          <button type="button" className="primary" disabled={!networkCanSave} onClick={() => void applyNetwork()}>
+            {networkSaving ? tr('保存中…', 'Saving…') : tr('保存并应用', 'Save & Apply')}
+          </button>
+        </div> : tab !== '固件升级' && <>
+          {serialized !== baseline && <label className="model-commit-note">
+            <span>{tr('提交说明（选填）', 'Commit message (optional)')}</span>
+            <input value={commitNote} disabled={saving} maxLength={MODEL_COMMIT_NOTE_LIMIT}
+              placeholder={tr('例如调整仿真步长', 'For example, adjust the time step')}
+              onChange={event => setCommitNote(event.target.value)} />
+          </label>}
+          <div>
+            <button disabled={saving} onClick={() => setConfig(defaults)}>{tr('恢复默认值', 'Restore Defaults')}</button>
+            <button className="primary" disabled={saving || serialized === baseline} onClick={() => void save()}>
+              {saving ? tr('保存中…', 'Saving…') : tr('保存到仿真机', 'Save to Simulator')}
+            </button>
+          </div>
+        </>}
+      </footer>
       {showVersionManager && <div className="sim-config-version-overlay" onMouseDown={event => { if (event.target === event.currentTarget && !firmwareUpdating) setShowVersionManager(false); }}>
         <section className="sim-config-version-manager">
           <header><b>{tr('仿真机版本管理', 'Simulator Version Manager')}</b><button type="button" disabled={firmwareUpdating} onClick={() => setShowVersionManager(false)}>×</button></header>

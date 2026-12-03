@@ -38,7 +38,7 @@ function SignalBlockNode(node: NodeProps) {
   const inputIndices: number[] = kind === 'constant' ? []
     : d.diagramInputIndices || (d.inputs || []).map((_: string, i: number) => i);
   const table = d.expression?.kind === 'table' ? d.expression as ExprTable : undefined;
-  return <OperatorBlock node={node} kind={kind} value={value} table={table} title={title}
+  return <OperatorBlock node={node} kind={kind} value={value} table={table} title={title} caption={name?.split('/').pop() || d.meta?.label}
     inputs={inputIndices.map((i: number) => ({ id: `in-${i}`, title: d.inputs[i] }))}>
     {!clipOnly && (clipMin !== undefined || clipMax !== undefined) &&
       <span className="diagram-clip">{range}</span>}

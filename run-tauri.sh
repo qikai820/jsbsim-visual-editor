@@ -4,6 +4,15 @@ set -Ee
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
+# Activate an already running desktop window before checking dependencies or
+# starting another Tauri development process.
+if (( $# == 0 )) && command -v gdbus >/dev/null &&
+   gdbus call --session --timeout 2 --dest com.jsbsim.visual_editor.Launcher \
+     --object-path /com/jsbsim/visual_editor/Launcher \
+     --method org.freedesktop.Application.Activate '{}' >/dev/null 2>&1; then
+  exit 0
+fi
+
 # Use the checkout-local Node.js and Rust toolchains when available, so this
 # launcher does not depend on globally installed npx/cargo binaries.
 if [ -f "${SCRIPT_DIR}/.toolchains/env.sh" ]; then

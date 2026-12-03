@@ -73,7 +73,15 @@ try {
  const first=await evaluate(`window.__record('01','test/gain').firstTime`);
  await setField('限幅上限',.5);await until('window.__tuning.getState().applied===2');
  assert.deepEqual((await evaluate('window.__calls.at(-1).args.edits')).map(edit=>edit.value),[.5,-10],'first edit on an XML-imported gain applies upper 0.5 and its paired lower');
- assert.match(await evaluate(`document.querySelector('[data-testid="runtime-tuning-panel"]').textContent`),/已应用 2 项/,'the panel shows the runtime acknowledgement');
+ const tuningLabel = `document.querySelector('[data-testid="runtime-tuning-panel"]')`;
+ assert.equal(await evaluate(`${tuningLabel}.textContent`), '实时调参', 'the footer shows only the live tuning toggle');
+ assert.equal(await evaluate(`${tuningLabel}.querySelectorAll('input[type=checkbox]').length`), 1);
+ assert.equal(await evaluate(`${tuningLabel}.querySelector('button, [role=status]') === null`), true);
+ await evaluate(`(async () => (await import('/src/i18n.ts')).setLanguage('en-US'))()`);
+ await until(`${tuningLabel}.textContent === 'Live Tuning'`);
+ assert.equal(await evaluate(`${tuningLabel}.querySelector('input').checked`), true);
+ await evaluate(`(async () => (await import('/src/i18n.ts')).setLanguage('zh-CN'))()`);
+ await until(`${tuningLabel}.textContent === '实时调参'`);
  await edit(3,false);await new Promise(r=>setTimeout(r,350));
  assert.equal(await evaluate('window.__calls.length'),1,'typing a draft never changes the running model');
  await evaluate(`document.activeElement.blur()`);await until('window.__tuning.getState().applied===3');
@@ -108,9 +116,6 @@ try {
  assert.deepEqual(upper.map(edit=>edit.value),[.25,-5],'a later upper change still matches the original imported baseline');
  assert.equal(await evaluate(`window.__record('01','test/gain').firstTime`),first,'changing clip upper retains existing scope history');
  assert.equal(await evaluate(`window.__monitor.getState().running['01'].generation`),'test:1','clip edit does not recreate the model');
- await evaluate(`document.querySelector('[data-testid="runtime-tuning-reapply"]').click()`);await until('window.__tuning.getState().applied>10');
- assert.equal(await evaluate('window.__values[window.__gainKey]'),7,'reapply sends the retained gain edit without changing the input again');
- assert.equal(await evaluate(`window.__record('01','test/gain').firstTime`),first,'reapply preserves scope history');
  const oldApplied=await evaluate('window.__tuning.getState().applied');
  await evaluate(`window.__flow.getState().setSelectedNode('inertia')`);
  await until(`Boolean(document.querySelector('input[aria-label="Ixx (滚转)"]'))`);

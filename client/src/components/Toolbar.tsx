@@ -22,12 +22,15 @@ import J23GuideDialog from './J23GuideDialog';
 import NshConsoleDialog from './NshConsoleDialog';
 import Px4ToolboxWindowHost from './Px4ToolboxWindow';
 import WindowControls from './WindowControls';
+import ToolbarMenu, { MenuIcon, visibleMenuTrigger, type CommandCategory, type MenuCategory, type MenuGroup, type ToolbarMenuId } from './ToolbarMenu';
 import { hideTestToolbox, openTestToolbox, setTestDisplay, useFlightTestStore } from '../flight-test/session';
 import { useUpperMcp } from '../flight-test/mcp';
 import SerialAssistantDialog from './SerialAssistantDialog';
 import UsbFileManager from './UsbFileManager';
 import XmlSourceBrowser, { type XmlSourceDocument } from './XmlSourceBrowser';
 import ModelSyncBar from './ModelSyncBar';
+import ModelVersionsDialog from './ModelVersionsDialog';
+import { captureModelVersion, MODEL_COMMIT_NOTE_LIMIT, type ModelRevision } from '../utils/tauriApi';
 import ModelPullDialog from './ModelPullDialog';
 import { comparePulledModel } from '../utils/modelPull';
 import { useSignalMonitorStore } from '../store/signalMonitorStore';
@@ -308,14 +311,10 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   const [loading, setLoading] = useState(false);
   const [showWizard, setShowWizard] = useState(false);
   const [showLibrary, setShowLibrary] = useState(false);
-  const [showFileMenu, setShowFileMenu] = useState(false);
-  const [showWorkspaceMenu, setShowWorkspaceMenu] = useState(false);
-  const [showInstanceMenu, setShowInstanceMenu] = useState(false);
+  const [activeMenu, setActiveMenu] = useState<ToolbarMenuId | null>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const [instanceModels, setInstanceModels] = useState<string[]>([]);
   const [instanceModelsError, setInstanceModelsError] = useState('');
-  const [showEditMenu, setShowEditMenu] = useState(false);
-  const [showDisplayMenu, setShowDisplayMenu] = useState(false);
-  const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [showTelemetryRecorder, setShowTelemetryRecorder] = useState(false);
   const [telemetryRecording, setTelemetryRecording] = useState(false);
   const [showNshConsole, setShowNshConsole] = useState(false);
@@ -325,7 +324,8 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   const setShowPx4Toolbox = (visible: boolean) => visible ? openTestToolbox() : hideTestToolbox();
   const [showSerialAssistant, setShowSerialAssistant] = useState(false);
   const [showUsbFiles, setShowUsbFiles] = useState(false);
-  const [showModelPull, setShowModelPull] = useState(false);
+  const [versionsModel, setVersionsModel] = useState<string | null>(null);
+  const [pullInitialModel, setPullInitialModel] = useState<string | null>(null);
   const [showSimulationConfig, setShowSimulationConfig] = useState(false);
   const [plotJugglerOpening, setPlotJugglerOpening] = useState(false);
   const [showLocalSettings, setShowLocalSettings] = useState(false);
@@ -346,12 +346,6 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   const [recentProjects, setRecentProjects] = useState<Array<{ filename: string; path: string; openedAt: string }>>(() => JSON.parse(modelStorage.getItem('jsbsim-recent-projects') || '[]'));
   const fileInputRef = useRef<HTMLInputElement>(null);
   const directoryInputRef = useRef<HTMLInputElement>(null);
-  const fileMenuRef = useRef<HTMLDivElement>(null);
-  const workspaceMenuRef = useRef<HTMLDivElement>(null);
-  const instanceMenuRef = useRef<HTMLDivElement>(null);
-  const editMenuRef = useRef<HTMLDivElement>(null);
-  const displayMenuRef = useRef<HTMLDivElement>(null);
-  const toolsMenuRef = useRef<HTMLDivElement>(null);
   const [, refreshSyncBaseline] = useState(0);
   useEffect(() => {
     const refresh = () => refreshSyncBaseline(value => value + 1);
@@ -409,6 +403,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   const [syncError, setSyncError] = useState('');
   useEffect(() => setSyncError(''), [syncModel, hasLoadedModel]);
   const syncInFlight = useRef(false);
+  const pendingVersion = useRef(new Map<string, { note: string; paths?: string[] }>());
   const pullContext = useRef('');
   pullContext.current = JSON.stringify([activeInstance, syncModel, workspace]);
   const [pullReview, setPullReview] = useState<(ReturnType<typeof comparePulledModel> & {
@@ -416,11 +411,11 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   }) | null>(null);
   const [syncReview, setSyncReview] = useState<{
     changes: RemoteXmlChange[]; assets: Array<{ name: string; size: number }>;
-    resolve: (accepted: boolean) => void;
+    note: string;
+    resolve: (note: string | null) => void;
   } | null>(null);
 
   const openPlotJuggler = async () => {
-    setShowToolsMenu(false);
     setPlotJugglerOpening(true);
     try {
       await setPlotJugglerRate(getPlotJugglerRate());
@@ -456,30 +451,28 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   };
 
   useEffect(() => {
-    const closeFileMenu = (event: MouseEvent) => {
-      if (workspaceMenuRef.current && !workspaceMenuRef.current.contains(event.target as Node)) {
-        setShowWorkspaceMenu(false);
-      }
-      if (instanceMenuRef.current && !instanceMenuRef.current.contains(event.target as Node)) {
-        setShowInstanceMenu(false);
-      }
-      if (fileMenuRef.current && !fileMenuRef.current.contains(event.target as Node)) {
-        setShowFileMenu(false);
-      }
-      if (editMenuRef.current && !editMenuRef.current.contains(event.target as Node)) {
-        setShowEditMenu(false);
-      }
-      if (displayMenuRef.current && !displayMenuRef.current.contains(event.target as Node)) {
-        setShowDisplayMenu(false);
-      }
-      if (toolsMenuRef.current && !toolsMenuRef.current.contains(event.target as Node)) {
-        setShowToolsMenu(false);
-      }
+    if (!activeMenu) return;
+    const bar = toolbarRef.current!;
+    const outside = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Element) || !bar.contains(target) || !target.closest('[data-toolbar-panel], [data-menu-trigger]')) setActiveMenu(null);
     };
-
-    document.addEventListener('mousedown', closeFileMenu);
-    return () => document.removeEventListener('mousedown', closeFileMenu);
-  }, []);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      visibleMenuTrigger(bar, activeMenu)?.focus();
+      setActiveMenu(null);
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [activeMenu]);
+  useEffect(() => setActiveMenu(null), [workspace]);
 
   const handleExportXml = async () => {
     setLoading(true);
@@ -569,7 +562,6 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   };
 
   const beginModelImport = async (directory: boolean) => {
-    setShowFileMenu(false);
     if (!isTauri || !/Linux/i.test(navigator.userAgent)) {
       (directory ? directoryInputRef : fileInputRef).current?.click();
       return;
@@ -726,15 +718,26 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     setLoading(true);
     try {
       const plan = await prepareSync(model, force);
+      // Import packages can contain aircraft-relative companion paths. The
+      // reviewed changes already use their final destinations on the SD card.
+      const ownedPaths = plan.documents.map(file => file.path).filter(path => /^(aircraft|engine|systems|config)\//.test(path));
+      const versionPaths = [...new Set([...ownedPaths, ...plan.changes.map(file => file.path)])];
+      const previousCommit = pendingVersion.current.get(model);
       if (plan.changes.length || plan.assets.length) {
         setLoading(false);
-        const accepted = await new Promise<boolean>(resolve => setSyncReview({ changes: plan.changes, assets: plan.assets, resolve }));
+        const note = await new Promise<string | null>(resolve => setSyncReview({
+          changes: plan.changes, assets: plan.assets, note: previousCommit?.note ?? '', resolve,
+        }));
         setSyncReview(null);
-        if (!accepted) throw Object.assign(new Error('已取消保存，本地修改尚未同步到仿真机。'), { name: 'ModelSyncCancelledError' });
+        if (note === null) throw Object.assign(new Error('已取消保存，本地修改尚未同步到仿真机。'), { name: 'ModelSyncCancelledError' });
         setLoading(true);
         if (!isRemoteUploadEnabled()) throw Object.assign(new Error('请在本地配置中开启“允许写入仿真机模型”。'), { name: 'ModelSyncRequiredError' });
         if (modelSyncFingerprint(useFlowStore.getState()) !== modelSyncFingerprint(plan.snapshot)) {
           throw new Error('对比期间模型已变化，请重新对比后保存。');
+        }
+        if (plan.changes.length) {
+          pendingVersion.current.set(model, { note: note.trim(), paths: previousCommit?.paths });
+          await captureModelVersion(model, versionPaths, '', 'before');
         }
         // Recheck all reviewed files before the first write so another writer
         // cannot silently invalidate the comparison the user approved.
@@ -746,7 +749,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       let uploaded = false;
       for (const file of plan.changes) {
         const result = file.path.endsWith('.json')
-          ? { uploaded: (await ftpUploadSimConfig(file.path, file.content)).saved }
+          ? { uploaded: (await ftpUploadSimConfig(file.path, file.content, true)).saved }
           : await ftpUploadFile(file.path, file.content, { batchConfirmed: true });
         const remote = file.path.endsWith('.json') ? await ftpDownloadSimConfig(file.path) : await ftpDownloadXml(file.path);
         if (file.path.endsWith('.json') ? remote.content !== file.content : comparableXml(remote.content) !== comparableXml(file.content)) throw new Error(`${file.path} 回读不一致，仍保留待保存状态。`);
@@ -768,6 +771,19 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
           directories.set(parent, listing.files);
         }
         if (!directories.get(parent)!.includes(name)) throw new Error(`回读成功但目录中找不到 ${path}，请检查 SD 文件系统。`);
+      }
+      const pendingCommit = pendingVersion.current.get(model);
+      if (pendingCommit && plan.changes.length) {
+        pendingCommit.paths = [...new Set([...(pendingCommit.paths ?? []), ...versionPaths])];
+      }
+      let revision: ModelRevision | undefined;
+      if (pendingCommit?.paths) {
+        try {
+          revision = await captureModelVersion(model, pendingCommit.paths, pendingCommit.note, 'saved');
+          pendingVersion.current.delete(model);
+        } catch (error) {
+          throw new Error(`模型文件已回读，版本提交失败。再次保存可重试，也可在“模型版本历史”中提交当前模型。\n${String(error)}`);
+        }
       }
       // Only a fully verified batch advances the baseline. Edits made while
       // uploading remain in live nodes and are compared with this snapshot.
@@ -796,7 +812,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       modelStorage.setItem('jsbsim-remote-model', model);
       onAssignInstanceModel?.(activeInstance, model);
       setRemoteBaseline(model, projectFingerprint(baseline));
-      onLog?.(`[${new Date().toLocaleTimeString()}] ${uploaded ? `已写入并回读确认 ${verified.size} 个 XML` : '本机 XML 与仿真机一致'}：${model}`);
+      onLog?.(`[${new Date().toLocaleTimeString()}] ${uploaded ? `已写入并回读确认 ${verified.size} 个 XML` : '本机 XML 与仿真机一致'}：${model}${revision?.number ? ` · 已提交 v${revision.number}` : ''}`);
       return uploaded;
     } catch (error: any) {
       setSyncError(error?.name === 'ModelSyncCancelledError' ? '' : error?.message || String(error));
@@ -854,7 +870,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       }
       checkCurrent();
       const comparison = comparePulledModel(local, incoming);
-      setShowModelPull(false);
+      setPullInitialModel(null);
       setLoading(false);
       const accepted = await new Promise<boolean>(resolve => setPullReview({ ...comparison, model, resolve }));
       setPullReview(null);
@@ -1071,7 +1087,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     }
     if (binding !== undefined) onAssignInstanceModel?.(id, binding);
     onSelectInstance(id);
-    setShowInstanceMenu(false);
+    setActiveMenu(null);
   };
 
   useEffect(() => {
@@ -1082,7 +1098,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   }, [workspace, editorSwitchRequest]);
 
   const openInstanceMenu = () => {
-    setShowInstanceMenu(value => !value);
+    toggleMenu('instance');
     if (!instanceModels.length) {
       void simListModels().then(items => {
         setInstanceModels([...new Set(items.map(item => String(item?.name || '')).filter(Boolean))].sort());
@@ -1104,43 +1120,132 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     URL.revokeObjectURL(url);
   };
 
+  const tr = (zh: string, en: string) => isZh ? zh : en;
+  const categories: MenuCategory[] = workspace === 'scene' ? [{id:'tools', label:tr('工具','Tools')}] : [
+    {id:'file', label:tr('文件','File'), disabled:loading}, {id:'edit', label:tr('编辑','Edit')},
+    {id:'view', label:tr('显示','View')}, {id:'tools', label:tr('工具','Tools')},
+  ];
+  const category = categories.find(item => item.id === activeMenu);
+  const closeMenu = () => setActiveMenu(null);
+  const toggleMenu = (id: ToolbarMenuId) => setActiveMenu(current => current === id ? null : id);
+  const openWithArrow = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    if (event.currentTarget.getAttribute('aria-expanded') === 'true') {
+      toolbarRef.current?.querySelector<HTMLElement>('.command-body [role^="menuitem"]:not(:disabled)')?.focus();
+    } else event.currentTarget.click();
+  };
+  const workspaceCommands: MenuGroup[] = [
+    { label: tr('切换工作区','Switch workspace'), items: [
+      {icon:'edit', label:tr('模型编辑','Model Editor'), current:workspace === 'editor', run:() => onSelectWorkspace?.('editor')},
+      {icon:'scene', label:tr('飞行视景','Flight Scene'), current:workspace === 'scene', run:() => onSelectWorkspace?.('scene')},
+      {icon:'fleet', label:tr('多机仿真','Multi-Aircraft'), current:workspace === 'multi', run:() => onSelectWorkspace?.('multi')},
+      {icon:'history', label:tr('日志中心','Log Center'), run:() => onShowLogCenter?.()},
+    ]},
+    { label: tr('模型与配置','Models & settings'), items: [
+      {icon:'cube', label:tr('模型库','Models'), disabled:loading, run:() => setShowLibrary(true)},
+      {icon:'settings', label:tr('仿真配置','Simulation'), disabled:loading || !instanceSlots[activeInstance],
+        title:!instanceSlots[activeInstance] ? tr('先给当前实例绑定模型','Assign a model to this instance first') : undefined, run:() => setShowSimulationConfig(true)},
+      {icon:'port', label:tr('本地配置','Local Settings'), run:() => setShowLocalSettings(true)},
+    ]},
+  ];
+  const newProject = () => {
+    clearAll();
+    modelStorage.removeItem('jsbsim-project');
+    modelStorage.removeItem('jsbsim-raw-xml');
+    Object.keys(localStorage).filter(k => k.startsWith('jsbsim-remote-baseline:')).forEach(k => modelStorage.removeItem(k));
+  };
+  const commands: Record<CommandCategory, MenuGroup[][]> = {
+    file: [[
+      {label:tr('工程','Project'), items:[
+        {icon:'open', label:tr('打开工程','Open Project'), run:() => void handleLoad()},
+        {icon:'save', label:tr('保存工程','Save Project'), run:handleSave},
+        {icon:'new', label:tr('新建工程','New Project'), run:newProject},
+        {icon:'wizard', label:tr('创建向导','New Wizard'), run:() => setShowWizard(true)},
+        {icon:'close', label:tr('关闭模型','Close Model'), disabled:!hasLoadedModel,
+          title:tr('关闭已加载模型，保留仿真机绑定','Close the loaded model and keep its simulator binding'), run:handleCloseModel},
+      ]},
+      {label:tr('仿真机同步','Simulator sync'), items:[
+        {icon:'upload', label:tr('保存到仿真机','Save to Simulator'), run:handleSaveToSimulator},
+        {icon:'history', label:tr('模型版本历史','Model version history'), disabled:loading || !!syncReview || !!pullReview,
+          run:() => setVersionsModel(hasLoadedModel ? syncModel : instanceSlots[activeInstance] || remoteModelDirectory)},
+        {icon:'download', label:tr('从仿真机拉取模型','Pull Model from Simulator'), disabled:!!syncReview || !!pullReview || loading, run:() => setPullInitialModel(hasLoadedModel ? syncModel : instanceSlots[activeInstance] || remoteModelDirectory)},
+      ]},
+    ], [
+      {label:tr('模型 XML','Model XML'), items:[
+        {icon:'file', label:tr('导入 XML 文件','Import XML File'), title:tr('选择主模型，自动关联同目录及子目录 XML','Select main XML and scan sibling XML files'), run:() => void beginModelImport(false)},
+        {icon:'open', label:tr('导入 XML 目录','Import XML folder'), run:() => void beginModelImport(true)},
+        {icon:'export', label:tr('导出 XML','Export XML'), run:handleExportXml},
+        {icon:'code', label:tr('XML 源码浏览器','XML Source Browser'), disabled:!hasLoadedModel || loading, run:openXmlSource},
+      ]},
+      ...(recentProjects.length ? [{label:tr('最近打开','Recent projects'), items:recentProjects.map(project => ({
+        icon:'history' as const, label:project.filename, detail:project.path, title:project.path, run:() => void handleLoad(project.filename),
+      }))}] : []),
+    ]],
+    edit: [[
+      {items:[
+        {icon:'undo', label:tr('撤销','Undo'), shortcut:'Ctrl+Z', run:() => onUndo?.()},
+        {icon:'redo', label:tr('恢复','Redo'), shortcut:'Ctrl+Y', run:() => onRedo?.()},
+      ]},
+      {items:[
+        {icon:'copy', label:tr('复制','Copy'), shortcut:'Ctrl+C', run:() => onCopy?.()},
+        {icon:'paste', label:tr('粘贴','Paste'), shortcut:'Ctrl+V', run:() => onPaste?.()},
+      ]},
+    ]],
+    view: [[{items:[
+      {icon:'hud', label:tr('平视显示器 HUD','Heads-up display (HUD)'), checked:hudVisible, run:() => onToggleHud?.()},
+      {icon:'cube', label:tr('3D 模型','3D Model'), run:() => onShow3D?.()},
+      {icon:'console', label:tr('JSBSim 信息','JSBSim Console') + (jsbsimLogs.length ? ' (' + jsbsimLogs.length + ')' : ''), run:() => onToggleJsbsimLog?.()},
+    ]}]],
+    tools: [[
+      {label:tr('遥测与分析','Telemetry & analysis'), items:[
+        {icon:'chart', label:tr('PlotJuggler 实时曲线','PlotJuggler Live'), disabled:plotJugglerOpening, run:openPlotJuggler},
+        {icon:'record', label:tr('遥测记录','Telemetry Recording'), className:'telemetry-record-menuitem', detail:telemetryRecording ? tr('记录中','Recording') : undefined, run:() => setShowTelemetryRecorder(true)},
+      ]},
+      {label:tr('助手与帮助','Assistant & help'), items:[
+        {icon:'mic', label:tr('大模型语音操作','AI Voice Control'), run:() => setShowVoiceAssistant(true)},
+        ...(mcpStatus?.enabled ? [{icon:'link' as const, label:'MCP', className:'compact-mcp', run:() => setShowPx4Toolbox(true)}] : []),
+        {icon:'guide', label:tr('使用说明','User Guide'), run:() => setShowJ23Guide(true)},
+      ]},
+    ], [
+      {label:tr('设备工具','Device tools'), items:[
+        {icon:'tools', label:tr('PX4 工具箱','PX4 Toolbox'), title:tr('参数、日志、打印、NSH、仿真测试、软件飞控、固件升级','Parameters, logs, messages, NSH, tests, SITL and firmware'), run:() => setShowPx4Toolbox(true)},
+        {icon:'open', label:tr('仿真机文件管理','Simulator Files'), run:() => setShowUsbFiles(true)},
+        {icon:'console', label:tr('NuttX NSH 控制台','NuttX NSH Console'), run:() => setShowNshConsole(true)},
+        {icon:'port', label:tr('串口与网口助手','Serial & Network Assistant'), title:tr('本机串口与网口','Local serial and network ports'), run:() => setShowSerialAssistant(true)},
+      ]},
+    ]],
+  };
+
   return (
     <>
-      <div className={`toolbar ${workspace === 'scene' ? 'toolbar-scene' : ''}`} style={{ backgroundColor: toolbarBackground(toolbarAppearance) }} data-tauri-drag-region onPointerDown={event => { void startWindowDrag(event); }}>
+      <div className="toolbar-shell">
+      <div ref={toolbarRef} className={`toolbar editor-toolbar ${workspace === 'scene' ? 'toolbar-scene' : ''}`} style={{ backgroundColor: toolbarBackground(toolbarAppearance) }} data-tauri-drag-region onPointerDown={event => { void startWindowDrag(event); }}>
         <div className="toolbar-content" data-tauri-drag-region>
         <div className="toolbar-center" data-tauri-drag-region>
-          <div className="file-menu-anchor" ref={workspaceMenuRef}>
-            <button type="button" className={`file-menu-trigger workspace-menu-trigger ${showWorkspaceMenu ? 'active' : ''}`}
+          <div className="file-menu-anchor">
+            <button type="button" className={`file-menu-trigger workspace-menu-trigger ${activeMenu === 'workspace' ? 'active' : ''}`}
               title={isZh ? '工作区' : 'Workspace'} aria-label={isZh ? '工作区菜单' : 'Workspace menu'}
-              aria-haspopup="menu" aria-expanded={showWorkspaceMenu}
-              onClick={() => setShowWorkspaceMenu(value => !value)}>
+              aria-haspopup="menu" data-menu-trigger="workspace" aria-expanded={activeMenu === 'workspace'} onKeyDown={openWithArrow}
+              onClick={() => toggleMenu('workspace')}>
               <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="2.5" width="6" height="6" rx="1"/><rect x="11.5" y="2.5" width="6" height="6" rx="1"/><rect x="2.5" y="11.5" width="6" height="6" rx="1"/><rect x="11.5" y="11.5" width="6" height="6" rx="1"/></svg>
             </button>
-            {showWorkspaceMenu && <div className="file-menu-dropdown workspace-menu-dropdown" role="menu">
-              <button role="menuitem" onClick={() => { onSelectWorkspace?.('editor'); setShowWorkspaceMenu(false); }}>✎ {isZh ? '模型编辑' : 'Model Editor'}{workspace === 'editor' ? ' ✓' : ''}</button>
-              <button role="menuitem" onClick={() => { onSelectWorkspace?.('scene'); setShowWorkspaceMenu(false); }}>◈ {isZh ? '飞行视景' : 'Flight Scene'}{workspace === 'scene' ? ' ✓' : ''}</button>
-              <button role="menuitem" onClick={() => { onSelectWorkspace?.('multi'); setShowWorkspaceMenu(false); }}>◫ {isZh ? '多机仿真' : 'Multi-Aircraft'}{workspace === 'multi' ? ' ✓' : ''}</button>
-              <button role="menuitem" onClick={() => { onShowLogCenter?.(); setShowWorkspaceMenu(false); }}>▤ {isZh ? '日志中心' : 'Log Center'}</button>
-              <div className="file-menu-separator" />
-              <button role="menuitem" onClick={() => { setShowLibrary(true); setShowWorkspaceMenu(false); }} disabled={loading}>📚 {isZh ? '模型库' : 'Models'}</button>
-              <button role="menuitem" onClick={() => { setShowSimulationConfig(true); setShowWorkspaceMenu(false); }} disabled={loading || !instanceSlots[activeInstance]} title={!instanceSlots[activeInstance] ? (isZh ? '先给当前实例绑定模型' : 'Assign a model to this instance first') : undefined}>⚙ {isZh ? '仿真配置' : 'Simulation'}</button>
-              <button role="menuitem" onClick={() => { setShowLocalSettings(true); setShowWorkspaceMenu(false); }} title={isZh ? '本地配置' : 'Local Settings'} aria-label={isZh ? '本地配置' : 'Local Settings'}>🔧 {isZh ? '本地' : 'Settings'}</button>
-            </div>}
+            {activeMenu === 'workspace' && <ToolbarMenu id="workspace" label={tr('工作区','Workspace')} icon="grid" columns={[workspaceCommands]} onClose={closeMenu}/>}
           </div>
           {workspace === 'scene' && <div className="scene-toolbar-host" ref={sceneToolbarRef} onPointerDown={event => event.stopPropagation()} />}
-          {workspace === 'editor' && <div className="file-menu-anchor" ref={instanceMenuRef}>
-            <button type="button" className={`file-menu-trigger editor-instance-trigger ${showInstanceMenu ? 'active' : ''}`}
-              aria-label={`${instanceSlots[activeInstance] || (isZh ? '未绑定模型' : 'No model assigned')}，编辑实例 ${activeInstance}`} aria-haspopup="menu" aria-expanded={showInstanceMenu}
+          {workspace === 'editor' && <div className="file-menu-anchor">
+            <button type="button" className={`file-menu-trigger editor-instance-trigger ${activeMenu === 'instance' ? 'active' : ''}`}
+              aria-label={`${instanceSlots[activeInstance] || (isZh ? '未绑定模型' : 'No model assigned')}，编辑实例 ${activeInstance}`} aria-haspopup="menu" data-menu-trigger="instance" aria-expanded={activeMenu === 'instance'} onKeyDown={openWithArrow}
               title={isZh ? '切换当前编辑的仿真实例' : 'Switch edited aircraft instance'}
               onClick={openInstanceMenu}>
               <span className="editor-instance-model">{instanceSlots[activeInstance] || (isZh ? '未绑定模型' : 'No model assigned')}</span>
               <span className="file-menu-caret" aria-hidden="true">▾</span>
             </button>
-            {showInstanceMenu && <div className="file-menu-dropdown editor-instance-dropdown" role="menu">
-              <div className="file-menu-section-title">{isZh ? '切换编辑实例' : 'Edit instance'}</div>
+            {activeMenu === 'instance' && <ToolbarMenu id="instance" label={tr('切换编辑实例','Edit instance')} icon="fleet" onClose={closeMenu}>
+              <div className="editor-instance-dropdown">
               {fleetSlotIds(instanceSlots).map(id =>
                 <button key={id} type="button" role="menuitem" className={activeInstance === id ? 'editor-instance-selected' : ''}
-                  disabled={loading} onClick={() => void handleSelectInstance(id)}>
+                  aria-current={activeInstance === id ? 'true' : undefined} disabled={loading} onClick={() => void handleSelectInstance(id)}>
                   <strong>{id}</strong><span>{instanceSlots[id] || (isZh ? '未绑定模型' : 'No model assigned')}</span>{activeInstance === id && <b>✓</b>}
                 </button>)}
               <div className="file-menu-separator" />
@@ -1155,95 +1260,32 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
                 </select>
               </label>
               {instanceModelsError && <small className="editor-instance-error">{instanceModelsError}</small>}
-              <button type="button" role="menuitem" onClick={() => { onSelectWorkspace?.('multi'); setShowInstanceMenu(false); }}>
+              <button type="button" role="menuitem" onClick={() => { onSelectWorkspace?.('multi'); closeMenu(); }}>
                 {isZh ? '打开多机仿真配置' : 'Open multi-aircraft setup'}
               </button>
-            </div>}
+            </div></ToolbarMenu>}
           </div>}
-          <div className="file-menu-anchor" ref={fileMenuRef} hidden={workspace === 'scene'}>
-            <button
-              className={`file-menu-trigger ${showFileMenu ? 'active' : ''}`}
-              onClick={() => setShowFileMenu(value => !value)}
-              disabled={loading}
-              aria-haspopup="menu"
-              aria-expanded={showFileMenu}
-            >
-              📁 {isZh ? '文件' : 'File'} <span className="file-menu-caret" aria-hidden="true">▾</span>
-            </button>
-            {showFileMenu && (
-              <div className="file-menu-dropdown" role="menu">
-                <button role="menuitem" onClick={() => {
-                  clearAll();
-                  modelStorage.removeItem('jsbsim-project');
-                  modelStorage.removeItem('jsbsim-raw-xml');
-                  Object.keys(localStorage).filter(k => k.startsWith('jsbsim-remote-baseline:')).forEach(k => modelStorage.removeItem(k));
-                  setShowFileMenu(false);
-                }}>📄 {isZh ? '新建' : 'New'}</button>
-                <button role="menuitem" onClick={() => { setShowWizard(true); setShowFileMenu(false); }}>🪄 {isZh ? '创建向导' : 'New Wizard'}</button>
-                <div className="file-menu-separator" />
-                <button role="menuitem" onClick={() => { void handleSave(); setShowFileMenu(false); }}>💾 {isZh ? '保存' : 'Save'}</button>
-                <button role="menuitem" onClick={() => { void handleSaveToSimulator(); setShowFileMenu(false); }}>🛰️ {isZh ? '保存到仿真机' : 'Save to Simulator'}</button>
-                <button role="menuitem" disabled={loading || !!syncReview || !!pullReview} onClick={() => { setShowModelPull(true); setShowFileMenu(false); }}>📡 {isZh ? '从仿真机拉取模型' : 'Pull Model from Simulator'}</button>
-                <button role="menuitem" onClick={() => { void handleLoad(); setShowFileMenu(false); }}>📂 {isZh ? '打开工程' : 'Open Project'}</button>
-                {recentProjects.length > 0 && <>
-                  <div className="file-menu-separator" />
-                  <div className="file-menu-section-title">{isZh ? '最近打开的工程' : 'Recent Projects'}</div>
-                  {recentProjects.map(project => <button key={project.filename} role="menuitem" className="recent-project-item" title={project.path} onClick={() => { void handleLoad(project.filename); setShowFileMenu(false); }}>
-                    <span>↗ {project.filename}</span><small>{project.path}</small>
-                  </button>)}
-                </>}
-                <div className="file-menu-separator" />
-                <button role="menuitem" disabled={!hasLoadedModel} onClick={() => { handleCloseModel(); setShowFileMenu(false); }} title={isZh ? '关闭当前已加载的模型，回到空白工程（保留仿真机模型绑定）' : 'Close the loaded model (keeps the simulator binding)'}>✖️ {isZh ? '关闭模型' : 'Close Model'}</button>
-                <div className="file-menu-separator" />
-                <button role="menuitem" onClick={() => void beginModelImport(false)} title={isZh ? '选择主模型，自动扫描同目录及子目录 XML' : 'Select main XML and scan sibling XML files'}>📥 {isZh ? '导入 XML（自动关联同目录）' : 'Import XML with siblings'}</button>
-                <button role="menuitem" onClick={() => void beginModelImport(true)} title={isZh ? '扫描整个模型目录，自动保留目录结构' : 'Scan an XML directory'}>📂 {isZh ? '导入 XML 目录' : 'Import XML folder'}</button>
-                <button role="menuitem" onClick={() => { void handleExportXml(); setShowFileMenu(false); }}>📤 {isZh ? '导出 XML' : 'Export XML'}</button>
-                <button role="menuitem" disabled={!hasLoadedModel || loading} onClick={() => { void openXmlSource(); setShowFileMenu(false); }}>🧾 {isZh ? 'XML 源码浏览器' : 'XML Source Browser'}</button>
-              </div>
-            )}
-          </div>
-          <div className="file-menu-anchor" ref={editMenuRef} hidden={workspace === 'scene'}>
-            <button className={`file-menu-trigger ${showEditMenu ? 'active' : ''}`}
-              onClick={() => setShowEditMenu(value => !value)} aria-haspopup="menu" aria-expanded={showEditMenu}>
-              ✏️ {isZh ? '编辑' : 'Edit'} <span className="file-menu-caret" aria-hidden="true">▾</span>
-            </button>
-            {showEditMenu && (
-              <div className="file-menu-dropdown" role="menu">
-                <button role="menuitem" onClick={() => { onUndo?.(); setShowEditMenu(false); }}>↶ {isZh ? '撤销' : 'Undo'} <kbd>Ctrl+Z</kbd></button>
-                <button role="menuitem" onClick={() => { onRedo?.(); setShowEditMenu(false); }}>↷ {isZh ? '恢复' : 'Redo'} <kbd>Ctrl+Y</kbd></button>
-                <div className="file-menu-separator" />
-                <button role="menuitem" onClick={() => { onCopy?.(); setShowEditMenu(false); }}>📋 {isZh ? '复制' : 'Copy'} <kbd>Ctrl+C</kbd></button>
-                <button role="menuitem" onClick={() => { onPaste?.(); setShowEditMenu(false); }}>📄 {isZh ? '粘贴' : 'Paste'} <kbd>Ctrl+V</kbd></button>
-              </div>
-            )}
-          </div>
-          <div className="file-menu-anchor" ref={displayMenuRef} hidden={workspace === 'scene'}>
-            <button className={`file-menu-trigger ${showDisplayMenu ? 'active' : ''}`} onClick={() => setShowDisplayMenu(value => !value)} aria-haspopup="menu" aria-expanded={showDisplayMenu}>
-              👁️ {isZh ? '显示' : 'View'} <span className="file-menu-caret" aria-hidden="true">▾</span>
-            </button>
-            {showDisplayMenu && <div className="file-menu-dropdown" role="menu">
-              <button role="menuitem" onClick={() => { onToggleHud?.(); setShowDisplayMenu(false); }}>🛩️ HUD {hudVisible ? (isZh ? '✓ 已显示' : '✓ Shown') : (isZh ? '已隐藏' : 'Hidden')}</button>
-              <button role="menuitem" onClick={() => { onToggleJsbsimLog?.(); setShowDisplayMenu(false); }}>🖥️ {isZh ? 'JSBSim 信息' : 'JSBSim Console'}{jsbsimLogs.length ? ` (${jsbsimLogs.length})` : ''}</button>
-              <button role="menuitem" onClick={() => { onShow3D?.(); setShowDisplayMenu(false); }}>🛩️ 3D</button>
-            </div>}
-          </div>
-          <div className="file-menu-anchor" ref={toolsMenuRef}>
-            <TelemetryRecorder open={showTelemetryRecorder} onClose={() => setShowTelemetryRecorder(false)} onRecordingChange={setTelemetryRecording} />
-            <button className={`file-menu-trigger ${showToolsMenu ? 'active' : ''}`} onClick={() => setShowToolsMenu(value => !value)} aria-haspopup="menu" aria-expanded={showToolsMenu}>
-              {telemetryRecording ? '🔴' : '🧰'} {isZh ? '工具' : 'Tools'} <span className="file-menu-caret" aria-hidden="true">▾</span>
-            </button>
-            {showToolsMenu && <div className="file-menu-dropdown" role="menu">
-              <button role="menuitem" onClick={() => { setShowVoiceAssistant(true); setShowToolsMenu(false); }}>🎙 {isZh ? '大模型语音操作' : 'AI Voice Control'}</button>
-              <button role="menuitem" disabled={plotJugglerOpening} onClick={() => void openPlotJuggler()}>📈 PlotJuggler · {isZh ? '实时曲线' : 'Live'}</button>
-              <button role="menuitem" className="telemetry-record-menuitem" onClick={() => { setShowTelemetryRecorder(true); setShowToolsMenu(false); }}>● {isZh ? '遥测记录' : 'Telemetry Recording'}{telemetryRecording ? (isZh ? ' · 记录中' : ' · Recording') : ''}</button>
-              <button role="menuitem" onClick={() => { setShowPx4Toolbox(true); setShowToolsMenu(false); }}>⚙ {isZh ? 'PX4 工具箱 · 参数 / 日志 / 打印 / NSH / 仿真测试 / 软件飞控 / 固件升级' : 'PX4 Toolbox · Parameters / Logs / Messages / NSH / Tests / SITL / Firmware'}</button>
-              <button role="menuitem" onClick={() => { setShowUsbFiles(true); setShowToolsMenu(false); }}>🗂 {isZh ? '仿真机文件管理' : 'Simulator Files'}</button>
-              <button role="menuitem" onClick={() => { setShowNshConsole(true); setShowToolsMenu(false); }}>⌨ {isZh ? 'NuttX NSH 控制台' : 'NuttX NSH Console'}</button>
-              <button role="menuitem" onClick={() => { setShowSerialAssistant(true); setShowToolsMenu(false); }}>⌁ {isZh ? '串口与网口助手（本机）' : 'Serial & Network Assistant (Local)'}</button>
-              <div className="file-menu-separator" />
-              <button role="menuitem" onClick={() => { setShowJ23Guide(true); setShowToolsMenu(false); }}>📖 {isZh ? '使用说明' : 'User Guide'}</button>
-            </div>}
-          </div>
+          <nav className="command-menus" aria-label={tr('主菜单','Main menu')}>
+            <div className="compact-menu-anchor">
+              <button type="button" className="file-menu-trigger" data-menu-trigger="compact" aria-haspopup="menu"
+                aria-expanded={!!category} aria-controls={category ? 'toolbar-menu-' + category.id : undefined}
+                disabled={categories.every(item => item.disabled)} onKeyDown={openWithArrow}
+                onClick={() => setActiveMenu(category ? null : categories.find(item => !item.disabled)!.id)}>
+                <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>{categories.length === 1 ? categories[0].label : tr('菜单','Menu')}
+              </button>
+            </div>
+            {categories.map(item => <div key={item.id} className="file-menu-anchor">
+              <button type="button" className={'file-menu-trigger' + (category?.id === item.id ? ' active' : '')} data-menu-trigger={item.id}
+                aria-haspopup="menu" aria-expanded={category?.id === item.id} aria-controls={category?.id === item.id ? 'toolbar-menu-' + item.id : undefined}
+                aria-label={workspace === 'scene' ? item.label : undefined} title={workspace === 'scene' ? item.label : undefined}
+                disabled={item.disabled} onKeyDown={openWithArrow} onClick={() => toggleMenu(item.id)}>
+                {item.id === 'tools' && telemetryRecording && <i className="toolbar-recording"/>}
+                {workspace === 'scene' ? <><MenuIcon name={item.id}/><span>{item.label}</span></> : item.label}
+              </button>
+            </div>)}
+            {category && <ToolbarMenu id={category.id} label={category.label} icon={category.id} columns={commands[category.id]}
+              categories={categories.length > 1 ? categories : undefined} onCategory={setActiveMenu} onClose={closeMenu}/>}
+          </nav>
           {workspace === 'editor' && activeInstance === '01' ? <SimMenu loading={loading||voiceExecuting} onLog={onLog}
             onOpenRemoteModel={handleOpenRemoteModel}
             onSyncRemoteModel={handleSyncRemoteModel}
@@ -1253,19 +1295,21 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
             // launch target when a model has been loaded.
             selectedModelFromLibrary={librarySimulationModel || remoteModelDirectory || loadedModelDirectory || (hasLoadedModel ? aircraft.name : '')} />
             : workspace === 'multi' ? <SimMenu statusOnly onLog={onLog} fleetControls={fleetControls} />
-            : workspace === 'scene' ? <><button type="button" onClick={() => onSelectWorkspace?.('multi')}>{isZh ? '多机控制' : 'Fleet Controls'}</button><SimMenu statusOnly onLog={onLog} /></>
-            : <button type="button" onClick={() => onSelectWorkspace?.('multi')}>{isZh ? '多机控制' : 'Fleet Controls'}</button>}
+            : workspace === 'scene' ? <SimMenu statusOnly onLog={onLog} /> : null}
         </div>
         {showNshConsole && <NshConsoleDialog onClose={() => setShowNshConsole(false)} />}
         {showUsbFiles && <UsbFileManager onClose={() => setShowUsbFiles(false)} />}
         <div className="toolbar-right">
-          <button aria-label={isZh ? '大模型语音操作' : 'AI Voice Control'} title={isZh ? '语音与文字控制上位机' : 'Voice and text control'} onClick={() => setShowVoiceAssistant(value => !value)}>🎙 {isZh ? '语音' : 'Voice'}</button>
+          <button aria-label={isZh ? '大模型语音操作' : 'AI Voice Control'} title={isZh ? '语音与文字控制上位机' : 'Voice and text control'} onClick={() => setShowVoiceAssistant(value => !value)}>
+            <svg width="15" height="15" viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="8" y="2" width="6" height="12" rx="3"/><path d="M5 10a6 6 0 0 0 12 0m-6 6v4m-3 0h6"/></svg>
+            <span>{isZh ? '语音' : 'Voice'}</span></button>
           {mcpStatus?.enabled && <button className="toolbar-mcp" title={`${isZh ? 'MCP 已启用，共用上位机连接' : 'MCP enabled, using desktop connection'}\n${mcpStatus.endpointFile ?? ''}${mcpStatus.audit.length ? '\n' + mcpStatus.audit[mcpStatus.audit.length - 1].tool : ''}`} onClick={() => setShowPx4Toolbox(true)}>MCP</button>}
           <input ref={fileInputRef} type="file" accept=".xml" multiple onChange={handleImportXml} style={{ display: 'none' }} />
           <input ref={directoryInputRef} type="file" accept=".xml" multiple onChange={handleImportXml} style={{ display: 'none' }} {...({ webkitdirectory: '', directory: '' } as any)} />
         </div>
         </div>
         {isTauri && <WindowControls zh={isZh}/>}
+      </div>
       </div>
 
       <Px4ToolboxWindowHost visible={showPx4Toolbox} visited={px4ToolboxVisited}
@@ -1275,6 +1319,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
         instanceId={activeInstance} model={instanceSlots[activeInstance]} slots={instanceSlots}
         onSelectInstance={id => workspace === 'multi' ? onSelectMultiInstance?.(id) : handleSelectInstance(id)}
         onClose={() => setShowSimulationConfig(false)} />}
+      <TelemetryRecorder open={showTelemetryRecorder} onClose={() => setShowTelemetryRecorder(false)} onRecordingChange={setTelemetryRecording} />
       {showLocalSettings && <LocalSettingsDialog onClose={() => setShowLocalSettings(false)} toolbarAppearance={toolbarAppearance} onToolbarAppearanceChange={updateToolbarAppearance} />}
       <VoiceAssistant open={showVoiceAssistant} onClose={() => setShowVoiceAssistant(false)} onExecutingChange={setVoiceExecuting} host={{
         binding: () => ({ instance: activeInstance || '01', selectedModel: librarySimulationModel || remoteModelDirectory || loadedModelDirectory || '', busy: loading || !!syncReview || !!pullReview || syncInFlight.current }),
@@ -1285,8 +1330,12 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
         showLogs: () => onShowLogCenter?.(),
       }}/>
       {showJ23Guide && <J23GuideDialog onClose={() => setShowJ23Guide(false)} />}
-      {showModelPull && <ModelPullDialog initialModel={hasLoadedModel ? syncModel : instanceSlots[activeInstance] || remoteModelDirectory}
-        onPull={handlePullModel} onClose={() => setShowModelPull(false)} />}
+      {versionsModel !== null && <ModelVersionsDialog key={`versions-${versionsModel}`} model={versionsModel}
+        paths={versionsModel === syncModel ? xmlFiles.map(file => file.path).filter(path => /^(aircraft|engine|systems|config)\//.test(path)) : []}
+        onClose={() => setVersionsModel(null)}
+        onPull={model => { setVersionsModel(null); setShowLibrary(false); setPullInitialModel(model); }} />}
+      {pullInitialModel !== null && <ModelPullDialog initialModel={pullInitialModel}
+        onPull={handlePullModel} onClose={() => setPullInitialModel(null)} />}
 
       {visiblePendingPaths.length > 0 && <ModelSyncBar key={syncModel} paths={visiblePendingPaths}
         initialUpload={needsInitialUpload} busy={loading || !!syncReview || !!pullReview}
@@ -1307,12 +1356,17 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       {syncReview && <XmlSourceBrowser documents={syncReview.changes}
         title="对比并保存到仿真机" subtitle={`${syncReview.changes.length} 个 XML 将写入；请逐项查看本机编辑结果与仿真机版本的差异`}
         remoteContents={Object.fromEntries(syncReview.changes.map(file => [file.path, file.remote]))}
-        onClose={() => syncReview.resolve(false)}
+        onClose={() => syncReview.resolve(null)}
         footer={<footer className="model-sync-review-footer">
           <div>{syncReview.assets.length > 0 && <span>另将上传 {syncReview.assets.length} 个资源：{syncReview.assets.map(file => file.name).join('、')}。 </span>}
-            <span>{isRemoteUploadEnabled() ? '保存后将回读确认，成功后清除待保存提示。' : '写入已关闭，请先在本地配置中开启“允许写入仿真机模型”。'}</span></div>
-          <button onClick={() => syncReview.resolve(false)}>取消</button>
-          <button className="primary" disabled={!isRemoteUploadEnabled()} onClick={() => syncReview.resolve(true)}>确认保存到仿真机</button>
+            <span>{isRemoteUploadEnabled() ? '模型源文件回读成功后会提交新版本。' : '写入已关闭，请先在本地配置中开启“允许写入仿真机模型”。'}</span></div>
+          {syncReview.changes.length > 0 && isRemoteUploadEnabled() && <label className="model-commit-note">
+            <span>{tr('提交说明（选填）', 'Commit message (optional)')}</span>
+            <input value={syncReview.note} maxLength={MODEL_COMMIT_NOTE_LIMIT} placeholder={tr('例如修正悬停推力', 'For example, adjust hover thrust')}
+              onChange={event => { const note = event.target.value; setSyncReview(current => current && { ...current, note }); }} />
+          </label>}
+          <button onClick={() => syncReview.resolve(null)}>取消</button>
+          <button className="primary" disabled={!isRemoteUploadEnabled()} onClick={() => syncReview.resolve(syncReview.note)}>确认保存到仿真机</button>
         </footer>} />}
       {showXmlSourceBrowser && <XmlSourceBrowser documents={xmlSourceDocuments} loadRemoteContent={loadRemoteXmlForReview} onClose={() => setShowXmlSourceBrowser(false)} />}
 
@@ -1436,6 +1490,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       {showLibrary && (
         <AircraftLibrary
           onClose={() => setShowLibrary(false)}
+          onOpenModelVersions={setVersionsModel}
           initialTab={workspace === 'multi' ? 'fleet' : 'models'}
           currentFleetSlots={instanceSlots}
           currentFleetInitialOverrides={initialOverrides}

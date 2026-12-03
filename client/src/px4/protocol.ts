@@ -72,6 +72,13 @@ export function normalizeParameterValue(value: number, type: number, bytewise = 
   if (!bytewise && Math.fround(value) !== value) throw Error('当前飞控的数值编码无法精确表示此整数');
   return value;
 }
+export function formatParameterValue(value: number, type: number) {
+  if (type === 9) for (let digits = 1; digits <= 9; digits++) {
+    const text = String(Number(value.toPrecision(digits)));
+    if (Math.fround(Number(text)) === value) return text;
+  }
+  return String(value);
+}
 export function parameterSetPayload(target: { system: number; component: number }, name: string, type: number, value: number, bytewise = true): Uint8Array {
   if (!/^[A-Za-z0-9_]{1,16}$/.test(name)) throw Error('无效的 PX4 参数名称');
   value = normalizeParameterValue(value, type, bytewise);
