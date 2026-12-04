@@ -91,6 +91,15 @@ export function aircraftComponentName(def: ComponentDef, isZh: boolean) {
   return isZh ? (labels[def.type] || def.label.replace(/ [A-Za-z].*$/, '')) : englishNames[def.type];
 }
 
+export function systemModuleName(data: AircraftNodeData, def: ComponentDef) {
+  const name = String(data.params.name ?? '').trim();
+  if (name) return name;
+
+  const label = data.label?.trim();
+  if (label && ![def.label, labels.system, englishNames.system].includes(label)) return label;
+  return String(data.params.file ?? '').trim();
+}
+
 export function aircraftInputs(def: ComponentDef, type: unknown) {
   if (def.type !== 'output') return def.inputs;
   if (type === 'HIL_GPS') return [{ id: 'gps', label: 'GPS' }];
@@ -145,7 +154,9 @@ export function aircraftPresentation(data: AircraftNodeData, def: ComponentDef, 
   const hil = hilInterface(data, isZh);
   const tr = (zh: string, en: string) => isZh ? zh : en;
   const metric = (key: string) => fieldMetric(def, p, key, isZh);
+  const instance = type === 'system' ? systemModuleName(data, def) : String(p.name || data.label || '').trim();
   let title = hil?.title || aircraftComponentName(def, isZh);
+  if (type === 'system' && instance) title = instance;
   let fields = summaryFields[type];
   let metrics: Metric[];
   if (type === 'output' && (p.type === 'VIZTRA_UDP_JSON' || p.type === 'VIZTRA_UDP_QGC')) {
@@ -173,7 +184,6 @@ export function aircraftPresentation(data: AircraftNodeData, def: ComponentDef, 
   } else {
     metrics = fields.map(metric);
   }
-  const instance = String(p.name || data.label || '').trim();
   const subtitle = instance && instance !== def.label && instance !== title ? instance : type;
   const compactMetric = metrics[0];
   if (type === 'propeller' && p.diameter != null && p.diameter !== '') {
@@ -184,7 +194,7 @@ export function aircraftPresentation(data: AircraftNodeData, def: ComponentDef, 
   let tag = '';
   if (type === 'propeller' && Number(p.numblades) > 0) {
     tag = isZh && Number(p.numblades) === 2 ? '双叶' : tr(`${p.numblades} 叶`, `${p.numblades} blades`);
-  } else if (['engine', 'landing_gear', 'point_mass', 'system', 'fuel_tank', 'serial_sensor', 'uavcan'].includes(type)) {
+  } else if (['engine', 'landing_gear', 'point_mass', 'fuel_tank', 'serial_sensor', 'uavcan'].includes(type)) {
     if (subtitle !== type && (p.name || !def.label.endsWith(' ' + subtitle))) tag = subtitle;
   }
   const color = componentSection(def)?.color || def.color;

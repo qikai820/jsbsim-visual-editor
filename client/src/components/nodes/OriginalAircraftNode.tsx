@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { AircraftNodeData } from '../../types';
 import { getComponentDef } from '../../utils/componentDefs';
-import { aircraftInputs, hilInterface } from '../../utils/componentPresentation';
+import { aircraftInputs, hilInterface, systemModuleName } from '../../utils/componentPresentation';
 import AviationIcon from '../AviationIcon';
 import { getPwmCaptureChannels } from '../../utils/pwmCaptureConfig';
 
@@ -32,7 +32,12 @@ function OriginalAircraftNode({ data, selected, isConnectable }: NodeProps) {
   const hilIo = !!hil;
   const transport = hil?.transport || 'UDP';
   const transportLabel = hil?.label || '网口 UDP';
-  const hilTitle = hil?.title;
+  let title = nodeData.label;
+  if (nodeData.componentType === 'system') title = systemModuleName(nodeData, def) || title || def.label;
+  else if (hil) title = hil.title;
+  else if (nodeData.componentType === 'input' || nodeData.componentType === 'output') {
+    title = `${nodeData.componentType === 'input' ? 'Input' : 'Output'}: ${String(nodeData.params?.name || '')}`;
+  }
   const paramEntries = hilInput || hilOutput
     ? ['name',
         ...(hilOutput && nodeData.params?.transport !== 'SERIAL' ? ['host'] : []),
@@ -68,9 +73,7 @@ function OriginalAircraftNode({ data, selected, isConnectable }: NodeProps) {
       {nodeData.params?.disabled && <span className="module-commented-badge">已注释</span>}
       <div className="node-header" style={{ background: def.color }}>
         <span className="node-icon"><AviationIcon original type={nodeData.componentType} size={14} /></span>
-        <span className="node-label" title={hilIo ? String(nodeData.params?.name || '') : undefined}>{hilIo ? hilTitle : nodeData.componentType === 'input' || nodeData.componentType === 'output'
-          ? `${nodeData.componentType === 'input' ? 'Input' : 'Output'}: ${String(nodeData.params?.name || '')}`
-          : nodeData.label}</span>
+        <span className="node-label" title={hilIo ? String(nodeData.params?.name || '') : nodeData.componentType === 'system' ? title : undefined}>{title}</span>
         {isModule && (
           <span className={`node-drill-badge ${hasContent ? '' : 'node-drill-badge-empty'}`} title="双击进入">
             ⤢
