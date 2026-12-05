@@ -1,12 +1,13 @@
 import { displayNumber } from '../utils/displayNumber';
 import FloatInput from './FloatInput';
 import { useState, useCallback, useMemo, Component, type ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useFlowStore } from '../store/flowStore';
 import type { ExprNode, AeroCoefficient } from '../types';
 import { migrateOldCoefficient } from '../utils/expressionConverter';
 import { exprToSegments } from '../utils/exprToFormula';
 import ExpressionEditor from './expression/ExpressionEditor';
-import ModuleExpressionCanvas, { type ModuleExpression } from './expression/ModuleExpressionCanvas';
+import { aeroAxisInfo, aeroAxisKey } from '../utils/aeroCanvas';
 import TableChart from './expression/TableChart';
 import SignalPathInput from './SignalPathInput';
 
@@ -48,6 +49,10 @@ const AXIS_DEFS: Record<string, { label: string; icon: string; color: string; de
 };
 
 const AXIS_ORDER = ['LIFT', 'DRAG', 'SIDE', 'ROLL', 'PITCH', 'YAW'];
+const axisDefinition = (axis: string) => {
+  const info = aeroAxisInfo(axis);
+  return AXIS_ORDER.includes(axis) ? AXIS_DEFS[axis] : { ...info, icon: info.symbol };
+};
 
 function parseCoefficients(json: string): AeroCoefficient[] {
   try {
@@ -58,7 +63,7 @@ function parseCoefficients(json: string): AeroCoefficient[] {
       return {
         name: item.name || '',
         description: item.description || '',
-        axis: item.axis || 'LIFT',
+        axis: aeroAxisKey(item.axis),
         expression: migrateOldCoefficient(item),
       };
     });
@@ -96,26 +101,26 @@ function getExprSummary(expr: ExprNode | undefined | null): string {
 // ── Main Component ────────────────────────────────────────────────────────
 
 export default function AeroEditor() {
-  const { nodes, selectedNodeId, updateNodeParams } = useFlowStore();
-  const node = nodes.find(n => n.id === selectedNodeId);
-  const rawCoeffs = node?.data?.params?.coefficients || '[]';
-  const [coeffs, setCoeffs] = useState<AeroCoefficient[]>(() => parseCoefficients(rawCoeffs));
+  const { nodeId, rawCoeffs, updateNodeParams, setFocusedNodeId } = useFlowStore(useShallow(state => {
+    const node = state.nodes.find(candidate => candidate.id === state.selectedNodeId);
+    return { nodeId: node?.id, rawCoeffs: node?.data.params.coefficients || '[]',
+      updateNodeParams: state.updateNodeParams, setFocusedNodeId: state.setFocusedNodeId };
+  }));
+  const coeffs = useMemo(() => parseCoefficients(rawCoeffs), [rawCoeffs]);
   const [editIdx, setEditIdx] = useState<number | null>(null);
   const [showExprEditor, setShowExprEditor] = useState(false);
-  const [showCanvas, setShowCanvas] = useState(false);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
 
   const save = useCallback((updated: AeroCoefficient[]) => {
-    setCoeffs(updated);
-    if (node) {
+    if (nodeId) {
       try {
-        updateNodeParams(node.id, { coefficients: JSON.stringify(updated) });
+        updateNodeParams(nodeId, { coefficients: JSON.stringify(updated) });
       } catch (e) {
         console.warn('[AeroEditor] save error:', e);
       }
     }
-  }, [node, updateNodeParams]);
+  }, [nodeId, updateNodeParams]);
 
   const addCoeff = (axis?: string) => {
     const c = emptyCoeff(axis);
@@ -158,10 +163,10 @@ export default function AeroEditor() {
 
   // Group coefficients by axis
   const grouped = useMemo(() => {
-    const groups: Record<string, { coeff: AeroCoefficient; origIdx: number }[]> = {};
+    const groups: Record<string, { coeff: AeroCoefficient; origIdx: number }[]> = Object.create(null);
     for (const axis of AXIS_ORDER) groups[axis] = [];
     coeffs.forEach((c, i) => {
-      const axis = c.axis || 'LIFT';
+      const axis = aeroAxisKey(c.axis);
       if (!groups[axis]) groups[axis] = [];
       groups[axis].push({ coeff: c, origIdx: i });
     });
@@ -169,6 +174,8 @@ export default function AeroEditor() {
   }, [coeffs]);
 
   const current = editIdx !== null ? coeffs[editIdx] : null;
+  const currentAxis = current ? axisDefinition(aeroAxisKey(current.axis)) : undefined;
+  const groupAxes = Object.keys(grouped);
 
   // Show expression editor
   if (showExprEditor && editIdx !== null && current) {
@@ -182,34 +189,22 @@ export default function AeroEditor() {
     );
   }
 
-  // Show module-level block canvas (all coefficients on one Simulink-style graph)
-  if (showCanvas) {
-    return (
-      <ModuleExpressionCanvas
-        expressions={coeffs.map((c, i) => ({ id: String(i), name: c.name, expression: c.expression }))}
-        onChange={(id, expr) => updateExpression(parseInt(id, 10), expr)}
-        onBack={() => setShowCanvas(false)}
-        title="气动系数"
-      />
-    );
-  }
-
   return (
     <AeroErrorBoundary>
     <div className="aero-editor">
       <div className="ae-header">
         <span className="ae-title">🌊 气动系数</span>
         <span className="ae-count">{coeffs.length} 项</span>
-        <button className="ae-open-expr-btn" style={{ marginLeft: 'auto' }} onClick={() => setShowCanvas(true)}>
+        <button className="ae-open-expr-btn" style={{ marginLeft: 'auto' }} onClick={() => nodeId && setFocusedNodeId(nodeId)}>
           📐 模块画布
         </button>
       </div>
 
       {/* Grouped coefficient list */}
       <div className="ae-groups">
-        {AXIS_ORDER.map(axis => {
+        {groupAxes.map(axis => {
           const items = grouped[axis] || [];
-          const def = AXIS_DEFS[axis];
+          const def = axisDefinition(axis);
           const isCollapsed = collapsedGroups.has(axis);
           if (items.length === 0 && !isCollapsed) {
             // Show empty group header with add button
@@ -284,8 +279,8 @@ export default function AeroEditor() {
       {current && editIdx !== null && (
         <div className="ae-editor-panel">
           {/* Group indicator */}
-          <div className="ae-panel-group-tag" style={{ background: AXIS_DEFS[current.axis]?.color || '#666' }}>
-            {AXIS_DEFS[current.axis]?.icon} {AXIS_DEFS[current.axis]?.label}
+          <div className="ae-panel-group-tag" style={{ background: currentAxis?.color }}>
+            {currentAxis?.icon} {currentAxis?.label}
           </div>
 
           <div className="ae-field">
@@ -298,8 +293,11 @@ export default function AeroEditor() {
           </div>
           <div className="ae-field">
             <label>力/力矩轴</label>
-            <select value={current.axis} onChange={e => updateCoeff(editIdx, { axis: e.target.value })}>
-              {AXIS_ORDER.map(a => <option key={a} value={a}>{AXIS_DEFS[a].icon} {a} — {AXIS_DEFS[a].label}</option>)}
+            <select value={aeroAxisKey(current.axis)} onChange={e => updateCoeff(editIdx, { axis: e.target.value })}>
+              {groupAxes.map(a => {
+                const def = axisDefinition(a);
+                return <option key={a} value={a}>{def.icon} {a ? `${a} — ` : ''}{def.label}</option>;
+              })}
             </select>
           </div>
 

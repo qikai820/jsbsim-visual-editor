@@ -1,0 +1,89 @@
+.aero-module-canvas .expr-editor-topbar { justify-content: flex-start; gap: 12px; }
+.aero-module-canvas .expr-editor-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aero-module-canvas .expr-back-btn { flex-shrink: 0; }
+
+.aero-view-nav {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 6px;
+  padding: 8px 14px;
+  overflow-x: auto;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+}
+.aero-view-nav button {
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.aero-view-nav button { flex: 0 0 auto; white-space: nowrap; }
+.aero-view-nav button span { margin-left: 7px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.aero-view-nav button[aria-pressed="true"] {
+  background: var(--accent-light);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.aero-view-nav button[aria-pressed="true"] span { color: inherit; }
+.aero-view-nav button:hover, .aero-axis-card:hover { border-color: var(--accent); }
+.aero-view-nav .aero-full-button { margin-left: auto; }
+
+.aero-overview { background-color: #f6f9fd; }
+.aero-overview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: clamp(16px, 4vw, 44px);
+  background-image: radial-gradient(#d6e1ee 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+.aero-overview-heading, .aero-overview-grid { max-width: 780px; margin-inline: auto; }
+.aero-overview-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+.aero-overview-heading h2 { margin: 0; font-size: 25px; }
+.aero-overview-heading span { color: var(--text-secondary); font-size: 13px; }
+.aero-overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.aero-axis-section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.aero-axis-section:only-child, .aero-axis-section--shared { grid-column: 1 / -1; }
+.aero-axis-section h3 { margin: 0 0 2px; color: var(--text-muted); font-size: 13px; }
+.aero-axis-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  text-align: left;
+  color: var(--aero-axis-color);
+  font: inherit;
+  cursor: pointer;
+}
+.aero-axis-symbol {
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--aero-axis-tint);
+  font-size: 19px;
+}
+.aero-axis-name { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.aero-axis-name strong { color: var(--text-primary); font-size: 15px; }
+.aero-axis-name small { color: var(--text-muted); font-size: 11px; }
+.aero-axis-count { flex-shrink: 0; font-size: 12px; }
+
+.aero-empty { color: var(--text-muted); font-size: 13px; }
+.aero-overview > .aero-empty { max-width: 780px; margin-inline: auto; }

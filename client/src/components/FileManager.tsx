@@ -1,9 +1,13 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useFlowStore } from '../store/flowStore';
 import type { SubFileType } from '../types';
 
-export default function FileManager() {
-  const { subFiles, addSubFile, removeSubFile, setEditingSubFile, editingSubFileId } = useFlowStore();
+export default memo(function FileManager() {
+  const { subFiles, addSubFile, removeSubFile, setEditingSubFile, editingSubFileId } = useFlowStore(useShallow(state => ({
+    subFiles: state.subFiles, addSubFile: state.addSubFile, removeSubFile: state.removeSubFile,
+    setEditingSubFile: state.setEditingSubFile, editingSubFileId: state.editingSubFileId,
+  })));
   const [addingType, setAddingType] = useState<SubFileType | null>(null);
   const [newFileName, setNewFileName] = useState('');
 
@@ -64,4 +68,4 @@ export default function FileManager() {
       })}
     </div>
   );
-}
+});

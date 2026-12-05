@@ -1,11 +1,12 @@
 import elkWorkerUrl from 'elkjs/lib/elk-worker.min.js?url';
 import { SIGNAL_NODE_CLEARANCE } from './signalClearance';
 import type { Node, Edge, InternalNode } from '@xyflow/react';
-import type { ElkNode, ElkPort } from 'elkjs/lib/elk-api';
+import type { ElkNode, ElkPort, LayoutOptions } from 'elkjs/lib/elk-api';
 
 export interface SignalRoute {
   points: { x: number; y: number }[];
-  junctions: { x: number; y: number }[];
+  junctions: { x: number; y: number; radius?: number }[];
+  smoothSteps?: number[];
 }
 
 /** Use the rendered bounds, including the exact connection point on each
@@ -13,7 +14,7 @@ export interface SignalRoute {
  * blocks and shares the trunk of wires leaving the same output. */
 export async function layoutSignalGraph(
   nodes: Node[], edges: Edge[], getInternalNode: (id: string) => InternalNode | undefined,
-  aspectRatio = 1.6, signal?: AbortSignal,
+  aspectRatio = 1.6, signal?: AbortSignal, options?: LayoutOptions,
 ): Promise<{ nodes: Node[]; edges: Edge[] }> {
   const { default: ELK } = await import('elkjs/lib/elk-api.js');
   const visible = nodes.filter(n => !n.hidden);
@@ -75,6 +76,7 @@ export async function layoutSignalGraph(
       'elk.separateConnectedComponents': 'true',
       'elk.aspectRatio': String(aspectRatio),
       'elk.randomSeed': '1',
+      ...options,
     },
     edges: links.map(e => ({ id: e.id,
       sources: [portId(e.source, 'source', e.sourceHandle)],

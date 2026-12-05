@@ -1,7 +1,7 @@
 import type { AircraftNode } from '../types';
 import { movingPlatformParameters as parameters } from '../utils/movingPlatformConfig';
 import FloatInput from './FloatInput';
-export default function MovingPlatformEditor({node,onChange,onRemove}:{node:AircraftNode;onChange:(p:Record<string,any>)=>void;onRemove:()=>void}) {
+export default function MovingPlatformEditor({node,onChange,onRemove}:{node:Pick<AircraftNode,'data'>;onChange:(p:Record<string,any>)=>void;onRemove:()=>void}) {
   const p=node.data.params;
   const choices:Record<string,string[]>={
     'moving-platform/enabled':['关闭','启用'],

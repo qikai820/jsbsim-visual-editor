@@ -1,7 +1,8 @@
 import type { Edge, InternalNode, Node } from '@xyflow/react';
 import { SIGNAL_NODE_CLEARANCE, signalObstacles, signalRouteIsClear } from './signalClearance';
 import { separateSignalTracks } from './separateSignalTracks';
-import { mergeSignalBranches } from './mergeSignalBranches';
+import { findSignalJunctions, mergeSignalBranches } from './mergeSignalBranches';
+import { findSmoothSignalSteps } from './signalStepTransition';
 import type { SignalRoute } from './signalLayout';
 import { AvoidLib } from '../../../node_modules/libavoid-js/dist/index.js';
 
@@ -14,40 +15,40 @@ function loadRouter(wasmUrl: string) {
 }
 
 type Point = { x: number; y: number };
-const near = (a: number, b: number) => Math.abs(a - b) < .01;
-function onSegment(p: Point, a: Point, b: Point) {
-  return (near(a.x, b.x) && near(p.x, a.x) || near(a.y, b.y) && near(p.y, a.y)) &&
-    p.x >= Math.min(a.x, b.x) - .01 && p.x <= Math.max(a.x, b.x) + .01 &&
-    p.y >= Math.min(a.y, b.y) - .01 && p.y <= Math.max(a.y, b.y) + .01;
-}
 
-/** Only draw a junction when three directions of the SAME signal meet. */
+/** Keep each marker on the last wire through the split, above the shared stroke. */
 function addJunctions(edges: Edge[]) {
-  const groups = new Map<string, Edge[]>();
+  const groups = new Map<string, SignalRoute[]>();
   for (const e of edges) {
-    if (!e.data?.elkRoute) continue;
-    const key = JSON.stringify([e.source, e.sourceHandle]);
-    groups.set(key, [...(groups.get(key) || []), e]);
+    const route = e.data?.elkRoute as SignalRoute | undefined;
+    if (!route) continue;
+    const key = JSON.stringify([e.source, e.sourceHandle ?? '']);
+    groups.set(key, [...(groups.get(key) || []), route]);
   }
-  for (const group of groups.values()) {
-    if (group.length < 2) continue;
-    const routes = group.map(e => e.data!.elkRoute as SignalRoute);
-    const points = new Map<string, Point>();
-    for (const r of routes) for (const p of r.points.slice(1, -1)) points.set(`${p.x},${p.y}`, p);
-    for (const p of points.values()) {
-      const dirs = new Set<string>();
-      for (const r of routes) for (let i = 1; i < r.points.length; i++) {
-        const a = r.points[i - 1], b = r.points[i];
-        if (!onSegment(p, a, b)) continue;
-        for (const q of [a, b]) {
-          if (q.x < p.x - .01) dirs.add('W'); if (q.x > p.x + .01) dirs.add('E');
-          if (q.y < p.y - .01) dirs.add('N'); if (q.y > p.y + .01) dirs.add('S');
-        }
+  const onRoute = new Map<SignalRoute, Point[]>();
+  const markers: { point: Point; route: SignalRoute }[] = [];
+  for (const routes of groups.values()) {
+    if (routes.length < 2) continue;
+    for (const { point, routes: through } of findSignalJunctions(routes.map(route => route.points))) {
+      for (const index of through) {
+        const route = routes[index];
+        const points = onRoute.get(route);
+        if (points) points.push(point);
+        else onRoute.set(route, [point]);
       }
-      if (dirs.size < 3) continue;
-      for (const r of routes) if (r.points.some((b, i) => i > 0 && onSegment(p, r.points[i - 1], b))) r.junctions.push(p);
+      markers.push({ point, route: routes[through[through.length - 1]] });
     }
   }
+  for (const marker of markers) {
+    let radius = 2.3;
+    for (const other of markers) {
+      if (other === marker) continue;
+      const spacing = Math.hypot(marker.point.x - other.point.x, marker.point.y - other.point.y);
+      radius = Math.min(radius, Math.max(.8, spacing * .4));
+    }
+    marker.route.junctions.push({ ...marker.point, radius });
+  }
+  return onRoute;
 }
 
 /** Route without moving any node. libavoid separates parallel paths globally;
@@ -70,6 +71,8 @@ export async function computeSignalRoutes(
     router.setRoutingOption(a.RoutingOption.nudgeSharedPathsWithCommonEndPoint, true);
     router.setRoutingOption(a.RoutingOption.penaliseOrthogonalSharedPathsAtConnEnds, true);
     const ends = new Map<string, any>();
+    const anchors = new Map<string, Point>();
+    const obstacles = signalObstacles(nodes);
     const endpointId = (e: Edge, side: 'source' | 'target') => JSON.stringify([e[side], side, e[`${side}Handle`] ?? '']);
     for (const n of nodes) {
       if (n.hidden) continue;
@@ -98,15 +101,22 @@ export async function computeSignalRoutes(
           true, 0, port.side === 'source' ? 8 : 4);
         pin.setExclusive(false);
         ends.set(key, keep(new a.ConnEnd(shape, pinId++)));
+        anchors.set(key, { x: n.position.x + port.x, y: n.position.y + port.y });
       }
     }
     const connections = new Map<string, any>();
+    const fixed = new Map<string, Point[]>();
     for (const e of edges) {
-      const src = ends.get(endpointId(e, 'source')), dst = ends.get(endpointId(e, 'target'));
+      const source = endpointId(e, 'source'), target = endpointId(e, 'target');
+      const src = ends.get(source), dst = ends.get(target);
       if (!src || !dst || e.hidden) continue;
       const conn = new a.ConnRef(router, src, dst); // owned by router
       const bps = e.data?.bendpoints as Point[] | undefined;
       if (bps?.length) {
+        // A complete, clear manual polyline is already the intended route.
+        // Keep its geometry during reload and let the other wires route around it.
+        const points = [anchors.get(source)!, ...bps, anchors.get(target)!];
+        if (signalRouteIsClear(points, e, obstacles)) fixed.set(e.id, points);
         const checkpoints = keep(new a.CheckpointVector());
         for (const p of bps) checkpoints.push_back(keep(new a.Checkpoint(keep(new a.Point(p.x, p.y)))));
         conn.setRoutingCheckpoints(checkpoints);
@@ -125,18 +135,25 @@ export async function computeSignalRoutes(
         const p = line.at(i);
         points.push({ x: p.x, y: p.y });
       }
-      if (points.length < 2) throw new Error(`No route for ${e.id}`);
+      const path = fixed.get(e.id) ?? points;
+      if (path.length < 2) throw new Error(`No route for ${e.id}`);
       return { ...e, type: 'signal', data: { ...e.data, srcOffset: 0, tgtOffset: 0,
-        elkRoute: { points, junctions: [] } satisfies SignalRoute } };
+        elkRoute: { points: path, junctions: [] } satisfies SignalRoute } };
     });
-    separateSignalTracks(result, nodes);
-    mergeSignalBranches(result, nodes);
-    const obstacles = signalObstacles(nodes);
+    const routed = result.filter(edge => connections.has(edge.id));
+    separateSignalTracks(routed, nodes, fixed);
+    mergeSignalBranches(routed, nodes, fixed);
+    const junctions = addJunctions(routed);
     for (const edge of result) {
       const route = edge.data?.elkRoute as SignalRoute | undefined;
-      edge.data = { ...edge.data, routingBlocked: !edge.hidden && (!route || !signalRouteIsClear(route.points, edge, obstacles)) };
+      const routingBlocked = !edge.hidden && (!route || !signalRouteIsClear(route.points, edge, obstacles));
+      edge.data = { ...edge.data, routingBlocked };
+      const bendpoints = edge.data.bendpoints as Point[] | undefined;
+      if (route && connections.has(edge.id) && !routingBlocked && !bendpoints?.length) {
+        const steps = findSmoothSignalSteps(route.points, junctions.get(route) ?? [], obstacles);
+        if (steps.length) route.smoothSteps = steps;
+      }
     }
-    addJunctions(result);
     return result;
   } finally {
     router.delete();

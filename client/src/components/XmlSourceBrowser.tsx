@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { compareXmlContent, xmlContentEqual } from '../utils/xmlContentEqual';
 import { changedParts, diffText, type DiffKind, type DiffRow } from '../utils/textDiff';
 import type { PullChange } from '../utils/modelPull';
+import { isEditorLayoutPath } from '../utils/editorLayout';
 
 export interface XmlSourceDocument {
   path: string;
@@ -25,6 +26,11 @@ interface XmlSourceBrowserProps {
 
 function fileName(path: string): string {
   return path.split('/').pop() || path;
+}
+
+function formatJson(text: string): string {
+  try { return JSON.stringify(JSON.parse(text), null, 2) + '\n'; }
+  catch { return text; }
 }
 
 type DisplayRow = { row: DiffRow; index: number } | { skipped: number; index: number };
@@ -100,8 +106,11 @@ export default function XmlSourceBrowser({ documents, initialPath, loadRemoteCon
     }
   };
 
-  const content = selected?.content || '';
-  const remote = selected ? remoteContent[selected.path] : undefined;
+  const isLayout = selected ? isEditorLayoutPath(selected.path) : false;
+  const rawContent = selected?.content || '';
+  const rawRemote = selected ? remoteContent[selected.path] : undefined;
+  const content = useMemo(() => isLayout ? formatJson(rawContent) : rawContent, [isLayout, rawContent]);
+  const remote = useMemo(() => isLayout && typeof rawRemote === 'string' ? formatJson(rawRemote) : rawRemote, [isLayout, rawRemote]);
   const sourceMatch = sourceFilter.trim() && content.toLowerCase().includes(sourceFilter.trim().toLowerCase());
 
   useEffect(() => {

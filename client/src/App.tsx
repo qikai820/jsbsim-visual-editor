@@ -31,6 +31,8 @@ import { useSignalMonitorStore } from './store/signalMonitorStore';
 import { initializeSimulatorTransport, isTauri, listenJsbsimLog, simInstanceControl, simInstanceSnapshot, simSyncTime, usbConsoleRead, type SimInstanceSummary } from './utils/tauriApi';
 import { systemCanvasChannels, splitSystemCanvasChannels } from './utils/systemSignalCanvas';
 import { extractOutputSignal, type ChannelItem } from './utils/signalGraph';
+import { aeroCoefficientsToChannels, channelsToAeroCoefficients, mergeAeroLayout, replaceAeroAxisCoefficients,
+  type StoredAeroCoefficient } from './utils/aeroCanvas';
 import { installDialogDragging } from './utils/dialogDragging';
 import { defaultFleetSlots, fleetSlotIds, normalizeFleetInitialOverrides, normalizeFleetNetworkOverrides, normalizeFleetSlots, type FleetInitialOverrides, type FleetNetworkOverrides, type FleetModelGroup } from './utils/fleetModelGroups';
 
@@ -73,50 +75,11 @@ function checkWebGL(): boolean {
   } catch { return false; }
 }
 
-// Aerodynamic functions use the same expression language as FCS functions.
-// Adapt them to channels so the signal-flow canvas can visualise dependencies
-// between coefficients and external aerodynamic properties.
-function aeroCoefficientsToChannels(coefficients: any[]): any[] {
-  const containsTable = (expr: any): boolean => {
-    if (!expr || typeof expr !== 'object') return false;
-    if (expr.kind === 'table') return true;
-    return Object.values(expr).some(value => Array.isArray(value)
-      ? value.some(containsTable)
-      : value && typeof value === 'object' && containsTable(value));
-  };
-  const byAxis = new Map<string, any[]>();
-  for (const coefficient of coefficients) {
-    const axis = String(coefficient?.axis || 'LIFT').toUpperCase();
-    if (!byAxis.has(axis)) byAxis.set(axis, []);
-    byAxis.get(axis)!.push({
-      type: containsTable(coefficient?.expression) ? 'aero_table' : 'function',
-      name: coefficient?.name || `coefficient-${byAxis.get(axis)!.length + 1}`,
-      expression: coefficient?.expression || { kind: 'value', value: 0 },
-      disabled: !!coefficient?.disabled,
-    });
-  }
-  return [...byAxis.entries()].map(([name, items]) => ({ name, items }));
-}
-
-function channelsToAeroCoefficients(channels: any[], previous: any[]): any[] {
-  const metadata = new Map(previous.map(c => [String(c?.name || ''), c]));
-  const coefficients: any[] = [];
-  for (const channel of channels || []) {
-    const axis = String(channel?.name || 'LIFT').toUpperCase();
-    for (const item of channel?.items || []) {
-      const name = String(item?.name || '');
-      if (!name) continue;
-      const old = metadata.get(name);
-      coefficients.push({
-        name,
-        axis,
-        description: old?.description || '',
-        expression: item?.expression || old?.expression || { kind: 'value', value: 0 },
-        ...(item?.disabled ? { disabled: true } : {}),
-      });
-    }
-  }
-  return coefficients;
+function parseAeroCoefficients(raw: string): StoredAeroCoefficient[] {
+  try {
+    const coefficients = JSON.parse(raw);
+    return Array.isArray(coefficients) ? coefficients : [];
+  } catch { return []; }
 }
 
 function findPropertyProducer(signal: string): { moduleId: string; componentId: string; label: string } | null {
@@ -659,6 +622,9 @@ function AppContent() {
       ? focusedNode
       : null;
   const focusedAero = focusedModule?.data.componentType === 'aero_coefficients';
+  const rawFocusedCoefficients = focusedAero ? focusedModule?.data.params.coefficients || '[]' : '[]';
+  const focusedCoefficients = useMemo(() => parseAeroCoefficients(rawFocusedCoefficients), [rawFocusedCoefficients]);
+  const aeroChannels = useMemo(() => aeroCoefficientsToChannels(focusedCoefficients), [focusedCoefficients]);
   const focusedXmlPath = (() => {
     if (!focusedModule) return '';
     return resolveNodeOwnedPath(focusedModule as any) || String(focusedModule.data.params?.source?.path || '');
@@ -666,17 +632,11 @@ function AppContent() {
   let focusedChannels: any[] = [];
   let focusedTopLevelItems: any[] = [];
   let focusedPropertyDefinitions: { name: string; attrs?: Record<string, string> }[] = [];
-  let focusedCoefficients: any[] = [];
   let focusedLayout: Record<string, { x: number; y: number }> | undefined;
   if (focusedModule) {
     try {
-      if (focusedAero) {
-        const parsed = JSON.parse(focusedModule.data.params.coefficients || '[]');
-        if (Array.isArray(parsed)) {
-          focusedCoefficients = parsed;
-          focusedChannels = aeroCoefficientsToChannels(parsed);
-        }
-      } else {
+      if (focusedAero) focusedChannels = aeroChannels;
+      else {
         const parsed = JSON.parse(focusedModule.data.params.channels);
         if (Array.isArray(parsed)) focusedChannels = parsed;
       }
@@ -708,7 +668,7 @@ function AppContent() {
       const old = baseline.nodes?.find((node: any) => node.id === focusedModule.id && node.data?.componentType === focusedModule.data.componentType);
       if (old) {
         const params = old.data.params || {};
-        if (focusedAero) baselineChannels = aeroCoefficientsToChannels(JSON.parse(params.coefficients || '[]'));
+        if (focusedAero) baselineChannels = aeroCoefficientsToChannels(parseAeroCoefficients(params.coefficients || '[]'));
         else {
           const channels = JSON.parse(params.channels || '[]');
           baselineChannels = focusedModule.data.componentType === 'system'
@@ -862,6 +822,7 @@ function AppContent() {
             mode="signal"
             moduleDisabled={!!focusedModule.data.params.disabled}
             allowChannelDisable={!focusedAero}
+            aero={focusedAero}
             initialOpenComponentId={sourceJump?.moduleId === focusedModule.id ? sourceJump.componentId : undefined}
             findPropertySource={(signal) => findPropertyProducer(signal)}
             onOpenPropertySource={(signal) => {
@@ -891,11 +852,14 @@ function AppContent() {
             modelId={focusedModule.id}
             baselineChannels={baselineChannels}
             initialLayout={focusedLayout}
-            onChannelsChange={(chs) => {
+            onChannelsChange={(chs, axis) => {
               if (focusedAero) {
-                updateNodeParams(focusedModule.id, {
-                  coefficients: JSON.stringify(channelsToAeroCoefficients(chs, focusedCoefficients)),
-                });
+                const current = useFlowStore.getState().nodes.find(node => node.id === focusedModule.id);
+                if (!current || current.data.params.disabled) return;
+                const previous = parseAeroCoefficients(current.data.params.coefficients || '[]');
+                const next = axis === undefined ? channelsToAeroCoefficients(chs, previous)
+                  : replaceAeroAxisCoefficients(previous, axis, chs.find(channel => channel.name === axis)?.items || []);
+                if (!sameHistoryValue(previous, next)) updateNodeParams(current.id, { coefficients: JSON.stringify(next) });
               } else if (focusedModule.data.componentType === 'system') {
                 const separated = splitSystemCanvasChannels(chs);
                 updateNodeParams(focusedModule.id, {
@@ -906,7 +870,13 @@ function AppContent() {
                 updateNodeParams(focusedModule.id, { channels: JSON.stringify(chs) });
               }
             }}
-            onLayoutChange={(layout) => updateNodeParams(focusedModule.id, { layout: JSON.stringify(layout) })}
+            onLayoutChange={(layout, axis) => {
+              const current = useFlowStore.getState().nodes.find(node => node.id === focusedModule.id);
+              if (!current) return;
+              const saved = focusedAero ? mergeAeroLayout(current.data.params.layout, layout, axis) : layout;
+              const next = JSON.stringify(saved);
+              if (next !== current.data.params.layout) updateNodeParams(current.id, { layout: next });
+            }}
             onBack={() => { setSourceJump(null); setFocusedNodeId(null); }}
           />
         ) : (

@@ -12,6 +12,7 @@
 import type { ExprNode, ExprTable } from '../types';
 import { expressionMonitorKey } from '../sim/monitorIdentity';
 import dagre from 'dagre';
+import { operatorPortHeight, SIGNAL_ENDPOINT_SIZE } from './diagramPortGeometry';
 import { BLOCK_DEFS } from './expressionConverter';
 import { exprToFormula } from './exprToFormula';
 import { orderRanksByBarycenter } from './layoutUtils';
@@ -35,13 +36,13 @@ export interface SignalGraph {
 }
 
 function signalNodeSize(node: any): { width: number; height: number } {
-  if (node.data?.kind === 'signal') return { width: 126, height: 36 };
+  if (node.data?.kind === 'signal') return SIGNAL_ENDPOINT_SIZE;
   const type = node.data?.itemType;
-  const inputs = Math.max(1, node.data?.inputs?.length || 0);
-  if (type === 'pure_gain' || type === 'scheduled_gain') return { width: 62, height: 46 };
-  if (type === 'summer') return { width: 72, height: Math.max(62, 34 + inputs * 22) };
-  if (type === 'pid') return { width: 88, height: 60 };
-  return { width: 94, height: Math.max(54, 30 + inputs * 18) };
+  const height = operatorPortHeight(node.data?.diagramInputIndices?.length ?? node.data?.inputs?.length ?? 0);
+  if (type === 'pure_gain' || type === 'scheduled_gain') return { width: 64, height };
+  if (type === 'summer') return { width: 72, height: Math.max(62, height) };
+  if (type === 'pid') return { width: 88, height: Math.max(60, height) };
+  return { width: 94, height: Math.max(54, height) };
 }
 
 /** Global compact layout with hard rectangular node separation. */
@@ -337,8 +338,8 @@ function computeGains(item: ChannelItem): (string | undefined)[] | undefined {
   return undefined;
 }
 
-function setFunctionInputs(expr: any, inputs: string[]): any {
-  const nodes = collectPropertyNodes(expr);
+export function setFunctionInputs(expr: any, inputs: string[]): any {
+  const nodes = collectPropertyNodes(expr).filter(node => node.name);
   let k = 0;
   for (const nd of nodes) {
     if (k < inputs.length) {
@@ -350,6 +351,16 @@ function setFunctionInputs(expr: any, inputs: string[]): any {
   return expr;
 }
 
+export function hideFunctionSignalLabels(nodes: SignalGraph['nodes'], edges: SignalGraph['edges']): void {
+  const functions = new Set(nodes.filter(node => node.data?.expression && (
+    node.data.itemType === 'function' || node.data.itemType === 'fcs_function' ||
+    node.data.kind === 'tablePreview' || node.data.inlineTables
+  )).map(node => node.id));
+  for (const edge of edges) {
+    if (functions.has(edge.source) || functions.has(edge.target)) delete edge.label;
+  }
+}
+
 // A direct table factor is a separate operation: the independent variable is
 // looked up before its result reaches the product. Keep these nodes derived
 // from the expression so saving still writes the original JSBSim function.
@@ -357,7 +368,7 @@ export function insertProductTables(nodes: any[], edges: any[], previousNodes: a
   const previous = new Map(previousNodes.filter(n => n.data?.kind === 'tablePreview').map(n => [n.id, n]));
   for (const owner of nodes.filter(n => n.data?.kind === 'component')) {
     const expr = owner.data.expression as ExprNode | undefined;
-    if (owner.data.expanded || expr?.kind !== 'product') continue;
+    if (owner.data.expanded || owner.data.inlineTables || expr?.kind !== 'product') continue;
     const references = collectPropertyNodes(expr);
     const hiddenInputIndices = new Set<number>();
     for (const [factorIndex, factor] of expr.children.entries()) {
@@ -408,7 +419,7 @@ const ROW = 140;
 export function buildSignalGraph(
   channels: ChannelItem[],
   _topLevelProps: string[] = [],
-  opts: { canvas?: { w: number; h: number }; layout?: boolean } = {},
+  opts: { canvas?: { w: number; h: number }; layout?: boolean; inlineTables?: boolean } = {},
 ): SignalGraph {
   const items: { item: ChannelItem; ch: number; chName: string; id: string }[] = [];
   channels.forEach((ch, ci) => {
@@ -518,6 +529,7 @@ export function buildSignalGraph(
         inputs,
         gains,
         expression: expr,
+        ...(opts.inlineTables && isFn ? { inlineTables: true } : {}),
         // Surface the inner arithmetic of a function block in the module diagram
         exprIcon: isFn && expr ? functionTopSymbol(expr) : undefined,
         exprPreview: isFn && expr ? functionPreview(expr) : undefined,
@@ -664,6 +676,7 @@ export function buildSignalGraph(
   }
 
   insertProductTables(nodes, edges);
+  hideFunctionSignalLabels(nodes, edges);
 
   if (opts.layout === false) {
     // A cheap, complete first frame even for high-arity operators and tables.

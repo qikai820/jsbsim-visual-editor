@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { type NodeProps } from '@xyflow/react';
+import { SIGNAL_ENDPOINT_SIZE } from '../../utils/diagramPortGeometry';
 import { DiagramPort } from './OperatorBlock';
 import { useDiagramNodeInternals } from './useDiagramNodeInternals';
 
@@ -23,13 +24,12 @@ function SignalEndNode({ id, data, selected }: NodeProps) {
   return (
     <div
       className={`sig-end ${isSource ? 'sig-end-source' : 'sig-end-sink'} ${selected ? 'selected' : ''}`}
-      style={{ '--block-color': color } as React.CSSProperties}
+      style={{ ...SIGNAL_ENDPOINT_SIZE, '--block-color': color } as React.CSSProperties}
       title={isSource && d.initialValue !== undefined ? undefined : d.signalName}
     >
       {!isSource && (
         <DiagramPort id="in" />
       )}
-      <span className="sig-end-role">{isSource ? '信号源' : '信号输出'}</span>
       <span className="sig-end-label">{shortName(d.signalName)}</span>
       {isSource && d.initialValue !== undefined && <span className="sig-end-tooltip" role="tooltip">
         <strong>{d.signalName}</strong>

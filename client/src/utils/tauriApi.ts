@@ -692,6 +692,17 @@ export async function captureModelVersion(model: string, paths: string[], note: 
   return revision;
 }
 
+export function readSimulatorEditorLayout(model: string): Promise<string | null> {
+  return call('model_editor_layout_read', { model });
+}
+
+export async function saveSimulatorEditorLayout(model: string, paths: string[], content: string, expected: string | null, note: string): Promise<ModelRevision> {
+  if (!isRemoteUploadEnabled()) throw new Error('请在本地配置中开启“允许写入仿真机模型”。');
+  const revision = await call('model_editor_layout_save', { model, paths, content, expected, note });
+  announceModelCommit();
+  return revision;
+}
+
 export function readModelVersionNote(model: string, id: string): Promise<string> {
   return call('model_versions_note', { model, id });
 }

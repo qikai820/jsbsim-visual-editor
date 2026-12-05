@@ -30,5 +30,40 @@
 .diagram-port:hover { box-shadow: 0 0 0 2px #2563eb44; }
 .diagram-clip { color: #52677a; font: 9px/11px ui-monospace, monospace; }
 
+.inline-function-block {
+  --block-color: #6944ba;
+  color: var(--block-color);
+  background: #fff;
+  border-radius: 12px;
+}
+.inline-function-block > .react-flow__resize-control.line { opacity: 0; }
+.inline-function-caption {
+  position: absolute; top: 100%; left: 0; right: 0; margin-top: 3px;
+  padding: 0 4px; text-align: center; font-family: monospace;
+}
+.inline-function-wiring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.inline-function-wire { fill: none; stroke: currentColor; stroke-width: 1.5px; }
+.inline-function-operator, .inline-function-constant {
+  position: absolute; box-sizing: border-box; border: 1px solid #aa8cdd; border-radius: 7px;
+  background: #f3edff; color: #57328f;
+}
+.inline-function-operator {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.inline-function-operator .operator-symbol { flex: none; width: 35px; height: 22px; }
+.inline-function-operator > span {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11px; line-height: 14px; font-weight: 600;
+}
+.inline-function-table .operator-symbol { width: calc(100% - 10px); }
+.inline-function-constant input {
+  box-sizing: border-box; width: 100%; height: 100%; border: 0; border-radius: inherit; padding: 0 7px;
+  background: transparent; color: #33244e; font: 12px ui-monospace, monospace;
+}
+.inline-function-constant input:focus-visible { outline: 2px solid #2563eb; }
+.inline-function-constant input[aria-invalid="true"] { outline: 1px solid #dc2626; }
+.inline-function-clip-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.inline-function-clip-fields input { min-width: 0; width: 100%; }
+
 .expr-palette-item .operator-symbol { width: 22px; height: 18px; flex: none; color: #62519c; }
 .expr-palette-item .aviation-icon { color: #16796d; flex: none; }

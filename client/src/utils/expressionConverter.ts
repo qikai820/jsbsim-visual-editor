@@ -7,6 +7,7 @@ import type {
   ExprUnary, ExprAtan2, ExprIfThen, ExprSwitch, ExprComparison,
   UnaryOp, ComparisonOp,
 } from '../types';
+import { operatorPortHeight } from './diagramPortGeometry';
 import { layoutExpressionNodes } from './expressionLayout';
 
 // ── Block definitions ──────────────────────────────────────────────────────
@@ -211,7 +212,7 @@ export function treeToGraph(expr: ExprNode, monitorOwner?: string): LayoutResult
 
   const rootInfo = infoMap.get(expr)!;
   return { nodes: layoutExpressionNodes(nodes, edges, {
-    nodeSize: () => ({ width: 56, height: 40 }),
+    nodeSize: node => ({ width: 64, height: operatorPortHeight(Number(node.data.inputCount)) }),
     nodesep: 20, ranksep: 60, marginx: 50, marginy: 50,
   }), edges, rootId: rootInfo.id };
 }

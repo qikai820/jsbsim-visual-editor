@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useMemo, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, useMemo, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ReactFlow, Background, Controls, ControlButton, Panel, MiniMap, SelectionMode,
@@ -43,22 +43,27 @@ function minimapColor(node: Node) {
   return color ? color + '80' : '#bdc8d1';
 }
 
-export default function Canvas({ dragType, statusHost }: CanvasProps) {
+export default memo(function Canvas({ dragType, statusHost }: CanvasProps) {
   const { isZh } = useLanguage();
   const tr = (zh: string, en: string) => isZh ? zh : en;
-  const { nodes, edges, selectedNodeId, onNodesChange, onEdgesChange, onConnect, addNode, removeNode, setSelectedNode, updateNodeParams, setFocusedNodeId, restoreLayout } = useFlowStore();
+  const { nodes, edges, selectedNodeId, onNodesChange, onEdgesChange, onConnect, addNode, removeNode, setSelectedNode, updateNodeParams, setFocusedNodeId, restoreLayout } = useFlowStore(useShallow(state => ({
+    nodes: state.nodes, edges: state.edges, selectedNodeId: state.selectedNodeId,
+    onNodesChange: state.onNodesChange, onEdgesChange: state.onEdgesChange, onConnect: state.onConnect,
+    addNode: state.addNode, removeNode: state.removeNode, setSelectedNode: state.setSelectedNode,
+    updateNodeParams: state.updateNodeParams, setFocusedNodeId: state.setFocusedNodeId, restoreLayout: state.restoreLayout,
+  })));
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const { density, changeDensity } = useCanvasDensity();
-  const repeatedTypes = useFlowStore(useShallow(state => {
+  const repeatedTypes = useMemo(() => {
     const seen = new Set<ComponentType>(), repeated = new Set<ComponentType>();
-    for (const { data, hidden } of state.nodes) {
+    for (const { data, hidden } of nodes) {
       if (hidden) continue;
       if (seen.has(data.componentType)) repeated.add(data.componentType);
       seen.add(data.componentType);
     }
     return repeated;
-  }));
+  }, [nodes]);
   // Imported aircraft (including saved projects) call the landing-gear output
   // "gear". The editable port is "ground". Project data keeps its original IDs.
   const canvasEdges = useMemo(() => edges.map(edge => edge.sourceHandle === 'gear' && edge.targetHandle === 'structure'
@@ -319,4 +324,4 @@ export default function Canvas({ dragType, statusHost }: CanvasProps) {
       ]} />}
     </div>
   );
-}
+});

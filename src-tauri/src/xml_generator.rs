@@ -1803,18 +1803,13 @@ fn build_aerodynamics(groups: &std::collections::HashMap<String, Vec<&Value>>) -
                 _ => continue,
             };
 
-            let axis = match c.get("axis").and_then(|v| v.as_str()) {
-                Some("DRAG") => "drag",
-                Some("SIDE") => "side",
-                Some("LIFT") => "lift",
-                Some("ROLL") => "roll",
-                Some("PITCH") => "pitch",
-                Some("YAW") => "yaw",
-                _ => "lift",
-            };
+            let axis = c.get("axis").and_then(|v| v.as_str()).unwrap_or("LIFT")
+                .trim().to_ascii_uppercase();
+            let depth = if axis.is_empty() { 1 } else { 2 };
+            let body_depth = depth + 1;
 
             let body_xml = if let Some(expr) = c.get("expression") {
-                expr_to_xml(expr, 3)
+                expr_to_xml(expr, body_depth)
             } else {
                 // Legacy flat format
                 let table_type = c.get("tableType").and_then(|v| v.as_str()).unwrap_or("");
@@ -1823,7 +1818,7 @@ fn build_aerodynamics(groups: &std::collections::HashMap<String, Vec<&Value>>) -
                         .get("value")
                         .map(|v| val_to_str(v))
                         .unwrap_or_else(|| "0".into());
-                    xml_element("value", &[], Some(&val), 3)
+                    xml_element("value", &[], Some(&val), body_depth)
                 } else if table_type == "1D" || table_type == "2D" || table_type == "3D" {
                     let var1 = c
                         .get("var1")
@@ -1841,11 +1836,11 @@ fn build_aerodynamics(groups: &std::collections::HashMap<String, Vec<&Value>>) -
                         "breakpoints3": c.get("breakpoints3").unwrap_or(&serde_json::json!([])),
                     });
                     let mut prod_lines = vec![];
-                    prod_lines.push(xml_element("property", &[], Some(var1), 3));
-                    prod_lines.push(expr_to_xml(&table_expr, 3));
-                    xml_element("product", &[], Some(&prod_lines.join("\n")), 3)
+                    prod_lines.push(xml_element("property", &[], Some(var1), body_depth + 1));
+                    prod_lines.push(expr_to_xml(&table_expr, body_depth + 1));
+                    xml_element("product", &[], Some(&prod_lines.join("\n")), body_depth)
                 } else {
-                    xml_element("value", &[], Some("0"), 3)
+                    xml_element("value", &[], Some("0"), body_depth)
                 }
             };
 
@@ -1853,7 +1848,7 @@ fn build_aerodynamics(groups: &std::collections::HashMap<String, Vec<&Value>>) -
                 .get("description")
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
-                .map(|d| xml_element("description", &[], Some(d), 3));
+                .map(|d| xml_element("description", &[], Some(d), body_depth));
 
             let mut func_content_parts = vec![];
             if let Some(ref d) = desc_xml {
@@ -1862,8 +1857,8 @@ fn build_aerodynamics(groups: &std::collections::HashMap<String, Vec<&Value>>) -
             func_content_parts.push(body_xml);
             let func_content = func_content_parts.join("\n");
 
-            let func_xml = xml_element_raw("function", &[("name", func_name)], Some(&func_content), 2);
-            func_entries.push((axis.to_string(), maybe_disabled(func_xml, c, 2)));
+            let func_xml = xml_element_raw("function", &[("name", func_name)], Some(&func_content), depth);
+            func_entries.push((axis, maybe_disabled(func_xml, c, depth)));
         }
     }
 
@@ -1874,21 +1869,17 @@ fn build_aerodynamics(groups: &std::collections::HashMap<String, Vec<&Value>>) -
         axis_groups.entry(axis).or_default().push(xml);
     }
 
-    let mut axis_blocks = vec![];
+    let mut axis_blocks = axis_groups.remove("").unwrap_or_default();
     for (axis_name, funcs) in &axis_groups {
         axis_blocks.push(xml_element_raw(
             "axis",
-            &[("name", &axis_name.to_uppercase())],
+            &[("name", axis_name)],
             Some(&funcs.join("\n")),
             1,
         ));
     }
 
-    let content = if axis_blocks.is_empty() {
-        String::new()
-    } else {
-        axis_blocks.join("\n")
-    };
+    let content = axis_blocks.join("\n");
     xml_element_raw("aerodynamics", &[], Some(&content), 0)
 }
 

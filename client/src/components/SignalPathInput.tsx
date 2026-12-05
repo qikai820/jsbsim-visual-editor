@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useSignalIndex } from '../hooks/useSignalIndex';
 import './signalPathInput.css';
@@ -10,42 +10,55 @@ interface Props {
   style?: CSSProperties;
   className?: string;
   title?: string;
+  inputLabel?: string;
   multiple?: boolean;
   readOnly?: boolean;
 }
 
-export default function SignalPathInput({ value, onChange, placeholder, style, className, title, multiple, readOnly }: Props) {
+export default function SignalPathInput({ value, onChange, placeholder, style, className, title, inputLabel, multiple, readOnly }: Props) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0, width: 360 });
 
-  const placeMenu = () => {
+  const placeMenu = useCallback(() => {
     const rect = root.current?.getBoundingClientRect();
     if (!rect) return;
-    setMenuPosition({
+    const position = {
       top: Math.min(rect.bottom + 4, window.innerHeight - 330),
       left: Math.min(rect.left, Math.max(8, window.innerWidth - 490)),
       width: Math.max(280, Math.min(480, window.innerWidth - 16)),
-    });
-  };
+    };
+    setMenuPosition(previous => previous.top === position.top && previous.left === position.left &&
+      previous.width === position.width ? previous : position);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
+    let frame: number | null = null;
+    const schedulePlacement = (event: Event) => {
+      if (event.type === 'scroll' && event.target instanceof Node && menu.current?.contains(event.target)) return;
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        placeMenu();
+      });
+    };
     const closeOutside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as globalThis.Node) &&
           !menu.current?.contains(event.target as globalThis.Node)) setOpen(false);
     };
     document.addEventListener('pointerdown', closeOutside);
-    window.addEventListener('resize', placeMenu);
-    window.addEventListener('scroll', placeMenu, true);
+    window.addEventListener('resize', schedulePlacement);
+    window.addEventListener('scroll', schedulePlacement, { capture: true, passive: true });
     return () => {
       document.removeEventListener('pointerdown', closeOutside);
-      window.removeEventListener('resize', placeMenu);
-      window.removeEventListener('scroll', placeMenu, true);
+      window.removeEventListener('resize', schedulePlacement);
+      window.removeEventListener('scroll', schedulePlacement, true);
+      if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [open]);
+  }, [open, placeMenu]);
 
   const choose = (path: string) => {
     if (multiple) {
@@ -62,7 +75,7 @@ export default function SignalPathInput({ value, onChange, placeholder, style, c
   };
 
   return <div className={`signal-path-input ${className || ''}`} ref={root} style={style}>
-    <input ref={input} type="text" value={value ?? ''} title={title} placeholder={placeholder}
+    <input ref={input} type="text" value={value ?? ''} aria-label={inputLabel} title={title} placeholder={placeholder}
       readOnly={readOnly} onChange={event => onChange(event.target.value)}
       onKeyDown={event => { if (event.key === 'Escape') setOpen(false); }} />
     {!readOnly && <button type="button" className="signal-path-trigger" title="从全局信号索引选择"
@@ -79,7 +92,7 @@ function SignalPathMenu({ menu, position, onChoose }: {
   const signals = useSignalIndex();
   const [query, setQuery] = useState('');
   const search = query.toLowerCase();
-  const visible = signals.filter(signal => signal.path.toLowerCase().includes(search)).slice(0, 100);
+  const visible = useMemo(() => signals.filter(signal => signal.path.toLowerCase().includes(search)).slice(0, 100), [signals, search]);
   return <div ref={menu} className="signal-path-menu" role="dialog" aria-label="全局信号索引" style={position}>
     <input autoFocus type="search" value={query} placeholder="搜索当前工程和已发现信号"
       onChange={event => setQuery(event.target.value)} />

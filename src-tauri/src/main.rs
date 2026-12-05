@@ -409,6 +409,11 @@ async fn load_aircraft(
             }).collect()), Some(format!("aircraft/{0}/{0}.xml", aircraft_id)))?;
             request.control.check()?;
             remote_model::attach_sources(&mut result, &aircraft_id, &xml, &refs);
+            match ftp_sync::read_editor_layout(&ftp_sync::editor_layout_path(&aircraft_id)) {
+                Ok(content) => result["editorLayout"] = serde_json::json!(content),
+                Err(error) => result["editorLayoutError"] = serde_json::json!(error),
+            }
+            request.control.check()?;
             Ok(result)
         }).await;
     }
@@ -1246,6 +1251,16 @@ async fn ftp_upload_sim_config(path: String, content: String, model_batch: Optio
 }
 
 #[tauri::command]
+async fn model_editor_layout_read(model: String) -> Result<Option<String>, String> {
+    run_blocking(move || ftp_sync::read_editor_layout(&ftp_sync::editor_layout_path(&model))).await
+}
+
+#[tauri::command]
+async fn model_editor_layout_save(model: String, paths: Vec<String>, content: String, expected: Option<String>, note: String) -> Result<model_versions::Revision, String> {
+    run_blocking(move || model_versions::save_editor_layout(&model, paths, &content, expected.as_deref(), &note)).await
+}
+
+#[tauri::command]
 async fn usb_file_status() -> Result<usb_file::UsbStatus, String> {
     run_blocking(|| Ok(usb_file::status())).await
 }
@@ -1802,6 +1817,8 @@ fn main() {
             ftp_upload_model,
             ftp_download_sim_config,
             ftp_upload_sim_config,
+            model_editor_layout_read,
+            model_editor_layout_save,
             usb_file_status,
             usb_file_ping,
             usb_file_storage,

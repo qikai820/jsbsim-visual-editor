@@ -1,13 +1,20 @@
 import DisplayNumberInput from '../DisplayNumberInput';
+import FloatInput from '../FloatInput';
 import { useState, type ReactNode } from 'react';
 import SignalPathInput from '../SignalPathInput';
+import type { ExprNode } from '../../types';
+import { BLOCK_DEFS } from '../../utils/expressionConverter';
+import { functionConstants } from './InlineFunctionBlock';
 
 interface ComponentPropertyPanelProps {
   data: any;
   onChange: (patch: any) => void;
   onDelete: () => void;
   onEditExpression?: () => void;
+  onConstantChange?: (index: number, value: number) => void;
 }
+
+const interchangeableOperations = ['product', 'sum', 'min', 'max', 'avg', 'and', 'or'] as const;
 
 // Fields that are represented elsewhere (ports / name) and should not be shown
 // as generic scalar params.
@@ -39,11 +46,15 @@ function shortName(s: string): string {
   return s.split('/').pop() || s;
 }
 
-export default function ComponentPropertyPanel({ data, onChange, onDelete, onEditExpression }: ComponentPropertyPanelProps) {
+export default function ComponentPropertyPanel({ data, onChange, onDelete, onEditExpression, onConstantChange }: ComponentPropertyPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
   const meta = data.meta || { label: data.itemType, icon: '•', color: '#64748b' };
-  const expressionConstant = ['function', 'fcs_function'].includes(data.itemType) && data.expression?.kind === 'value';
-  const isConstant = data.itemType === 'constant' || expressionConstant;
+  const isFunction = data.itemType === 'function' || data.itemType === 'fcs_function';
+  const expression = isFunction ? data.expression as ExprNode | undefined : undefined;
+  const constants = functionConstants(expression);
+  const canChangeOperation = expression && 'children' in expression &&
+    interchangeableOperations.some(kind => kind === expression.kind);
+  const isConstant = data.itemType === 'constant' || expression?.kind === 'value';
 
   const setParam = (field: string, value: string) => {
     const cur = data.compProps?.[field] || {};
@@ -145,28 +156,25 @@ export default function ComponentPropertyPanel({ data, onChange, onDelete, onEdi
         <SignalPathInput
           value={data.name || ''}
           onChange={setOutput}
+          inputLabel="输出信号"
           placeholder="组件名 = 输出属性"
         />
       </div>
 
-      {isConstant && (
+      {data.itemType === 'constant' && (
         <div className="field-row">
           <label>常数值</label>
           <DisplayNumberInput commitOnBlur
-            value={String(expressionConstant ? data.expression.value : data.compProps?.constant?.value ?? '0')}
-            onChange={event => {
-              if (!expressionConstant) { setParam('constant', event.target.value); return; }
-              const value = Number(event.target.value);
-              if (event.target.value.trim() && Number.isFinite(value)) onChange({ expression: { ...data.expression, value } });
-            }} />
+            value={String(data.compProps?.constant?.value ?? '0')}
+            onChange={event => setParam('constant', event.target.value)} />
         </div>
       )}
 
-      {!isConstant && <>
+      {!isConstant && (!isFunction || !!data.inputs?.length) && <>
         <div className="prop-divider" />
         <div className="comp-prop-subtitle">
           输入信号（端口）
-          <span className="expr-props-hint">改名即改变该端口接收的信号（重连）</span>
+          {!isFunction && <span className="expr-props-hint">改名即改变该端口接收的信号（重连）</span>}
         </div>
         {(data.inputs && data.inputs.length > 0 ? data.inputs : ['']).map((s: string, i: number) => (
           <div className="field-row" key={i}>
@@ -174,31 +182,34 @@ export default function ComponentPropertyPanel({ data, onChange, onDelete, onEdi
             <SignalPathInput
               value={s || ''}
               onChange={value => setInput(i, value)}
+              inputLabel={`输入 ${i + 1}`}
               placeholder="信号名，如 fcs/cmd"
             />
           </div>
         ))}
       </>}
 
-      {(data.itemType === 'function' || data.itemType === 'fcs_function' || data.compProps?.clipto) && (
+      {(isFunction || data.compProps?.clipto) && (
         <>
           <div className="prop-divider" />
           <div className="comp-prop-subtitle">输出限幅 clipto</div>
-          <div className="field-row">
-            <label>下限 min</label>
-            <DisplayNumberInput commitOnBlur
-              value={data.cliptoMin ?? nestedValue('clipto', 'min')}
-              onChange={e => setClip('cliptoMin', e.target.value)}
-              placeholder="如 0.0"
-            />
-          </div>
-          <div className="field-row">
-            <label>上限 max</label>
-            <DisplayNumberInput commitOnBlur
-              value={data.cliptoMax ?? nestedValue('clipto', 'max')}
-              onChange={e => setClip('cliptoMax', e.target.value)}
-              placeholder="如 0.9999"
-            />
+          <div className={isFunction ? 'inline-function-clip-fields' : undefined}>
+            <div className="field-row">
+              <label>下限 min</label>
+              <DisplayNumberInput commitOnBlur aria-label="下限 min"
+                value={data.cliptoMin ?? nestedValue('clipto', 'min')}
+                onChange={e => setClip('cliptoMin', e.target.value)}
+                placeholder="如 0.0"
+              />
+            </div>
+            <div className="field-row">
+              <label>上限 max</label>
+              <DisplayNumberInput commitOnBlur aria-label="上限 max"
+                value={data.cliptoMax ?? nestedValue('clipto', 'max')}
+                onChange={e => setClip('cliptoMax', e.target.value)}
+                placeholder="如 0.9999"
+              />
+            </div>
           </div>
         </>
       )}
@@ -227,11 +238,33 @@ export default function ComponentPropertyPanel({ data, onChange, onDelete, onEdi
         </>
       )}
 
-      {onEditExpression && (
+      {expression && (
         <>
           <div className="prop-divider" />
-          <button className="ae-open-expr-btn" style={{ width: '100%' }} onClick={onEditExpression}>
-            {data.itemType === 'aero_table' ? '▦ 3D 预览与编辑数据' : '📐 编辑函数表达式'}
+          <div className="comp-prop-subtitle">函数表达式</div>
+          {expression.kind !== 'value' && <div className="field-row">
+            <label>运算</label>
+            {canChangeOperation ? <select aria-label="运算" value={expression.kind}
+              onChange={event => onChange({ expression: { ...expression, kind: event.target.value } })}>
+              {interchangeableOperations.map(kind => <option key={kind} value={kind}>{BLOCK_DEFS[kind].label}</option>)}
+            </select> : <span>{BLOCK_DEFS[expression.kind]?.label || expression.kind}</span>}
+          </div>}
+          {constants.map((constant, index) => {
+            const title = constants.length === 1 ? '常数' : `常数 ${index + 1}`;
+            return <div key={index} className="field-row">
+              <label>{title}</label>
+              <FloatInput aria-label={title} readOnly={!onConstantChange} value={constant.value}
+                onValueChange={value => onConstantChange?.(index, value)} />
+            </div>;
+          })}
+        </>
+      )}
+
+      {onEditExpression && (
+        <>
+          {!expression && <div className="prop-divider" />}
+          <button className={expression ? 'diagram-auto-size' : 'ae-open-expr-btn'} style={{ width: '100%' }} onClick={onEditExpression}>
+            {data.itemType === 'aero_table' ? '▦ 3D 预览与编辑数据' : expression ? '高级表达式编辑' : '📐 编辑函数表达式'}
           </button>
         </>
       )}
@@ -255,12 +288,12 @@ export default function ComponentPropertyPanel({ data, onChange, onDelete, onEdi
         </>
       )}
 
-      <div className="expr-props-empty" style={{ marginTop: 12 }}>
+      {!isFunction && <div className="expr-props-empty" style={{ marginTop: 12 }}>
         <p className="expr-props-hint">
           输出：<code>{shortName(data.name || data.outputSignal)}</code><br />
           类型：{data.itemType}
         </p>
-      </div>
+      </div>}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { getComponentDef } from '../utils/componentDefs';
 import { aircraftOutlineSize, aircraftInputs, hilInterface, AIRCRAFT_PIN_REACH } from '../utils/componentPresentation';
 import type { ModelProject } from '../utils/modelChanges';
 import { defaultPwmCaptureChannel, getPwmCaptureChannels, PWM_CAPTURE_DEVICES } from '../utils/pwmCaptureConfig';
+import { applyEditorLayout, type EditorLayout } from '../utils/editorLayout';
 
 interface FlowState {
   nodes: Node<AircraftNodeData>[];
@@ -36,7 +37,7 @@ interface FlowState {
   setSelectedNode: (id: string | null) => void;
   setFocusedNodeId: (id: string | null) => void;
   setAircraft: (aircraft: { name: string; version: string; release: string }) => void;
-  loadProject: (data: { nodes: Node<AircraftNodeData>[]; edges: Edge[]; aircraft: any; subFiles?: SubFile[]; xmlFiles?: ProjectXmlFile[]; xmlEditBaseline?: ModelProject }) => void;
+  loadProject: (data: { nodes: Node<AircraftNodeData>[]; edges: Edge[]; aircraft: any; subFiles?: SubFile[]; xmlFiles?: ProjectXmlFile[]; xmlEditBaseline?: ModelProject; preserveLayout?: boolean; editorLayout?: EditorLayout }) => void;
   restoreModelContent: (data: ModelProject) => void;
   clearAll: () => void;
   restoreLayout: () => void;
@@ -76,17 +77,27 @@ export function resolveNodeOwnedPath(node: Node<AircraftNodeData> | undefined): 
     : type === 'system' || type === 'flight_control' ? `systems/${withExt}` : `engine/${withExt}`;
 }
 
-function normalizeNodeOwnership(node: Node<AircraftNodeData>): Node<AircraftNodeData> {
+function normalizeNodeOwnership(node: Node<AircraftNodeData>, xmlFiles: ReadonlyMap<string, ProjectXmlFile>): Node<AircraftNodeData> {
   const type = node.data.componentType;
   const path = resolveNodeOwnedPath(node);
   if (!path) return node;
   const params = node.data.params || {};
   const category = type === 'system' || type === 'flight_control' ? 'system' : 'engine';
   const fileName = path.split('/').pop()?.replace(/\.xml$/i, '') || '';
+  let label = node.data.label;
+  if (type === 'system') {
+    const file = xmlFiles.get(path);
+    const xml = file?.currentXml || file?.originalXml;
+    if (xml) {
+      const root = new DOMParser().parseFromString(xml, 'application/xml').documentElement;
+      if (root.localName === 'system') label = root.getAttribute('name')?.trim() || label;
+    }
+  }
   return {
     ...node,
     data: {
       ...node.data,
+      label,
       params: {
         ...params,
         file: params.file || fileName,
@@ -406,11 +417,13 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     data = withoutLegacyForwarders(data);
     data = { ...data, xmlFiles:data.xmlFiles?.map(file=>({...file,currentXml:removeLegacyForwarderXml(file.currentXml||file.originalXml||'')})) };
     useSignalMonitorStore.getState().load((data as any).monitoring);
-    const ownedNodes = data.nodes.map(normalizeNodeOwnership);
+    const xmlFiles = new Map(data.xmlFiles?.map(file => [file.path, file]));
+    const ownedNodes = data.nodes.map(node => normalizeNodeOwnership(node, xmlFiles));
+    const graph = { nodes: data.preserveLayout ? ownedNodes : compactDisplayNodes(ownedNodes), edges: data.edges };
+    const canvas = data.editorLayout ? applyEditorLayout({ ...data, ...graph }, data.editorLayout) : graph;
     set({
       xmlEditBaseline: data.xmlEditBaseline || { aircraft: data.aircraft, nodes: ownedNodes, edges: data.edges, subFiles: data.subFiles || [], xmlFiles: data.xmlFiles || [] },
-      nodes: (data as any).preserveLayout ? ownedNodes : compactDisplayNodes(ownedNodes),
-      edges: data.edges,
+      ...canvas,
       aircraft: data.aircraft || { name: 'Loaded Aircraft', version: '2.0', release: 'PRODUCTION' },
       subFiles: data.subFiles || [],
       xmlFiles: (data as any).xmlFiles || [],

@@ -91,6 +91,14 @@ export function aircraftComponentName(def: ComponentDef, isZh: boolean) {
   return isZh ? (labels[def.type] || def.label.replace(/ [A-Za-z].*$/, '')) : englishNames[def.type];
 }
 
+export function systemComponentTitle(data: AircraftNodeData, def: ComponentDef, isZh: boolean) {
+  const { name, file } = data.params;
+  const reference = String(file ?? '').trim();
+  const label = name == null || reference ? data.label?.trim() : '';
+  return String(name ?? '').trim() || (label !== def.label && label !== englishNames.system ? label : '')
+    || reference || aircraftComponentName(def, isZh);
+}
+
 export function aircraftInputs(def: ComponentDef, type: unknown) {
   if (def.type !== 'output') return def.inputs;
   if (type === 'HIL_GPS') return [{ id: 'gps', label: 'GPS' }];
@@ -145,7 +153,7 @@ export function aircraftPresentation(data: AircraftNodeData, def: ComponentDef, 
   const hil = hilInterface(data, isZh);
   const tr = (zh: string, en: string) => isZh ? zh : en;
   const metric = (key: string) => fieldMetric(def, p, key, isZh);
-  let title = hil?.title || aircraftComponentName(def, isZh);
+  let title = hil?.title || (type === 'system' ? systemComponentTitle(data, def, isZh) : aircraftComponentName(def, isZh));
   let fields = summaryFields[type];
   let metrics: Metric[];
   if (type === 'output' && (p.type === 'VIZTRA_UDP_JSON' || p.type === 'VIZTRA_UDP_QGC')) {
@@ -174,7 +182,7 @@ export function aircraftPresentation(data: AircraftNodeData, def: ComponentDef, 
     metrics = fields.map(metric);
   }
   const instance = String(p.name || data.label || '').trim();
-  const subtitle = instance && instance !== def.label && instance !== title ? instance : type;
+  const subtitle = type !== 'system' && instance && instance !== def.label && instance !== title ? instance : type;
   const compactMetric = metrics[0];
   if (type === 'propeller' && p.diameter != null && p.diameter !== '') {
     metrics = [metric('diameter'), ...metrics];
@@ -184,7 +192,7 @@ export function aircraftPresentation(data: AircraftNodeData, def: ComponentDef, 
   let tag = '';
   if (type === 'propeller' && Number(p.numblades) > 0) {
     tag = isZh && Number(p.numblades) === 2 ? '双叶' : tr(`${p.numblades} 叶`, `${p.numblades} blades`);
-  } else if (['engine', 'landing_gear', 'point_mass', 'system', 'fuel_tank', 'serial_sensor', 'uavcan'].includes(type)) {
+  } else if (['engine', 'landing_gear', 'point_mass', 'fuel_tank', 'serial_sensor', 'uavcan'].includes(type)) {
     if (subtitle !== type && (p.name || !def.label.endsWith(' ' + subtitle))) tag = subtitle;
   }
   const color = componentSection(def)?.color || def.color;

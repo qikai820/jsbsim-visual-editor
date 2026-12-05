@@ -30,9 +30,10 @@ import UsbFileManager from './UsbFileManager';
 import XmlSourceBrowser, { type XmlSourceDocument } from './XmlSourceBrowser';
 import ModelSyncBar from './ModelSyncBar';
 import ModelVersionsDialog from './ModelVersionsDialog';
-import { captureModelVersion, MODEL_COMMIT_NOTE_LIMIT, type ModelRevision } from '../utils/tauriApi';
+import { captureModelVersion, MODEL_COMMIT_NOTE_LIMIT, readSimulatorEditorLayout, saveSimulatorEditorLayout, type ModelRevision } from '../utils/tauriApi';
 import ModelPullDialog from './ModelPullDialog';
 import { comparePulledModel } from '../utils/modelPull';
+import { editorLayoutPath, parseEditorLayout, serializeEditorLayout } from '../utils/editorLayout';
 import { useSignalMonitorStore } from '../store/signalMonitorStore';
 import { isTauri, selectModelImport, getSimulatorTransportMode, getPlotJugglerRate, setPlotJugglerRate, startPlotJuggler } from '../utils/tauriApi';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -135,9 +136,8 @@ async function withEnvironment(data: any, model: string) {
 }
 
 async function loadRemoteXmlForReview(path: string): Promise<string | null> {
-  if (path.endsWith('.json')) return readEnvironmentConfig(path);
   try {
-    return (await ftpDownloadXml(path)).content;
+    return (path.endsWith('.json') ? await ftpDownloadSimConfig(path) : await ftpDownloadXml(path)).content;
   } catch (error) {
     const separator = path.lastIndexOf('/');
     if (separator < 0) throw error;
@@ -403,7 +403,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   const [syncError, setSyncError] = useState('');
   useEffect(() => setSyncError(''), [syncModel, hasLoadedModel]);
   const syncInFlight = useRef(false);
-  const pendingVersion = useRef(new Map<string, { note: string; paths?: string[] }>());
+  const pendingVersion = useRef(new Map<string, { note: string; paths?: string[]; layoutOnly?: boolean }>());
   const pullContext = useRef('');
   pullContext.current = JSON.stringify([activeInstance, syncModel, workspace]);
   const [pullReview, setPullReview] = useState<(ReturnType<typeof comparePulledModel> & {
@@ -655,7 +655,17 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     }
   };
 
-  const prepareSync = async (model: string, force = false) => {
+  const layoutForLoad = (data: { editorLayout?: string | null; editorLayoutError?: string }, model: string) => {
+    try {
+      if (data.editorLayoutError) throw new Error(data.editorLayoutError);
+      return typeof data.editorLayout === 'string' ? parseEditorLayout(data.editorLayout, model) : undefined;
+    } catch (error) {
+      onLog?.(`[${new Date().toLocaleTimeString()}] ${model} 的画布布局读取失败，使用自动排列：${String(error)}`);
+      return undefined;
+    }
+  };
+
+  const prepareSync = async (model: string, force: boolean, includeLayout: boolean) => {
     const state = useFlowStore.getState();
     const snapshot: ModelProject = { aircraft: state.aircraft, nodes: state.nodes, edges: state.edges,
       subFiles: state.subFiles, xmlFiles: state.xmlFiles };
@@ -708,21 +718,40 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       const content = JSON.stringify({ ...previous, environment: { ...previous.environment, ...environment } }, null, 2);
       if (content !== remote) changes.push({ path, content, remote, dirty: true, category: 'environment' });
     }
-    return { model, snapshot, documents, changes, assets, assetSource };
+    const layoutPath = editorLayoutPath(model);
+    const layout = includeLayout ? serializeEditorLayout(snapshot, model) : undefined;
+    if (layout !== undefined) {
+      parseEditorLayout(layout, model);
+      const remote = await readSimulatorEditorLayout(model);
+      if (layout !== remote) changes.push({ path: layoutPath, content: layout, remote, dirty: true, category: 'layout' });
+    }
+    const destinations = new Map<string, string>();
+    for (const { path } of changes) {
+      const folded = path.toLowerCase();
+      const previous = destinations.get(folded);
+      if (previous && previous !== path) {
+        throw new Error(`本次有两个仅大小写不同的写入路径：${previous}、${path}。仿真机可能将它们识别为同一文件。`);
+      }
+      destinations.set(folded, path);
+    }
+    return { model, snapshot, documents, changes, assets, assetSource, layout };
   };
 
-  const runModelSync = async (model: string, force = false): Promise<boolean> => {
+  const runModelSync = async (model: string, force = false, includeLayout = false): Promise<boolean> => {
     if (syncInFlight.current) throw new Error('模型 XML 对比或保存正在进行，请先完成当前操作。');
     syncInFlight.current = true;
     setSyncError('');
     setLoading(true);
     try {
-      const plan = await prepareSync(model, force);
+      const plan = await prepareSync(model, force, includeLayout);
       // Import packages can contain aircraft-relative companion paths. The
       // reviewed changes already use their final destinations on the SD card.
       const ownedPaths = plan.documents.map(file => file.path).filter(path => /^(aircraft|engine|systems|config)\//.test(path));
       const versionPaths = [...new Set([...ownedPaths, ...plan.changes.map(file => file.path)])];
       const previousCommit = pendingVersion.current.get(model);
+      const layoutChange = plan.changes.find(file => file.category === 'layout');
+      const layoutOnly = layoutChange && plan.changes.length === 1 && !plan.assets.length;
+      let revision: ModelRevision | undefined;
       if (plan.changes.length || plan.assets.length) {
         setLoading(false);
         const note = await new Promise<string | null>(resolve => setSyncReview({
@@ -732,35 +761,62 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
         if (note === null) throw Object.assign(new Error('已取消保存，本地修改尚未同步到仿真机。'), { name: 'ModelSyncCancelledError' });
         setLoading(true);
         if (!isRemoteUploadEnabled()) throw Object.assign(new Error('请在本地配置中开启“允许写入仿真机模型”。'), { name: 'ModelSyncRequiredError' });
-        if (modelSyncFingerprint(useFlowStore.getState()) !== modelSyncFingerprint(plan.snapshot)) {
+        const current = useFlowStore.getState();
+        if (modelSyncFingerprint(current) !== modelSyncFingerprint(plan.snapshot) ||
+            plan.layout !== undefined && serializeEditorLayout(current, model) !== plan.layout) {
           throw new Error('对比期间模型已变化，请重新对比后保存。');
         }
-        if (plan.changes.length) {
+        if (layoutOnly) {
+          const paths = [...new Set([...(previousCommit?.paths ?? []), ...versionPaths])];
+          pendingVersion.current.set(model, { note: note.trim(), paths, layoutOnly: true });
+          revision = await saveSimulatorEditorLayout(model, paths, layoutChange.content, layoutChange.remote, note);
+          pendingVersion.current.delete(model);
+        } else if (plan.changes.length) {
           pendingVersion.current.set(model, { note: note.trim(), paths: previousCommit?.paths });
           await captureModelVersion(model, versionPaths, '', 'before');
-        }
-        // Recheck all reviewed files before the first write so another writer
-        // cannot silently invalidate the comparison the user approved.
-        for (const file of plan.changes) {
-          if (await loadRemoteXmlForReview(file.path) !== file.remote) throw new Error(`${file.path} 在对比后已变化，请重新对比。`);
+          // Layout is checked at the end of a mixed batch, immediately before writing it.
+          for (const file of plan.changes) {
+            if (file !== layoutChange && await loadRemoteXmlForReview(file.path) !== file.remote) {
+              throw new Error(`${file.path} 在对比后已变化，请重新对比。`);
+            }
+          }
         }
       }
       const verified = new Map<string, string>();
-      let uploaded = false;
-      for (const file of plan.changes) {
+      let uploaded = Boolean(layoutOnly);
+      const upload = async (file: RemoteXmlChange) => {
         const result = file.path.endsWith('.json')
           ? { uploaded: (await ftpUploadSimConfig(file.path, file.content, true)).saved }
           : await ftpUploadFile(file.path, file.content, { batchConfirmed: true });
-        const remote = file.path.endsWith('.json') ? await ftpDownloadSimConfig(file.path) : await ftpDownloadXml(file.path);
-        if (file.path.endsWith('.json') ? remote.content !== file.content : comparableXml(remote.content) !== comparableXml(file.content)) throw new Error(`${file.path} 回读不一致，仍保留待保存状态。`);
+        // The layout transport already verifies the exact final bytes.
+        if (file !== layoutChange) {
+          const remote = file.path.endsWith('.json') ? await ftpDownloadSimConfig(file.path) : await ftpDownloadXml(file.path);
+          if (file.path.endsWith('.json') ? remote.content !== file.content : comparableXml(remote.content) !== comparableXml(file.content)) throw new Error(`${file.path} 回读不一致，仍保留待保存状态。`);
+        }
         verified.set(file.path, file.content);
         uploaded ||= result.uploaded;
+      };
+      const mainPath = mainXmlPath(plan.snapshot, model);
+      const mainChange = plan.changes.find(file => file.path === mainPath);
+      for (const file of plan.changes) {
+        if (file !== layoutChange && file !== mainChange) await upload(file);
       }
       if (plan.assets.length) {
         const result = await ftpUploadModelAssets(plan.assetSource, model, plan.assets.map(file => file.name));
         const expected = plan.assets.map(file => `/mnt/sdcard/jsbsim/aircraft/${model}/${file.name}`);
         if (JSON.stringify(result.files) !== JSON.stringify(expected)) throw new Error('模型资源上传结果与源目录不一致');
         uploaded = true;
+      }
+      if (mainChange) await upload(mainChange);
+      if (layoutChange && !layoutOnly) {
+        if (await readSimulatorEditorLayout(model) !== layoutChange.remote) {
+          throw new Error(`${layoutChange.path} 在保存期间已变化，请重新对比。`);
+        }
+        await upload(layoutChange);
+      }
+      const pendingCommit = pendingVersion.current.get(model);
+      if (pendingCommit && plan.changes.length) {
+        pendingCommit.paths = [...new Set([...(pendingCommit.paths ?? []), ...versionPaths])];
       }
       const directories = new Map<string, string[]>();
       for (const path of [...verified.keys(), ...plan.assets.map(file => `aircraft/${model}/${file.name}`)]) {
@@ -772,12 +828,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
         }
         if (!directories.get(parent)!.includes(name)) throw new Error(`回读成功但目录中找不到 ${path}，请检查 SD 文件系统。`);
       }
-      const pendingCommit = pendingVersion.current.get(model);
-      if (pendingCommit && plan.changes.length) {
-        pendingCommit.paths = [...new Set([...(pendingCommit.paths ?? []), ...versionPaths])];
-      }
-      let revision: ModelRevision | undefined;
-      if (pendingCommit?.paths) {
+      if (pendingCommit?.paths && (!pendingCommit.layoutOnly || includeLayout)) {
         try {
           revision = await captureModelVersion(model, pendingCommit.paths, pendingCommit.note, 'saved');
           pendingVersion.current.delete(model);
@@ -812,7 +863,8 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       modelStorage.setItem('jsbsim-remote-model', model);
       onAssignInstanceModel?.(activeInstance, model);
       setRemoteBaseline(model, projectFingerprint(baseline));
-      onLog?.(`[${new Date().toLocaleTimeString()}] ${uploaded ? `已写入并回读确认 ${verified.size} 个 XML` : '本机 XML 与仿真机一致'}：${model}${revision?.number ? ` · 已提交 v${revision.number}` : ''}`);
+      const verifiedCount = verified.size + plan.assets.length + Number(Boolean(layoutOnly));
+      onLog?.(`[${new Date().toLocaleTimeString()}] ${uploaded ? `已写入并回读确认 ${verifiedCount} 个文件` : '已核对的文件与仿真机一致'}：${model}${revision?.number ? ` · 已提交 v${revision.number}` : ''}`);
       return uploaded;
     } catch (error: any) {
       setSyncError(error?.name === 'ModelSyncCancelledError' ? '' : error?.message || String(error));
@@ -824,7 +876,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   };
 
   const handleSaveToSimulator = async () => {
-    try { await runModelSync(syncModel); }
+    try { await runModelSync(syncModel, false, true); }
     catch (error: any) { if (error.name !== 'ModelSyncCancelledError') alert(`保存到仿真机失败：${error.message || error}`); }
   };
 
@@ -838,8 +890,11 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       const snapshot: ModelProject = { aircraft: state.aircraft, nodes: state.nodes, edges: state.edges,
         subFiles: state.subFiles, xmlFiles: state.xmlFiles };
       const fingerprint = modelSyncFingerprint(snapshot), context = pullContext.current;
+      const currentLayout = snapshot.nodes.length ? serializeEditorLayout(snapshot, syncModel) : null;
       const checkCurrent = () => {
-        if (pullContext.current !== context || modelSyncFingerprint(useFlowStore.getState()) !== fingerprint) {
+        const current = useFlowStore.getState();
+        if (pullContext.current !== context || modelSyncFingerprint(current) !== fingerprint ||
+            (current.nodes.length ? serializeEditorLayout(current, syncModel) : null) !== currentLayout) {
           throw new Error('拉取或对比期间上位机模型已变化，请重新拉取并对比。');
         }
       };
@@ -851,11 +906,18 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       const hardware = new Map<string, string>();
       const onSource = (path: string, content: string) => { hardware.set(path, content); };
       const data = await withEnvironment(await withPwmCaptures(await withSerialSensors(await loadAircraft(model), model, onSource), model, onSource), model);
+      const layout = layoutForLoad(data, model);
       if (!Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.sourceXml ||
           !data.xmlFiles?.some((file: any) => file.category === 'main')) {
         throw new Error('仿真机返回的模型不完整，无法覆盖上位机模型。');
       }
       const incoming = await prepareModelXml(data, data, model, { generateXml, generateSubfile });
+      if (currentLayout !== null && !data.editorLayoutError) {
+        local.push({ path: editorLayoutPath(syncModel), content: currentLayout, category: 'layout', dirty: false });
+      }
+      if (typeof data.editorLayout === 'string') {
+        incoming.push({ path: editorLayoutPath(model), content: data.editorLayout, category: 'layout', dirty: false });
+      }
       for (const [path, content] of hardware) {
         const file = incoming.find(file => file.path === path);
         if (file) file.content = content;
@@ -884,7 +946,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
         'jsbsim-import-assets', 'jsbsim-import-directory', 'jsbsim-cache-version', remoteBaselineKey(model)];
       const cache = keys.map(key => [key, modelStorage.getItem(key)] as const);
       try {
-        loadProject(data);
+        loadProject({ ...data, editorLayout: layout });
         const saved = projectFingerprint(useFlowStore.getState());
         modelStorage.setItem('jsbsim-project', saved);
         modelStorage.setItem('jsbsim-raw-xml', data.sourceXml);
@@ -1035,7 +1097,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     // differ (for example c172r.xml may contain the internal name c172).
     // The requested remote path is therefore the model identity; do not
     // reject a valid model just because those two names differ.
-    loadProject(data);
+    loadProject({ ...data, editorLayout: layoutForLoad(data, model) });
     // Keep the remote directory ID as the launch target; the parsed XML may
     // expose a different human-readable fdm_config name.
     setLibrarySimulationModel(model);
@@ -1354,7 +1416,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
           <button className="primary" onClick={() => pullReview.resolve(true)}>确认覆盖上位机模型</button>
         </footer>} />}
       {syncReview && <XmlSourceBrowser documents={syncReview.changes}
-        title="对比并保存到仿真机" subtitle={`${syncReview.changes.length} 个 XML 将写入；请逐项查看本机编辑结果与仿真机版本的差异`}
+        title="对比并保存到仿真机" subtitle={`${syncReview.changes.length} 个文件将写入；请逐项查看本机编辑结果与仿真机版本的差异`}
         remoteContents={Object.fromEntries(syncReview.changes.map(file => [file.path, file.remote]))}
         onClose={() => syncReview.resolve(null)}
         footer={<footer className="model-sync-review-footer">
@@ -1505,7 +1567,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
             const modelName = String(loaded?.model || loaded?.aircraft?.name || '').trim();
             const data = modelName ? await withEnvironment(await withPwmCaptures(await withSerialSensors(loaded, modelName), modelName), modelName) : loaded;
             if (signal.aborted) return;
-            loadProject(data);
+            loadProject({ ...data, editorLayout: layoutForLoad(data, modelName) });
             if (data.sourceXml) modelStorage.setItem('jsbsim-raw-xml', data.sourceXml);
             if (data.referenceFiles) modelStorage.setItem('jsbsim-reference-files', JSON.stringify(data.referenceFiles));
             modelStorage.removeItem('jsbsim-import-assets');

@@ -1,12 +1,20 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { displayNumber } from '../../utils/displayNumber';
 import type { NodeProps } from '@xyflow/react';
 import OperatorBlock from './OperatorBlock';
 import type { ExprTable } from '../../types';
+import { buildInlineFunctionDiagram } from '../../utils/inlineFunctionDiagram';
+import InlineFunctionBlock from './InlineFunctionBlock';
 
 function SignalBlockNode(node: NodeProps) {
   const d = node.data as any;
-  const functional = ['function', 'fcs_function'].includes(d.itemType);
+  const functional = ['function', 'fcs_function'].includes(d.itemType) || (d.inlineTables && d.itemType === 'aero_table');
+  const indices = useMemo(() => d.diagramInputIndices ?? (d.inputs || []).map((_: string, i: number) => i),
+    [d.diagramInputIndices, d.inputs]);
+  const diagram = useMemo(() => functional && d.expression?.kind
+    ? buildInlineFunctionDiagram(d.expression, indices, d.inlineTables) : undefined, [functional, d.expression, indices, d.inlineTables]);
+  if (diagram) return <InlineFunctionBlock node={node} diagram={diagram}
+    title={d.inlineTables ? d.name : undefined} caption={d.inlineTables ? d.name?.split('/').pop() : undefined} />;
   let kind = functional ? d.expression?.kind || 'function' : d.itemType;
   const scalar = (v: any) => v && typeof v === 'object' ? v.value ?? v['#text'] : v;
   const bound = (v: any) => {
@@ -35,8 +43,7 @@ function SignalBlockNode(node: NodeProps) {
     ? `${name}\n${(d.inputs || []).join(', ')} → 查表结果（双击查看数据）`
     : d.itemType === 'actuator'
     ? `${name || '执行器'}\n${clipOnly ? `限幅 ${range}` : '执行器：按配置处理输入信号'}` : name;
-  const inputIndices: number[] = kind === 'constant' ? []
-    : d.diagramInputIndices || (d.inputs || []).map((_: string, i: number) => i);
+  const inputIndices: number[] = kind === 'constant' ? [] : indices;
   const table = d.expression?.kind === 'table' ? d.expression as ExprTable : undefined;
   return <OperatorBlock node={node} kind={kind} value={value} table={table} title={title} caption={name?.split('/').pop() || d.meta?.label}
     inputs={inputIndices.map((i: number) => ({ id: `in-${i}`, title: d.inputs[i] }))}>

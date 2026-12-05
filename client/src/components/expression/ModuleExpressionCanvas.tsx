@@ -4,7 +4,7 @@ import { useState, useCallback, useRef, useMemo, useEffect, Component, type Reac
 import {
   ReactFlow, Background, Controls, MiniMap, SelectionMode,
   ReactFlowProvider, ConnectionMode,
-  addEdge, type Node, type Edge, type Connection, type ReactFlowInstance,
+  addEdge, type Node, type Edge, type Connection, type NodeChange, type ReactFlowInstance,
   applyNodeChanges, applyEdgeChanges,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -14,7 +14,7 @@ import {
 } from '../../utils/expressionConverter';
 import {
   buildSignalGraph, graphToChannels, SINGLE_INPUT_TYPES, COMPONENT_META,
-  assignSignalEdgeRouting, collectPropertyNodes, insertProductTables,
+  assignSignalEdgeRouting, collectPropertyNodes, hideFunctionSignalLabels, insertProductTables, setFunctionInputs,
 } from '../../utils/signalGraph';
 import SignalEdge from './SignalEdge';
 import { MonitorGraphProvider, useMonitorGraph, monitorNodeTypes, MonitorBranch, PlainSignalEdge } from '../monitor/MonitorGraph';
@@ -23,11 +23,14 @@ import { useSignalMonitorStore } from '../../store/signalMonitorStore';
 import { addScopeInView } from '../monitor/scopePlacement';
 import { SignalEdgeActionsContext } from './signalEdgeActions';
 import type { Bendpoint } from '../edges/bendpoints';
-import { layoutSignalGraph } from '../../utils/signalLayout';
-import { routeSignalGraph } from '../../utils/signalRouting';
+import { layoutAeroAxis, savedAeroRoutesAreClear } from '../../utils/aeroAxisLayout';
+import { layoutSignalGraph, type SignalRoute } from '../../utils/signalLayout';
+import { optimizeSignalLayout, routeSignalGraph } from '../../utils/signalRouting';
+import { alignSignalPorts } from '../../utils/alignSignalPorts';
 import { canvasLayoutNeedsRepair } from '../../utils/canvasLayoutIntegrity';
 import { pendingOperatorIds } from './pendingOperators';
 import FunctionBlockNode from './FunctionBlockNode';
+import { FunctionConstantChangeContext, functionConstants } from './InlineFunctionBlock';
 import SignalBlockNode from './SignalBlockNode';
 import SignalEndNode from './SignalEndNode';
 import ExpressionPalette from './ExpressionPalette';
@@ -36,6 +39,8 @@ import ComponentPropertyPanel from './ComponentPropertyPanel';
 import ExpressionEditor from './ExpressionEditor';
 import LutTablePreview from './LutTablePreview';
 import FormulaNotebook from './FormulaNotebook';
+import AeroModuleCanvas from './AeroModuleCanvas';
+import { aeroAxisChannels, aeroAxisInfo, aeroAxisLayout, findAeroAxisSource } from '../../utils/aeroCanvas';
 import SignalPathInput from '../SignalPathInput';
 import NodeContextMenu from '../NodeContextMenu';
 import { moduleIsDisabled } from '../../utils/disabledXml';
@@ -70,7 +75,7 @@ interface ModuleExpressionCanvasProps {
   topLevelProps?: string[];
   propertyDefinitions?: { name: string; attrs?: Record<string, string> }[];
   onPropertyValueChange?: (name: string, value: string) => void;
-  onChannelsChange?: (channels: any[]) => void;
+  onChannelsChange?: (channels: any[], axis?: string) => void;
   onBack: () => void;
   title?: string;
   mode?: 'expr' | 'signal';
@@ -82,11 +87,12 @@ interface ModuleExpressionCanvasProps {
    *  so each model remembers its own tidy arrangement. */
   modelId?: string;
   initialLayout?: Record<string, { x: number; y: number }>;
-  onLayoutChange?: (layout: Record<string, { x: number; y: number }>) => void;
+  onLayoutChange?: (layout: Record<string, { x: number; y: number }>, axis?: string) => void;
   onInit?: (instance: ReactFlowInstance) => void;
   initialOpenComponentId?: string;
   findPropertySource?: (signal: string) => { label: string } | null;
   onOpenPropertySource?: (signal: string) => void;
+  aero?: boolean;
 }
 
 function withInitialPropertyValues(nodes: Node[], definitions: ModuleExpressionCanvasProps['propertyDefinitions']): Node[] {
@@ -215,6 +221,16 @@ function buildMergedGraph(expressions: ModuleExpression[]) {
 // rebuild: their internal edges are carried over and their block nodes are kept.
 function recomputeGraph(nodes: any[], prevEdges: any[] = []): { nodes: any[]; edges: any[] } {
   const comps = nodes.filter(n => n.data?.kind === 'component').map(n => ({ ...n, data: { ...n.data } }));
+  for (const { data } of comps) {
+    delete data.diagramInputIndices;
+    if (!data.expression) continue;
+    // Keep the expression and port list in sync so editing a constant or
+    // opening the full editor cannot restore an old signal after a rewire.
+    const refs = collectPropertyNodes(data.expression).filter(ref => ref.name);
+    if (refs.some((ref, index) => data.inputs?.[index] && data.inputs[index] !== ref.name)) {
+      data.expression = setFunctionInputs(structuredClone(data.expression), data.inputs);
+    }
+  }
   const exprNodes = nodes.filter(n => n.data?.kind === 'exprBlock');
   // Expanded function: ownerId -> subgraph root node; ownerId -> leaf (signal inlet) nodes.
   const expandedOf = new Map<string, any>();
@@ -323,6 +339,7 @@ function recomputeGraph(nodes: any[], prevEdges: any[] = []): { nodes: any[]; ed
     if (e.data?.kind === 'expr-internal' && alive.has(e.source) && alive.has(e.target)) edges.push(e);
   }
   insertProductTables(finalNodes, edges, nodes);
+  hideFunctionSignalLabels(finalNodes, edges);
   // Preserve signal-edge waypoints (bendpoints) across the rebuild, keyed by edge id.
   const prevBp = new Map<string, Bendpoint[]>();
   for (const e of prevEdges) {
@@ -359,10 +376,42 @@ const COMPONENT_PALETTE = [
 ];
 
 export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProps) {
+  if (!props.aero) return <ModuleExpressionEditor {...props} />;
+  const channels = props.channels ?? [];
+  return <AeroModuleCanvas channels={channels} title={props.title} disabled={props.moduleDisabled} onBack={props.onBack}
+    renderCanvas={(navigation, view, openAxis) => {
+      if (!view) return <ModuleExpressionEditor key="full" {...props} navigation={navigation} />;
+      const { axis, selectedId } = view;
+      const axisInfo = aeroAxisInfo(axis);
+      const producer = (signal: string) => findAeroAxisSource(channels, axis, signal);
+      return <ModuleExpressionEditor key={`axis:${axis}`} {...props} navigation={navigation} aeroAxis={axis}
+        title={`${props.title || '气动系数数据流'} · ${axisInfo.label}`}
+        modelId={`${props.modelId || 'aero'}/axis/${encodeURIComponent(axis)}`}
+        channels={aeroAxisChannels(channels, axis)}
+        baselineChannels={props.baselineChannels ? aeroAxisChannels(props.baselineChannels, axis) : props.baselineChannels}
+        initialLayout={aeroAxisLayout(props.initialLayout, axis)}
+        initialSelectedNodeId={selectedId}
+        findPropertySource={signal => {
+          const source = producer(signal);
+          return source ? { label: aeroAxisInfo(source.axis).label } : props.findPropertySource?.(signal) ?? null;
+        }}
+        onOpenPropertySource={signal => {
+          const source = producer(signal);
+          if (source) openAxis(source.axis, source.id);
+          else props.onOpenPropertySource?.(signal);
+        }} />;
+    }} />;
+}
+
+function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
+  navigation?: ReactNode;
+  aeroAxis?: string;
+  initialSelectedNodeId?: string;
+}) {
   const {
     expressions = [], onChange, channels = [], topLevelProps = [],
     onChannelsChange, onBack, title, mode, embedded = false,
-    initialLayout, onLayoutChange,
+    initialLayout, onLayoutChange, aeroAxis,
   } = props;
   const isSignal = mode === 'signal' || mode !== 'expr' && props.channels != null;
   const hasFormulaView = mode === 'signal' || props.channels != null;
@@ -371,7 +420,8 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
     // Build identities/wiring immediately; measured, port-aware placement is
     // asynchronous below. A saved layout must never pay for a discarded Dagre
     // layout (especially with hundreds of operators).
-    const g = isSignal ? buildSignalGraph(channels, topLevelProps, { layout: false }) : buildMergedGraph(expressions);
+    const g = isSignal ? buildSignalGraph(channels, topLevelProps, { layout: false, inlineTables: aeroAxis !== undefined })
+      : buildMergedGraph(expressions);
     if (isSignal) g.nodes = withInitialPropertyValues(g.nodes, props.propertyDefinitions);
     // Restore saved positions for this model, if any.
     if (initialLayout) {
@@ -428,8 +478,10 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
 
   const [nodes, setNodes] = useState<Node[]>(initial.nodes);
   const [edges, setEdges] = useState<Edge[]>(initial.edges);
+  const [draggedRoutes, setDraggedRoutes] = useState<ReadonlyMap<string, SignalRoute>>();
+  const draggingSegment = draggedRoutes !== undefined;
   const rootIdsRef = useRef<Record<string, string>>((initial as { rootIds?: Record<string, string> }).rootIds || {});
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(props.initialSelectedNodeId ?? null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
   const [disabledChanged, setDisabledChanged] = useState(false);
@@ -457,6 +509,10 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
   const pendingIds = useMemo(() => props.baselineChannels === undefined ? new Set<string>() : pendingOperatorIds(nodes, props.baselineChannels), [nodes, props.baselineChannels]);
   const disabledView = useMemo(() => disabledGraph(nodes, edges, props.moduleDisabled), [nodes, edges, props.moduleDisabled]);
   const monitor = useMonitorGraph(props.modelId || props.title || 'module', disabledView.nodes, disabledView.edges);
+  const displayedEdges = useMemo(() => draggedRoutes ? monitor.edges.map(edge => {
+    const route = draggedRoutes.get(edge.id);
+    return route ? { ...edge, data: { ...edge.data, elkRoute: route, routingBlocked: false } } : edge;
+  }) : monitor.edges, [monitor.edges, draggedRoutes]);
   const displayedNodes = useMemo(() => monitor.nodes.map(node => pendingIds.has(node.id) ? { ...node, data: { ...node.data, pendingSync: true } } : node), [monitor.nodes, pendingIds]);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
@@ -511,8 +567,8 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
       if (e.data?.elkRoute) elkRoutes[e.id] = e.data.elkRoute;
     }
     if (Object.keys(elkRoutes).length) (layout as any).__elkRoutes = elkRoutes;
-    onLayoutChangeRef.current(layout);
-  }, []);
+    onLayoutChangeRef.current(layout, aeroAxis);
+  }, [aeroAxis]);
 
   // ── Signal-mode commit (recompute edges + report channel changes) ──
   const commitSignal = useCallback((nextNodes: any[]) => {
@@ -527,10 +583,10 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
     const serialized = JSON.stringify(ch);
     if (serialized !== committedChannelsRef.current) {
       committedChannelsRef.current = serialized;
-      onChannelsChange?.(ch);
+      onChannelsChange?.(ch, aeroAxis);
     }
     persistLayout();
-  }, [onChannelsChange, persistLayout, propertyValuesKey, props.moduleDisabled]);
+  }, [onChannelsChange, persistLayout, propertyValuesKey, props.moduleDisabled, aeroAxis]);
 
   const toggleDisabled = useCallback((id: string, channel = false) => {
     const target = nodesRef.current.find(node => node.id === id);
@@ -560,20 +616,34 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
       return next;
     });
   }, []);
-  const updateFanoutRoute = useCallback((source: string, sourceHandle: string | null | undefined, routeX: number) => {
-    setEdges(prev => {
-      const next = prev.map(e => (e.source === source && e.sourceHandle === sourceHandle)
-        ? { ...e, data: { ...(e.data || {}), routeX, routeLocked: true } }
-        : e);
-      edgesRef.current = next;
-      return next;
-    });
+  const previewDraggedRoutes = useCallback((routes?: ReadonlyMap<string, SignalRoute>) => {
+    if (routes) {
+      layoutAbort.current?.abort();
+      routingAbort.current?.abort();
+    }
+    setDraggedRoutes(routes);
   }, []);
-  const persistBendpoints = useCallback(() => {
+  const commitDraggedRoutes = useCallback((routes: ReadonlyMap<string, SignalRoute>) => {
+    const current = edgesRef.current;
+    const fullyRouted = lastRoutedKey.current === signalRoutingKey(nodesRef.current, current);
+    const next = current.map(edge => {
+      const route = routes.get(edge.id);
+      if (!route) return edge;
+      const previous = (edge.data?.elkRoute as SignalRoute | undefined)?.points;
+      const moved = !previous || previous.length !== route.points.length || route.points.some((point, i) =>
+        Math.hypot(point.x - previous[i].x, point.y - previous[i].y) >= .05);
+      return { ...edge, data: { ...edge.data, elkRoute: route,
+        ...(moved ? { bendpoints: route.points.slice(1, -1), routingBlocked: false } : {}) } };
+    });
+    edgesRef.current = next;
+    if (fullyRouted) lastRoutedKey.current = signalRoutingKey(nodesRef.current, next);
+    setEdges(next);
+    setDraggedRoutes(undefined);
     persistLayout();
   }, [persistLayout]);
-  const signalEdgeActions = useMemo(() => ({ updateBendpoints: updateEdgeBendpoints, updateFanoutRoute, persistBendpoints }),
-    [updateEdgeBendpoints, updateFanoutRoute, persistBendpoints]);
+  const signalEdgeActions = useMemo(() => ({
+    updateBendpoints: updateEdgeBendpoints, previewDraggedRoutes, commitDraggedRoutes, persistBendpoints: persistLayout,
+  }), [updateEdgeBendpoints, previewDraggedRoutes, commitDraggedRoutes, persistLayout]);
 
   // ── In-canvas function expansion (Simulink-style operator subgraph) ──
   // Collapse: rebuild the expression from the subgraph (source of truth) and
@@ -712,13 +782,22 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
     }
   }, [onChange]);
 
-  // ── Expr-mode handlers ──
-  const onNodesChange = useCallback((changes: any) => {
-    if (changes.some((c: any) => c.type === 'position' || c.type === 'remove' || c.type === 'dimensions' && c.resizing)) {
+  const signalDragInProgress = useRef(false);
+  const onNodesChange = useCallback((changes: NodeChange[]) => {
+    const instance = rfInstance.current;
+    if (isSignal && instance && changes.some(change => change.type === 'position')) {
+      const dragging = changes.some(change => change.type === 'position' && change.dragging);
+      if (dragging || signalDragInProgress.current) {
+        changes = alignSignalPorts(changes, edgesRef.current, instance.getInternalNode, instance.getZoom());
+      }
+      signalDragInProgress.current = dragging;
+    }
+    if (changes.some(c => c.type === 'position' || c.type === 'remove' || c.type === 'dimensions' && c.resizing)) {
       // Moving any obstacle invalidates the automatically routed paths.
       layoutRequest.current++;
       layoutAbort.current?.abort();
       routingAbort.current?.abort();
+      lastRoutedKey.current = '';
       setLayoutBusy(false);
       setPlacing(false);
       setEdges(es => {
@@ -732,7 +811,7 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
       nodesRef.current = next;
       return next;
     });
-  }, []);
+  }, [isSignal]);
   const onNodeDragStop = useCallback((_: unknown, node: Node, draggedNodes: Node[] = []) => {
     if ([node, ...draggedNodes].every(item => item.type === 'monitorScope' || item.type === 'monitorTap')) return;
     if (isSignal) {
@@ -759,9 +838,11 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
     setLayoutError('');
     try {
       const bounds = rfWrapper.current;
+      const aspectRatio = bounds ? bounds.clientWidth / Math.max(1, bounds.clientHeight) : 1.6;
+      const axisLayout = isSignal && aeroAxis !== undefined
+        ? layoutAeroAxis(inputNodes, inputEdges, instance.getInternalNode) : undefined;
       const placed = isSignal
-        ? await layoutSignalGraph(inputNodes, inputEdges, instance.getInternalNode,
-          bounds ? bounds.clientWidth / Math.max(1, bounds.clientHeight) : 1.6, controller.signal)
+        ? axisLayout ?? await layoutSignalGraph(inputNodes, inputEdges, instance.getInternalNode, aspectRatio, controller.signal)
         : buildMergedGraph(expressions);
       if (request !== layoutRequest.current) return;
       // Publish complete measured placement immediately. Detailed obstacle
@@ -782,11 +863,11 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
       }));
       const placementKey = signalRoutingKey(placed.nodes, placed.edges);
       activeLayoutKey.current = placementKey;
-      let routedEdges = placed.edges;
+      let arranged = placed;
       let routingFailure = '';
-      if (isSignal) {
+      if (isSignal && !axisLayout) {
         try {
-          routedEdges = await routeSignalGraph(placed.nodes, placed.edges, instance.getInternalNode, controller.signal);
+          arranged = await optimizeSignalLayout(placed, instance.getInternalNode, aspectRatio, controller.signal);
         } catch (error) {
           if (controller.signal.aborted) return;
           // ELK already produced a complete layout. Keep it on screen even
@@ -796,13 +877,23 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
         }
       }
       if (request !== layoutRequest.current || signalRoutingKey(nodesRef.current, edgesRef.current) !== placementKey) return;
-      const routes = new Map(routedEdges.map(edge => [edge.id, edge]));
+      if (arranged.nodes !== placed.nodes) {
+        const positions = new Map(arranged.nodes.map(node => [node.id, node.position]));
+        const currentNodes = nodesRef.current.map(node => ({ ...node, position: positions.get(node.id) ?? node.position }));
+        nodesRef.current = currentNodes;
+        setNodes(currentNodes);
+        requestAnimationFrame(() => {
+          if (request === layoutRequest.current) instance.fitView({ padding: 0.08, maxZoom: 1.4, duration: 200 });
+        });
+      }
+      const routes = new Map(arranged.edges.map(edge => [edge.id, edge]));
       const currentEdges = edgesRef.current.map(edge => {
         const routed = routes.get(edge.id);
         return routed ? { ...edge, type: routed.type, data: { ...edge.data, ...routed.data } } : edge;
       });
       edgesRef.current = currentEdges;
       lastRoutedKey.current = signalRoutingKey(nodesRef.current, currentEdges);
+      activeLayoutKey.current = lastRoutedKey.current;
       if (isSignal) setLayoutError(routingFailure || signalRoutingError(currentEdges));
       setEdges(currentEdges);
       persistLayout();
@@ -813,7 +904,7 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
     } finally {
       if (request === layoutRequest.current) { setLayoutBusy(false); setPlacing(false); }
     }
-  }, [isSignal, expressions, persistLayout]);
+  }, [isSignal, aeroAxis, expressions, persistLayout]);
 
   // Reroute after moves, resizes, port edits and saved-layout restoration.
   // Positions remain user-controlled; only the paths are recomputed here.
@@ -828,7 +919,7 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
     }
   }, [routingKey, layoutBusy, placing]);
   useEffect(() => {
-    if (!isSignal || layoutBusy || initializing || !nodes.length ||
+    if (!isSignal || layoutBusy || initializing || draggingSegment || !nodes.length ||
       routingKey === lastRoutedKey.current || nodes.some(n => n.dragging || n.resizing)) {
       setRoutingBusy(false);
       return;
@@ -862,7 +953,7 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
       }
     }, 100);
     return () => { cancelled = true; clearTimeout(timer); controller.abort(); };
-  }, [routingKey, isSignal, layoutBusy, initializing, persistLayout]);
+  }, [routingKey, isSignal, layoutBusy, initializing, draggingSegment, persistLayout]);
 
   // Check complete, measured geometry before accepting a saved layout. Never
   // persist provisional positions or route a partial/overlapping old layout.
@@ -876,7 +967,12 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
       if (instance && nodesRef.current.filter(n => !n.hidden).every(n => instance.getInternalNode(n.id)?.measured?.width)) {
         if (canvasLayoutNeedsRepair(nodesRef.current, initialLayout, instance.getInternalNode)) {
           void handleAutoLayout().finally(() => { if (!cancelled) setInitializing(false); });
-        } else setInitializing(false);
+        } else {
+          if (aeroAxis !== undefined && savedAeroRoutesAreClear(nodesRef.current, edgesRef.current, instance.getInternalNode)) {
+            lastRoutedKey.current = signalRoutingKey(nodesRef.current, edgesRef.current);
+          }
+          setInitializing(false);
+        }
       } else frame = requestAnimationFrame(arrangeWhenMeasured);
     };
     frame = requestAnimationFrame(arrangeWhenMeasured);
@@ -1017,12 +1113,25 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
   // ── Signal-mode: update a component node's data ──
   const updateComponent = useCallback((id: string, patch: any) => {
     if (props.moduleDisabled || moduleIsDisabled(nodesRef.current.find(node => node.id === id)?.data)) return;
+    if (patch.expression && !patch.inputs) {
+      patch = { ...patch, inputs: collectPropertyNodes(patch.expression).map(ref => ref.name).filter(Boolean) };
+    }
     const next = nodesRef.current.map(n => {
       if (n.id !== id) return n;
       return { ...n, data: { ...n.data, ...patch } };
     });
     commitSignal(next);
   }, [commitSignal, props.moduleDisabled]);
+
+  const updateFunctionConstant = useCallback((id: string, index: number, value: number) => {
+    const expression = nodesRef.current.find(node => node.id === id)?.data.expression as ExprNode | undefined;
+    if (!expression || !Number.isFinite(value)) return;
+    const next = JSON.parse(JSON.stringify(expression)) as ExprNode;
+    const constant = functionConstants(next)[index];
+    if (!constant || constant.value === value) return;
+    constant.value = value;
+    updateComponent(id, { expression: next });
+  }, [updateComponent]);
 
   // ── Function expression editing (signal mode) ──
   const [editingExprId, setEditingExprId] = useState<string | null>(null);
@@ -1048,9 +1157,11 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
   const handleAddComponent = useCallback((type: string, dropPosition?: { x: number; y: number }) => {
     if (props.moduleDisabled) return;
     if (type === 'scope') { addScopeInView(props.modelId || props.title || 'module', rfInstance.current, rfWrapper.current, dropPosition); return; }
+    if (aeroAxis !== undefined && type !== 'function') return;
     const meta = COMPONENT_META[type] || { label: type, icon: '•', color: '#64748b' };
     const id = `c-new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const inputs = type === 'constant' ? [] : SINGLE_INPUT_TYPES.has(type) ? [''] : ['', ''];
+    const isFunction = type === 'function' || type === 'fcs_function';
+    const inputs = type === 'constant' || isFunction ? [] : SINGLE_INPUT_TYPES.has(type) ? [''] : ['', ''];
     const compProps: any = {};
     const channel = nodesRef.current.find(node => node.data?.kind === 'component' && node.data.ch === 0)?.data;
     // A constant needs both a value and an output property before it can be
@@ -1075,7 +1186,8 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
       id, type: 'signalBlock', position,
       data: {
         kind: 'component', itemType: type, name, outputSignal: name,
-        inputs, expression: type === 'function' ? { kind: 'value', value: 0 } : undefined,
+        inputs, expression: isFunction ? { kind: 'value', value: 0 } : undefined,
+        ...(aeroAxis !== undefined ? { inlineTables: true } : {}),
         compProps, ch: 0,
         channelDisabled: !!channel?.channelDisabled, channelAttrs: channel?.channelAttrs,
         chName: String(channel?.chName || ''),
@@ -1084,7 +1196,7 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
     };
     commitSignal([...nodesRef.current, newNode]);
     setSelectedNodeId(id);
-  }, [commitSignal]);
+  }, [commitSignal, props.moduleDisabled, props.modelId, props.title, aeroAxis]);
 
   const createFormula = useCallback((name: string, expression: ExprNode) => {
     if (props.moduleDisabled) return;
@@ -1100,11 +1212,12 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
       id, type: 'signalBlock', position: { x: 400, y: 180 + nodesRef.current.length * 16 },
       data: { kind: 'component', itemType: 'function', name, outputSignal: name,
         inputs: collectPropertyNodes(expression).map(property => property.name), expression, compProps: {}, ch, chName, itemIdx: 0,
+        ...(aeroAxis !== undefined ? { inlineTables: true } : {}),
         meta: COMPONENT_META.function, channelDisabled: !!existing?.data.channelDisabled, channelAttrs: existing?.data.channelAttrs },
     };
     commitSignal([...nodesRef.current, node]);
     setSelectedNodeId(id);
-  }, [commitSignal]);
+  }, [commitSignal, props.moduleDisabled, aeroAxis]);
 
   const handleDelete = useCallback(() => {
     if (props.moduleDisabled) return;
@@ -1206,6 +1319,9 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
   const disabledSignals = selectedNode ? disabledView.edges.filter(edge => edge.source === selectedNode.id && edge.data?.moduleDisabled &&
     !moduleIsDisabled(disabledView.nodes.find(node => node.id === edge.target)?.data)).map(edge => String(edge.data?.signal || edge.label || '')).filter(Boolean) : [];
   const missingInputs = disabledView.nodes.find(node => node.id === selectedNodeId)?.data.disabledInputs as string[] | undefined;
+  const selectedInput = aeroAxis !== undefined && selectedNode?.data.signalRole === 'source'
+    ? String(selectedNode.data.signalName || '') : '';
+  const inputSource = selectedInput ? props.findPropertySource?.(selectedInput) : null;
   const selectedExpr = selectedNode?.data?.exprNode as ExprNode | undefined;
   const selectedIsRoot = !!(selectedNode?.data as any)?.isExprRoot;
   const hasExprs = !isSignal && expressions.some(e => e.expression && e.expression.kind);
@@ -1226,12 +1342,13 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
             {formulaView ? '▦ 返回画布' : '✎ 多行公式'}
           </button>}
           {(routingBusy || initializing && !layoutBusy) && <span role="status" style={{ alignSelf: 'center', color: '#64748b', fontSize: 11 }}>{initializing ? '加载画布…' : '整理连线…'}</span>}
-          {!formulaView && <button className="expr-layout-btn" onClick={handleAutoLayout} disabled={layoutBusy} title="紧凑排列模块，按端口整理直角连线">{layoutBusy ? '整理中…' : '⤢ 自动布局'}</button>}
+          {!formulaView && <button className="expr-layout-btn" onClick={handleAutoLayout} disabled={layoutBusy} title="调整模块位置，减少连线交叉、直角拐弯和总长度">{layoutBusy ? '整理中…' : '⤢ 自动布局'}</button>}
           {!formulaView && <button className="expr-fit-btn" onClick={handleFitView} title="适应视图">⊞ 居中</button>}
           <button className="expr-apply-btn" onClick={handleBack}>✓ 完成</button>
         </div>
       </div>
 
+      {props.navigation}
       {layoutError && <div role="status" style={{ padding: '6px 12px', color: '#b45309' }}>{layoutError}</div>}
       {(disabledChanged || props.moduleDisabled) && <div className="module-structure-notice" role="status">
         {props.moduleDisabled ? '所属模块已注释，内部为只读状态。返回主模型可取消注释。' : '注释和取消注释属于结构修改；保存到仿真机并重新加载模型后生效。'}
@@ -1254,7 +1371,7 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
           expandedFnId ? (
             <ExpressionPalette onAddBlock={handleAddExprBlock} />
           ) : (
-            <SignalPalette onAdd={handleAddComponent} />
+            <SignalPalette onAdd={handleAddComponent} functionOnly={aeroAxis !== undefined} />
           )
         ) : (
           <ExpressionPalette onAddBlock={handleAddBlock} />
@@ -1272,9 +1389,10 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
           }}
         >
           <MonitorGraphProvider value={monitor.context}><SignalEdgeActionsContext.Provider value={signalEdgeActions}>
+          <FunctionConstantChangeContext.Provider value={updateFunctionConstant}>
           <ReactFlow
             nodes={displayedNodes}
-            edges={monitor.edges}
+            edges={displayedEdges}
             onNodesChange={changes => { const modelChanges = monitor.filterChanges(changes); if (modelChanges.length) onNodesChange(modelChanges); }}
             onEdgesChange={onEdgesChange}
             onConnect={connection => { if (!monitor.connect(connection)) onConnect(connection); }}
@@ -1296,7 +1414,7 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
             fitViewOptions={{ padding: 0.08, maxZoom: 1.4 }}
             minZoom={0.05}
             deleteKeyCode={null}
-            snapToGrid
+            snapToGrid={!isSignal}
             snapGrid={[20, 20]}
             nodesDraggable={!placing && !initializing}
             nodesConnectable={!placing && !initializing && !props.moduleDisabled}
@@ -1313,6 +1431,7 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
             <Controls />
             <MiniMap />
           </ReactFlow>
+          </FunctionConstantChangeContext.Provider>
           </SignalEdgeActionsContext.Provider></MonitorGraphProvider>
         </div>
 
@@ -1359,6 +1478,7 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
               data={selectedNode.data as any}
               onChange={(patch) => updateComponent(selectedNode.id, patch)}
               onDelete={handleDelete}
+              onConstantChange={(index, value) => updateFunctionConstant(selectedNode.id, index, value)}
               onEditExpression={((selectedNode.data as any).itemType === 'function' || (selectedNode.data as any).itemType === 'fcs_function')
                 ? () => setEditingExprId(selectedNode.id) : (selectedNode.data as any).itemType === 'aero_table'
                   ? () => setLutPreviewId(selectedNode.id) : undefined}
@@ -1393,6 +1513,8 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
                   <InitialPropertyValue key={name} value={value}
                     onChange={next => props.onPropertyValueChange?.(name, next)} />;
               })()}
+              {inputSource && props.onOpenPropertySource && <button type="button" className="expr-fit-btn"
+                onClick={() => props.onOpenPropertySource?.(selectedInput)}>定位来源 · {inputSource.label}</button>}
               <p className="signal-panel-hint">修改变量名会更新同名连线；初始值保存到仿真机后，在下次加载模型时生效。</p>
             </div>
           ) : isSignal ? (
@@ -1484,13 +1606,13 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
 }
 
 // ── Signal-mode component palette ────────────────────────────────────────────
-function SignalPalette({ onAdd }: { onAdd: (type: string) => void }) {
+function SignalPalette({ onAdd, functionOnly }: { onAdd: (type: string) => void; functionOnly?: boolean }) {
   return (
     <div className="expr-palette">
       <div className="expr-palette-title">组件</div>
       <button className="expr-palette-item monitor-palette-button" draggable onDragStart={event => { event.dataTransfer.setData('application/signal-component', 'scope'); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => onAdd('scope')}><AviationIcon type="scope" size={17} /> 示波器 Scope</button>
       <div className="expr-palette-items">
-        {COMPONENT_PALETTE.map(type => {
+        {(functionOnly ? ['function'] : COMPONENT_PALETTE).map(type => {
           const meta = COMPONENT_META[type] || { label: type, icon: '•', color: '#64748b' };
           return (
             <button

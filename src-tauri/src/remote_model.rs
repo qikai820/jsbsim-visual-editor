@@ -13,7 +13,25 @@ pub struct RemoteXml {
     pub xml: String,
 }
 
-fn push_reference(element: &BytesStart<'_>, output: &mut Vec<String>) -> Result<(), String> {
+#[derive(Clone, Copy)]
+enum ReferenceKind {
+    Propulsion,
+    System,
+    Other,
+}
+
+struct Reference {
+    name: String,
+    kind: ReferenceKind,
+    optional: bool,
+}
+
+fn push_reference(element: &BytesStart<'_>, output: &mut Vec<Reference>) -> Result<(), String> {
+    let kind = match element.local_name().as_ref() {
+        b"engine" | b"thruster" => ReferenceKind::Propulsion,
+        b"system" => ReferenceKind::System,
+        _ => ReferenceKind::Other,
+    };
     for attr in element.attributes() {
         let attr = attr.map_err(|error| error.to_string())?;
         if attr.key.as_ref() != b"file" {
@@ -26,17 +44,17 @@ fn push_reference(element: &BytesStart<'_>, output: &mut Vec<String>) -> Result<
         // JSBSim also uses file= for non-XML output paths.
         if !file.is_empty() && (!file.contains('.') || file.to_ascii_lowercase().ends_with(".xml"))
         {
-            output.push(file.to_string());
+            output.push(Reference {
+                name: file.to_string(),
+                kind,
+                optional: false,
+            });
         }
     }
     Ok(())
 }
 
-fn references(xml: &str) -> Result<Vec<(String, bool)>, String> {
-    references_depth(xml, 0)
-}
-
-fn references_depth(xml: &str, depth: usize) -> Result<Vec<(String, bool)>, String> {
+fn references(xml: &str, depth: usize) -> Result<Vec<Reference>, String> {
     if depth > 64 {
         return Err("已注释模块嵌套层数过多".into());
     }
@@ -46,19 +64,17 @@ fn references_depth(xml: &str, depth: usize) -> Result<Vec<(String, bool)>, Stri
     loop {
         match reader.read_event_into(&mut buffer) {
             Ok(Event::Start(element) | Event::Empty(element)) => {
-                let mut files = Vec::new();
-                push_reference(&element, &mut files)?;
-                output.extend(files.into_iter().map(|file| (file, false)));
+                push_reference(&element, &mut output)?;
             }
             Ok(Event::Comment(comment)) => {
                 if let Some(payload) = crate::disabled_xml::decode_disabled_comment(
                     &String::from_utf8_lossy(&comment),
                 )? {
-                    output.extend(
-                        references_depth(&payload, depth + 1)?
-                            .into_iter()
-                            .map(|(file, _)| (file, true)),
-                    );
+                    let mut disabled = references(&payload, depth + 1)?;
+                    for reference in &mut disabled {
+                        reference.optional = true;
+                    }
+                    output.extend(disabled);
                 }
             }
             Ok(Event::Eof) => break,
@@ -119,8 +135,8 @@ pub fn separate_hil_sensor_endpoint(xml: &str) -> Result<Option<(String, u16)>, 
     Ok(sensor_endpoint.filter(|(_, port)| Some(*port) != input_port && input_port.is_some()))
 }
 
-fn candidates(model: &str, parent: &str, reference: &str) -> Result<Vec<String>, String> {
-    let raw = reference.trim().replace('\\', "/");
+fn candidates(model: &str, parent: &str, reference: &Reference) -> Result<Vec<String>, String> {
+    let raw = reference.name.trim().replace('\\', "/");
     let parts: Vec<&str> = raw.split('/').collect();
     if parts.iter().any(|part| {
         part.is_empty()
@@ -130,7 +146,7 @@ fn candidates(model: &str, parent: &str, reference: &str) -> Result<Vec<String>,
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
     }) {
-        return Err(format!("无效的模型引用路径：{reference}"));
+        return Err(format!("无效的模型引用路径：{}", reference.name));
     }
     let name = if raw.to_ascii_lowercase().ends_with(".xml") {
         raw
@@ -147,7 +163,22 @@ fn candidates(model: &str, parent: &str, reference: &str) -> Result<Vec<String>,
     {
         add(name);
     } else {
+        // Match FGPropulsion before trying the legacy reference locations.
+        if matches!(reference.kind, ReferenceKind::Propulsion) {
+            for directory in ["Engines", "engines", "Engine", "engine"] {
+                add(format!("aircraft/{model}/{directory}/{name}"));
+            }
+            add(format!("engine/{name}"));
+        }
         let parent_dir = parent.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+        if matches!(reference.kind, ReferenceKind::System) {
+            // FGFCS checks the aircraft root before the private system folder.
+            add(format!("aircraft/{model}/{name}"));
+            for directory in ["Systems", "systems"] {
+                add(format!("aircraft/{model}/{directory}/{name}"));
+            }
+            add(format!("systems/{name}"));
+        }
         if !parent_dir.is_empty() {
             add(format!("{parent_dir}/{name}"));
         }
@@ -175,23 +206,29 @@ where
     let main = download(&main_path).map_err(|error| format!("无法读取 {main_path}: {error}"))?;
     let mut queue = VecDeque::from([(main_path.clone(), main.clone(), false)]);
     let mut seen = HashMap::from([(main_path, false)]);
+    let mut resolved = HashMap::<Vec<String>, String>::new();
     let mut files: Vec<RemoteXml> = Vec::new();
     while let Some((parent, xml, parent_optional)) = queue.pop_front() {
         crate::xml_diagnostics::validate(&xml, &parent)?;
-        for (reference, optional) in
-            references(&xml).map_err(|error| format!("{parent} XML 解析失败: {error}"))?
+        'dependency: for reference in
+            references(&xml, 0).map_err(|error| format!("{parent} XML 解析失败: {error}"))?
         {
-            let optional = optional || parent_optional;
+            let optional = reference.optional || parent_optional;
             let paths = candidates(model, &parent, &reference)?;
-            if paths.iter().any(|path| {
+            let already_read = |path: &str| {
                 seen.get(path)
                     .is_some_and(|previous_optional| !*previous_optional || optional)
-            }) {
+            };
+            if resolved.get(&paths).is_some_and(|path| already_read(path)) {
                 continue;
             }
             let mut failures = Vec::new();
             let mut found = None;
             for path in &paths {
+                if already_read(path) {
+                    resolved.insert(paths.clone(), path.clone());
+                    continue 'dependency;
+                }
                 match download(path) {
                     Ok(content) => {
                         found = Some((path.clone(), content));
@@ -205,13 +242,15 @@ where
                     continue;
                 }
                 return Err(format!(
-                    "模型 {model} 加载不完整：{parent} 引用 {reference}，但未能读取。{}",
+                    "模型 {model} 加载不完整：{parent} 引用 {}，但未能读取。{}",
+                    reference.name,
                     failures.join("；")
                 ));
             };
             if files.len() >= 128 {
                 return Err(format!("模型 {model} 引用的 XML 文件超过 128 个"));
             }
+            resolved.insert(paths, path.clone());
             seen.insert(path.clone(), optional);
             queue.push_back((path.clone(), content.clone(), optional));
             if !files.iter().any(|file| file.path == path) {
@@ -220,6 +259,21 @@ where
         }
     }
     Ok((main, files))
+}
+
+fn reference_category(path: &str) -> &'static str {
+    let mut parts = path.split('/');
+    let folder = match parts.next() {
+        Some("aircraft") => parts.nth(1),
+        first => first,
+    };
+    if folder.is_some_and(|dir| {
+        dir.eq_ignore_ascii_case("engine") || dir.eq_ignore_ascii_case("engines")
+    }) {
+        "engine"
+    } else {
+        "system"
+    }
 }
 
 pub fn attach_sources(result: &mut Value, model: &str, main: &str, refs: &[RemoteXml]) {
@@ -235,11 +289,7 @@ pub fn attach_sources(result: &mut Value, model: &str, main: &str, refs: &[Remot
         "originalXml": main, "currentXml": main, "dirty": false,
     })];
     for file in refs {
-        let category = if file.path.starts_with("engine/") {
-            "engine"
-        } else {
-            "system"
-        };
+        let category = reference_category(&file.path);
         xml_files.push(json!({
             "id": format!("{category}:{}", file.path), "path": file.path,
             "category": category, "originalXml": file.xml, "currentXml": file.xml, "dirty": false,
@@ -266,11 +316,7 @@ pub fn attach_sources(result: &mut Value, model: &str, main: &str, refs: &[Remot
             }) else {
                 continue;
             };
-            let category = if file.path.starts_with("engine/") {
-                "engine"
-            } else {
-                "system"
-            };
+            let category = reference_category(&file.path);
             params.insert("referencePath".into(), json!(file.path));
             params.insert("source".into(), json!({
                 "fileId": format!("{category}:{}", file.path), "path": file.path, "category": category,
@@ -321,6 +367,75 @@ mod tests {
         }
         assert!(refs.iter().any(|file| file.path == "engine/DJI_E305.xml"));
         assert!(refs.iter().any(|file| file.path == "engine/DJI_9450.xml"));
+    }
+
+    #[test]
+    fn loads_ch47b_dependencies_from_their_aircraft_local_directories() {
+        let main = "aircraft/ch47b/ch47b.xml";
+        let drive = "aircraft/ch47b/Engines/ch47b_rotor_drive.xml";
+        let forward = "aircraft/ch47b/Engines/ch47b_forward_rotor.xml";
+        let aft = "aircraft/ch47b/Engines/ch47b_aft_rotor.xml";
+        let mixing = "aircraft/ch47b/Systems/tandem_controls.xml";
+        let available = HashMap::from([
+            (
+                main,
+                r#"<fdm_config><propulsion>
+                <engine file="ch47b_rotor_drive"><thruster file="ch47b_forward_rotor"/></engine>
+                <engine file="ch47b_rotor_drive"><thruster file="ch47b_aft_rotor"/></engine>
+            </propulsion><system file="tandem_controls"/></fdm_config>"#,
+            ),
+            (drive, "<electric_engine/>"),
+            (forward, "<rotor/>"),
+            (aft, "<rotor/>"),
+            (mixing, "<system/>"),
+            ("engine/ch47b_rotor_drive.xml", "<piston_engine/>"),
+            ("systems/tandem_controls.xml", "<system name=\"shared\"/>"),
+        ]);
+        let mut downloaded = Vec::new();
+        let (xml, refs) = load("ch47b", |path| {
+            downloaded.push(path.to_owned());
+            available
+                .get(path)
+                .map(|xml| (*xml).to_owned())
+                .ok_or_else(|| "not found".into())
+        })
+        .unwrap();
+
+        assert_eq!(
+            downloaded,
+            [main, drive, forward, aft, "aircraft/ch47b/tandem_controls.xml", mixing]
+        );
+        assert_eq!(refs.len(), 4);
+        let mut result = json!({ "nodes": [] });
+        attach_sources(&mut result, "ch47b", &xml, &refs);
+        for (file, (path, category)) in result["xmlFiles"].as_array().unwrap().iter().zip([
+            (main, "main"),
+            (drive, "engine"),
+            (forward, "engine"),
+            (aft, "engine"),
+            (mixing, "system"),
+        ]) {
+            assert_eq!(file["path"].as_str(), Some(path));
+            assert_eq!(file["category"].as_str(), Some(category));
+        }
+    }
+
+    #[test]
+    fn resolves_same_basename_again_for_a_different_reference_kind() {
+        let (_, refs) = load("Plane", |path| match path {
+            "aircraft/Plane/Plane.xml" => Ok(
+                r#"<fdm_config><system file="shared"/>
+                <propulsion><engine file="shared"/></propulsion></fdm_config>"#.into(),
+            ),
+            "aircraft/Plane/shared.xml" => Ok("<system/>".into()),
+            "aircraft/Plane/engines/shared.xml" => Ok("<electric_engine/>".into()),
+            _ => Err("not found".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            refs.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(),
+            ["aircraft/Plane/shared.xml", "aircraft/Plane/engines/shared.xml"]
+        );
     }
 
     #[test]

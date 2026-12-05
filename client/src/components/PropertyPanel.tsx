@@ -5,7 +5,7 @@ import { environmentFromProject, environmentEdits } from '../sim/runtimeParamete
 import { withoutAutomaticRuntimeTuning } from '../sim/runtimeTuningOrigin';
 import { useRuntimeTuningStore, refreshRuntimeSnapshot, submitRuntimeEdits } from '../store/runtimeTuningStore';
 import { displayNumber } from '../utils/displayNumber';
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useState, type CSSProperties } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useFlowStore } from '../store/flowStore';
 import { getComponentDef } from '../utils/componentDefs';
@@ -89,11 +89,12 @@ function getUnitStr(p: any, fallback: string): string {
 }
 
 export default memo(function PropertyPanel() {
-  const { node, nodes, edges, onConnect, updateNodeParams, removeNode, setSelectedNode, setFocusedNodeId, editingSubFileId } = useFlowStore(useShallow(state => {
+  const { nodeId, nodeData, nodes, edges, onConnect, updateNodeParams, removeNode, setSelectedNode, setFocusedNodeId, editingSubFileId } = useFlowStore(useShallow(state => {
     const node = state.nodes.find(candidate => candidate.id === state.selectedNodeId);
     const type = node?.data.componentType;
     return {
-      node,
+      nodeId: node?.id,
+      nodeData: node?.data,
       nodes: type === 'pwm_capture' || type === 'serial_sensor' ? state.nodes : undefined,
       edges: type === 'serial_sensor' ? state.edges : undefined,
       onConnect: state.onConnect,
@@ -104,6 +105,7 @@ export default memo(function PropertyPanel() {
       editingSubFileId: state.editingSubFileId,
     };
   }));
+  const node = nodeId && nodeData ? { id: nodeId, data: nodeData } : undefined;
   const windTuning = useRuntimeTuningStore(useShallow(({ busy, message, error }) =>
     node?.data.componentType === 'environment' ? { busy, message, error } : undefined));
   const [sysEditingExpr, setSysEditingExpr] = useState<{ chIdx: number; itemIdx: number } | null>(null);
@@ -1174,6 +1176,7 @@ function SystemChannelEditor({
 }) {
   const [expanded, setExpanded] = useState(false);
   const items = channel.items || [];
+  const longChannel = items.length > 24;
 
   const typeColor = (type: string) => {
     const colors: Record<string, string> = {
@@ -1196,13 +1199,20 @@ function SystemChannelEditor({
         <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>({items.length})</span>
       </div>
       {expanded && (
-        <div style={{ paddingLeft: 12, marginTop: 2 }}>
+        <div className={longChannel ? 'property-channel-long' : undefined} style={{ paddingLeft: 12, marginTop: 2 }}>
           {items.map((item: any, j: number) => {
             const summary = getExprSummary(item.expression);
             // Extract properties from expression tree for inline editing
             const props = extractProperties(item.expression);
+            // Reserve space for skipped rows until the browser measures them.
+            const fieldRows = longChannel ? Object.entries(item.componentProps || {}).reduce((count, [field, value]) =>
+              count + (field === 'properties' && Array.isArray(value) ? value.length : 1), 0) : 0;
+            const style = longChannel ? {
+              marginBottom: 2,
+              '--property-item-height': `${24 + 18 * (props.length + fieldRows)}px`,
+            } as CSSProperties : { marginBottom: 2 };
             return (
-              <div key={j} style={{ marginBottom: 2 }}>
+              <div key={j} className="property-channel-item" style={style}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '3px 0',
                   borderBottom: '1px solid var(--border-light, #eee)', fontSize: 11 }}>
                   <span style={{ color: typeColor(item.type), fontWeight: 600, minWidth: 16, textAlign: 'center' }}>
