@@ -1,4 +1,5 @@
 //! Desktop-owned PX4 processes. Never writes into the selected build tree.
+use crate::dialog_language::DialogLanguage;
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, VecDeque}, fs, io::{BufRead, BufReader, Read}, net::{Ipv4Addr, UdpSocket}, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::{Arc, Mutex, OnceLock}, time::{Duration, Instant}};
 
@@ -383,15 +384,16 @@ pub async fn px4_sitl_stop() -> Result<Snapshot, String> { super::run_blocking(|
 
 #[cfg(target_os = "linux")]
 #[tauri::command]
-pub async fn px4_sitl_pick(window: tauri::WebviewWindow, initial_directory: Option<String>) -> Result<Option<BuildInfo>, String> {
+pub async fn px4_sitl_pick(window: tauri::WebviewWindow, initial_directory: Option<String>, language: Option<DialogLanguage>) -> Result<Option<BuildInfo>, String> {
     use gtk::prelude::*;
+    let language = language.unwrap_or_default();
     let (sender, receiver) = tokio::sync::oneshot::channel::<Result<Option<PathBuf>,String>>();
     let parent = window.clone();
     window.run_on_main_thread(move || {
         gtk::glib::MainContext::default().spawn_local(async move {
             let result = async {
                 let parent = parent.gtk_window().map_err(|e| e.to_string())?;
-                let dialog = gtk::FileChooserNative::new(Some("选择 PX4 SITL 构建目录"), Some(&parent), gtk::FileChooserAction::SelectFolder, Some("选择"), Some("取消"));
+                let dialog = gtk::FileChooserNative::new(Some(language.text("选择 PX4 SITL 构建目录", "Select PX4 SITL build folder")), Some(&parent), gtk::FileChooserAction::SelectFolder, Some(language.text("选择", "Select")), Some(language.text("取消", "Cancel")));
                 dialog.set_modal(true);
                 if let Some(path) = initial_directory.as_deref().map(Path::new).filter(|p| p.is_dir()) { dialog.set_current_folder(path); }
                 let response = dialog.run_future().await;

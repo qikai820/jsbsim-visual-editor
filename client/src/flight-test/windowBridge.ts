@@ -2,7 +2,7 @@ import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { runOwnerLog, setRemoteLogHandler, type LogRequest } from './mcpLogs';
 import type { Px4Connection } from '../px4/connection';
 import { useSignalMonitorStore } from '../store/signalMonitorStore';
-import { hideTestToolbox, latestTestSnapshot, setRemoteTestController, startFlightTest, startMcpFlightTest, stopFlightTest, useFlightTestStore, type SessionState, type TestSnapshot } from './session';
+import { hideTestToolbox, latestTestSnapshot, setRemoteTestController, startFlightTest, startSuppliedTest, stopFlightTest, useFlightTestStore, type SessionState, type TestSnapshot } from './session';
 import { runOwnerNsh, setRemoteNshHandler, type NshRequest, type NshResult } from './mcpNsh';
 import { runOwnerPx4VoiceParameter, setRemotePx4VoiceParameters, type Px4VoiceParameterRequest, type Px4VoiceParameterResult } from '../px4/voiceParameters';
 import { editIdentificationModel, type IdentificationEditRequest, type IdentificationEditResponse } from '../utils/modelIdentificationEditor';
@@ -20,7 +20,7 @@ type Message = {kind:'log-command';id:string;deadline:number;request:LogRequest}
   { kind: 'nsh-result'; id: string; result?: NshResult; error?: string } |
   { kind: 'model-identification-command'; id: string; deadline: number; request: IdentificationEditRequest } |
   { kind: 'model-identification-result'; id: string; result?: IdentificationEditResponse; error?: string } |
-  { kind: 'command'; id: string; deadline: number; action: 'start'|'stop'; dryRun?: boolean; source?: string } |
+  { kind: 'command'; id: string; deadline: number; action: 'start'|'stop'; dryRun?: boolean; source?: string; origin?: 'ui' | 'mcp' } |
   { kind: 'result'; id: string; state: SessionMirror; result?: TestSnapshot; error?: string };
 
 export function sessionMirror(): SessionMirror {
@@ -74,12 +74,12 @@ export async function installToolboxHost(onReady: () => void, onScene: () => voi
     });
   });
   const pending = new Map<string, { resolve:(value:TestSnapshot|undefined)=>void; reject:(error:Error)=>void; timer:ReturnType<typeof setTimeout> }>();
-  const command = (action:'start'|'stop', dryRun?:boolean, source?:string) => new Promise<TestSnapshot|undefined>((resolve,reject) => {
+  const command = (action:'start'|'stop', dryRun?:boolean, source?:string, origin?:'ui' | 'mcp') => new Promise<TestSnapshot|undefined>((resolve,reject) => {
     const id = crypto.randomUUID();
     const timer = setTimeout(() => { pending.delete(id); reject(Error('工具箱未及时完成操作，请先查询当前状态')); }, 150000);
     pending.set(id,{resolve,reject,timer});
     // No retries. A queued start expires before it can execute in a suspended window.
-    void send(TOOLBOX_WINDOW,{kind:'command',id,deadline:Date.now()+5000,action,dryRun,source}).catch(error=>{
+    void send(TOOLBOX_WINDOW,{kind:'command',id,deadline:Date.now()+5000,action,dryRun,source,origin}).catch(error=>{
       const item=pending.get(id);if(item){pending.delete(id);clearTimeout(timer);reject(error);}
     });
   });
@@ -88,7 +88,7 @@ export async function installToolboxHost(onReady: () => void, onScene: () => voi
     if(m.kind==='ready'||m.kind==='state') {
       setRemoteNshHandler(nsh);setRemoteLogHandler(log);
       setRemotePx4VoiceParameters(voiceParameter);
-      setRemoteTestController({start:async(dryRun,source)=>{const result=await command('start',dryRun,source);if(!result)throw Error('工具箱未返回测试状态');return result;},stop:async()=>{await command('stop');}});
+      setRemoteTestController({start:async(dryRun,source,origin)=>{const result=await command('start',dryRun,source,origin);if(!result)throw Error('工具箱未返回测试状态');return result;},stop:async()=>{await command('stop');}});
       if(m.kind==='ready'){onReady();void sendToolboxView();}
     }
     if(m.kind==='state')applyMirror(m.state);
@@ -176,7 +176,7 @@ export async function installToolboxOwner(onView:(view:WindowView)=>void) {
         if(Date.now()>m.deadline)throw Error('操作请求已过期，未执行，请先查询当前状态');
         if(m.action==='start'){
           if(typeof m.dryRun!=='boolean')throw Error('测试请求无效');
-          result=m.source===undefined?await startFlightTest(m.dryRun):await startMcpFlightTest(m.source,m.dryRun);
+          result=m.source===undefined?await startFlightTest(m.dryRun):await startSuppliedTest(m.source,m.dryRun,m.origin??'mcp');
         }else{
           await stopFlightTest();const state=useFlightTestStore.getState();if(state.error)throw Error(state.error);
         }

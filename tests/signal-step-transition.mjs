@@ -7,7 +7,7 @@ const { outputFiles } = await build({
     resolveDir: fileURLToPath(new URL('..', import.meta.url)),
     contents: `
       export { findSmoothSignalSteps, smoothSignalPath } from './client/src/utils/signalStepTransition';
-      export { signalRouteIsClear } from './client/src/utils/signalClearance';
+      export { signalRouteIsClear, signalObstacles } from './client/src/utils/signalClearance';
       export { createSignalSegmentDrag, canEditSignalRoute } from './client/src/utils/signalSegmentDrag';
       export { alignSignalPorts } from './client/src/utils/alignSignalPorts';
       export { computeSignalRoutes } from './client/src/utils/signalRoutingEngine';
@@ -25,7 +25,7 @@ const { outputFiles } = await build({
     },
   }],
 });
-const { findSmoothSignalSteps, smoothSignalPath, signalRouteIsClear, alignSignalPorts, computeSignalRoutes,
+const { findSmoothSignalSteps, smoothSignalPath, signalRouteIsClear, signalObstacles, alignSignalPorts, computeSignalRoutes,
   findSignalJunctions, mergeSignalBranches, createSignalSegmentDrag, canEditSignalRoute } =
   await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
 
@@ -175,4 +175,33 @@ assert.equal(canEditSignalRoute(movingWire, movingPath,
   line([0, 0], [80, 0], [80, 80], [30, 80], [30, 0], [180, 0]), [], []), false,
   'Dragging a bend cannot create a loop or retrace itself');
 
-console.log('PASS: straight routing, short offsets, node clearance, and shared trunk dragging, crossing checks, and saved waypoints.');
+// Main aircraft view. Three distinct associations enter a fuselage port.
+const body = terminal('body', { x: 280, y: 220 }, 'target', 'structure', 218, 106, 88);
+const mainSources = [
+  terminal('gearTop', { x: 530, y: 135 }, 'source', 'ground', 192, 82, 22),
+  terminal('gearBottom', { x: 260, y: 386 }, 'source', 'ground', 192, 82, 22),
+  terminal('gearFar', { x: 800, y: 386 }, 'source', 'ground', 192, 82, 22),
+];
+const unrelated = { id: 'unrelated', position: { x: 505, y: 228 }, measured: { width: 192, height: 76 }, data: {} };
+const mainNodes = [body, ...mainSources, unrelated];
+const mainGeometry = new Map(mainNodes.map(node => [node.id, node]));
+const associations = mainSources.map(node => ({
+  id: 'edge-' + node.id, source: node.id, sourceHandle: 'ground', target: body.id, targetHandle: 'structure',
+}));
+const oldPositions = structuredClone(mainNodes.map(node => node.position));
+const routedAssociations = await computeSignalRoutes(mainNodes, associations, id => mainGeometry.get(id), wasm, true);
+assert.deepEqual(mainNodes.map(node => node.position), oldPositions);
+const mainObstacles = signalObstacles(mainNodes);
+const pathsToBody = paths(routedAssociations);
+for (const [i, route] of pathsToBody.entries()) {
+  assert.ok(!routedAssociations[i].data.routingBlocked && signalRouteIsClear(route, associations[i], mainObstacles, 0),
+    'Automatic aircraft wires avoid every card');
+  assert.deepEqual(route.at(-1), { x: 274, y: 308 });
+}
+const sharedTails = pathsToBody.map(points => points.at(-2).x);
+assert.ok(new Set(sharedTails).size > 1, 'Separate the approaches until the terminal lead');
+assert.ok(Math.max(...sharedTails) - Math.min(...sharedTails) <= 12, 'Shared tails are confined to the port');
+assert.ok(routedAssociations.every(edge => !edge.data.elkRoute.junctions.length),
+  'Aircraft associations keep separate meaning at the shared port');
+
+console.log('PASS: straight routing, short offsets, node clearance, and shared trunk dragging, crossing checks, saved waypoints, and main-canvas approaches.');

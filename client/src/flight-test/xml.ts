@@ -7,6 +7,7 @@ const conditionXml=(c:Cond):string=>typeof c==='string'?esc(c):`<condition logic
 const inverse:Record<string,string>={ge:'lt',le:'gt',gt:'le',lt:'ge',eq:'ne',ne:'eq'};
 export type LoopRound = { index: number; count: number };
 type OnNode = (id: string, root: boolean, rounds: readonly LoopRound[]) => void;
+export const hilClosedLoopMode = (source: string) => Number(/<property\s+value=["']([12])(?:\.0+)?["']\s*>\s*test\/requirements\/hil-closed-loop\s*<\/property>/.exec(source)?.[1] ?? 0);
 /** Lower structured control flow to ordinary FGScript properties/events/functions.
  * The test/* property bridge is supplied by the desktop runner. No custom XML tags.
  */
@@ -15,8 +16,10 @@ export function compileTest(document:TestDocument,metadata=true,onNode?:OnNode):
   const prop=(path:string,value=0)=>{props.set(path,value);return path;};
   for(const [key,value] of Object.entries(document.requirements??{}))prop('test/requirements/'+key,value);
   for(const [name,value]of Object.entries({ready:0,complete:0,failed:0}))prop('test/runtime/'+name,value);
-  for(const a of AXES)prop('test/rc/'+a+'-norm',a==='throttle'?document.throttle:0);
-  prop('test/rc/enabled',1);
+  if (document.requirements?.['hil-closed-loop'] !== 1) {
+    for(const a of AXES)prop('test/rc/'+a+'-norm',a==='throttle'?document.throttle:0);
+    prop('test/rc/enabled',1);
+  }
   const set=(path:string,value:number)=>`<set name="${esc(path)}" value="${value}"/>`;
   const deadline=(path:string,seconds:number)=>`<set name="${path}"><function><sum><property>simulation/sim-time-sec</property><value>${seconds}</value></sum></function></set>`;
   const event=(name:string,c:Cond,sets:string[],notify=false,notifyProperties:string[]=[],continuous=false)=>{events.push(`    <event name="${esc(name)}"${continuous?' continuous="true"':''}>\n      ${typeof c==='string'?`<condition>${esc(c)}</condition>`:conditionXml(c)}\n      ${sets.join('\n      ')}${notify?'\n      <notify>'+notifyProperties.map(path=>`<property caption="${esc(path.split('/').slice(-1)[0])}">${esc(path)}</property>`).join('')+'</notify>':''}\n    </event>`);};

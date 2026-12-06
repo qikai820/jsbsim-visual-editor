@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import type { Telemetry } from '../sim/useSimSocket';
 import { formatValueWithUnit, type UnitSystem } from '../utils/unitConversion';
 
@@ -13,15 +14,14 @@ export default function Dashboard({ telemetry, pinnedPaths, onUnpin, unitSystem 
     return (
       <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
         <div style={{ fontSize: 32, marginBottom: 8 }}>📌</div>
-        <div>从左侧属性树中点击 ☆ 固定属性到此面板</div>
+        <div>{uiText("从左侧属性树中点击 ☆ 固定属性到此面板", "Click in the left attribute tree to fix the properties to this panel")}</div>
       </div>
     );
   }
 
   return (
     <div className="dashboard" style={{ padding: 12 }}>
-      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 1 }}>
-        固定属性 ({pinnedPaths.length})
+      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 1 }}>{uiText("固定属性 (", "Fixed Properties (")}{pinnedPaths.length})
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 8 }}>
         {pinnedPaths.map(path => {
@@ -61,7 +61,7 @@ export default function Dashboard({ telemetry, pinnedPaths, onUnpin, unitSystem 
                   fontSize: 14,
                   padding: '2px 6px',
                 }}
-                title="取消固定"
+                title={uiText("取消固定", "Unfix")}
               >
                 ×
               </button>

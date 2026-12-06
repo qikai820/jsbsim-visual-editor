@@ -1,4 +1,5 @@
 /** Tauri desktop IPC adapter. The standalone HTTP/web edition is removed. */
+import { getLanguage, uiText } from '../i18n';
 import { validateXmlSource } from './xmlDiagnostics';
 import { compareXmlContent, parseXmlSemantics } from './xmlContentEqual';
 import { tryStoreLocalText } from './browserCache';
@@ -45,7 +46,7 @@ async function ensureTauri() {
 // ── Generic Tauri invoke wrapper ───────────────────────────────────────────
 
 async function call(command: string, args: Record<string, any> = {}): Promise<any> {
-  if (!isTauri) throw new Error('此编辑器仅支持 Tauri 桌面端运行。');
+  if (!isTauri) throw new Error(uiText('此功能需要使用桌面版。', 'This feature requires the desktop app.'));
   await ensureTauri();
   return tauriInvoke(command, args);
 }
@@ -93,7 +94,7 @@ export interface PlotJugglerStatus {
 }
 export async function startPlotJuggler(): Promise<PlotJugglerStatus> { return call('plotjuggler_start'); }
 export interface LocalMcapLog { path: string; name: string; size: number; modified: number | null }
-export async function pickPlotJugglerLog(): Promise<LocalMcapLog | null> { return call('plotjuggler_pick_log'); }
+export async function pickPlotJugglerLog(): Promise<LocalMcapLog | null> { return call('plotjuggler_pick_log', { language: getLanguage() }); }
 export async function listDownloadedMcapLogs(directory?: string): Promise<LocalMcapLog[]> { return call('plotjuggler_list_downloaded_logs', { directory }); }
 export async function openPlotJugglerLog(path: string): Promise<string> { return call('plotjuggler_open_log', { path }); }
 export function getPlotJugglerRate(): number {
@@ -108,7 +109,7 @@ export function getPlotJugglerRate(): number {
 }
 export async function setPlotJugglerRate(rateHz: number): Promise<PlotJugglerStatus & { preferenceSaved: boolean }> {
   if (!Number.isInteger(rateHz) || rateHz < 0 || rateHz > 200) {
-    throw new Error('PlotJuggler 发送频率须为 0～200 Hz 的整数。');
+    throw new Error(uiText("PlotJuggler 发送频率须为 0～200 Hz 的整数。", "Plot Juggler must send an integer number of 0 to 200 Hz."));
   }
   const status = await call('plotjuggler_set_rate', { rateHz });
   const preferenceSaved = tryStoreLocalText(PLOTJUGGLER_RATE_KEY, String(rateHz));
@@ -153,7 +154,7 @@ export async function localSerialRecordStart(sessionId: number, path: string): P
 export async function localSerialRecordStop(sessionId: number): Promise<void> { return call('serial_assistant_record_stop', { sessionId }); }
 export async function localSerialSetDtr(sessionId: number, value: boolean): Promise<void> { return call('serial_assistant_set_dtr', { sessionId, value }); }
 export async function localSerialSetRts(sessionId: number, value: boolean): Promise<void> { return call('serial_assistant_set_rts', { sessionId, value }); }
-export async function localSerialPickCapture(save: boolean): Promise<string | null> { return call('serial_assistant_pick_capture', { save }); }
+export async function localSerialPickCapture(save: boolean): Promise<string | null> { return call('serial_assistant_pick_capture', { save, language: getLanguage() }); }
 export async function localSerialReplay(path: string, onEvent: (event: LocalSerialEvent) => void): Promise<number> {
   const { Channel } = await import('@tauri-apps/api/core');
   const channel = new Channel<LocalSerialEvent>();
@@ -161,7 +162,7 @@ export async function localSerialReplay(path: string, onEvent: (event: LocalSeri
   return call('serial_assistant_replay', { path, onEvent: channel });
 }
 export async function localSerialExport(kind: 'binary' | 'csv' | 'json', bytes: number[]): Promise<string | null> {
-  return call('serial_assistant_export', { kind, bytes });
+  return call('serial_assistant_export', { kind, bytes, language: getLanguage() });
 }
 
 export interface ReferenceFile {
@@ -177,7 +178,7 @@ export async function selectModelImport(directory: boolean): Promise<{
 } | null> {
   const preferenceKey = 'jsbsim-last-model-import-directory';
   const initialDirectory = localStorage.getItem(preferenceKey);
-  const selected = await call('select_model_import', { directory, initialDirectory });
+  const selected = await call('select_model_import', { directory, initialDirectory, language: getLanguage() });
   if (selected?.directory) localStorage.setItem(preferenceKey, selected.directory);
   return selected;
 }
@@ -578,32 +579,32 @@ function xmlChangePreview(remoteXml: string, localXml: string): string {
 
 async function confirmRemoteXmlUpdate(path: string, localXml: string, loadRemote: () => Promise<string | null>, batchConfirmed = false): Promise<boolean> {
   if (!isRemoteUploadEnabled()) {
-    throw new Error('仿真机 XML 上传已关闭，请先在“本地配置”中启用');
+    throw new Error(uiText("仿真机 XML 上传已关闭，请先在“本地配置”中启用", "Simulator XML upload has been closed. Enable Local Configuration first"));
   }
   parseXmlSemantics(localXml);
   let remoteXml: string | null;
   try {
     remoteXml = await loadRemote();
   } catch (error: any) {
-    throw new Error(`无法读取仿真机原文件，不能比较变更，已禁止上传：${error?.message || error}`);
+    throw new Error(uiText("无法读取仿真机原文件，不能比较变更，已禁止上传：{0}", "Unable to read original simulation files, no comparison, upload is prohibited: {0}", error?.message || error));
   }
   if (remoteXml === null) {
     if (batchConfirmed) return true;
     const confirmed = window.confirm(
-      `仿真机上尚无此 XML，将新建：\n/mnt/sdcard/jsbsim/${path}\n\n不会覆盖已有文件。确认创建吗？`
+      uiText("仿真机上尚无此 XML，将新建：\n/mnt/sdcard/jsbsim/{0}\n\n不会覆盖已有文件。确认创建吗？", "This XML does not exist on the Simulator, and will be created: /mnt/sdcard/jsbsim/{0} does not overwrite existing files. Confirm creation?", path)
     );
-    if (!confirmed) throw new Error('用户取消新建 XML，仿真机文件未修改');
+    if (!confirmed) throw new Error(uiText("用户取消新建 XML，仿真机文件未修改", "User cancels new XML, simulator file unmodified"));
     return true;
   }
   const comparison = compareXmlContent(remoteXml, localXml);
-  if (comparison.error) throw new Error(`${path}：${comparison.error}，已禁止上传`);
+  if (comparison.error) throw new Error(uiText("{0}：{1}，已禁止上传", "{0}: {1}, is banned from uploading", path, comparison.error));
   if (comparison.equal) return false;
   if (batchConfirmed) return true;
   const preview = xmlChangePreview(comparison.left!.xml, comparison.right!.xml);
   const confirmed = window.confirm(
-    `即将更新仿真机 XML：\n/mnt/sdcard/jsbsim/${path}\n\n请比较以下语义变更（规范化行号）：\n\n${preview}\n\n确认覆盖原文件吗？`
+    uiText("即将更新仿真机 XML：\n/mnt/sdcard/jsbsim/{0}\n\n请比较以下语义变更（规范化行号）：\n\n{1}\n\n确认覆盖原文件吗？", "The simulator is about to be updated XML: /mnt/sdcard/jsbsim/{0}, compare the semantic changes (normative line numbers): {1} Confirm overwrite the original file?", path, preview)
   );
-  if (!confirmed) throw new Error('用户取消 XML 更新，仿真机文件未修改');
+  if (!confirmed) throw new Error(uiText("用户取消 XML 更新，仿真机文件未修改", "User cancel XML update. Simulator file unmodified"));
   return true;
 }
 
@@ -686,7 +687,7 @@ export function modelVersionCatalog(): Promise<Record<string, ModelRevision>> {
 }
 
 export async function captureModelVersion(model: string, paths: string[], note: string, phase: 'before' | 'saved' | 'manual' = 'manual'): Promise<ModelRevision> {
-  if (!isRemoteUploadEnabled()) throw new Error('请在本地配置中开启“允许写入仿真机模型”。');
+  if (!isRemoteUploadEnabled()) throw new Error(uiText("请在本地配置中开启“允许写入仿真机模型”。", "Enable simulator model writes in Local Settings."));
   const revision = await call('model_versions_capture', { model, paths, note, phase });
   if (phase !== 'before') announceModelCommit();
   return revision;
@@ -697,7 +698,7 @@ export function readSimulatorEditorLayout(model: string): Promise<string | null>
 }
 
 export async function saveSimulatorEditorLayout(model: string, paths: string[], content: string, expected: string | null, note: string): Promise<ModelRevision> {
-  if (!isRemoteUploadEnabled()) throw new Error('请在本地配置中开启“允许写入仿真机模型”。');
+  if (!isRemoteUploadEnabled()) throw new Error(uiText("请在本地配置中开启“允许写入仿真机模型”。", "Enable simulator model writes in Local Settings."));
   const revision = await call('model_editor_layout_save', { model, paths, content, expected, note });
   announceModelCommit();
   return revision;
@@ -712,7 +713,7 @@ export function previewModelVersion(model: string, id: string): Promise<ModelVer
 }
 
 export async function restoreModelVersion(model: string, id: string, token: string): Promise<{ count: number; revision: ModelRevision | null }> {
-  if (!isRemoteUploadEnabled()) throw new Error('请在本地配置中开启“允许写入仿真机模型”。');
+  if (!isRemoteUploadEnabled()) throw new Error(uiText("请在本地配置中开启“允许写入仿真机模型”。", "Enable simulator model writes in Local Settings."));
   const result = await call('model_versions_restore', { model, id, token });
   if (result.revision) announceModelCommit();
   return result;
@@ -839,7 +840,7 @@ export async function usbFileSaveBuiltIn(document: UsbBuiltInDocument, content: 
 }
 
 export async function usbFileOpenEditor(path: string, directory: string): Promise<UsbEditorSession | null> {
-  return call('usb_file_open_editor', { path, directory });
+  return call('usb_file_open_editor', { path, directory, language: getLanguage() });
 }
 
 export async function usbFileEditSessions(): Promise<UsbEditorSession[]> {
@@ -855,7 +856,7 @@ export async function usbFileFinishEditor(id: string): Promise<void> {
 }
 
 export async function usbFileUploadLocal(directory: string, previousPath?: string): Promise<{ localPath: string; remotePath: string; size: number } | null> {
-  return call('usb_file_upload_local', { directory, previousPath: previousPath || null });
+  return call('usb_file_upload_local', { directory, previousPath: previousPath || null, language: getLanguage() });
 }
 
 export interface UsbFolderUploadResult {
@@ -869,7 +870,7 @@ export interface UsbFolderUploadResult {
 }
 
 export async function usbFileUploadFolder(directory: string, previousPath?: string): Promise<UsbFolderUploadResult | null> {
-  return call('usb_file_upload_folder', { directory, previousPath: previousPath || null });
+  return call('usb_file_upload_folder', { directory, previousPath: previousPath || null, language: getLanguage() });
 }
 
 export async function listenUsbFolderUploadProgress(callback: (progress: {
@@ -888,6 +889,11 @@ export interface FirmwareInfo {
   boot: string;
   activeSlot?: string;
   standbySlot?: string;
+  rebootToken?: number;
+}
+
+export async function firmwareReboot(token: number): Promise<void> {
+  await call('firmware_reboot', { token });
 }
 
 export async function firmwareRollback(): Promise<{rebootRequired: boolean}> {
@@ -912,6 +918,7 @@ export interface FirmwareApplyResult {
   installed: boolean;
   verification: string;
   rebootRequired: boolean;
+  rebootToken?: number;
   source: string;
 }
 
@@ -930,7 +937,7 @@ export interface FirmwareSelection {
 export async function selectFirmwareFile(): Promise<FirmwareSelection | null> {
   const preferenceKey = 'jsbsim-last-firmware-path';
   const previousPath = localStorage.getItem(preferenceKey);
-  const selected = await call('select_firmware_file', { previousPath }) as FirmwareSelection | null;
+  const selected = await call('select_firmware_file', { previousPath, language: getLanguage() }) as FirmwareSelection | null;
   if (selected?.path) localStorage.setItem(preferenceKey, selected.path);
   return selected;
 }

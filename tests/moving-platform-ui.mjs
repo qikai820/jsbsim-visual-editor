@@ -134,8 +134,8 @@ try {
   assert.equal(reopened.nodes.find(n=>n.data.componentType==='moving_platform').data.params['scenario/mode'],3);
   assert.equal(reopened.nodes.filter(n=>n.data.componentType==='engine').length,8);
   const tiltFields = [
-    ['固定 Pitch', 'moving-platform/fixed-pitch-deg', 5],
-    ['固定 Roll', 'moving-platform/fixed-roll-deg', -3],
+    ['固定俯仰角', 'moving-platform/fixed-pitch-deg', 5],
+    ['固定横滚角', 'moving-platform/fixed-roll-deg', -3],
   ];
   for (const [label, key, degrees] of tiltFields) {
     const input = `document.querySelector('input[aria-label="${label}"]')`;

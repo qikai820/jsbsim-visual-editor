@@ -1,0 +1,518 @@
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-primary: #111923;
+  --bg-secondary: #1b2734;
+  --bg-tertiary: #222f3e;
+  --bg-card: #1b2734;
+  --bg-hover: #2b3c4e;
+  --text-primary: #e4edf5;
+  --text-secondary: #b0c3d5;
+  --text-muted: #8fa6bb;
+  --accent: #81bbfa;
+  --accent-hover: #a5cfff;
+  --accent-light: #233e59;
+  --border: #3e5266;
+  --border-light: #2e4052;
+  --danger: #ff9a9e;
+  --danger-light: #462e36;
+  --success: #69d9a9;
+  --shadow-sm: 0 1px 2px #0004;
+  --shadow-md: 0 4px 12px #0005;
+  --shadow-lg: 0 8px 24px #0006;
+  --theme-action: #2868aa;
+  --theme-action-hover: #3276b7;
+  --theme-warning: #ffd392;
+  /* Fallbacks at the point of use preserve the original light palette. */
+  --theme-surface: var(--bg-secondary);
+  --theme-raised: var(--bg-tertiary);
+  --theme-selected: var(--bg-hover);
+  --theme-text: var(--text-primary);
+  --theme-muted: var(--text-secondary);
+  --theme-line: var(--border);
+  --theme-line-soft: var(--border-light);
+  --theme-info: var(--accent);
+  --theme-info-bg: var(--accent-light);
+  --theme-error: var(--danger);
+  --theme-error-bg: var(--danger-light);
+  --theme-warning-bg: #3a3227;
+  --theme-positive: var(--success);
+  --theme-positive-bg: #213c36;
+  --theme-violet: #c7b9fa;
+  --theme-violet-bg: #352e49;
+  --canvas-grid: #33465a;
+}
+
+/* Desktop menus and simulator controls */
+[data-theme='dark'] .editor-toolbar:not(.toolbar-scene) .workspace-menu-anchor { --workspace-icon-color: #85d7cf; }
+[data-theme='dark'] .editor-toolbar:not(.toolbar-scene) :is(.command-menus, .window-controls) { border-color: var(--border); }
+[data-theme='dark'] .editor-toolbar:not(.toolbar-scene) :is(.file-menu-trigger, .toolbar-right > button,
+  .native-window-controls > button, .sim-menu-wrap > :is(.sim-target-status, .sim-runtime-metrics, .sim-flight-controller, .sim-mcap-status)) {
+  color: var(--text-primary);
+}
+[data-theme='dark'] .editor-toolbar:not(.toolbar-scene) :is(.sim-runtime-metrics > svg, .sim-metric-item svg) { stroke: currentColor; }
+[data-theme='dark'] .editor-toolbar:not(.toolbar-scene) :is(.file-menu-trigger, .toolbar-right > button,
+  .native-window-controls > button:not(.window-close), .sim-menu-wrap > :is(.sim-target-status, .sim-runtime-metrics, .sim-flight-controller, .sim-mcap-status)):is(:hover, [aria-expanded='true']) {
+  background-color: var(--bg-hover);
+}
+[data-theme='dark'] .editor-toolbar:not(.toolbar-scene) .sim-menu-wrap :is(.sim-flight-controller.online svg, .sim-mcap-status.recording) { color: var(--success); }
+[data-theme='dark'] .editor-toolbar:not(.toolbar-scene) .sim-menu-wrap :is(.sim-flight-controller, .sim-mcap-status).stale { color: var(--theme-warning); }
+[data-theme='dark'] .editor-toolbar:not(.toolbar-scene) .sim-menu-wrap .sim-mcap-status.failed { color: var(--danger); }
+[data-theme='dark'] .editor-toolbar .toolbar-dropdown {
+  color: var(--text-primary); background: var(--bg-secondary); border-color: var(--border); box-shadow: var(--shadow-lg);
+}
+[data-theme='dark'] .editor-toolbar .toolbar-dropdown :is(.command-heading, .command-categories) {
+  color: var(--text-primary); background: var(--bg-tertiary); border-color: var(--border);
+}
+[data-theme='dark'] .editor-toolbar .toolbar-dropdown :is(.command-column, .command-group) { border-color: var(--border-light); }
+[data-theme='dark'] .editor-toolbar .toolbar-dropdown :is(.command-group-title, .command-icon, kbd, small) { color: var(--text-secondary); }
+[data-theme='dark'] .editor-toolbar .toolbar-dropdown :is(.command-action, .command-categories button) { color: var(--text-primary); }
+[data-theme='dark'] .editor-toolbar .toolbar-dropdown :is(button:hover:not(:disabled), [aria-current='page'],
+  .command-categories [aria-pressed='true'], .editor-instance-selected) { color: var(--accent); background: var(--bg-hover); }
+[data-theme='dark'] .editor-toolbar .toolbar-dropdown button:focus-visible { outline-color: var(--accent); }
+
+/* Editor canvas, component library and property dock */
+[data-theme='dark'] .react-flow {
+  --xy-minimap-background-color: var(--bg-secondary);
+  --xy-minimap-mask-background-color: rgba(8, 15, 23, .72);
+  --xy-attribution-background-color: var(--bg-secondary);
+  --xy-controls-button-background-color: var(--bg-secondary);
+  --xy-controls-button-background-color-hover: var(--bg-hover);
+  --xy-controls-button-color: var(--text-secondary);
+  --xy-controls-button-border-color: var(--border-light);
+  --xy-edge-label-background-color: var(--bg-secondary);
+  --xy-edge-label-color: var(--text-primary);
+}
+[data-theme='dark'] .react-flow__minimap { overflow: hidden; }
+[data-theme='dark'] .react-flow__attribution a { color: var(--text-muted); }
+[data-theme='dark'] .palette { background: var(--bg-primary); border-color: var(--border); }
+[data-theme='dark'] .palette-category,
+[data-theme='dark'] .palette-collapsed .palette-header { background: var(--bg-secondary); border-color: var(--border); }
+[data-theme='dark'] .palette-search { background: var(--bg-primary); border-color: var(--border); color: var(--text-secondary); }
+[data-theme='dark'] .palette-search:focus-within { background: var(--bg-secondary); }
+[data-theme='dark'] :is(.palette-search input, .palette-group-heading, .palette-label) { color: var(--text-primary); }
+[data-theme='dark'] .palette-search input::placeholder,
+[data-theme='dark'] :is(.palette-search button, .palette-empty, .palette-collapsed .palette-toggle) { color: var(--text-secondary); }
+[data-theme='dark'] .palette-group-heading { background: color-mix(in srgb, var(--group-color) 12%, var(--bg-secondary)); }
+[data-theme='dark'] :is(button.palette-group-heading:hover, .palette-item:hover, .palette-item:active) {
+  background: color-mix(in srgb, var(--group-color) 22%, var(--bg-secondary));
+}
+[data-theme='dark'] :is(.palette-group-count, .palette-icon) { color: color-mix(in srgb, var(--group-color) 65%, var(--text-primary)); }
+[data-theme='dark'] .palette-search button:hover { background: var(--bg-hover); }
+[data-theme='dark'] .property-inspector { --inspector-label: var(--text-secondary); }
+[data-theme='dark'] .right-sidebar > :is(.property-panel, .file-manager),
+[data-theme='dark'] .property-inspector .signal-path-trigger { border-color: var(--border); }
+[data-theme='dark'] .aircraft-node.aircraft-card { color: var(--text-primary); border-color: var(--border); }
+[data-theme='dark'] .aircraft-node.aircraft-card.selected { border-color: var(--accent); }
+[data-theme='dark'] .aircraft-card :is(.aircraft-card-subtitle, .aircraft-card-metric > span,
+  .aircraft-card-metric small, .aircraft-ports, .aircraft-pin-label, .aircraft-outline-tag) { color: var(--text-secondary); }
+[data-theme='dark'] .aircraft-card :is(.aircraft-card-metric, .aircraft-card-reading, .aircraft-ports) { border-color: var(--border-light); }
+[data-theme='dark'] .aircraft-card:not(.aircraft-card-outline) :is(.aircraft-ports[data-multiple], .aircraft-card-icon) {
+  background: color-mix(in srgb, var(--component-color) 16%, var(--bg-primary)); border-color: var(--border);
+}
+[data-theme='dark'] .aircraft-card-outline .aircraft-ports[data-multiple]::after { background: var(--border); }
+[data-theme='dark'] .canvas-wrapper .react-flow__edge:not(.selected) .react-flow__edge-path { stroke: #91a9bf; }
+[data-theme='dark'] :is(.canvas-node-density, .component-gallery, .component-gallery > header,
+  .component-gallery select, .component-gallery header button, .gallery-operator, .node-context-menu) {
+  color: var(--text-primary); background: var(--bg-secondary); border-color: var(--border);
+}
+[data-theme='dark'] :is(.component-gallery-grid, .node-context-title) { background: var(--bg-primary); border-color: var(--border); }
+[data-theme='dark'] :is(.canvas-node-density button, .app-status-bar, .aircraft-zoom-presets button, .aircraft-canvas-selection button,
+  .component-gallery details > p, .gallery-operator code) { color: var(--text-secondary); border-color: var(--border); }
+[data-theme='dark'] :is(.canvas-node-density, .aircraft-zoom-presets) button[aria-pressed='true'] {
+  color: var(--accent-hover); background: var(--accent-light);
+}
+[data-theme='dark'] .aircraft-zoom-presets { border-color: var(--border); }
+[data-theme='dark'] :is(.expr-canvas-wrapper, .expr-canvas-wrapper .react-flow, .expr-canvas-wrapper .react-flow__background) {
+  background: var(--bg-primary);
+}
+[data-theme='dark'] :is(.btn-export, .expr-apply-btn, .wizard-import-btn, .library-filter-btn.active, .ptree-pin.is-pinned) {
+  --accent: var(--theme-action); --accent-hover: var(--theme-action-hover);
+}
+[data-theme='dark'] .module-commented.module-commented { background: var(--bg-tertiary) !important; }
+
+/* Local settings and tools that share the application palette */
+[data-theme='dark'] :is(.local-settings-dialog, .sim-config-dialog, .sim-flight-controller-popover, .lut-preview-dialog) {
+  background: var(--bg-secondary); color: var(--text-primary); border-color: var(--border); box-shadow: var(--shadow-lg);
+}
+[data-theme='dark'] .sim-flight-controller-popover::before { background: var(--bg-secondary); border-color: var(--border); }
+[data-theme='dark'] :is(.local-settings-dialog header, .local-simulation-settings, .local-settings-dialog footer,
+  .sim-config-dialog > header, .sim-config-dialog > footer, .sim-config-layout nav,
+  .sim-config-path, .simulator-version-card) { border-color: var(--border); }
+[data-theme='dark'] :is(.local-settings-dialog footer, .sim-config-dialog > header, .sim-config-dialog > footer,
+  .sim-config-layout nav, .sim-config-path, .simulator-version-card) { background: var(--bg-tertiary); color: var(--text-secondary); }
+[data-theme='dark'] :is(.local-settings-dialog header span, .local-settings-row small, .local-settings-dialog header button,
+  .local-settings-number span, .sim-config-dialog > header :is(span, button), .sim-config-dialog > footer > span,
+  .sim-config-layout :is(section > p, label, small, .sim-config-field > span, .sim-config-field em),
+  .simulator-version-card small, .sim-flight-controller-popover dt,
+  .sim-mcap-popover .sim-mcap-note) { color: var(--text-secondary); }
+[data-theme='dark'] :is(.local-settings-row select, .local-settings-color, .local-settings-opacity,
+  .local-settings-number, .local-settings-toggle, .local-settings-path input, .local-settings-row > button,
+  .local-simulation-save, .sim-config-field :is(input, select), .sim-config-plotjuggler input,
+  .sim-config-dialog > footer button:not(.primary)) {
+  color: var(--text-primary); background: var(--bg-primary); border-color: var(--border);
+}
+[data-theme='dark'] .sim-config-default-position-actions button,
+[data-theme='dark'] .firmware-upgrade-card > button:not(.firmware-update-button, .firmware-file-picker) {
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg-tertiary); color: var(--text-primary);
+}
+[data-theme='dark'] .nsh-resize-corner {
+  background-image: repeating-linear-gradient(135deg, transparent 0 3px, var(--border) 3px 4px);
+}
+[data-theme='dark'] .sim-config-field :is(input, select):focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-light); }
+[data-theme='dark'] :is(.local-settings-dialog .primary, .px4-toolbox .px4-primary) {
+  background: var(--theme-action); border-color: var(--theme-action); color: #fff;
+}
+[data-theme='dark'] .serial-assistant .serial-assistant-primary {
+  background: var(--theme-action); border-color: var(--theme-action);
+}
+[data-theme='dark'] .serial-assistant .serial-assistant-primary:hover:not(:disabled) {
+  background: var(--theme-action-hover); border-color: var(--theme-action-hover);
+}
+[data-theme='dark'] .usb-fm-code-editor :is(.cm-editor, .cm-gutters, .cm-activeLineGutter, .cm-tooltip, .cm-foldPlaceholder) {
+  background: var(--bg-secondary); color: var(--text-primary); border-color: var(--border);
+}
+[data-theme='dark'] .usb-fm-code-editor :is(.cm-activeLine, .cm-activeLineGutter) { background: var(--bg-hover); }
+[data-theme='dark'] .usb-fm-code-editor .cm-editor .cm-selectionLayer .cm-selectionBackground { background: var(--accent-light); }
+[data-theme='dark'] .usb-fm-code-editor .cm-cursor { border-left-color: var(--text-primary); }
+[data-theme='dark'] .usb-fm-code-editor .cm-content { caret-color: var(--text-primary); }
+[data-theme='dark'] .mathlive-editor math-field {
+  background: var(--bg-secondary); color: var(--text-primary);
+  --selection-background-color: var(--accent-light); --selection-color: var(--text-primary);
+}
+[data-theme='dark'] :is(.mathlive-editor > button, .mathlive-actions button:not(:last-child)) {
+  background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: 4px; color: var(--text-primary);
+}
+[data-theme='dark'] .ML__keyboard {
+  --keyboard-background: var(--bg-primary);
+  --keyboard-border: var(--border);
+  --keyboard-toolbar-background: var(--bg-secondary);
+  --keyboard-toolbar-background-hover: var(--bg-hover);
+  --keyboard-toolbar-background-selected: var(--accent-light);
+  --keyboard-toolbar-text: var(--text-secondary);
+  --keyboard-toolbar-text-active: var(--accent);
+  --keyboard-horizontal-rule: 1px solid var(--border);
+  --keycap-background: var(--bg-tertiary);
+  --keycap-background-hover: var(--bg-hover);
+  --keycap-background-active: var(--accent-light);
+  --keycap-background-pressed: var(--accent-light);
+  --keycap-border: var(--border);
+  --keycap-border-bottom: var(--border);
+  --keycap-text: var(--text-primary);
+  --keycap-text-hover: var(--text-primary);
+  --keycap-text-active: var(--text-primary);
+  --keycap-text-pressed: var(--text-primary);
+  --keycap-secondary-background: var(--accent-light);
+  --keycap-secondary-background-hover: var(--bg-hover);
+  --keycap-secondary-border: var(--border);
+  --keycap-secondary-border-bottom: var(--border);
+  --keycap-secondary-text: var(--text-primary);
+}
+[data-theme='dark'] :is(.local-settings-dialog .primary, .px4-toolbox .px4-primary):hover:not(:disabled) {
+  background: var(--theme-action-hover); border-color: var(--theme-action-hover); color: #fff;
+}
+[data-theme='dark'] :is(.local-simulation-settings [role='alert'], .px4-error-text) { color: var(--danger); }
+[data-theme='dark'] .sim-config-layout nav button { color: var(--text-primary); }
+[data-theme='dark'] .sim-config-layout nav button:is(:hover, .active) { background: var(--accent-light); color: var(--accent-hover); }
+[data-theme='dark'] .simulator-version-card strong { color: var(--text-primary); }
+[data-theme='dark'] .sim-flight-controller-popover p { color: var(--theme-warning); }
+[data-theme='dark'] .px4-toolbox { --pt-blue: var(--accent); --pt-tint: var(--accent-light); }
+[data-theme='dark'] .px4-status.connected { color: var(--success); }
+[data-theme='dark'] .px4-notice.error { color: var(--danger); background: var(--danger-light); }
+[data-theme='dark'] :is(.serial-assistant, .serial-assistant-combo-menu) {
+  --sa-blue: var(--accent); --sa-tint: var(--accent-light); --sa-green: var(--success); --sa-red: var(--danger);
+}
+[data-theme='dark'] .script-editor-overlay > .script-editor-modal {
+  --script-panel: var(--bg-primary); --script-border: var(--border); --script-muted: var(--text-secondary);
+  --script-blue: var(--accent); --script-tint: var(--accent-light); border-color: var(--border);
+}
+[data-theme='dark'] .script-editor-modal :is(.script-editor-head, .script-editor-summary, .script-flow-event,
+  .script-flow-node-title input, .script-flow-condition, .signal-path-trigger, .script-event-insert button) {
+  background: var(--bg-secondary); border-color: var(--border);
+}
+[data-theme='dark'] .script-editor-modal :is(input, select) { background: var(--bg-tertiary); }
+[data-theme='dark'] .script-editor-modal .script-editor-save { background: var(--theme-action); }
+
+/* File and log browsers */
+[data-theme='dark'] :is(.usb-fm, .usb-fm-context, .usb-fm-conflict-dialog, .log-center) {
+  background: var(--bg-primary); color: var(--text-primary); border-color: var(--border);
+}
+[data-theme='dark'] :is(.usb-fm-header, .usb-fm-volumes, .usb-fm-breadcrumb, .usb-fm-list,
+  .usb-fm-action, .usb-fm-edit-sessions, .usb-fm-footer, .usb-fm-row, .log-center-head, .log-center-tabs,
+  .log-center-actions, .log-file-panel, .log-detail-panel, .log-file-panel > button, .log-plot-toolbar,
+  .log-timeline, .log-mcap-info, .log-mcap-metrics > div) {
+  background: var(--bg-secondary); color: var(--text-primary); border-color: var(--border);
+}
+[data-theme='dark'] :is(.usb-fm-toolbar button, .usb-fm-footer button, .usb-fm-action :is(button, input),
+  .usb-fm-volumes button, .log-center-actions button, .log-center-tabs button b) {
+  background: var(--bg-tertiary); color: var(--text-primary); border-color: var(--border);
+}
+[data-theme='dark'] :is(.usb-fm-row:is(:hover, .selected), .usb-fm-volumes button.active,
+  .log-file-panel > button.selected, .log-topic-tree .topic-name) { background: var(--accent-light); color: var(--accent-hover); }
+[data-theme='dark'] :is(.usb-fm-header small, .usb-fm-volume-capacity, .usb-fm-volume-free, .usb-fm-empty,
+  .usb-fm-columns, .usb-fm-row :is(small, time), .usb-fm-footer :is(label, span), .usb-fm-breadcrumb button,
+  .log-center-head small, .log-center-tabs button, .log-file-panel small) { color: var(--text-secondary); }
+
+/* Multi-aircraft workspace. Map tiles and the HUD retain their own palettes. */
+[data-theme='dark'] .multi-sim-page { background: var(--bg-primary); color: var(--text-primary); }
+[data-theme='dark'] :is(.multi-sim-slots, .multi-sim-detail, .multi-sim-map, .multi-sim-slot,
+  .fleet-list-card, .fleet-list-dialog, .multi-sim-grid) {
+  color: var(--text-primary); background: var(--bg-secondary); border-color: var(--border);
+}
+[data-theme='dark'] :is(.multi-sim-slot, .fleet-list-card):is(:hover, .selected) { background: var(--bg-hover); border-color: var(--accent); }
+[data-theme='dark'] :is(.multi-sim-header p, .multi-sim-detail-head p, .fleet-list-metric small,
+  .fleet-list-title small, .multi-sim-metrics span, .multi-sim-hil-note, .multi-sim-property-head small) { color: var(--text-secondary); }
+[data-theme='dark'] :is(.fleet-list-metric b, .multi-sim-metrics strong, .multi-sim-properties :is(code, span),
+  .multi-sim-hil-head h3, .multi-sim-initial-groups h4, .multi-sim-initial-toggle, .multi-sim-hil-row > strong) { color: var(--text-primary); }
+[data-theme='dark'] :is(.multi-sim-config, .multi-sim-hil, .multi-sim-initial,
+  .multi-sim-properties, .multi-sim-properties > div) { border-color: var(--border-light); }
+[data-theme='dark'] :is(.multi-sim-metrics > div, .multi-sim-hil-row, .multi-sim-config select,
+  .multi-sim-initial-fields label span, .multi-sim-hil-row input, .multi-sim-initial-fields input,
+  .multi-sim-property-head input, .multi-sim-header-actions button, .multi-sim-hil-head button, .multi-sim-hil-foot button) {
+  color: var(--text-primary); background: var(--bg-tertiary); border-color: var(--border);
+}
+[data-theme='dark'] :is(.multi-sim-config label, .multi-sim-hil-row label, .multi-sim-initial-fields label,
+  .multi-sim-hil-foot small, .multi-sim-properties p) { color: var(--text-secondary); }
+
+html[data-theme='soft-light'] {
+  color-scheme: light;
+  --bg-primary: #f0f0ed;
+  --bg-secondary: #f8f8f5;
+  --bg-tertiary: #e6e7ea;
+  --bg-card: var(--bg-secondary);
+  --bg-hover: #edeaf0;
+  --text-primary: #34343a;
+  --text-secondary: #5b6068;
+  --text-muted: var(--text-secondary);
+  --accent: #705697;
+  --accent-hover: #604880;
+  --accent-light: #eae4f1;
+  --border: #c9c8cf;
+  --border-light: #dbdbe0;
+  --canvas-grid: #d3d2cf;
+  --palette-heading-surface: #ded9e8;
+  --palette-heading-border: #bfb2cc;
+  --canvas-minimap-mask: #e3dee9a6;
+  --canvas-node-selected: #f2edf7;
+}
+
+html[data-theme='outdoor'] {
+  color-scheme: light;
+  --bg-primary: #f5f7fa;
+  --bg-secondary: #fff;
+  --bg-tertiary: #eceff3;
+  --bg-card: var(--bg-secondary);
+  --bg-hover: #e0ebf5;
+  --text-primary: #17212b;
+  --text-secondary: #414f5d;
+  --text-muted: var(--text-secondary);
+  --accent: #00568f;
+  --accent-hover: #003e6b;
+  --accent-light: #d9ecfc;
+  --border: #728294;
+  --border-light: #c8d3de;
+  --success: #006b32;
+  --danger: #a61b1b;
+  --danger-light: #ffebe9;
+  --outdoor-warning: #704200;
+  --outdoor-warning-bg: #ffebad;
+  --theme-surface: var(--bg-secondary);
+  --theme-raised: var(--bg-tertiary);
+  --theme-selected: var(--accent-light);
+  --theme-text: var(--text-primary);
+  --theme-muted: var(--text-secondary);
+  --theme-line: var(--border);
+  --theme-line-soft: var(--border-light);
+  --theme-info: var(--accent);
+  --theme-info-bg: var(--accent-light);
+  --theme-error: var(--danger);
+  --theme-error-bg: var(--danger-light);
+  --theme-warning: var(--outdoor-warning);
+  --theme-warning-bg: var(--outdoor-warning-bg);
+  --theme-positive: var(--success);
+  --theme-positive-bg: #e1f4e7;
+  --canvas-grid: #c4cdd8;
+  --palette-heading-surface: #dce6ef;
+  --palette-heading-border: #899cae;
+  --canvas-minimap-mask: #cbdbe9c9;
+  --canvas-node-selected: #e7f3ff;
+  --aircraft-muted-wire-opacity: .76;
+}
+
+/* Editor and settings surfaces shared by the two alternate light themes. */
+:is([data-theme='soft-light'], [data-theme='outdoor']) .editor-toolbar:not(.toolbar-scene) .workspace-menu-anchor { --workspace-icon-color: var(--accent); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .editor-toolbar :is(.command-menus, .window-controls) { border-color: var(--border); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .editor-toolbar:not(.toolbar-scene) :is(.file-menu-trigger, .toolbar-right > button) { color: var(--text-primary); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .editor-toolbar:not(.toolbar-scene) :is(.file-menu-trigger, .toolbar-right > button):is(:hover, [aria-expanded='true']) {
+  background-color: var(--accent-light); color: var(--accent-hover);
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) .editor-toolbar .toolbar-dropdown,
+:is([data-theme='soft-light'], [data-theme='outdoor']) .editor-toolbar .toolbar-dropdown .command-heading {
+  background: var(--bg-secondary); color: var(--text-primary); border-color: var(--border);
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) .editor-toolbar .toolbar-dropdown :is(.command-group-title, .command-icon, kbd, small) { color: var(--text-secondary); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .editor-toolbar .toolbar-dropdown .command-action { color: var(--text-primary); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .editor-toolbar .toolbar-dropdown :is(button:hover:not(:disabled), [aria-current='page'], .editor-instance-selected) {
+  background: var(--accent-light); color: var(--accent-hover);
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) .editor-toolbar .toolbar-dropdown button:focus-visible { outline-color: var(--accent); }
+
+:is([data-theme='soft-light'], [data-theme='outdoor']) .palette { background: var(--bg-tertiary); border-color: var(--border); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .palette-header { background: var(--palette-heading-surface); color: var(--text-primary); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .palette-header::before { opacity: .07; }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .palette-header :is(.palette-toggle, .palette-total, .palette-airfoil) {
+  color: var(--accent); background: transparent; border-color: var(--palette-heading-border);
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) :is(.palette-search, .palette-category) { background: var(--bg-secondary); border-color: var(--border); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .palette-group-heading { background: color-mix(in srgb, var(--group-color) 7%, var(--bg-secondary)); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) :is(.palette-item:hover, button.palette-group-heading:hover) { background: var(--accent-light); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) :is(.palette-label, .palette-group-heading, .palette-search input) { color: var(--text-primary); }
+
+:is([data-theme='soft-light'], [data-theme='outdoor']) .react-flow {
+  --xy-minimap-background-color: var(--bg-secondary);
+  --xy-minimap-mask-background-color: var(--canvas-minimap-mask);
+  --xy-attribution-background-color: var(--bg-secondary);
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) .react-flow__minimap { overflow: hidden; }
+@media (min-width: 1024px) {
+  :is([data-theme='soft-light'], [data-theme='outdoor']) .main-content:has(.right-sidebar) .canvas-wrapper .react-flow__minimap {
+    right: calc(var(--property-dock-width) + var(--property-dock-inset));
+  }
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) .react-flow__attribution a { color: var(--text-muted); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .aircraft-node.aircraft-card { color: var(--text-primary); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .aircraft-card :is(.aircraft-card-subtitle, .aircraft-card-metric > span,
+  .aircraft-card-metric small, .aircraft-ports, .aircraft-pin-label, .aircraft-outline-tag) { color: var(--text-secondary); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .aircraft-card-outline .aircraft-outline-body {
+  fill: var(--bg-card); stroke: color-mix(in srgb, var(--component-color) 50%, var(--border));
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) .aircraft-card-outline:hover .aircraft-outline-body { stroke: var(--component-color); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .aircraft-card-outline.selected .aircraft-outline-body {
+  fill: var(--canvas-node-selected); stroke: var(--accent); stroke-width: 2.4;
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) .aircraft-node.aircraft-card-compact.selected {
+  background: var(--canvas-node-selected); border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-light);
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) :is(.canvas-node-density, .aircraft-canvas-selection button) { background: var(--bg-secondary); border-color: var(--border); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) :is(.canvas-node-density, .aircraft-zoom-presets) button[aria-pressed='true'] {
+  background: var(--accent-light); color: var(--accent-hover);
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) .editor-status-bar { background: var(--bg-tertiary); border-color: var(--border); color: var(--text-secondary); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .aircraft-canvas-selection { background: var(--accent-light); border-color: var(--border); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .expr-canvas-wrapper :is(.react-flow, .react-flow__background) { background: var(--bg-primary); }
+
+:is([data-theme='soft-light'], [data-theme='outdoor']) .right-sidebar > :is(.property-panel, .file-manager) { border-color: var(--border); box-shadow: none; }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .property-inspector { --inspector-label: var(--text-secondary); --inspector-surface: var(--bg-secondary); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) :is(.local-settings-dialog, .sim-config-dialog) {
+  background: var(--bg-secondary); color: var(--text-primary); border-color: var(--border);
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) :is(.local-settings-dialog header, .local-simulation-settings, .local-settings-dialog footer,
+  .sim-config-dialog > header, .sim-config-dialog > footer, .sim-config-layout nav, .sim-config-path) { border-color: var(--border); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) :is(.local-settings-dialog footer, .sim-config-dialog > header, .sim-config-dialog > footer,
+  .sim-config-layout nav, .sim-config-path) { background: var(--bg-tertiary); color: var(--text-secondary); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) :is(.local-settings-dialog header span, .local-settings-row small, .local-settings-dialog header button,
+  .local-settings-number span, .sim-config-layout :is(section > p, label, small, .sim-config-field > span, .sim-config-field em)) {
+  color: var(--text-secondary);
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) :is(.local-settings-row select, .local-settings-color, .local-settings-opacity,
+  .local-settings-number, .local-settings-toggle, .local-settings-path input, .local-settings-row > button, .local-simulation-save,
+  .sim-config-field :is(input, select), .sim-config-plotjuggler input, .sim-config-dialog > footer button:not(.primary)) {
+  color: var(--text-primary); background: var(--bg-secondary); border-color: var(--border);
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) :is(.local-settings-dialog, .sim-config-dialog) .primary {
+  background: var(--accent); border-color: var(--accent); color: #fff;
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) :is(.local-settings-dialog, .sim-config-dialog) .primary:hover:not(:disabled) {
+  background: var(--accent-hover); border-color: var(--accent-hover);
+}
+:is([data-theme='soft-light'], [data-theme='outdoor']) .sim-config-layout nav button:is(:hover, .active) { background: var(--accent-light); color: var(--accent-hover); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .sim-config-field :is(input, select):focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-light); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) :is(.local-settings-dialog, .sim-config-dialog) :focus-visible { outline-color: var(--accent); }
+:is([data-theme='soft-light'], [data-theme='outdoor']) .px4-toolbox { --pt-blue: var(--accent); --pt-tint: var(--accent-light); }
+
+/* Opaque controls, stronger selection and readable flight status in bright light. */
+[data-theme='outdoor'] .editor-toolbar { box-shadow: inset 0 -1px var(--border); }
+[data-theme='outdoor'] .editor-toolbar :is(.file-menu-trigger, .toolbar-right > button) { font-weight: 600; }
+[data-theme='outdoor'] .toolbar.editor-toolbar .workspace-menu-anchor { --workspace-icon-color: var(--accent); }
+[data-theme='outdoor'] .toolbar.editor-toolbar .sim-split-trigger button { background: var(--success); border-color: var(--success); }
+[data-theme='outdoor'] .toolbar.editor-toolbar .sim-split-trigger.active button { background: var(--danger); border-color: var(--danger); }
+[data-theme='outdoor'] .toolbar .sim-split-trigger .sim-primary-action { border-inline-end-color: #ffffff80; }
+[data-theme='outdoor'] :is(.canvas-wrapper, .local-settings-dialog, .sim-config-dialog) :focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+[data-theme='outdoor'] .aircraft-card-outline .aircraft-outline-body {
+  stroke: color-mix(in srgb, var(--component-color) 70%, var(--border));
+}
+[data-theme='outdoor'] .aircraft-card-outline.selected .aircraft-outline-body { stroke: var(--accent); stroke-width: 3; }
+[data-theme='outdoor'] :is(.canvas-node-density, .aircraft-zoom-presets) button[aria-pressed='true'] {
+  background: var(--accent); color: #fff;
+}
+[data-theme='outdoor'] :is(.canvas-wrapper .react-flow__controls-button, .file-manager .fm-add-btn, .multi-sim-config select) {
+  border-color: var(--border);
+}
+[data-theme='outdoor'] .property-inspector { --theme-line-soft: var(--border); }
+[data-theme='outdoor'] :is(.local-settings-dialog, .px4-toolbox) :is(input, select) { accent-color: var(--accent); }
+[data-theme='outdoor'] .px4-toolbox tr.selected td:first-child { box-shadow: inset 3px 0 var(--accent); }
+[data-theme='outdoor'] .px4-notice.error { background: var(--danger-light); color: var(--danger); }
+[data-theme='outdoor'] .px4-status.connected { color: var(--success); }
+[data-theme='outdoor'] :is(.multi-sim-page, .multi-sim-slots, .multi-sim-detail, .fleet-list-card) {
+  color: var(--text-primary); border-color: var(--border);
+}
+[data-theme='outdoor'] :is(.fleet-list-card.selected, .fleet-list-card:hover, .multi-sim-slot.selected) {
+  background: var(--accent-light); border-color: var(--accent);
+}
+[data-theme='outdoor'] :is(.multi-sim-header p, .multi-sim-detail-head p, .fleet-list-metric small) { color: var(--text-secondary); }
+
+[data-theme='outdoor'] :is(.toolbar-scene, .flight-scene-immersive) {
+  --scene-chrome-bg: var(--bg-secondary);
+  --scene-chrome-text: var(--text-primary);
+  --scene-chrome-muted: var(--text-secondary);
+  --scene-chrome-line: var(--border);
+  --scene-chrome-hover: var(--accent-light);
+  --scene-chrome-accent: var(--accent);
+  --scene-chrome-ready: var(--success);
+  --scene-chrome-warn: var(--outdoor-warning);
+  --scene-chrome-error: var(--danger);
+}
+[data-theme='outdoor'] .toolbar.editor-toolbar.toolbar-scene {
+  background-color: var(--toolbar-background, var(--bg-tertiary));
+}
+[data-theme='outdoor'] .scene-aircraft-select { color-scheme: light; }
+[data-theme='outdoor'] .flight-scene-immersive :is(.scene-tool-rail, .scene-camera-select, .scene-camera-select .scene-camera-tabs,
+  .scene-minimap-toggle, .scene-viewport-caption, .scene-viewport-tools, .scene-values, .scene-values-config) {
+  background: var(--bg-secondary); color: var(--text-primary); box-shadow: 0 0 0 1px var(--border);
+}
+[data-theme='outdoor'] .scene-viewport-tools { padding: 0 0 0 6px; border-radius: 6px; }
+[data-theme='outdoor'] .flight-scene-immersive .scene-viewport-tools > button { background: var(--bg-tertiary); color: var(--text-primary); }
+[data-theme='outdoor'] .scene-camera-select .scene-camera-tabs > button { color: var(--text-primary); }
+[data-theme='outdoor'] :is(.scene-tool-rail, .scene-camera-select .scene-camera-tabs) button:hover:not([aria-pressed=true]) {
+  background: var(--accent-light); color: var(--accent-hover);
+}
+[data-theme='outdoor'] :is(.scene-tool-rail, .scene-camera-select .scene-camera-tabs) button[aria-pressed=true] {
+  background: var(--accent); color: #fff;
+}
+[data-theme='outdoor'] .scene-value-cell { color: var(--text-primary); }
+[data-theme='outdoor'] :is(.scene-value-label, .scene-value-unit, .scene-value-cell.stale, .scene-values.editing .scene-value-cell.empty) {
+  color: var(--text-secondary);
+}
+[data-theme='outdoor'] .scene-value-cell:hover { background: var(--accent-light); }
+[data-theme='outdoor'] .scene-values.editing .scene-value-cell { border-color: var(--border); }
+[data-theme='outdoor'] .scene-values.editing .scene-value-cell:is([aria-pressed=true], [data-drop=true]) {
+  border-color: var(--accent); background: var(--accent-light);
+}
+[data-theme='outdoor'] .flight-scene-immersive .scene-stale {
+  background: var(--outdoor-warning-bg); color: var(--outdoor-warning); border-color: var(--outdoor-warning);
+}
+[data-theme='outdoor'] .scene-px4-arming[data-state=armed] { background: var(--outdoor-warning-bg); }
+[data-theme='outdoor'] .scene-test-panel {
+  --test-text: var(--text-primary);
+  --test-muted: var(--text-secondary);
+  --test-line: var(--border);
+  --test-accent: var(--accent);
+  --test-ready: var(--success);
+  --test-warn: var(--outdoor-warning);
+  --test-error: var(--danger);
+  background: var(--bg-secondary);
+}
+[data-theme='outdoor'] .scene-test-panel button:hover:not(:disabled) { background: var(--accent-light); }
+[data-theme='outdoor'] .scene-test-panel button.scene-test-run { background: var(--accent); color: #fff; border-color: var(--accent); }
+[data-theme='outdoor'] .scene-test-panel button.scene-test-stop { background: var(--danger); color: #fff; border-color: var(--danger); }

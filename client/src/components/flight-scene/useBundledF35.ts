@@ -1,3 +1,4 @@
+import { uiText } from '../../i18n';
 import { useEffect, useState } from 'react';
 import type { Object3D } from 'three';
 import { F35_MODEL_KEY } from '../../sim/sceneF35';
@@ -16,7 +17,7 @@ export function useBundledF35(required: boolean) {
     const load = async () => {
       const bytes = await waitForSceneTask((async () => {
         const response = await fetch(`${import.meta.env.BASE_URL}aircraft/f35a/f35a.glb`, { signal: controller.signal });
-        if (!response.ok) throw new Error(`F-35A 模型读取失败（${response.status}）`);
+        if (!response.ok) throw new Error(uiText("F-35A 模型读取失败（{0}）", "F-35A model reading failure ({0})", response.status));
         return new Uint8Array(await response.arrayBuffer());
       })(), controller.signal, '读取内置 F-35A');
       const chunks: string[] = [];

@@ -1,13 +1,24 @@
+import type { DragEvent } from 'react';
+import { uiText, useLanguage } from '../../i18n';
 import AviationIcon from '../AviationIcon';
 import OperatorSymbol from './OperatorSymbol';
-import { BLOCK_DEFS } from '../../utils/expressionConverter';
+import PaletteFrame from './PaletteFrame';
+import { BLOCK_DEFS, expressionBlockName } from '../../utils/expressionConverter';
+import { useComponentHelpMenu } from '../help/useComponentHelpMenu';
 
-const CATEGORIES = [
-  { key: 'input', label: '输入' },
-  { key: 'table', label: '查表' },
-  { key: 'math', label: '运算' },
-  { key: 'func', label: '函数' },
-  { key: 'logic', label: '逻辑' },
+const blocks = Object.values(BLOCK_DEFS);
+const trigonometry = new Set(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'toradians', 'todegrees', 'atan2']);
+const groups = [
+  { name: '输入与查表', englishName: 'Inputs & Lookup',
+    blocks: blocks.filter(({ category }) => category === 'input' || category === 'table') },
+  { name: '算术运算', englishName: 'Arithmetic',
+    blocks: blocks.filter(({ category }) => category === 'math') },
+  { name: '三角函数', englishName: 'Trigonometry',
+    blocks: [...trigonometry].map(kind => BLOCK_DEFS[kind]) },
+  { name: '数学函数', englishName: 'Math Functions',
+    blocks: blocks.filter(({ category, kind }) => category === 'func' && !trigonometry.has(kind)) },
+  { name: '比较与逻辑', englishName: 'Comparison & Logic',
+    blocks: blocks.filter(({ category }) => category === 'logic') },
 ];
 
 interface ExpressionPaletteProps {
@@ -15,43 +26,47 @@ interface ExpressionPaletteProps {
 }
 
 export default function ExpressionPalette({ onAddBlock }: ExpressionPaletteProps) {
-  const handleDragStart = (e: React.DragEvent, kind: string) => {
-    e.dataTransfer.setData('application/expression-block', kind);
-    e.dataTransfer.effectAllowed = 'copy';
+  const { isZh } = useLanguage();
+  const { openHelpMenu, componentHelp } = useComponentHelpMenu();
+  const handleDragStart = (event: DragEvent<HTMLButtonElement>, kind: string) => {
+    event.dataTransfer.setData('application/expression-block', kind);
+    event.dataTransfer.effectAllowed = 'copy';
   };
 
   return (
-    <div className="expr-palette">
-      <div className="expr-palette-title">模块 Blocks</div>
-      <div style={{ padding: '2px 6px', fontSize: 9, color: 'var(--text-muted)' }}>
-        点击或拖拽添加到画布
-      </div>
-      <button className="expr-palette-item monitor-palette-button" draggable onDragStart={event => handleDragStart(event, 'scope')} onClick={() => onAddBlock('scope')}><AviationIcon type="scope" size={17} /> 示波器 Scope</button>
-      {CATEGORIES.map(cat => {
-        const blocks = Object.values(BLOCK_DEFS).filter(b => b.category === cat.key);
-        if (blocks.length === 0) return null;
-        return (
-          <div key={cat.key} className="expr-palette-group">
-            <div className="expr-palette-group-label">{cat.label}</div>
-            <div className="expr-palette-items">
-              {blocks.map(b => (
-                <button
-                  key={b.kind}
-                  className="expr-palette-item"
-                  style={{ '--item-color': b.color } as React.CSSProperties}
-                  onClick={() => onAddBlock(b.kind)}
-                  draggable
-                  onDragStart={(e) => handleDragStart(e, b.kind)}
-                  title={`${b.label} (点击或拖拽)`}
-                >
-                  <OperatorSymbol kind={b.kind} />
-                  <span className="expr-palette-name">{b.label}</span>
-                </button>
-              ))}
-            </div>
+    <PaletteFrame title={uiText('运算块', 'Expression Blocks')} storageKey="jsbsim-expression-palette-collapsed"
+      className="expression-palette"
+      action={<button type="button" className="expr-palette-item monitor-palette-button" draggable
+        onContextMenu={event => openHelpMenu(event, { family: 'aircraft', type: 'scope' })}
+        onDragStart={event => handleDragStart(event, 'scope')} onClick={() => onAddBlock('scope')}>
+        <AviationIcon type="scope" size={15} />{uiText('示波器', 'Scope')}
+      </button>}>
+      {groups.map(({ name, englishName, blocks }) => (
+        <details key={name} open>
+          <summary>{isZh ? name : englishName}</summary>
+          <div className="palette-frame-items">
+            {blocks.map(({ kind, color }) => {
+              const label = expressionBlockName(kind, isZh);
+              return <button
+                key={kind}
+                type="button"
+                className="expr-palette-item"
+                style={{ borderLeftColor: color }}
+                onClick={() => onAddBlock(kind)}
+                onContextMenu={event => openHelpMenu(event, { family: 'expression', type: kind })}
+                draggable
+                onDragStart={event => handleDragStart(event, kind)}
+                aria-label={label}
+                title={uiText('{0}（点击或拖拽）', '{0} (click or drag)', label)}
+              >
+                <OperatorSymbol kind={kind} />
+                <span className="expr-palette-name">{label}</span>
+              </button>;
+            })}
           </div>
-        );
-      })}
-    </div>
+        </details>
+      ))}
+      {componentHelp}
+    </PaletteFrame>
   );
 }

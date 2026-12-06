@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import type { Telemetry } from '../sim/useSimSocket';
 import { formatValueWithUnit, type UnitSystem } from '../utils/unitConversion';
@@ -141,7 +142,7 @@ function TreeNodeView({
                 }
               }}
               className={`ptree-pin${isPinned ? ' is-pinned' : ''}`}
-              title={isPinned ? '取消固定' : '加入全局变量浏览器'}
+              title={isPinned ? uiText("取消固定", "Unfix") : uiText("加入全局变量浏览器", "Add global variable browser")}
             >
               {isPinned ? '★' : '☆'}
             </button>
@@ -208,7 +209,7 @@ export default function PropertyTree({ telemetry, pinnedPaths, onPin, onUnpin, u
       <div className="ptree-searchbar">
         <input
           type="text"
-          placeholder="🔍 搜索属性..."
+          placeholder={uiText("🔍 搜索属性...", "Search properties…")}
           value={filter}
           onChange={e => setFilter(e.target.value)}
           className="ptree-search"

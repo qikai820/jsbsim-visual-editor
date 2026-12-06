@@ -16,6 +16,7 @@ pub struct RemoteXml {
 #[derive(Clone, Copy)]
 enum ReferenceKind {
     Propulsion,
+    Battery,
     System,
     Other,
 }
@@ -29,6 +30,7 @@ struct Reference {
 fn push_reference(element: &BytesStart<'_>, output: &mut Vec<Reference>) -> Result<(), String> {
     let kind = match element.local_name().as_ref() {
         b"engine" | b"thruster" => ReferenceKind::Propulsion,
+        b"battery" => ReferenceKind::Battery,
         b"system" => ReferenceKind::System,
         _ => ReferenceKind::Other,
     };
@@ -164,7 +166,10 @@ fn candidates(model: &str, parent: &str, reference: &Reference) -> Result<Vec<St
         add(name);
     } else {
         // Match FGPropulsion before trying the legacy reference locations.
-        if matches!(reference.kind, ReferenceKind::Propulsion) {
+        if matches!(reference.kind, ReferenceKind::Battery) {
+            add(format!("aircraft/{model}/{name}"));
+        }
+        if matches!(reference.kind, ReferenceKind::Propulsion | ReferenceKind::Battery) {
             for directory in ["Engines", "engines", "Engine", "engine"] {
                 add(format!("aircraft/{model}/{directory}/{name}"));
             }

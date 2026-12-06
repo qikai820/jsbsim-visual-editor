@@ -1,0 +1,119 @@
+.expr-palette.palette-frame {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 var(--expr-palette-width, 212px);
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg-secondary);
+  border-right: 1px solid var(--border);
+}
+
+.signal-palette--functions { --expr-palette-width: 196px; }
+
+@media (max-width: 900px) {
+  .expr-palette.palette-frame { flex-basis: 196px; }
+}
+
+.palette-frame-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.palette-frame-header .expr-palette-title {
+  min-width: 0;
+  margin-inline-end: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.expression-palette .palette-frame-header { flex-wrap: wrap; }
+.expression-palette .palette-frame-action { order: 1; flex-basis: 100%; }
+
+.palette-frame-toggle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  cursor: pointer;
+}
+
+.palette-frame-toggle:hover { color: var(--text-primary); background: var(--bg-hover); }
+.palette-frame :is(summary, button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.palette-frame-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 7px 8px;
+}
+
+.palette-frame-body details + details { margin-top: 4px; border-top: 1px solid var(--border); }
+
+.palette-frame-body summary {
+  padding: 5px 3px;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.palette-frame-body summary:hover { background: var(--bg-hover); }
+
+.palette-frame-items { display: flex; flex-wrap: wrap; gap: 3px; }
+
+.palette-frame-items .expr-palette-item {
+  flex: 1 0 calc((100% - 3px) / 2);
+  min-width: min-content;
+}
+
+.expr-palette-item {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 24px;
+  padding: 3px 4px;
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  text-align: left;
+  font-size: 11px;
+  line-height: 13px;
+  user-select: none;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.expr-palette-item:hover { background: var(--bg-hover); border-color: var(--accent); }
+.expr-palette-item:active { cursor: grabbing; }
+.expr-palette-item .operator-symbol { width: 16px; height: 14px; flex: none; color: var(--theme-violet, #62519c); }
+.expr-palette-item .aviation-icon { color: var(--theme-positive, #16796d); flex: none; }
+.expr-palette-name { font-weight: 500; text-wrap: balance; }
+.signal-palette--functions .palette-frame-body .expr-palette-item { width: 100%; }
+
+.expr-palette.palette-frame[data-collapsed='true'] { flex-basis: 30px; }
+
+.palette-frame[data-collapsed='true'] .palette-frame-header {
+  justify-content: center;
+  padding-inline: 2px;
+}

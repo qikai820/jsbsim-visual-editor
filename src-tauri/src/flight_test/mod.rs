@@ -1,6 +1,8 @@
 mod altitude;
 mod attitude;
 mod heading;
+mod hil_latency;
+mod hover_hq;
 mod manual;
 pub mod receiver;
 pub mod channels;
@@ -249,6 +251,8 @@ pub struct Snapshot {
     pub logs: Vec<Log>,
     pub exit_result: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    hover_assessment: Option<hover_hq::AssessmentStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     archive: Option<report::ArchiveStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     outcome: Option<report::Outcome>,
@@ -277,6 +281,7 @@ impl Default for Snapshot {
             values: BTreeMap::new(),
             logs: Vec::new(),
             exit_result: String::new(),
+            hover_assessment: None,
             archive: None,
             outcome: None,
             report_stages: Vec::new(),
@@ -421,6 +426,21 @@ pub(crate) fn start_run(
 ) -> Result<Snapshot, String> {
     options.validate()?;
     let script = xml::parse(&source)?;
+    let is_hover_assessment = script.properties.contains_key(hover_hq::REQUIREMENT);
+    if is_hover_assessment {
+        options.rate_hz = 75;
+        options.clock = "realtime".into();
+        if options.on_finish == "release" { options.on_finish = "hold".into(); }
+        if options.on_abort == "release" { options.on_abort = "hold".into(); }
+        options.rc_emulation = false;
+    }
+    if let Some(mode) = script.properties.get(hil_latency::REQUIREMENT) {
+        options.clock = "realtime".into();
+        let policy = if *mode == 2. { "disarm" } else { "release" };
+        options.on_finish = policy.into();
+        options.on_abort = policy.into();
+        options.rc_emulation = false;
+    }
     // Progress is display metadata. Unknown or duplicated nodes must not
     // prevent a script that previously ran without progress from executing.
     let progress_paths = roots
@@ -468,6 +488,7 @@ pub(crate) fn start_run(
         name: script.name.clone(),
         dry_run: options.dry_run,
         status: "preflight".into(),
+        hover_assessment: is_hover_assessment.then(|| hover_hq::Assessment::preparing(options.instance)),
         run_started: Some(Instant::now()),
         progress: progress_paths.as_ref().map(|paths| FlowProgress {
             total: paths.len(),
@@ -564,7 +585,54 @@ fn write(options: &Options, bytes: Vec<u8>) -> Result<(), String> {
         result
     })
 }
-fn simulator(instance: u8) -> Result<(f64, String, u64), String> {
+const HIL_LINK_METRICS: [(&str, &str); 3] = [
+    ("rtt_ms", "test/hil/rtt-ms"),
+    ("rx_gap_ms", "test/hil/rx-gap-ms"),
+    ("rx_jitter_ms", "test/hil/rx-jitter-ms"),
+];
+
+struct SimulatorState {
+    time: f64,
+    model: String,
+    epoch: u64,
+    altitude_m: Option<f64>,
+    hil_probe_enabled: bool,
+    hil_timing: Option<hil_latency::Timing>,
+    hil_link_metrics: [Option<f64>; HIL_LINK_METRICS.len()],
+}
+impl SimulatorState {
+    fn from_frame(frame: &serde_json::Value) -> Result<Self, String> {
+        if frame["age_ms"].as_u64().unwrap_or(u64::MAX) > 1500
+            || frame["state"].as_str() != Some("running")
+        {
+            return Err("所选仿真实例未运行、已暂停或遥测超时".into());
+        }
+        let time = frame["timestamp"]
+            .as_f64()
+            .or_else(|| frame["t"].as_f64())
+            .filter(|v| v.is_finite())
+            .ok_or("仿真时钟不可用")?;
+        Ok(Self {
+            time,
+            model: frame["model"].as_str().unwrap_or("").into(),
+            epoch: frame["scene_epoch"].as_u64().unwrap_or(0),
+            altitude_m: frame["altitude_m"].as_f64().filter(|altitude| altitude.is_finite()),
+            hil_probe_enabled: frame["hil_closed_loop_probe_enabled"].as_bool() == Some(true),
+            hil_timing: hil_latency::Timing::from_frame(frame),
+            hil_link_metrics: HIL_LINK_METRICS.map(|(key, _)| {
+                frame["hil_closed_loop_timing"][key].as_f64().filter(|value| *value >= 0.)
+            }),
+        })
+    }
+
+    fn warn_hil_probe(&self, snapshot: &Arc<Mutex<Snapshot>>, time: f64, warned: &mut bool) {
+        if self.hil_probe_enabled && !*warned {
+            record(snapshot, time, "warning", "模型仍启用了台架闭环延迟探测。普通测试可在模型属性关闭此选项，保存并重启模型。");
+            *warned = true;
+        }
+    }
+}
+fn simulator(instance: u8) -> Result<SimulatorState, String> {
     let frames = crate::scene_telemetry::snapshots();
     let frame = frames
         .iter()
@@ -576,21 +644,7 @@ fn simulator(instance: u8) -> Result<(f64, String, u64), String> {
                 == Some(instance)
         })
         .ok_or("等待所选仿真实例的运行遥测")?;
-    if frame["age_ms"].as_u64().unwrap_or(u64::MAX) > 1500
-        || frame["state"].as_str() != Some("running")
-    {
-        return Err("所选仿真实例未运行、已暂停或遥测超时".into());
-    }
-    let time = frame["timestamp"]
-        .as_f64()
-        .or_else(|| frame["t"].as_f64())
-        .filter(|v| v.is_finite())
-        .ok_or("仿真时钟不可用")?;
-    Ok((
-        time,
-        frame["model"].as_str().unwrap_or("").into(),
-        frame["scene_epoch"].as_u64().unwrap_or(0),
-    ))
+    SimulatorState::from_frame(frame)
 }
 // Reuse fresh feedback already streamed by PX4/QGC. Only fill missing streams;
 // reconfiguring every stream on each run competes with HIL on the shared link.
@@ -605,9 +659,13 @@ fn missing_feedback_streams(target: &Telemetry, now: Instant) -> Vec<(f32, f32)>
 }
 struct TelemetryStreams<'a> { options: &'a Options, ids: Vec<f32>, sequence: u8, generation: u64, uid: Option<u64> }
 impl<'a> TelemetryStreams<'a> {
-    fn start(options: &'a Options, sequence: &mut u8) -> Result<Self, String> {
+    fn start(options: &'a Options, sequence: &mut u8, hover_assessment: bool) -> Result<Self, String> {
         let target = telemetry(options)?;
-        let plan = missing_feedback_streams(&target, Instant::now());
+        let mut plan = missing_feedback_streams(&target, Instant::now());
+        if hover_assessment && target.attitude_interval_s.is_none_or(|period| period > 1. / 42.)
+            && !plan.iter().any(|(id, _)| *id == 31.) {
+            plan.insert(0, (31., 20_000.));
+        }
         let mut lease = Self { options, ids: Vec::new(), sequence: *sequence, generation: target.generation, uid: target.uid };
         for (id, interval) in plan {
             let sent = Instant::now();
@@ -656,13 +714,13 @@ fn preflight(
     heading_test: bool,
     recovery_test: bool,
     extra_parameters: &[&str],
-) -> Result<(Telemetry, (f64, String, u64)), String> {
+) -> Result<(Telemetry, SimulatorState), String> {
     let first = telemetry(options)?;
     if !first.fresh(Instant::now()) || !first.hil {
         return Err("飞控未确认 HIL 仿真模式或心跳已超时".into());
     }
     let scene = simulator(options.instance)?;
-    if angles && !scene.1.eq_ignore_ascii_case("MorphQuad") {
+    if angles && !scene.model.eq_ignore_ascii_case("MorphQuad") {
         return Err("此姿态扫描适配当前 MorphQuad / 矢量 HIL 映射，请选择 MorphQuad 实例".into());
     }
     // Legacy angle tests retain optional calibration reads. Heading templates
@@ -672,6 +730,7 @@ fn preflight(
     let mut required_parameters = if heading_test { requested.clone() } else if recovery_test { vec!["MPC_MAN_TILT_MAX","MPC_TILTMAX_AIR"] } else { vec![] };
     required_parameters.extend_from_slice(extra_parameters);
     let parameter_since = Instant::now();
+    let bench = extra_parameters.contains(&hil_latency::PREFLIGHT_DISARM);
     for _ in 0..3 {
         if cancel.load(Ordering::Acquire) {
             return Err("操作已取消".into());
@@ -689,6 +748,10 @@ fn preflight(
             )?;
             *sequence = sequence.wrapping_add(1);
             thread::sleep(Duration::from_millis(35));
+        }
+        if bench {
+            write(options, mavlink::command((options.system, options.component), 512, [245., 0., 0., 0., 0., 0., 0.], *sequence))?;
+            *sequence = sequence.wrapping_add(1);
         }
         if angles || manual_takeoff {
             write(
@@ -744,12 +807,16 @@ fn preflight(
                 thread::sleep(Duration::from_millis(10));
                 continue;
             }
+            if bench && !t.values(Instant::now()).contains_key("test/fc/landed") {
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            }
             if required_parameters.iter().any(|name| !t.params.get(*name).is_some_and(|p| p.2 >= parameter_since)) {
                 thread::sleep(Duration::from_millis(10));
                 continue;
             }
             let current = simulator(options.instance)?;
-            if current.1 != scene.1 || current.2 != scene.2 {
+            if current.model != scene.model || current.epoch != scene.epoch {
                 return Err("预检查期间仿真实例发生变化".into());
             }
             return Ok((t, current));
@@ -764,6 +831,9 @@ fn preflight(
     }
     let missing:Vec<_> = required_parameters.iter().filter(|name| !t.params.get(**name).is_some_and(|p|p.2 >= parameter_since)).copied().collect();
     if !missing.is_empty() { return Err(format!("航向/回位测试参数未完成本次回读：{}",missing.join(", "))); }
+    if bench && !t.values(Instant::now()).contains_key("test/fc/landed") {
+        return Err("闭环台架测试未收到 PX4 落地状态，未发送控制指令".into());
+    }
     Err("预检查期间飞控状态尚未就绪，未发送控制指令".into())
 }
 fn manual_takeoff_feedback(t: &Telemetry, now: Instant) -> Result<(), String> {
@@ -1075,7 +1145,7 @@ pub fn receiver_feedback_ready(t: &Telemetry, pwm: &[u16; 18], since: Instant, n
         && t.rc_health.is_some_and(|(healthy, at)| healthy && at >= since && now.saturating_duration_since(at) < Duration::from_millis(1500))
 }
 fn prepare_receiver(options: &Options, cancel: &AtomicBool, snapshot: &Arc<Mutex<Snapshot>>, sequence: &mut u8,
-    expected: &Telemetry, profile: &channels::RcProfile, neutral: [f64; 4], scene: &(f64, String, u64),
+    expected: &Telemetry, profile: &channels::RcProfile, neutral: [f64; 4], scene: &SimulatorState,
 ) -> Result<(), String> {
     record(snapshot, 0., "info", "准备模拟遥控器：持续中位/低油门输入，等待 RC 回传匹配及飞控遥控输入健康确认；脚本尚未开始");
     let pwm = profile.receiver_values(neutral, [0.; 6], &[None; 18])?;
@@ -1086,7 +1156,7 @@ fn prepare_receiver(options: &Options, cancel: &AtomicBool, snapshot: &Arc<Mutex
         let now = Instant::now(); let t = telemetry(options)?;
         if !t.fresh(now) || !t.hil || !same_target(&t, expected) || t.armed != expected.armed { return Err("遥控器准备期间身份、HIL、心跳或解锁状态变化，未执行脚本动作".into()); }
         let current = simulator(options.instance)?;
-        if current.1 != scene.1 || current.2 != scene.2 { return Err("遥控器准备期间仿真实例发生变化".into()); }
+        if current.model != scene.model || current.epoch != scene.epoch { return Err("遥控器准备期间仿真实例发生变化".into()); }
         if now.duration_since(last_input) >= Duration::from_secs_f64(1. / options.rate_hz as f64) {
             write_neutral(options, Some(profile), neutral, sequence)?;last_input = now;
         }
@@ -1172,23 +1242,28 @@ fn exit_policy(
     // PX4 filters stick derivatives over 0.1 s. Centering and requesting an
     // automatic mode in the same tick can cancel LAND as "pilot takeover".
     // Let that movement settle first, keeping the original protections active.
-    let neutral = [0., 0., 0., 0.5];
+    let disarm = policy == "disarm";
+    let neutral = [0., 0., 0., if disarm { 0. } else { 0.5 }];
     let centered_until = Instant::now() + Duration::from_millis(800);
+    let ground_deadline = centered_until + Duration::from_secs(12);
     write(options, mavlink::encode(0, &[0,0,0,0,6,8,0,4,3], *sequence))?;
     *sequence = sequence.wrapping_add(1);
-    while Instant::now() < centered_until {
+    loop {
+        let now = Instant::now();
         let t = telemetry(options)?;
-        if !t.fresh(Instant::now()) || !t.hil || !same_target(&t, expected) {
-            return Err("退出回中期间身份或链路失效；未发送模式指令".into());
+        if !t.fresh(now) || !t.hil || !same_target(&t, expected) || (disarm && !options.rc_emulation && !receiver::configured(&t, 1)) {
+            return Err("退出回中期间身份、链路或输入源失效；退出状态未确认".into());
         }
         if !t.armed && !uncertain_command { return Ok("飞控已上锁；停止输入流".into()); }
+        if now >= centered_until && (!disarm || t.values(now).get("test/fc/landed") == Some(&1.)) { break; }
+        if now >= ground_deadline { return Err("已回零油门，未收到落地确认；退出状态未确认".into()); }
         write_neutral(options, profile, neutral, sequence)?;
         thread::sleep(Duration::from_millis(20));
     }
     let t = telemetry(options)?;
     let c = Command {
         owner: "exit".into(),
-        kind: if policy == "land" { 5 } else { 3 },
+        kind: match policy { "land" => 5, "disarm" => 2, _ => 3 },
         argument: 4.,
     };
     let mut pending =
@@ -1197,12 +1272,13 @@ fn exit_policy(
     let mut last_neutral = Instant::now();
     while Instant::now() < until {
         if let Ok(t) = telemetry(options) {
-            if !t.fresh(Instant::now()) || !t.hil || !same_target(&t, expected) {
+            if !t.fresh(Instant::now()) || !t.hil || !same_target(&t, expected) || (disarm && !options.rc_emulation && !receiver::configured(&t, 1)) {
                 break;
             }
             match confirmed(&mut pending, &t) {
                 Ok(true) => {
                     if policy=="land" {return finish_landing(options,snapshot,sequence,time,neutral,expected,pending.sent,profile);}
+                    if disarm { return Ok("飞控已上锁；停止输入流".into()); }
                     return Ok(format!("已确认退出模式：{policy}"));
                 }
                 Err(e) => return Err(format!("退出请求被拒绝：{e}")),
@@ -1231,10 +1307,22 @@ fn run(
     trace: &Arc<Mutex<Vec<Trace>>>,
     progress_paths: &[String],
 ) {
+    let hil_mode = script.properties.get(hil_latency::REQUIREMENT).copied();
+    if hil_mode == Some(1.) {
+        return hil_latency::run(script, &options, &cancel, snapshot, trace, progress_paths);
+    }
+    let powered_bench = hil_mode == Some(2.);
+    let is_hover_assessment = script.properties.contains_key(hover_hq::REQUIREMENT);
+    let hover_preparation = script.properties.get(hover_hq::REQUIREMENT) == Some(&2.);
     let mut sequence = 0u8;
     let mut engine = Engine::new(script);
+    if is_hover_assessment && !hover_preparation {
+        engine.set("test/rc/enabled", 1.);
+        engine.set("test/rc/throttle-norm", 0.5);
+    }
     let vector_rates = engine.needs_vector_rates();
     let mut extra_parameters = xcd20::parameters(&engine);
+    if powered_bench { extra_parameters.push(hil_latency::PREFLIGHT_DISARM); }
     if vector_rates { extra_parameters.push("COM_RC_IN_MODE"); }
     if engine.value("test/requirements/morphquad-servo-range-deg").is_some() {
         extra_parameters.extend(["CA_MQ_ARANGE", "CA_MQ_BRANGE", "VEC_ATT_RATE", "MAN_DEADZONE", "VEC_ATT_MAX"]);
@@ -1261,6 +1349,7 @@ fn run(
     let mut first = Telemetry::default();
     let mut scene_origin = None;
     let mut rc_profile = None;
+    let mut hil_probe_warned = false;
     if !options.dry_run {
         match preflight(
             &options,
@@ -1272,12 +1361,15 @@ fn run(
             engine.needs_recovery(),
             &extra_parameters,
         ).and_then(|(t, scene)| {
+            if is_hover_assessment { hover_hq::Assessment::preflight(&options, &t, &scene, &cancel, hover_preparation)?; }
+            if powered_bench { hil_latency::bench_preflight(&options, &t, &scene)?; }
+            else { scene.warn_hil_probe(snapshot, 0., &mut hil_probe_warned); }
             validate_script_parameters(&engine,&t)?;
             if !options.rc_emulation { receiver::require_manual(&options,&t,&mut sequence,&cancel)?; }
             if options.rc_emulation {
                 rc_profile = Some(channel_profile(&options, &cancel, &mut sequence, &t, engine.needs_vector_switch(), engine.required_aux(), vector_rates)?);
                 let current = simulator(options.instance)?;
-                if current.1 != scene.1 || current.2 != scene.2 {
+                if current.model != scene.model || current.epoch != scene.epoch {
                     return Err("读取通道配置期间仿真实例发生变化".into());
                 }
             }
@@ -1299,8 +1391,8 @@ fn run(
                         instance: options.instance,
                         peer,
                         hardware_uid: t.uid.map(|uid| format!("{uid:016x}")),
-                        model: scene.1.clone(),
-                        scene_epoch: scene.2,
+                        model: scene.model.clone(),
+                        scene_epoch: scene.epoch,
                         firmware_version: t.flight_sw_version,
                     });
                 }
@@ -1339,11 +1431,12 @@ fn run(
             if let Ok(mut s) = snapshot.lock() {
                 s.status = "exiting".into();
             }
-            let exit = exit_policy(&options,&options.on_abort,snapshot,&mut sequence,0.,neutral,&first,false,rc_profile.as_ref());
+            let exit_policy_name = if powered_bench { "release" } else { &options.on_abort };
+            let exit = exit_policy(&options,exit_policy_name,snapshot,&mut sequence,0.,neutral,&first,false,rc_profile.as_ref());
             let outcome = if cancel.load(Ordering::Acquire) { "stopped" } else { "failed" };
             record(snapshot, 0., if exit.is_ok() { "info" } else { "error" }, exit.as_ref().unwrap_or_else(|e| e));
             if let Ok(mut s) = snapshot.lock() {
-                s.outcome = Some(report::Outcome::after_script(outcome, error, &options.on_abort, false, exit.is_ok()));
+                s.outcome = Some(report::Outcome::after_script(outcome, error, exit_policy_name, false, exit.is_ok()));
                 s.finish(outcome, exit.unwrap_or_else(|e| e));
                 s.values.insert("test/receiver/ready".into(),0.);
             }
@@ -1363,6 +1456,7 @@ fn run(
         },
     );
     let started = Instant::now();
+    let mut hover = (is_hover_assessment && !hover_preparation).then(|| (hover_hq::Assessment::new(started), 0.));
     if let Ok(mut s) = snapshot.lock() {
         let elapsed = s.run_elapsed_now();
         if let Some(progress) = s.progress.as_mut() {
@@ -1402,16 +1496,35 @@ fn run(
     if options.dry_run && engine.needs_manual_takeoff() {
         engine.set("test/rc/throttle-norm", 0.5);
     }
+    if powered_bench {
+        fake.insert("test/fc/armed".into(), 0.);
+        fake.insert("test/fc/landed".into(), 1.);
+        fake.insert("test/fc/relative-alt-m".into(), 0.);
+    }
+    let mut bench = powered_bench.then(hil_latency::BenchCapture::default);
+    let mut restore_disarm_timeout = None;
     let mut outcome = "passed";
     let mut reason = String::new();
-    let mut last_sim_time = scene_origin.as_ref().map(|s| s.0);
+    let mut last_sim_time = scene_origin.as_ref().map(|s| s.time);
     let mut last_progress = Instant::now();
     let mut last_trace = -1.;
     let structured = engine.properties.contains_key("test/runtime/complete");
     let result = (|| -> Result<(), String> {
         // Stream subscriptions avoid a 50 Hz REQUEST_MESSAGE / ACK exchange
         // competing with the HIL sensor/actuator traffic on the shared link.
-        let _streams = if options.dry_run { None } else { Some(TelemetryStreams::start(&options, &mut sequence)?) };
+        let _streams = if options.dry_run { None } else { Some(TelemetryStreams::start(&options, &mut sequence, is_hover_assessment)?) };
+        if let Some(origin) = scene_origin.as_ref().filter(|_| hover.is_some()) {
+            hover_hq::Assessment::prepare_hover(&options, &first, origin, &cancel, &mut sequence)?;
+        }
+        if powered_bench && !options.dry_run {
+            let original = first.params.get(hil_latency::PREFLIGHT_DISARM).ok_or("未读取 PX4 解锁后自动上锁超时")?.0 as f32;
+            if let Some(timeout) = hil_latency::DisarmTimeout::for_duration(original, engine.script.end) {
+                // The set may reach PX4 even if its readback is lost. Always try to restore.
+                restore_disarm_timeout = Some(timeout.original);
+                hil_latency::set_disarm_timeout(&options, &first, &mut sequence, timeout.temporary)?;
+                record(snapshot, 0., "info", format!("台架期间 {} 临时延长到 {} s，原值 {} s", hil_latency::PREFLIGHT_DISARM, timeout.temporary, timeout.original));
+            }
+        }
         loop {
             if cancel.load(Ordering::Acquire) {
                 outcome = "stopped";
@@ -1420,6 +1533,8 @@ fn run(
             }
             let now = Instant::now();
             let mut time = started.elapsed().as_secs_f64() * if options.dry_run { 4. } else { 1. };
+            let mut bench_timing = None;
+            let mut hil_link_metrics = [None; HIL_LINK_METRICS.len()];
             let t = if options.dry_run {
                 None
             } else {
@@ -1438,21 +1553,30 @@ fn run(
                 if !options.rc_emulation && !receiver::configured(&t,1) { return Err("COM_RC_IN_MODE 不再选择 MAVLink 主输入，停止测试".into()); }
                 let scene = simulator(options.instance)?;
                 let origin = scene_origin.as_ref().unwrap();
-                if scene.1 != origin.1
-                    || scene.2 != origin.2
-                    || scene.0 + 1e-6 < last_sim_time.unwrap_or(scene.0)
+                if is_hover_assessment && scene.hil_probe_enabled {
+                    return Err("检测到台架闭环延迟探测，已停止悬停品质激励".into());
+                }
+                if scene.model != origin.model
+                    || scene.epoch != origin.epoch
+                    || scene.time + 1e-6 < last_sim_time.unwrap_or(scene.time)
                 {
                     return Err("仿真实例或时钟已重置".into());
                 }
-                if scene.0 > last_sim_time.unwrap_or(scene.0) + 1e-6 {
+                if scene.time > last_sim_time.unwrap_or(scene.time) + 1e-6 {
                     last_progress = now;
                 }
                 if now.duration_since(last_progress) > Duration::from_secs(2) {
                     return Err("仿真时间停止推进".into());
                 }
-                last_sim_time = Some(scene.0);
+                last_sim_time = Some(scene.time);
                 if options.clock == "simulation" {
-                    time = scene.0 - origin.0;
+                    time = scene.time - origin.time;
+                }
+                if powered_bench {
+                    bench_timing = Some(hil_latency::bench_timing(&scene, origin)?);
+                } else {
+                    scene.warn_hil_probe(snapshot, time, &mut hil_probe_warned);
+                    hil_link_metrics = scene.hil_link_metrics;
                 }
                 Some(t)
             };
@@ -1522,8 +1646,16 @@ fn run(
                         }
                         _ => {}
                     }
+                    if powered_bench {
+                        for field in ["test/fc/mode", "test/fc/armed"] {
+                            engine.set(field, fake[field]);
+                        }
+                    }
                     engine.set(&format!("{key}/status"), 1.);
                 }
+            }
+            if let Some(bench) = &mut bench {
+                bench.tick(&mut engine, bench_timing, time, now, t.as_ref(), &options, &mut sequence, snapshot)?;
             }
             engine.tick(time)?;
             if cancel.load(Ordering::Acquire) {
@@ -1535,17 +1667,34 @@ fn run(
                 record(snapshot, time, "info", message);
             }
             if engine.failed() {
-                return Err(format!(
+                let mut detail = format!(
                     "脚本失败：{}",
                     engine
                         .messages
                         .last()
                         .cloned()
                         .unwrap_or_else(|| "条件或指令未满足".into())
-                ));
+                );
+                if let Some(summary) = bench.as_ref().and_then(|bench| bench.sample_summary()) {
+                    detail.push_str(&format!("。{summary}"));
+                }
+                return Err(detail);
+            }
+            if hover_preparation && hover.is_none() && engine.done() && pending.is_none() && simulated.is_empty() {
+                if let Some(origin) = scene_origin.as_ref() {
+                    hover_hq::Assessment::prepare_hover(&options, &first, origin, &cancel, &mut sequence)?;
+                }
+                let started_at = Instant::now();
+                let time_offset = started_at.duration_since(started).as_secs_f64() * if options.dry_run { 4. } else { 1. };
+                hover = Some((hover_hq::Assessment::new(started_at), time_offset));
+                continue;
             }
             let inputs = engine.inputs()?;
-            let rc = engine.rc()?;
+            let rc = match hover.as_mut() {
+                Some((assessment, start_time)) => assessment.update(time - *start_time, now, t.as_ref(), &cancel)?,
+                None => engine.rc()?,
+            };
+            if powered_bench { hil_latency::BenchCapture::verify_output(&engine, rc)?; }
             // Offline auto mapping uses simulated RC8; live runs always use
             // RC_MAP_VECTOR_SW read from the bound controller.
             let (aux, channel_values, manual_buttons) = if options.rc_emulation || options.dry_run {
@@ -1586,6 +1735,16 @@ fn run(
                     return Err("飞控状态指令与打杆动作重叠".into());
                 }
                 processed.insert(c.owner.clone());
+                if powered_bench {
+                    let armed = engine.value("test/fc/armed");
+                    if c.kind == 1 && (engine.value("test/fc/landed") != Some(1.) || engine.value("test/fc/mode") != Some(1.) || rc != [0.; 4] || armed != Some(0.)) {
+                        return Err("闭环台架解锁需要手动模式、落地、已上锁与零油门".into());
+                    }
+                    if c.kind == 2 && armed == Some(0.) {
+                        engine.set(&format!("{}/status", c.owner), 1.);
+                        continue;
+                    }
+                }
                 if options.dry_run {
                     simulated.insert(c.owner.clone(), (c, now));
                 } else {
@@ -1598,7 +1757,7 @@ fn run(
                     )?);
                 }
             }
-            let values: BTreeMap<_, _> = engine
+            let mut values: BTreeMap<_, _> = engine
                 .properties
                 .iter()
                 .filter(|(k, _)| {
@@ -1610,14 +1769,21 @@ fn run(
                         || (k.starts_with("test/attitude/") && !k.ends_with("/status"))
                         || (k.starts_with("test/heading/") && !k.ends_with("/status"))
                         || k.starts_with("test/reference/")
+                        || k.starts_with("test/hil/")
                 })
                 .map(|(k, v)| (k.clone(), *v))
                 .collect();
+            values.extend(HIL_LINK_METRICS.into_iter().zip(hil_link_metrics).filter_map(|((_, path), value)| {
+                value.map(|value| (path.to_owned(), value))
+            }));
             if let Ok(mut s) = snapshot.lock() {
                 s.status = "running".into();
                 s.elapsed = time;
                 s.real_elapsed = started.elapsed().as_secs_f64();
                 s.rc = rc;
+                if let Some((assessment, start_time)) = &hover {
+                    s.hover_assessment = Some(assessment.status(options.instance, time - *start_time));
+                }
                 let elapsed = s.run_elapsed_now();
                 s.active_blocks = if let Some(progress) = s.progress.as_mut() {
                     progress.update_completed(&engine, progress_paths, elapsed);
@@ -1644,10 +1810,12 @@ fn run(
                 }
                 last_trace = time;
             }
-            if engine.done() && pending.is_none() && simulated.is_empty() {
+            if !hover_preparation && engine.done() && pending.is_none() && simulated.is_empty() {
                 break;
             }
+            if hover.as_ref().is_some_and(|(assessment, _)| assessment.finished()) { break; }
             if time > engine.script.end {
+                if is_hover_assessment { return Err("悬停飞行品质评估超过时限".into()); }
                 if pending.is_some() || !simulated.is_empty() {
                     return Err("脚本结束时仍有飞控指令未取得 ACK 与状态双确认".into());
                 }
@@ -1676,7 +1844,9 @@ fn run(
                         >= Duration::from_secs_f64(1. / options.rate_hz as f64)
                 {
                     if !options.rc_emulation {
+                        let sent = Instant::now();
                         write(&options, mavlink::manual_with_buttons(options.system, rc, aux, manual_buttons, sequence))?;
+                        if let Some((assessment, _)) = &mut hover { assessment.sent(sent, rc); }
                         sequence = sequence.wrapping_add(1);
                     }
                     if let Some(pwm) = pwm {
@@ -1730,14 +1900,15 @@ fn run(
             0.,
             0.,
             0.,
-            engine.value("test/rc/throttle-norm").unwrap_or(0.5),
+            if powered_bench { 0. } else { engine.value("test/rc/throttle-norm").unwrap_or(0.5) },
         ];
     }
     let neutral = [
         0.,
         0.,
         0.,
-        if engine.needs_manual_takeoff() && engine.value("test/fc/landed") == Some(0.) {
+        if powered_bench { 0. }
+        else if engine.needs_manual_takeoff() && engine.value("test/fc/landed") == Some(0.) {
             0.5
         } else {
             engine.value("test/rc/throttle-norm").unwrap_or(0.5)
@@ -1792,9 +1963,10 @@ fn run(
     } else {
         &options.on_abort
     };
-    let exit = exit_policy(
+    let observed_policy = if powered_bench { "disarm" } else { policy };
+    let mut exit = exit_policy(
         &options,
-        policy,
+        observed_policy,
         snapshot,
         &mut sequence,
         engine.time,
@@ -1803,12 +1975,26 @@ fn run(
         uncertain_command,
         rc_profile.as_ref(),
     );
+    let confirmed_exit = exit.is_ok() && !uncertain_command;
+    if let Some(original) = restore_disarm_timeout {
+        match hil_latency::set_disarm_timeout(&options, &first, &mut sequence, original) {
+            Ok(()) => record(snapshot, engine.time, "info", format!("已恢复 {}={} s", hil_latency::PREFLIGHT_DISARM, original)),
+            Err(error) => {
+                let previous = exit.unwrap_or_else(|message| message);
+                exit = Err(format!("{previous}。{error}，原值恢复未确认"));
+            }
+        }
+    }
     if exit.is_err() {
         outcome = "failed";
     }
     record(snapshot, engine.time, if exit.is_ok() { "info" } else { "error" }, exit.as_ref().unwrap_or_else(|e| e));
     if let Ok(mut s) = snapshot.lock() {
-        s.outcome = Some(report::Outcome::after_script(execution_status, reason, policy, options.dry_run, exit.is_ok() && !uncertain_command));
+        if let Some((assessment, start_time)) = &mut hover {
+            let _ = assessment.harvest();
+            s.hover_assessment = Some(assessment.status(options.instance, engine.time - *start_time));
+        }
+        s.outcome = Some(report::Outcome::after_script(execution_status, reason, observed_policy, options.dry_run, confirmed_exit));
         s.finish(outcome, exit.unwrap_or_else(|e| e));
         s.real_elapsed = started.elapsed().as_secs_f64();
     }
@@ -1903,6 +2089,25 @@ mod takeoff_reference_tests {
 #[cfg(test)]
 mod feedback_plan_tests {
     use super::*;
+    #[test]
+    fn active_hil_probe_is_advisory_and_logged_once() {
+        let snapshot = Arc::new(Mutex::new(Snapshot::default()));
+        let mut frame = serde_json::json!({"model":"MorphQuad", "state":"running", "age_ms":0, "timestamp":5});
+        let mut warned = false;
+        let scene = SimulatorState::from_frame(&frame).unwrap();
+        scene.warn_hil_probe(&snapshot, 0., &mut warned);
+        assert!(!warned);
+        frame["hil_closed_loop_probe_enabled"] = serde_json::json!(true);
+        let scene = SimulatorState::from_frame(&frame).unwrap();
+        scene.warn_hil_probe(&snapshot, 1., &mut warned);
+        scene.warn_hil_probe(&snapshot, 2., &mut warned);
+        assert!(warned);
+        let snapshot = snapshot.lock().unwrap();
+        assert_eq!(snapshot.logs.len(), 1);
+        assert_eq!(snapshot.logs[0].level, "warning");
+        assert_eq!(snapshot.logs[0].time, 1.);
+    }
+
     #[test]
     fn reuse_default_streams_and_fill_only_stale_feedback() {
         let now = Instant::now(); let mut target = Telemetry::default();

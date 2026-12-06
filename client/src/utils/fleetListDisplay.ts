@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import type { SimInstanceSummary } from './tauriApi';
 
 export const FLEET_LIST_DISPLAY_KEY = 'jsbsim-fleet-list-display-v2';
@@ -7,13 +8,13 @@ export const DEFAULT_FLEET_COLUMN_GAP = 2;
 export const MAX_FLEET_COLUMN_GAP = 20;
 
 export const BUILTIN_FLEET_FIELDS = [
-  { key: 'altitude_m', label: '高度', unit: 'm', digits: 1, icon: 'up' },
-  { key: 'groundspeed_mps', label: '地速', unit: 'm/s', digits: 1, icon: 'right' },
-  { key: 'timestamp', label: '时间', unit: 's', digits: 1, icon: 'time' },
-  { key: 'airspeed_mps', label: '空速', unit: 'm/s', digits: 1, icon: 'up' },
-  { key: 'realtime_factor', label: '实时倍率', unit: '×', digits: 2, icon: null },
-  { key: 'latitude_deg', label: '纬度', unit: '°', digits: 6, icon: null },
-  { key: 'longitude_deg', label: '经度', unit: '°', digits: 6, icon: null },
+  { key: 'altitude_m', get label() { return uiText("高度", "Altitude"); }, unit: 'm', digits: 1, icon: 'up' },
+  { key: 'groundspeed_mps', get label() { return uiText("地速", "Ground Speed"); }, unit: 'm/s', digits: 1, icon: 'right' },
+  { key: 'timestamp', get label() { return uiText("时间", "Time"); }, unit: 's', digits: 1, icon: 'time' },
+  { key: 'airspeed_mps', get label() { return uiText("空速", "Airspeed"); }, unit: 'm/s', digits: 1, icon: 'up' },
+  { key: 'realtime_factor', get label() { return uiText("实时倍率", "Real-time multiplier"); }, unit: '×', digits: 2, icon: null },
+  { key: 'latitude_deg', get label() { return uiText("纬度", "Latitude"); }, unit: '°', digits: 6, icon: null },
+  { key: 'longitude_deg', get label() { return uiText("经度", "Longitude"); }, unit: '°', digits: 6, icon: null },
   { key: 'roll_deg', label: 'Roll', unit: '°', digits: 1, icon: null },
   { key: 'pitch_deg', label: 'Pitch', unit: '°', digits: 1, icon: null },
   { key: 'yaw_deg', label: 'Yaw', unit: '°', digits: 1, icon: null },

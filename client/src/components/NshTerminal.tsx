@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useEffect, useRef, useState } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import type { TerminalChannel } from '../px4/shell';
@@ -23,7 +24,7 @@ export default function NshTerminal({ channel, connected, historyKey = 'jsbsim-n
       try { const stored = JSON.parse(localStorage.getItem(historyKey) || '[]'); if (Array.isArray(stored)) history = stored.filter(v => typeof v === 'string').slice(0, 100); } catch { /* retain session-only history */ }
       const send = (data: string) => { queue = queue.then(() => channel.write(data)).catch(e => setError(String(e))); };
       const input = term.onData(data => {
-        if (!ready.current) { setError('请先连接终端会话'); return; } setError('');
+        if (!ready.current) { setError(uiText("请先连接终端会话", "Please connect to the terminal session first")); return; } setError('');
         const line = term.buffer.active.getLine(term.buffer.active.cursorY + term.buffer.active.baseY)?.translateToString(true) || '';
         const prompt = line.lastIndexOf('nsh> ');
         // Outside an NSH prompt (e.g. top/editor), keys go directly to the remote process.
@@ -50,8 +51,8 @@ export default function NshTerminal({ channel, connected, historyKey = 'jsbsim-n
     return () => { disposed = true; dispose(); };
   }, [channel, historyKey]);
   return <div className="nsh-terminal-wrapper">
-    <div className="nsh-terminal-toolbar"><span>{connected ? '会话已连接' : '会话未连接'} · Enter 执行 · ↑↓ 历史 · Ctrl+L 清屏</span><div><button type="button" onClick={() => { terminal.current?.clear(); terminal.current?.focus(); }}>清屏</button><button type="button" disabled={!connected} onClick={() => { void channel.write('\x03').catch(e => setError(String(e))); terminal.current?.focus(); }}>Ctrl+C</button></div></div>
-    <div ref={host} onKeyDown={e => e.stopPropagation()} onKeyUp={e => e.stopPropagation()} className="nsh-terminal-host" aria-label="NSH 交互终端" />
+    <div className="nsh-terminal-toolbar"><span>{connected ? uiText("会话已连接", "Sessions Connected") : uiText("会话未连接", "Session not connected")}{uiText(" · Enter 执行 · ↑↓ 历史 · Ctrl+L 清屏", " • Enter Execute. History. Ctrl+L Clearscreen")}</span><div><button type="button" onClick={() => { terminal.current?.clear(); terminal.current?.focus(); }}>{uiText("清屏", "Clear")}</button><button type="button" disabled={!connected} onClick={() => { void channel.write('\x03').catch(e => setError(String(e))); terminal.current?.focus(); }}>Ctrl+C</button></div></div>
+    <div ref={host} onKeyDown={e => e.stopPropagation()} onKeyUp={e => e.stopPropagation()} className="nsh-terminal-host" aria-label={uiText("NSH 交互终端", "NSH Interactive Terminal")} />
     {error && <div role="alert" className="nsh-terminal-error">{error}</div>}
   </div>;
 }

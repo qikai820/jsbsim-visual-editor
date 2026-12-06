@@ -1,4 +1,5 @@
 //! Local serial/network debug tool, independent of simulator transport.
+use crate::dialog_language::DialogLanguage;
 #[path = "assistant_network.rs"]
 mod network;
 pub use network::{NetworkConfig, NetworkMode};
@@ -482,7 +483,7 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(target_os = "linux")]
-pub async fn pick_path(window: tauri::WebviewWindow, save: bool) -> Result<Option<String>, String> {
+pub async fn pick_path(window: tauri::WebviewWindow, save: bool, language: DialogLanguage) -> Result<Option<String>, String> {
     use gtk::prelude::*;
     let (sender, receiver) = tokio::sync::oneshot::channel::<Result<Option<PathBuf>, String>>();
     let parent = window.clone();
@@ -491,12 +492,12 @@ pub async fn pick_path(window: tauri::WebviewWindow, save: bool) -> Result<Optio
             let result = async {
                 let parent = parent.gtk_window().map_err(|error| error.to_string())?;
                 let action = if save { gtk::FileChooserAction::Save } else { gtk::FileChooserAction::Open };
-                let dialog = gtk::FileChooserNative::new(Some(if save { "保存调试记录" } else { "打开调试记录" }), Some(&parent), action,
-                    Some(if save { "保存" } else { "打开" }), Some("取消"));
+                let dialog = gtk::FileChooserNative::new(Some(if save { language.text("保存调试记录", "Save serial capture") } else { language.text("打开调试记录", "Open serial capture") }), Some(&parent), action,
+                    Some(if save { language.text("保存", "Save") } else { language.text("打开", "Open") }), Some(language.text("取消", "Cancel")));
                 dialog.set_modal(true);
                 if save { dialog.set_do_overwrite_confirmation(true); }
                 let filter = gtk::FileFilter::new();
-                filter.set_name(Some("调试记录 (*.serialcap)"));
+                filter.set_name(Some(language.text("调试记录 (*.serialcap)", "Serial captures (*.serialcap)")));
                 filter.add_pattern("*.serialcap");
                 dialog.add_filter(filter);
                 if save { dialog.set_current_name("serial-capture.serialcap"); }
@@ -517,7 +518,7 @@ pub async fn pick_path(window: tauri::WebviewWindow, save: bool) -> Result<Optio
 }
 
 #[cfg(target_os = "linux")]
-pub async fn export(window: tauri::WebviewWindow, kind: String, bytes: Vec<u8>) -> Result<Option<String>, String> {
+pub async fn export(window: tauri::WebviewWindow, kind: String, bytes: Vec<u8>, language: DialogLanguage) -> Result<Option<String>, String> {
     use gtk::prelude::*;
     let (name, pattern, extension) = match kind.as_str() {
         "binary" => ("serial-data.bin", "*.bin", "bin"),
@@ -534,9 +535,9 @@ pub async fn export(window: tauri::WebviewWindow, kind: String, bytes: Vec<u8>) 
         gtk::glib::MainContext::default().spawn_local(async move {
             let result = async {
                 let parent = parent.gtk_window().map_err(|error| error.to_string())?;
-                let title=if kind.starts_with("flight-test"){"保存仿真测试文件"}else{"导出调试数据"};
+                let title=if kind.starts_with("flight-test"){language.text("保存仿真测试文件", "Save simulation test file")}else{language.text("导出调试数据", "Export serial data")};
                 let dialog = gtk::FileChooserNative::new(Some(title), Some(&parent), gtk::FileChooserAction::Save,
-                    Some("保存"), Some("取消"));
+                    Some(language.text("保存", "Save")), Some(language.text("取消", "Cancel")));
                 dialog.set_modal(true);
                 dialog.set_do_overwrite_confirmation(true);
                 dialog.set_current_name(name);

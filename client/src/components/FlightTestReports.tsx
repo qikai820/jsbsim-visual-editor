@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { testStatusLabels, type TestReportArchive, type TestSnapshot } from '../flight-test/session';
@@ -37,7 +38,7 @@ export function LatestFlightTestReport({ snapshot, running, onError }: {
   }
   return <>
     <button type="button" disabled={saving} onClick={() => void act()}>
-      {ready ? '查看报告' : saving ? '报告生成中…' : '重试保存报告'}
+      {ready ? uiText("查看报告", "View Report") : saving ? uiText("报告生成中…", "Report generation...") : uiText("重试保存报告", "Retry saving report")}
     </button>
     {archive.error && <span className="ft-report-error" role="status">{archive.error}</span>}
   </>;
@@ -92,20 +93,20 @@ export function FlightTestReportHistory({ snapshot, onClose }: {
   const query = search.trim().toLowerCase();
   const visible = entries?.filter(entry => (!result || result === entry.status)
     && (!query || [entry.name, entry.model].some(value => value?.toLowerCase().includes(query)))) ?? [];
-  return <section className="ft-popover ft-report-history" role="dialog" aria-modal="false" aria-label="历史报告">
-    <header><b>历史报告</b><button type="button" aria-label="关闭历史报告" onClick={onClose}>×</button></header>
+  return <section className="ft-popover ft-report-history" role="dialog" aria-modal="false" aria-label={uiText("历史报告", "Historical report")}>
+    <header><b>{uiText("历史报告", "Historical report")}</b><button type="button" aria-label={uiText("关闭历史报告", "Close History Report")} onClick={onClose}>×</button></header>
     <div className="ft-report-filters">
-      <input type="search" aria-label="按测试名称或机型查找" placeholder="测试名称或机型" value={search}
+      <input type="search" aria-label={uiText("按测试名称或机型查找", "Search by test name or machine type")} placeholder={uiText("测试名称或机型", "Test name or machine type")} value={search}
         onChange={event => setSearch(event.target.value)}/>
-      <select aria-label="按测试结果筛选" value={result} onChange={event => setResult(event.target.value)}>
-        <option value="">全部结果</option><option value="passed">通过</option>
-        <option value="failed">失败</option><option value="stopped">已终止</option>
+      <select aria-label={uiText("按测试结果筛选", "Filter with test results")} value={result} onChange={event => setResult(event.target.value)}>
+        <option value="">{uiText("全部结果", "All Results")}</option><option value="passed">{uiText("通过", "Pass.")}</option>
+        <option value="failed">{uiText("失败", "Failed")}</option><option value="stopped">{uiText("已终止", "Terminated")}</option>
       </select>
-      <button type="button" onClick={() => { setError(''); setRefresh(value => value + 1); }}>刷新</button>
+      <button type="button" onClick={() => { setError(''); setRefresh(value => value + 1); }}>{uiText("刷新", "Refresh")}</button>
     </div>
     {error && <p className="ft-error" role="alert">{error}</p>}
-    {entries == null ? (!error && <p role="status">读取历史报告…</p>)
-      : visible.length === 0 ? <p>{entries.length ? '没有符合筛选条件的报告。' : '暂无测试报告。'}</p>
+    {entries == null ? (!error && <p role="status">{uiText("读取历史报告…", "Read History Reports...")}</p>)
+      : visible.length === 0 ? <p>{entries.length ? uiText("没有符合筛选条件的报告。", "There were no reports that fulfilled the screening criteria.") : uiText("暂无测试报告。", "The test report is not available.")}</p>
         : <ul className="ft-report-list">{visible.map(entry => <li key={entry.id}>
           <div>
             <b>{entry.name}</b>
@@ -115,10 +116,10 @@ export function FlightTestReportHistory({ snapshot, onClose }: {
             {entry.error && <small className="ft-error">{entry.error}</small>}
           </div>
           <button type="button" disabled={busy !== null || entry.state === 'saving'} onClick={() => void act(entry)}>
-            {entry.state === 'ready' ? '打开报告' : entry.state === 'saving' ? '生成中…'
-              : entry.state === 'failed' ? '重试保存' : '生成报告'}
+            {entry.state === 'ready' ? uiText("打开报告", "Open Report") : entry.state === 'saving' ? uiText("生成中…", "Generating...")
+              : entry.state === 'failed' ? uiText("重试保存", "Retry Save") : uiText("生成报告", "Generate Report")}
           </button>
         </li>)}</ul>}
-    {pending && <p className="ft-report-pending" role="status">报告正在生成。</p>}
+    {pending && <p className="ft-report-pending" role="status">{uiText("报告正在生成。", "The report is being generated.")}</p>}
   </section>;
 }

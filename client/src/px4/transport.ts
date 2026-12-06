@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { LocalNetworkConfig, LocalSerialConfig, LocalSerialEvent } from '../utils/tauriApi';
 export type TransportConfig = { serial?: LocalSerialConfig; network?: LocalNetworkConfig };
@@ -24,15 +25,15 @@ export class ToolTransport {
     };
     channel.onmessage = event => { if (opening) pending.push(event); else deliver(event); };
     const info = await invoke<{ sessionId: number; path: string }>('tool_transport_open', { owner: this.owner, serial: config.serial || null, network: config.network || null, onEvent: channel });
-    if (generation !== this.generation) { await invoke('tool_transport_close', { owner: this.owner, sessionId: info.sessionId }); throw Error('连接已取消'); }
-    this.session = info.sessionId; opening = false; this.onStatus(true); pending.forEach(deliver); if (closedDuringOpen) { await this.close(); throw Error('连接建立时已被对端关闭'); } return info;
+    if (generation !== this.generation) { await invoke('tool_transport_close', { owner: this.owner, sessionId: info.sessionId }); throw Error(uiText("连接已取消", "Connection cancelled")); }
+    this.session = info.sessionId; opening = false; this.onStatus(true); pending.forEach(deliver); if (closedDuringOpen) { await this.close(); throw Error(uiText("连接建立时已被对端关闭", "Connection has been closed while it is being created")); } return info;
   }
   async write(bytes: Uint8Array) {
-    if (this.session === null) throw Error('连接尚未建立');
+    if (this.session === null) throw Error(uiText("连接尚未建立", "Connection not established"));
     await invoke('tool_transport_write', { owner: this.owner, sessionId: this.session, bytes: Array.from(bytes) });
   }
   async pinPeer(address: string) {
-    if (this.session === null) throw Error('连接尚未建立');
+    if (this.session === null) throw Error(uiText("连接尚未建立", "Connection not established"));
     await invoke('tool_transport_pin_peer', { owner: this.owner, sessionId: this.session, address });
   }
   async close() {

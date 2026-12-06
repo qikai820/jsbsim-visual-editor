@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import type { Edge, Node } from '@xyflow/react';
 import type { AircraftNodeData } from '../types';
 import { nodeXmlPath, type ModelProject } from './modelChanges';
@@ -175,14 +176,14 @@ function byKey(a: { key: string }, b: { key: string }): number {
 }
 
 export function parseEditorLayout(raw: string, model: string): EditorLayout {
-  if (new TextEncoder().encode(raw).length > limit) throw new Error('画布布局超过 2 MiB');
+  if (new TextEncoder().encode(raw).length > limit) throw new Error(uiText("画布布局超过 2 MiB", "Paint layout more than 2 MiB"));
   const layout = JSON.parse(raw);
   if (layout?.version !== 1 || layout.model !== model || !Array.isArray(layout.nodes) || !Array.isArray(layout.edges)) {
-    throw new Error('画布布局版本、机型或结构无效');
+    throw new Error(uiText("画布布局版本、机型或结构无效", "The layout version, type or structure of the painting is invalid"));
   }
   const nodes = new Map<string, EditorLayout['nodes'][number]>();
   for (const item of layout.nodes) {
-    if (typeof item?.key !== 'string' || !point(item.position) || nodes.has(item.key)) throw new Error('画布节点位置无效');
+    if (typeof item?.key !== 'string' || !point(item.position) || nodes.has(item.key)) throw new Error(uiText("画布节点位置无效", "The canvas node position is invalid"));
     const node: EditorLayout['nodes'][number] = { key: item.key, position: { x: item.position.x, y: item.position.y } };
     if (typeof item.module?.topology === 'string') {
       node.module = { topology: item.module.topology, layout: cleanModuleLayout(item.module.layout, true) };
@@ -192,7 +193,7 @@ export function parseEditorLayout(raw: string, model: string): EditorLayout {
   const edges = new Map<string, EditorLayout['edges'][number]>();
   for (const item of layout.edges) {
     const bendpoints: unknown = item?.bendpoints;
-    if (typeof item?.key !== 'string' || !points(bendpoints) || edges.has(item.key)) throw new Error('画布连线折点无效');
+    if (typeof item?.key !== 'string' || !points(bendpoints) || edges.has(item.key)) throw new Error(uiText("画布连线折点无效", "Painting liner folding point invalid"));
     edges.set(item.key, { key: item.key, bendpoints: bendpoints.map(({ x, y }) => ({ x, y })) });
   }
   return { version: 1, model, nodes: [...nodes.values()], edges: [...edges.values()] };

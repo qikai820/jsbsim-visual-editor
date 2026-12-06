@@ -1,6 +1,7 @@
 mod fit;
 mod ulog;
 
+use crate::dialog_language::DialogLanguage;
 use crate::px4_files::{choose, MAX_LOG};
 use serde::Serialize;
 use std::{
@@ -150,16 +151,19 @@ pub async fn identify_flight_model(
 pub async fn save_flight_model_identification(
     window: tauri::WebviewWindow,
     text: String,
+    language: Option<DialogLanguage>,
 ) -> Result<Option<String>, String> {
+    let language = language.unwrap_or_default();
     if text.len() > 64 * 1024 {
         return Err("模型辨识参数文件过大".into());
     }
     let Some(path) = choose(
         window,
         true,
-        "导出模型辨识参数",
+        language.text("导出模型辨识参数", "Export model identification parameters"),
         "MorphQuad2-identification.json",
         &["*.json"],
+        language,
     )
     .await?
     else {

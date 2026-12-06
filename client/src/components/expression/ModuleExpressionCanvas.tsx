@@ -1,5 +1,4 @@
-import AviationIcon from '../AviationIcon';
-import OperatorSymbol from './OperatorSymbol';
+import { uiText, useLanguage } from '../../i18n';
 import { useState, useCallback, useRef, useMemo, useEffect, Component, type ReactNode } from 'react';
 import {
   ReactFlow, Background, Controls, MiniMap, SelectionMode,
@@ -10,11 +9,11 @@ import {
 import '@xyflow/react/dist/style.css';
 import type { ExprNode } from '../../types';
 import {
-  treeToGraph, graphToTree, createBlock, BLOCK_DEFS,
+  treeToGraph, graphToTree, createBlock, BLOCK_DEFS, expressionAtPath, replaceExpressionAtPath,
 } from '../../utils/expressionConverter';
 import {
   buildSignalGraph, graphToChannels, SINGLE_INPUT_TYPES, COMPONENT_META,
-  assignSignalEdgeRouting, collectPropertyNodes, hideFunctionSignalLabels, insertProductTables, setFunctionInputs,
+  assignActuatorNumbers, assignSignalEdgeRouting, collectPropertyNodes, hideFunctionSignalLabels, insertProductTables, setFunctionInputs,
 } from '../../utils/signalGraph';
 import SignalEdge from './SignalEdge';
 import { MonitorGraphProvider, useMonitorGraph, monitorNodeTypes, MonitorBranch, PlainSignalEdge } from '../monitor/MonitorGraph';
@@ -28,11 +27,13 @@ import { layoutSignalGraph, type SignalRoute } from '../../utils/signalLayout';
 import { optimizeSignalLayout, routeSignalGraph } from '../../utils/signalRouting';
 import { alignSignalPorts } from '../../utils/alignSignalPorts';
 import { canvasLayoutNeedsRepair } from '../../utils/canvasLayoutIntegrity';
+import { estimateSignalEndpointSize } from '../../utils/diagramPortGeometry';
 import { pendingOperatorIds } from './pendingOperators';
 import FunctionBlockNode from './FunctionBlockNode';
-import { FunctionConstantChangeContext, functionConstants } from './InlineFunctionBlock';
+import { InlineFunctionEditContext, functionConstants } from './InlineFunctionBlock';
 import SignalBlockNode from './SignalBlockNode';
 import SignalEndNode from './SignalEndNode';
+import SignalPalette from './SignalPalette';
 import ExpressionPalette from './ExpressionPalette';
 import { BlockPropertyPanel } from './BlockPropertyPanel';
 import ComponentPropertyPanel from './ComponentPropertyPanel';
@@ -43,6 +44,8 @@ import AeroModuleCanvas from './AeroModuleCanvas';
 import { aeroAxisChannels, aeroAxisInfo, aeroAxisLayout, findAeroAxisSource } from '../../utils/aeroCanvas';
 import SignalPathInput from '../SignalPathInput';
 import NodeContextMenu from '../NodeContextMenu';
+import ComponentHelpDialog from '../help/ComponentHelpDialog';
+import { helpTopicForNode, helpTopicTitle, type HelpTopic } from '../help/helpTopics';
 import { moduleIsDisabled } from '../../utils/disabledXml';
 import { disabledGraph } from '../../utils/disabledGraph';
 
@@ -126,28 +129,30 @@ function signalRoutingFailure(error: unknown) {
 }
 
 function InitialPropertyValue({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const { isZh } = useLanguage();
   const [draft, setDraft] = useState(value);
-  const [error, setError] = useState('');
-  useEffect(() => { setDraft(value); setError(''); }, [value]);
+  const [invalid, setInvalid] = useState(false);
+  useEffect(() => { setDraft(value); setInvalid(false); }, [value]);
 
   const commit = () => {
     const next = draft.trim();
     if (!next || !Number.isFinite(Number(next))) {
-      setError('请输入有效数字');
+      setInvalid(true);
       return;
     }
-    setError('');
+    setInvalid(false);
     if (next !== value) onChange(next);
   };
 
   return <div className="signal-panel-field">
-    <label htmlFor="signal-initial-value">初始值</label>
+    <label htmlFor="signal-initial-value">{isZh ? '初始值' : 'Initial Value'}</label>
     <input id="signal-initial-value" type="text" inputMode="decimal" value={draft}
-      onChange={event => { setDraft(event.target.value); setError(''); }}
+      onChange={event => { setDraft(event.target.value); setInvalid(false); }}
       onBlur={commit}
       onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
-    <small>模型加载时使用的数值。按 Enter 或离开输入框后应用。</small>
-    {error && <p className="signal-panel-error" role="alert">{error}</p>}
+    <small>{isZh ? '模型加载时使用的数值。按 Enter 或离开输入框后应用。'
+      : 'Value used when the model loads. Press Enter or leave the field to commit.'}</small>
+    {invalid && <p className="signal-panel-error" role="alert">{isZh ? '请输入有效数字' : 'Enter a valid number'}</p>}
   </div>;
 }
 
@@ -221,6 +226,7 @@ function buildMergedGraph(expressions: ModuleExpression[]) {
 // rebuild: their internal edges are carried over and their block nodes are kept.
 function recomputeGraph(nodes: any[], prevEdges: any[] = []): { nodes: any[]; edges: any[] } {
   const comps = nodes.filter(n => n.data?.kind === 'component').map(n => ({ ...n, data: { ...n.data } }));
+  assignActuatorNumbers(comps);
   for (const { data } of comps) {
     delete data.diagramInputIndices;
     if (!data.expression) continue;
@@ -364,28 +370,18 @@ function recomputeGraph(nodes: any[], prevEdges: any[] = []): { nodes: any[]; ed
   return { nodes: finalNodes, edges };
 }
 
-// ── Component palette for signal mode ───────────────────────────────────────
-// Every FCS component defined in JSBSimCommon.xsd <channel>.
-const COMPONENT_PALETTE = [
-  'function', 'fcs_function', 'summer', 'pure_gain', 'pid', 'integrator',
-  'scheduled_gain', 'bias', 'constant', 'difference', 'product', 'quotient',
-  'pow', 'atan2', 'switch', 'actuator', 'aerosurface_scale', 'angle',
-  'kinematic', 'deadband', 'lag_filter', 'lead_lag_filter',
-  'second_order_filter', 'washout_filter', 'sensor', 'gyro',
-  'accelerometer', 'magnetometer', 'waypoint_distance', 'waypoint_heading',
-];
-
 export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProps) {
+  const { isZh } = useLanguage();
   if (!props.aero) return <ModuleExpressionEditor {...props} />;
   const channels = props.channels ?? [];
   return <AeroModuleCanvas channels={channels} title={props.title} disabled={props.moduleDisabled} onBack={props.onBack}
     renderCanvas={(navigation, view, openAxis) => {
       if (!view) return <ModuleExpressionEditor key="full" {...props} navigation={navigation} />;
       const { axis, selectedId } = view;
-      const axisInfo = aeroAxisInfo(axis);
+      const axisInfo = aeroAxisInfo(axis, isZh);
       const producer = (signal: string) => findAeroAxisSource(channels, axis, signal);
       return <ModuleExpressionEditor key={`axis:${axis}`} {...props} navigation={navigation} aeroAxis={axis}
-        title={`${props.title || '气动系数数据流'} · ${axisInfo.label}`}
+        title={`${props.title || (isZh ? '气动系数数据流' : 'Aerodynamic Coefficient Diagram')} · ${axisInfo.label}`}
         modelId={`${props.modelId || 'aero'}/axis/${encodeURIComponent(axis)}`}
         channels={aeroAxisChannels(channels, axis)}
         baselineChannels={props.baselineChannels ? aeroAxisChannels(props.baselineChannels, axis) : props.baselineChannels}
@@ -393,7 +389,7 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
         initialSelectedNodeId={selectedId}
         findPropertySource={signal => {
           const source = producer(signal);
-          return source ? { label: aeroAxisInfo(source.axis).label } : props.findPropertySource?.(signal) ?? null;
+          return source ? { label: aeroAxisInfo(source.axis, isZh).label } : props.findPropertySource?.(signal) ?? null;
         }}
         onOpenPropertySource={signal => {
           const source = producer(signal);
@@ -408,6 +404,8 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
   aeroAxis?: string;
   initialSelectedNodeId?: string;
 }) {
+  const { isZh } = useLanguage();
+  const tr = (zh: string, en: string) => isZh ? zh : en;
   const {
     expressions = [], onChange, channels = [], topLevelProps = [],
     onChannelsChange, onBack, title, mode, embedded = false,
@@ -429,7 +427,7 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
         const p = initialLayout[n.id];
         if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) n.position = { x: p.x, y: p.y };
         const size = (initialLayout as any).__sizes?.[n.id];
-        if (size && Number.isFinite(size.width) && Number.isFinite(size.height) && size.width > 0 && size.height > 0) {
+        if (n.type !== 'signalEnd' && size && Number.isFinite(size.width) && Number.isFinite(size.height) && size.width > 0 && size.height > 0) {
           n.data = { ...n.data, manualSize: size };
           n.style = { ...n.style, width: size.width, height: size.height };
           n.width = size.width;
@@ -445,7 +443,8 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
         const source = g.nodes.find(n => n.id === incoming?.source);
         if (!owner) continue;
         const tableWidth = 88;
-        const sourceRight = source ? source.position.x + (source.data?.kind === 'signal' ? 126 : 94) : owner.position.x - 180;
+        const sourceWidth = source?.data?.kind === 'signal' ? estimateSignalEndpointSize(source.data.signalName).width : 94;
+        const sourceRight = source ? source.position.x + sourceWidth : owner.position.x - 180;
         table.position = {
           x: (sourceRight + owner.position.x - tableWidth) / 2,
           y: source && Math.abs(source.position.y - owner.position.y) < 80
@@ -482,12 +481,16 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
   const draggingSegment = draggedRoutes !== undefined;
   const rootIdsRef = useRef<Record<string, string>>((initial as { rootIds?: Record<string, string> }).rootIds || {});
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(props.initialSelectedNodeId ?? null);
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [inlineSelection, setInlineSelection] = useState<{ nodeId: string; path: readonly number[] } | null>(null);
+  const [lutPreview, setLutPreview] = useState<{ nodeId: string; path?: readonly number[] } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; id: string; topic?: HelpTopic } | null>(null);
+  const [helpTopic, setHelpTopic] = useState<HelpTopic | null>(null);
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
   const [disabledChanged, setDisabledChanged] = useState(false);
   // In-canvas function expansion (MVP: at most one function expanded at a time).
   const [expandedFnId, setExpandedFnId] = useState<string | null>(null);
   const rfWrapper = useRef<HTMLDivElement>(null);
+  const propertiesPanel = useRef<HTMLDivElement>(null);
   const rfInstance = useRef<ReactFlowInstance | null>(null);
   const [layoutBusy, setLayoutBusy] = useState(false);
   const [placing, setPlacing] = useState(false);
@@ -513,7 +516,12 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
     const route = draggedRoutes.get(edge.id);
     return route ? { ...edge, data: { ...edge.data, elkRoute: route, routingBlocked: false } } : edge;
   }) : monitor.edges, [monitor.edges, draggedRoutes]);
-  const displayedNodes = useMemo(() => monitor.nodes.map(node => pendingIds.has(node.id) ? { ...node, data: { ...node.data, pendingSync: true } } : node), [monitor.nodes, pendingIds]);
+  const selectedInline = inlineSelection?.nodeId === selectedNodeId ? inlineSelection : null;
+  const displayedNodes = useMemo(() => monitor.nodes.map(node => {
+    const pending = pendingIds.has(node.id);
+    const path = selectedInline?.nodeId === node.id ? selectedInline.path : undefined;
+    return pending || path ? { ...node, data: { ...node.data, ...(pending && { pendingSync: true }), inlineSelectedPath: path } } : node;
+  }), [monitor.nodes, pendingIds, selectedInline]);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
   const sourceChannelsRef = useRef(channels);
@@ -601,7 +609,7 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
     const next = changed.filter(node => !owners.has(String(node.data?.ownerId)) || node.data?.kind !== 'exprBlock')
       .map(node => owners.has(node.id) ? { ...node, data: { ...node.data, expanded: false } } : node);
     if (expandedFnId && owners.has(expandedFnId)) setExpandedFnId(null);
-    setEditingExprId(null); setLutPreviewId(null);
+    setEditingExprId(null); setLutPreview(null);
     setDisabledChanged(true);
     commitSignal(next);
   }, [commitSignal, expandedFnId, props.moduleDisabled]);
@@ -849,7 +857,7 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
       // routing can take much longer on dense graphs and must not delay a
       // usable, fully connected canvas.
       if (nodesRef.current !== inputNodes || edgesRef.current !== inputEdges) {
-        setLayoutError('画布已变化，请重新整理布局。');
+        setLayoutError(uiText("画布已变化，请重新整理布局。", "The canvas has changed, please rearrange the layout."));
         return;
       }
       nodesRef.current = placed.nodes;
@@ -900,7 +908,7 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
     } catch (error) {
       if (controller.signal.aborted) return;
       console.error('[signal layout]', error);
-      if (request === layoutRequest.current) setLayoutError('自动布局失败，已保留原布局，请重试。');
+      if (request === layoutRequest.current) setLayoutError(uiText("自动布局失败，已保留原布局，请重试。", "Automatic layout failed, the original layout has been reserved, please try again."));
     } finally {
       if (request === layoutRequest.current) { setLayoutBusy(false); setPlacing(false); }
     }
@@ -1076,6 +1084,7 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
   }, [isSignal, commitSignal, syncToTree, expSync, props.moduleDisabled]);
 
   const onNodeClick = useCallback((e: any, node: Node) => {
+    setInlineSelection(null);
     // Expand/collapse a function block via its ⤢ button (event delegation).
     const el = (e.target as HTMLElement)?.closest?.('[data-expand-toggle]');
     if (el && node.data?.kind === 'component' &&
@@ -1086,27 +1095,23 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
     setSelectedNodeId(node.id);
   }, [toggleExpand]);
 
-  // Double-click a LUT to inspect its breakpoint grid; other functions open
-  // the formula editor as before.
+  // Double-clicking the function body selects its properties in this canvas.
   const onNodeDoubleClick = useCallback((_: any, node: Node) => {
+    setInlineSelection(null);
     if (props.moduleDisabled || moduleIsDisabled(node.data)) { setSelectedNodeId(node.id); return; }
     const d = node.data;
-    if (d?.kind === 'tablePreview') {
+    if (d?.kind === 'tablePreview' || d?.kind === 'component' && d.itemType === 'aero_table') {
       setSelectedNodeId(node.id);
-      setLutPreviewId(node.id);
-      return;
-    }
-    if (d?.kind === 'component' && d.itemType === 'aero_table') {
-      setSelectedNodeId(node.id);
-      setLutPreviewId(node.id);
+      setLutPreview({ nodeId: node.id });
       return;
     }
     if (d?.kind === 'component' && (d.itemType === 'function' || d.itemType === 'fcs_function')) {
       setSelectedNodeId(node.id);
-      setEditingExprId(node.id);
+      setEditingExprId(d.expression ? null : node.id);
     }
   }, [props.moduleDisabled]);
   const onPaneClick = useCallback(() => {
+    setInlineSelection(null);
     setSelectedNodeId(null);
   }, []);
 
@@ -1135,17 +1140,39 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
 
   // ── Function expression editing (signal mode) ──
   const [editingExprId, setEditingExprId] = useState<string | null>(null);
-  const [lutPreviewId, setLutPreviewId] = useState<string | null>(null);
+  const selectInlineBlock = useCallback((nodeId: string, path: readonly number[]) => {
+    const expression = nodesRef.current.find(node => node.id === nodeId)?.data.expression as ExprNode | undefined;
+    const block = expressionAtPath(expression, path);
+    if (!block) return;
+    setSelectedNodeId(nodeId);
+    setEditingExprId(null);
+    setInlineSelection({ nodeId, path });
+    if (block.kind === 'table') setLutPreview({ nodeId, path });
+    if (propertiesPanel.current) propertiesPanel.current.scrollTop = 0;
+  }, []);
+  const inlineEditing = useMemo(() => props.moduleDisabled ? null : {
+    changeConstant: updateFunctionConstant, selectBlock: selectInlineBlock,
+  }, [props.moduleDisabled, updateFunctionConstant, selectInlineBlock]);
+  const updateInlineBlock = useCallback((selection: NonNullable<typeof inlineSelection>, replacement: ExprNode) => {
+    const expression = nodesRef.current.find(node => node.id === selection.nodeId)?.data.expression as ExprNode | undefined;
+    if (!expression || expressionAtPath(expression, selection.path) === replacement) return;
+    const next = replaceExpressionAtPath(expression, selection.path, replacement);
+    if (next !== expression) updateComponent(selection.nodeId, { expression: next });
+  }, [updateComponent]);
   const editingNode = nodes.find(n => n.id === editingExprId);
-  const lutPreviewNode = nodes.find(n => n.id === lutPreviewId);
+  const lutPreviewNode = nodes.find(n => n.id === lutPreview?.nodeId);
+  const lutPreviewPath = lutPreview?.path;
+  const lutPreviewRoot = lutPreviewNode?.data.expression as ExprNode | undefined;
+  const lutPreviewExpression = lutPreviewPath ? expressionAtPath(lutPreviewRoot, lutPreviewPath) : lutPreviewRoot;
   useEffect(() => {
     const id = props.initialOpenComponentId;
     if (!id) return;
     const target = nodesRef.current.find(n => n.id === id);
     if (target?.data?.kind === 'component' &&
         (target.data.itemType === 'function' || target.data.itemType === 'fcs_function')) {
+      setInlineSelection(null);
       setSelectedNodeId(id);
-      setEditingExprId(id);
+      setEditingExprId(target.data.expression ? null : id);
     }
   }, [props.initialOpenComponentId]);
   const handleExprSave = useCallback((expr: ExprNode) => {
@@ -1262,11 +1289,11 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
       if (target?.matches('input, textarea, select, [contenteditable="true"]')) return;
       if (!selectedNodeId) return;
       event.preventDefault();
-      handleDelete();
+      if (!selectedInline) handleDelete();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedNodeId, handleDelete]);
+  }, [selectedNodeId, selectedInline, handleDelete]);
 
   // ── Expr-mode add/edit (kept for aero / propulsion tables) ──
   const handleAddBlock = useCallback((kind: string) => {
@@ -1312,7 +1339,10 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
   }, []);
 
   const selectedNode = nodes.find(n => n.id === selectedNodeId);
+  const selectedInlineExpr = selectedInline
+    ? expressionAtPath(selectedNode?.data.expression as ExprNode | undefined, selectedInline.path) : undefined;
   const contextTarget = nodes.find(node => node.id === contextMenu?.id);
+  const menuTopic = contextMenu?.topic;
   const contextOwner = contextTarget?.data?.kind === 'component' ? contextTarget
     : nodes.find(node => node.id === contextTarget?.data?.ownerId);
   const selectedDisabled = !!selectedNode && moduleIsDisabled(disabledView.nodes.find(node => node.id === selectedNode.id)?.data);
@@ -1329,42 +1359,38 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
   const editorInner = (
     <>
       <div className="expr-editor-topbar">
-        <button className="expr-back-btn" onClick={handleBack}>{embedded ? '← 返回主模型' : '← 返回'}</button>
+        <button className="expr-back-btn" onClick={handleBack}>{embedded ? uiText("← 返回主模型", "← Back to Model") : uiText("← 返回", "← Back")}</button>
         <span className="expr-editor-title">
           {embedded
-            ? `🛩️ 主模型 › ${isSignal ? (title || '模块信号流') : (title || '模块表达式')}`
-            : `${isSignal ? '🔗 模块信号流画布 (Simulink 风格)' : '📐 模块表达式画布 (Simulink 风格)'}${title ? ` — ${title}` : ''}`}
+            ? uiText("🛩️ 主模型 › {0}", "The main model {0}", isSignal ? (title || uiText("模块信号流", "Modular Signal Stream")) : (title || uiText("模块表达式", "Module Expression")))
+            : `${isSignal ? uiText("🔗 模块信号流画布 (Simulink 风格)", "Module Signal Flow Diagram") : uiText("📐 模块表达式画布 (Simulink 风格)", "Module Expression Diagram")}${title ? ` — ${title}` : ''}`}
         </span>
         <div style={{ display: 'flex', gap: 8 }}>
           {hasFormulaView && <button className={`formula-view-toggle${formulaView ? ' active' : ''}`}
             onClick={() => setFormulaView(value => !value)}
-            aria-pressed={formulaView} title={formulaView ? '返回原信号画布' : '查看多行公式'}>
-            {formulaView ? '▦ 返回画布' : '✎ 多行公式'}
+            aria-pressed={formulaView} title={formulaView ? uiText("返回原信号画布", "Back to the original signal canvas") : uiText("查看多行公式", "View multiline formulae")}>
+            {formulaView ? uiText("▦ 返回画布", "Back to Diagram") : uiText("✎ 多行公式", "Formula Notebook")}
           </button>}
-          {(routingBusy || initializing && !layoutBusy) && <span role="status" style={{ alignSelf: 'center', color: '#64748b', fontSize: 11 }}>{initializing ? '加载画布…' : '整理连线…'}</span>}
-          {!formulaView && <button className="expr-layout-btn" onClick={handleAutoLayout} disabled={layoutBusy} title="调整模块位置，减少连线交叉、直角拐弯和总长度">{layoutBusy ? '整理中…' : '⤢ 自动布局'}</button>}
-          {!formulaView && <button className="expr-fit-btn" onClick={handleFitView} title="适应视图">⊞ 居中</button>}
-          <button className="expr-apply-btn" onClick={handleBack}>✓ 完成</button>
+          {(routingBusy || initializing && !layoutBusy) && <span role="status" style={{ alignSelf: 'center', color: '#64748b', fontSize: 11 }}>{initializing ? uiText("加载画布…", "Load canvas...") : uiText("整理连线…", "Collapse the connection...")}</span>}
+          {!formulaView && <button className="expr-layout-btn" onClick={handleAutoLayout} disabled={layoutBusy} title={uiText("调整模块位置，减少连线交叉、直角拐弯和总长度", "Repositioning of modules to reduce cross-link, straight angle and total length")}>{layoutBusy ? uiText("整理中…", "Collating...") : uiText("⤢ 自动布局", "Auto Layout")}</button>}
+          {!formulaView && <button className="expr-fit-btn" onClick={handleFitView} title={uiText("适应视图", "Adaption View")}>{uiText("⊞ 居中", "Centred")}</button>}
+          <button className="expr-apply-btn" onClick={handleBack}>{uiText("✓ 完成", "Zip, finish.")}</button>
         </div>
       </div>
 
       {props.navigation}
       {layoutError && <div role="status" style={{ padding: '6px 12px', color: '#b45309' }}>{layoutError}</div>}
       {(disabledChanged || props.moduleDisabled) && <div className="module-structure-notice" role="status">
-        {props.moduleDisabled ? '所属模块已注释，内部为只读状态。返回主模型可取消注释。' : '注释和取消注释属于结构修改；保存到仿真机并重新加载模型后生效。'}
+        {props.moduleDisabled ? uiText("所属模块已注释，内部为只读状态。返回主模型可取消注释。", "The module to which you belong has been commented, and is internally read-only. Returns the main model to cancel the comment.") : uiText("注释和取消注释属于结构修改；保存到仿真机并重新加载模型后生效。", "Notes and remove notes are structural changes; effective when saved to the simulator and reloading of the model.")}
       </div>}
 
       {isSignal && expandedFnId && (
-        <div className="expr-subgraph-bar">
-          🧩 正在就地编辑&nbsp;<b>{(nodes.find(n => n.id === expandedFnId)?.data as any)?.name || expandedFnId}</b>&nbsp;的运算子图
-          <button className="expr-subgraph-collapse-btn" onClick={() => collapseFunction(expandedFnId)}>⊟ 折叠</button>
+        <div className="expr-subgraph-bar">{uiText("🧩 正在就地编辑 ", "He's editing locally. ")}<b>{(nodes.find(n => n.id === expandedFnId)?.data as any)?.name || expandedFnId}</b>{uiText(" 的运算子图", " A sub-chart of operations ")}<button className="expr-subgraph-collapse-btn" onClick={() => collapseFunction(expandedFnId)}>{uiText("⊟ 折叠", "Collapse")}</button>
         </div>
       )}
 
       {!isSignal && !hasExprs ? (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, color: '#888' }}>
-          该模块没有可编辑的公式
-        </div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, color: '#888' }}>{uiText("该模块没有可编辑的公式", "There is no editable formula for this module")}</div>
       ) : (
       <div className={`expr-editor-main${hasFormulaView && formulaView ? ' expr-editor-main--formula' : ''}`}>
         {props.moduleDisabled ? null : isSignal ? (
@@ -1389,7 +1415,7 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
           }}
         >
           <MonitorGraphProvider value={monitor.context}><SignalEdgeActionsContext.Provider value={signalEdgeActions}>
-          <FunctionConstantChangeContext.Provider value={updateFunctionConstant}>
+          <InlineFunctionEditContext.Provider value={inlineEditing}>
           <ReactFlow
             nodes={displayedNodes}
             edges={displayedEdges}
@@ -1405,8 +1431,9 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
             }}
             onNodeContextMenu={(event, node) => {
               event.preventDefault(); event.stopPropagation();
+              setInlineSelection(null);
               setSelectedNodeId(node.id);
-              setContextMenu({ x: event.clientX, y: event.clientY, id: node.id });
+              setContextMenu({ x: event.clientX, y: event.clientY, id: node.id, topic: helpTopicForNode(node, event.target) });
             }}
             onNodeDoubleClick={onNodeDoubleClick}
             onPaneClick={onPaneClick}
@@ -1431,24 +1458,25 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
             <Controls />
             <MiniMap />
           </ReactFlow>
-          </FunctionConstantChangeContext.Provider>
+          </InlineFunctionEditContext.Provider>
           </SignalEdgeActionsContext.Provider></MonitorGraphProvider>
         </div>
 
-        <div className="expr-props">
+        {selectedNode && <div className="expr-props" ref={propertiesPanel}>
           {(disabledSignals.length > 0 || !!missingInputs?.length) && <div role="status" className="module-dependency-notice">
-            <strong>{disabledSignals.length ? '下游仍引用此模块输出' : '输入来自已注释模块'}</strong>
+            <strong>{disabledSignals.length ? tr('下游仍引用此模块输出', 'Downstream components still use this output')
+              : tr('输入来自已注释模块', 'Input comes from a commented-out module')}</strong>
             {[...new Set(disabledSignals.length ? disabledSignals : missingInputs)].map(signal => <code key={signal}>{signal}</code>)}
           </div>}
           {selectedDisabled ? <div className="module-disabled-panel">
-            <span className="module-status-badge">已注释 · 不参与计算</span>
+            <span className="module-status-badge">{tr('已注释 · 不参与计算', 'Commented Out')}</span>
             {selectedNode?.data.kind === 'component' ? <fieldset disabled className="module-readonly-fields">
               <ComponentPropertyPanel data={selectedNode.data} onChange={() => {}} onDelete={() => {}} />
-            </fieldset> : <p>{String(selectedNode?.data.name || selectedNode?.data.itemType || '模块')}</p>}
-            <p>位置、参数与连线已保留。</p>
-            <p>保存并重新加载模型后生效。</p>
+            </fieldset> : <p>{String(selectedNode?.data.name || selectedNode?.data.itemType || tr('模块', 'Module'))}</p>}
+            <p>{tr('位置、参数与连线已保留。', 'Position, parameters and connections are retained.')}</p>
+            <p>{tr('保存并重新加载模型后生效。', 'Save and reload the model to apply changes.')}</p>
             <button className="module-enable-button" disabled={props.moduleDisabled} onClick={() => selectedNode && toggleDisabled(selectedNode.id, !!selectedNode.data.channelDisabled)}>
-              {selectedNode?.data.channelDisabled ? '取消所在通道注释' : '取消注释（启用）'}
+              {selectedNode?.data.channelDisabled ? tr('取消所在通道注释', 'Uncomment Channel') : tr('取消注释（启用）', 'Uncomment')}
             </button>
           </div> : editingExprId && editingNode ? (
             <ExpressionEditor
@@ -1466,14 +1494,20 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
               })()}
               onOpenPropertySource={props.onOpenPropertySource}
             />
-          ) : selectedNode && (selectedNode.data as any)?.kind === 'exprBlock' ? (
+          ) : selectedInline && selectedInlineExpr ? (
+            <div className="inline-expression-editor">
+              <button type="button" className="expr-fit-btn" onClick={() => setInlineSelection(null)}>{tr('← 函数属性', '← Function Properties')}</button>
+              <BlockPropertyPanel key={`${selectedInline.nodeId}:${selectedInline.path.join('.')}`} expr={selectedInlineExpr}
+                isRoot editOperation onChange={replacement => updateInlineBlock(selectedInline, replacement)} />
+            </div>
+          ) : selectedNode.data.kind === 'exprBlock' ? (
             <BlockPropertyPanel
               expr={(selectedNode.data as any).exprNode as ExprNode}
               onChange={(updatedExpr: ExprNode) => handleExprBlockUpdate(selectedNode.id, updatedExpr)}
               onDelete={handleDelete}
               isRoot={selectedNode.id === ((nodes.find(n => n.id === (selectedNode.data as any).ownerId)?.data as any)?.expRootId)}
             />
-          ) : selectedNode && (selectedNode.data as any)?.kind === 'component' ? (
+          ) : selectedNode.data.kind === 'component' ? (
             <ComponentPropertyPanel
               data={selectedNode.data as any}
               onChange={(patch) => updateComponent(selectedNode.id, patch)}
@@ -1481,28 +1515,28 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
               onConstantChange={(index, value) => updateFunctionConstant(selectedNode.id, index, value)}
               onEditExpression={((selectedNode.data as any).itemType === 'function' || (selectedNode.data as any).itemType === 'fcs_function')
                 ? () => setEditingExprId(selectedNode.id) : (selectedNode.data as any).itemType === 'aero_table'
-                  ? () => setLutPreviewId(selectedNode.id) : undefined}
+                  ? () => setLutPreview({ nodeId: selectedNode.id }) : undefined}
             />
-          ) : selectedNode && (selectedNode.data as any)?.kind === 'tablePreview' ? (
+          ) : selectedNode.data.kind === 'tablePreview' ? (
             <div className="expr-props-empty">
-              <p>{String((selectedNode.data as any).expression?.tableType || '')} 插值表</p>
-              <p className="expr-props-hint">输入：{((selectedNode.data as any).inputs || []).join('、')}</p>
-              <button onClick={() => setLutPreviewId(selectedNode.id)}>3D 预览与编辑数据</button>
-              <button onClick={() => setEditingExprId(String((selectedNode.data as any).ownerId))}>编辑所属函数</button>
+              <p>{String((selectedNode.data as any).expression?.tableType || '')} {tr('插值表', 'Lookup Table')}</p>
+              <p className="expr-props-hint">{tr('输入：', 'Inputs: ')}{((selectedNode.data as any).inputs || []).join(tr('、', ', '))}</p>
+              <button onClick={() => setLutPreview({ nodeId: selectedNode.id })}>{tr('3D 预览与编辑数据', '3D Preview and Edit Data')}</button>
+              <button onClick={() => setEditingExprId(String((selectedNode.data as any).ownerId))}>{tr('编辑所属函数', 'Edit Containing Function')}</button>
             </div>
-          ) : selectedNode && (selectedNode.data as any)?.kind === 'signal' ? (
+          ) : selectedNode.data.kind === 'signal' ? (
             <div className="expr-props-empty signal-end-editor">
               <div className="signal-panel-heading">
-                <div><span>信号端点</span><strong>信号属性</strong></div>
+                <div><strong>{tr('信号属性', 'Signal Properties')}</strong></div>
                 <span className={`signal-panel-role ${(selectedNode.data as any).signalRole === 'source' ? 'source' : 'sink'}`}>
-                  {(selectedNode.data as any).signalRole === 'source' ? '输入信号' : '输出信号'}
+                  {(selectedNode.data as any).signalRole === 'source' ? tr('输入信号', 'Input Signal') : tr('输出信号', 'Output Signal')}
                 </span>
               </div>
               <div className="signal-panel-field">
-                <label>变量名</label>
+                <label>{tr('变量名', 'Variable Name')}</label>
                 <SignalPathInput value={String((selectedNode.data as any).signalName || '')}
                   onChange={signalName => updateComponent(selectedNode.id, { signalName })}
-                  placeholder="例如 position/h-sl-ft" />
+                  inputLabel={tr('变量名', 'Variable Name')} placeholder={tr('例如 position/h-sl-ft', 'e.g. position/h-sl-ft')} preferTail />
               </div>
               {(() => {
                 if ((selectedNode.data as any).signalRole !== 'source') return null;
@@ -1514,36 +1548,19 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
                     onChange={next => props.onPropertyValueChange?.(name, next)} />;
               })()}
               {inputSource && props.onOpenPropertySource && <button type="button" className="expr-fit-btn"
-                onClick={() => props.onOpenPropertySource?.(selectedInput)}>定位来源 · {inputSource.label}</button>}
-              <p className="signal-panel-hint">修改变量名会更新同名连线；初始值保存到仿真机后，在下次加载模型时生效。</p>
+                onClick={() => props.onOpenPropertySource?.(selectedInput)}>{tr('定位来源', 'Find Source')} · {inputSource.label}</button>}
+              <p className="signal-panel-hint">{tr('修改变量名会更新同名连线。初始值保存到仿真机后，在下次加载模型时生效。',
+                'Renaming the variable updates connections with the same name. Saved initial values take effect when the model reloads.')}</p>
             </div>
-          ) : isSignal ? (
-            <div className="expr-props-empty">
-              <p>选择一个组件查看/编辑属性</p>
-              <p className="expr-props-hint">
-                同名信号按名称自动连线：<br />
-                左侧绿色 = 输入信号，右侧橙色 = 输出信号。<br />
-                从输出端拖到组件输入端口可重接连線。<br />
-                顶部调色板可新增组件，Delete 删除选中组件。
-              </p>
-            </div>
-          ) : selectedNode && selectedExpr ? (
+          ) : selectedExpr ? (
             <BlockPropertyPanel
               expr={selectedExpr}
               onChange={handleExprUpdateNode}
               onDelete={handleDelete}
               isRoot={selectedIsRoot}
             />
-          ) : (
-            <div className="expr-props-empty">
-              <p>选择一个模块查看/编辑属性</p>
-              <p className="expr-props-hint">
-                同名输入信号（如 fcs/throttle-cmd-norm）在各公式中共享一个节点。<br />
-                点击左侧面板添加模块，连接模块构建公式树。
-              </p>
-            </div>
-          )}
-        </div>
+          ) : null}
+        </div>}
         {hasFormulaView && formulaView && <FormulaNotebook nodes={nodes.filter(node => !props.moduleDisabled && !moduleIsDisabled(node.data))}
           onUpdate={(id, expression) => updateComponent(id, {
             expression, inputs: collectPropertyNodes(expression).map(property => property.name),
@@ -1551,27 +1568,35 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
           onCreate={createFormula} />}
       </div>
       )}
-      {contextMenu && contextTarget && <NodeContextMenu {...contextMenu}
-        title={String(contextOwner?.data.name || contextTarget.data.name || '模块')}
-        onClose={closeContextMenu} actions={[
-          { label: '查看属性', run: () => setSelectedNodeId(contextOwner?.id || contextTarget.id) },
-          { label: `${contextOwner?.data.disabled ? '取消注释（启用）' : '注释模块（停用）'}${contextOwner && contextOwner.id !== contextTarget.id ? ' · 所属函数' : ''}`,
+      {contextMenu && (contextTarget || menuTopic) && <NodeContextMenu {...contextMenu}
+        title={String(contextTarget?.data.name || contextOwner?.data.name ||
+          (menuTopic ? helpTopicTitle(menuTopic, isZh) : tr('模块', 'Block')))}
+        onClose={closeContextMenu} onHelp={menuTopic && (() => setHelpTopic(menuTopic))}
+        actions={contextTarget ? [
+          { label: uiText("查看属性", "View Properties"), run: () => setSelectedNodeId(contextOwner?.id || contextTarget.id) },
+          { label: `${contextOwner?.data.disabled ? uiText("取消注释（启用）", "Remove Comment (enabled)") : uiText("注释模块（停用）", "Comment module (disable)")}${contextOwner && contextOwner.id !== contextTarget.id ? uiText(" · 所属函数", " :: Functions to which they belong") : ''}`,
             disabled: !contextOwner || !!props.moduleDisabled || !!contextOwner.data.channelDisabled,
-            hint: props.moduleDisabled ? '请先返回主模型取消所属模块注释' : contextOwner?.data.channelDisabled ? '请先取消所在通道注释' : !contextOwner ? '请选择完整组件；表达式算子需注释所属函数' : undefined,
+            hint: props.moduleDisabled ? uiText("请先返回主模型取消所属模块注释", "Please return to the main model to cancel the module comment") : contextOwner?.data.channelDisabled ? uiText("请先取消所在通道注释", "Please cancel the channel comment") : !contextOwner ? uiText("请选择完整组件；表达式算子需注释所属函数", "Select the full component; expression algorithms to comment on function") : undefined,
             run: () => contextOwner && toggleDisabled(contextOwner.id) },
           ...(contextOwner && props.allowChannelDisable !== false && typeof contextOwner.data.ch === 'number' &&
             contextOwner.data.chName !== '__JSBSIM_SYSTEM_TOP_LEVEL_FUNCTIONS__' ? [{
-              label: contextOwner.data.channelDisabled ? '取消所在通道注释' : '注释所在通道（停用）',
+              label: contextOwner.data.channelDisabled ? uiText("取消所在通道注释", "Cancel the channel comment") : uiText("注释所在通道（停用）", "Comment Channel (disable)"),
               disabled: !!props.moduleDisabled,
               run: () => toggleDisabled(contextOwner.id, true),
             }] : []),
-          ...(contextOwner?.id === contextTarget.id && !props.moduleDisabled ? [{ label: '删除模块', danger: true, run: handleDelete }] : []),
-        ]} />}
-      {lutPreviewNode && (
+          ...(contextOwner?.id === contextTarget.id && !props.moduleDisabled ? [{ label: uiText("删除模块", "Remove module"), danger: true, run: handleDelete }] : []),
+        ] : []} />}
+      {helpTopic && <ComponentHelpDialog initialTopic={helpTopic} onClose={() => setHelpTopic(null)} />}
+      {lutPreviewNode && lutPreviewExpression && (!lutPreviewPath || lutPreviewExpression.kind === 'table') && (
         <LutTablePreview
-          title={String((lutPreviewNode.data as any).name || (lutPreviewNode.data as any).outputSignal || '插值表')}
-          expression={(lutPreviewNode.data as any).expression as ExprNode}
+          key={`${lutPreviewNode.id}:${lutPreviewPath?.join('.') ?? 'node'}`}
+          title={String((lutPreviewNode.data as any).name || (lutPreviewNode.data as any).outputSignal || tr('插值表', 'Lookup Table'))}
+          expression={lutPreviewExpression}
           onChange={expression => {
+            if (lutPreviewPath) {
+              updateInlineBlock({ nodeId: lutPreviewNode.id, path: lutPreviewPath }, expression);
+              return;
+            }
             const data = lutPreviewNode.data as any;
             if (data.kind === 'tablePreview') {
               const owner = nodesRef.current.find(node => node.id === data.ownerId);
@@ -1583,7 +1608,7 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
               updateComponent(lutPreviewNode.id, { expression, inputs: collectPropertyNodes(expression).map(property => property.name) });
             }
           }}
-          onClose={() => setLutPreviewId(null)}
+          onClose={() => setLutPreview(null)}
         />
       )}
     </>
@@ -1605,37 +1630,6 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
 
 }
 
-// ── Signal-mode component palette ────────────────────────────────────────────
-function SignalPalette({ onAdd, functionOnly }: { onAdd: (type: string) => void; functionOnly?: boolean }) {
-  return (
-    <div className="expr-palette">
-      <div className="expr-palette-title">组件</div>
-      <button className="expr-palette-item monitor-palette-button" draggable onDragStart={event => { event.dataTransfer.setData('application/signal-component', 'scope'); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => onAdd('scope')}><AviationIcon type="scope" size={17} /> 示波器 Scope</button>
-      <div className="expr-palette-items">
-        {(functionOnly ? ['function'] : COMPONENT_PALETTE).map(type => {
-          const meta = COMPONENT_META[type] || { label: type, icon: '•', color: '#64748b' };
-          return (
-            <button
-              key={type}
-              className="expr-palette-item"
-              style={{ borderLeftColor: meta.color }}
-              onClick={() => onAdd(type)}
-              draggable
-              onDragStart={event => {
-                event.dataTransfer.setData('application/signal-component', type);
-                event.dataTransfer.effectAllowed = 'copy';
-              }}
-              title={`添加 ${meta.label}`}
-            >
-              <OperatorSymbol kind={type} /> {meta.label}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 // Error boundary
 class ExprErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; error: string }> {
   constructor(props: { children: ReactNode }) {
@@ -1650,13 +1644,11 @@ class ExprErrorBoundary extends Component<{ children: ReactNode }, { hasError: b
       return (
         <div className="expr-editor" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div style={{ textAlign: 'center', padding: 32 }}>
-            <p style={{ color: '#ef4444', fontSize: 14, marginBottom: 12 }}>⚠️ 模块画布错误</p>
+            <p style={{ color: '#ef4444', fontSize: 14, marginBottom: 12 }}>{uiText("⚠️ 模块画布错误", "Module Diagram Error")}</p>
             <p style={{ color: '#666', fontSize: 12, marginBottom: 16 }}>{this.state.error}</p>
             <button onClick={() => this.setState({ hasError: false, error: '' })}
               style={{ padding: '8px 20px', background: '#3b82f6', color: '#fff', border: 'none',
-                borderRadius: 6, cursor: 'pointer', fontSize: 13 }}>
-              重试
-            </button>
+                borderRadius: 6, cursor: 'pointer', fontSize: 13 }}>{uiText("重试", "Try again")}</button>
           </div>
         </div>
       );

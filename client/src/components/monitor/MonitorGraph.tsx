@@ -1,3 +1,4 @@
+import { uiText } from '../../i18n';
 import { createContext, useContext, useMemo, useEffect, useState, useCallback, useRef, type ReactNode } from 'react';
 import { applyNodeChanges, BaseEdge, getSmoothStepPath, Handle, Position, useReactFlow, type Edge, type Node, type EdgeProps, type NodeProps, type NodeChange, type Connection } from '@xyflow/react';
 import { propertyBinding, type SignalBinding } from '../../sim/monitorIdentity';
@@ -12,7 +13,7 @@ export const useMonitorGraphContext = () => useContext(Context);
 function fromSource(node: Node | undefined, handle?: string | null, allNodes: Node[] = []): SignalBinding[] {
   if (!node) return [];
   const d: any = node.data;
-  if (d.monitorKey) return [{ key: d.monitorKey, label: d.exprNode?.kind || d.name || '中间结果', expectedKind: d.monitorKind || (d.kind === 'tablePreview' ? 'table' : undefined) }];
+  if (d.monitorKey) return [{ key: d.monitorKey, label: d.exprNode?.kind || d.name || uiText("中间结果", "Intermediate result"), expectedKind: d.monitorKind || (d.kind === 'tablePreview' ? 'table' : undefined) }];
   if (d.signalName) return [propertyBinding(d.signalName)];
   if (d.outputSignal) return [propertyBinding(d.outputSignal)];
   if (d.exprNode?.kind === 'property' || d.exprNode?.kind === 'function_ref') return [propertyBinding(d.exprNode.name)];
@@ -76,6 +77,7 @@ export function useMonitorGraph(graph: string, originalNodes: Node[], originalEd
     return (edge: Pick<Edge, 'id' | 'source' | 'sourceHandle' | 'data' | 'label'>): SignalBinding[] => {
       if (typeof edge.data?.monitorKey === 'string') return [{ key: edge.data.monitorKey, label: String(edge.label || '中间结果'), expectedKind: typeof edge.data?.monitorKind === 'string' ? edge.data.monitorKind : undefined }];
       if (typeof edge.data?.signal === 'string' && !edge.data?.tableResult) return [propertyBinding(edge.data.signal)];
+      if (Array.isArray(edge.data?.propertyPaths)) return edge.data.propertyPaths.map(propertyBinding);
       const key = JSON.stringify([edge.source, edge.sourceHandle]);
       let values = outputs.get(key);
       if (!values) { values = fromSource(byId.get(edge.source), edge.sourceHandle, bindingNodes); outputs.set(key, values); }
@@ -163,8 +165,8 @@ function MonitorTap({ data }: NodeProps) {
     useSignalMonitorStore.setState({ openScope: id });
   };
   return <div className="monitor-tap nodrag nopan" data-testid="monitor-tap" role="button" tabIndex={0}
-    title={`${title} · CH${Number(data.channel || 0) + 1}，点击查看波形`}
-    aria-label={`打开${title}波形`}
+    title={uiText("{0} · CH{1}，点击查看波形", "{0} CH {1}, click on wave shape", title, Number(data.channel || 0) + 1)}
+    aria-label={uiText("打开{0}波形", "Open {0} waveform", title)}
     onClick={event => { event.stopPropagation(); open(event.currentTarget); }}
     onDoubleClick={event => { event.stopPropagation(); open(event.currentTarget); }}
     onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); open(event.currentTarget); } }}>

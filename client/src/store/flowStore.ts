@@ -8,17 +8,18 @@ import {
   applyNodeChanges, applyEdgeChanges, addEdge,
   type Node, type Edge, type OnNodesChange, type OnEdgesChange, type Connection,
 } from '@xyflow/react';
-import { AircraftNodeData, ComponentType, ProjectXmlFile, SubFile, SubFileType } from '../types';
+import { AircraftNodeData, AircraftProjectInfo, ComponentType, ProjectXmlFile, SubFile, SubFileType } from '../types';
 import { getComponentDef } from '../utils/componentDefs';
 import { aircraftOutlineSize, aircraftInputs, hilInterface, AIRCRAFT_PIN_REACH } from '../utils/componentPresentation';
 import type { ModelProject } from '../utils/modelChanges';
 import { defaultPwmCaptureChannel, getPwmCaptureChannels, PWM_CAPTURE_DEVICES } from '../utils/pwmCaptureConfig';
 import { applyEditorLayout, type EditorLayout } from '../utils/editorLayout';
+import { systemOutputProperties } from '../utils/serialSensorXml';
 
 interface FlowState {
   nodes: Node<AircraftNodeData>[];
   edges: Edge[];
-  aircraft: { name: string; version: string; release: string; type?: 'fixed_wing' | 'helicopter' | 'multirotor' };
+  aircraft: AircraftProjectInfo;
   selectedNodeId: string | null;
   subFiles: SubFile[];
   xmlFiles: ProjectXmlFile[];
@@ -36,7 +37,7 @@ interface FlowState {
   updateNodesParams: (edits: ReadonlyMap<string, Record<string, any>>, options?: { draftOnly?: boolean }) => void;
   setSelectedNode: (id: string | null) => void;
   setFocusedNodeId: (id: string | null) => void;
-  setAircraft: (aircraft: { name: string; version: string; release: string }) => void;
+  setAircraft: (aircraft: AircraftProjectInfo) => void;
   loadProject: (data: { nodes: Node<AircraftNodeData>[]; edges: Edge[]; aircraft: any; subFiles?: SubFile[]; xmlFiles?: ProjectXmlFile[]; xmlEditBaseline?: ModelProject; preserveLayout?: boolean; editorLayout?: EditorLayout }) => void;
   restoreModelContent: (data: ModelProject) => void;
   clearAll: () => void;
@@ -227,7 +228,7 @@ function applyNodeParameterPatch(
   if (!changedKeys.length) return nodes;
   const physical = ['engine', 'propeller'].includes(node.data.componentType);
   const ownedPath = physical ? resolveNodeOwnedPath(node) : '';
-  const localFields = new Set(['name','location','orient','sense','p_factor','feed','file','thruster_file','_source_file','source','referencePath','disabled']);
+  const localFields = new Set(['name','location','orient','sense','p_factor','feed','file','thruster_file','_source_file','source','referencePath','disabled','propeller_aero']);
   const shared = Object.fromEntries(changedKeys.filter(key => !localFields.has(key) && (!key.startsWith('_') || key==='_tables')).map(key=>[key,params[key]]));
   const linked = new Set(edges.filter(edge => edge.source===id || edge.target===id)
     .map(edge=>edge.source===id ? edge.target : edge.source));
@@ -247,6 +248,28 @@ function applyNodeParameterPatch(
   });
 }
 
+const batteryNodeId = 'propulsion-battery';
+
+function makeBatteryNode(position: { x: number; y: number }): Node<AircraftNodeData> {
+  return { id: batteryNodeId, type: 'aircraftComponent', position,
+    data: { componentType: 'battery', label: getComponentDef('battery')!.label, params: {} } };
+}
+
+function withBatteryNode(nodes: Node<AircraftNodeData>[], aircraft: AircraftProjectInfo): Node<AircraftNodeData>[] {
+  if (!aircraft.battery || nodes.some(node => node.data.componentType === 'battery')) return nodes;
+  const x = Math.max(0, ...nodes.map(node => node.position.x + (node.measured?.width ?? 218))) + 32;
+  const y = nodes.find(node => node.data.componentType === 'engine')?.position.y ?? 60;
+  return [...nodes, makeBatteryNode({ x, y })];
+}
+
+function removeNodeModelSettings(aircraft: AircraftProjectInfo, removed: ReadonlySet<string>): AircraftProjectInfo {
+  if (removed.has(batteryNodeId) && aircraft.battery) aircraft = { ...aircraft, battery: undefined };
+  const pairs = aircraft.coaxialPairs;
+  if (!pairs?.length || !removed.size) return aircraft;
+  const remaining = pairs.filter(pair => !removed.has(pair.firstEngineId) && !removed.has(pair.secondEngineId));
+  return remaining.length === pairs.length ? aircraft : { ...aircraft, coaxialPairs: remaining.length ? remaining : undefined };
+}
+
 export const useFlowStore = create<FlowState>((set, get) => ({
   nodes: [],
   edges: [],
@@ -259,7 +282,10 @@ export const useFlowStore = create<FlowState>((set, get) => ({
   focusedNodeId: null,
 
   onNodesChange: (changes) => {
-    set({ nodes: applyNodeChanges(changes, get().nodes) as Node<AircraftNodeData>[] });
+    const state = get();
+    const removed = new Set(changes.flatMap(change => change.type === 'remove' ? [change.id] : []));
+    set({ nodes: applyNodeChanges(changes, state.nodes) as Node<AircraftNodeData>[],
+      aircraft: removeNodeModelSettings(state.aircraft, removed) });
   },
 
   onEdgesChange: (changes) => {
@@ -300,7 +326,13 @@ export const useFlowStore = create<FlowState>((set, get) => ({
         GPS: { dsdl_type: 'reg.udral.physics.kinematics.geodetic.PointStateVarTs.0.1', properties: 'sensor/gps/lat_rad,sensor/gps/long_rad,sensor/gps/alt_m,sensor/gps/vNorth_mps,sensor/gps/vEast_mps,sensor/gps/vDown_mps' },
         AIRSPEED: { dsdl_type: 'uavcan.si.sample.velocity.Scalar.1.0', properties: 'velocities/vc-kts' },
       };
-      set({ edges: nextEdges, nodes: state.nodes.map(n => n.id === target.id ? { ...n, data: { ...n.data, params: { ...n.data.params, sensor_type: sensorType, ...presets[sensorType] } } } : n) });
+      const preset = presets[sensorType];
+      const available = new Set(systemOutputProperties(source));
+      const properties = preset.properties.split(',').map(property => {
+        const body = property.replace(/(sensor\/imu\/(?:accel|mag)[XYZ])_/, '$1_body_');
+        return !available.has(property) && available.has(body) ? body : property;
+      }).join(',');
+      set({ edges: nextEdges, nodes: state.nodes.map(n => n.id === target.id ? { ...n, data: { ...n.data, params: { ...n.data.params, sensor_type: sensorType, ...preset, properties } } } : n) });
       return;
     }
 
@@ -311,14 +343,17 @@ export const useFlowStore = create<FlowState>((set, get) => ({
       const targetType = target.data.params?.type;
       const patch: Record<string, string> = {};
       if (targetType === 'HIL_SENSOR' && sourceName.includes('imu')) {
-        Object.assign(patch, {
-          hil_imu_accel_x: 'sensor/imu/accelX_mps2',
-          hil_imu_accel_y: 'sensor/imu/accelY_mps2',
-          hil_imu_accel_z: 'sensor/imu/accelZ_mps2',
-          hil_imu_gyro_x: 'sensor/imu/gyroX_rps',
-          hil_imu_gyro_y: 'sensor/imu/gyroY_rps',
-          hil_imu_gyro_z: 'sensor/imu/gyroZ_rps',
-        });
+        const available = new Set(systemOutputProperties(source));
+        for (const [group, unit] of [['accel', 'mps2'], ['gyro', 'rps'], ['mag', 'nT']]) {
+          for (const axis of 'XYZ') {
+            const key = `hil_imu_${group}_${axis.toLowerCase()}`;
+            const legacy = `sensor/imu/${group}${axis}_${unit}`;
+            const body = `sensor/imu/${group}${axis}_body_${unit}`;
+            if (available.has(legacy) && !target.data.params.imu_rotation) patch[key] = legacy;
+            else if (available.has(body)) patch[key] = body;
+            else if (!target.data.params[key] && group !== 'mag') patch[key] = legacy;
+          }
+        }
       } else if (targetType === 'HIL_GPS' && sourceName.includes('gps')) {
         Object.assign(patch, {
           hil_gps_lat: 'sensor/gps/lat_rad',
@@ -345,6 +380,13 @@ export const useFlowStore = create<FlowState>((set, get) => ({
 
   addNode: (type, position) => {
     if (type === 'scope') { useSignalMonitorStore.getState().addScope('main', position); return; }
+    if (type === 'battery') {
+      const { nodes } = get();
+      const existing = nodes.find(node => node.data.componentType === 'battery');
+      set({ nodes: existing ? nodes : [...nodes, makeBatteryNode(position)],
+        selectedNodeId: existing?.id ?? batteryNodeId, editingSubFileId: null });
+      return;
+    }
     const def = getComponentDef(type);
     if (!def) return;
     // JSBSim owns one global atmosphere/wind model per FGFDMExec instance.
@@ -383,11 +425,13 @@ export const useFlowStore = create<FlowState>((set, get) => ({
   },
 
   removeNode: (id) => {
+    const state = get();
     set({
-      nodes: get().nodes.filter(n => n.id !== id),
-      edges: get().edges.filter(e => e.source !== id && e.target !== id),
-      selectedNodeId: get().selectedNodeId === id ? null : get().selectedNodeId,
-      focusedNodeId: get().focusedNodeId === id ? null : get().focusedNodeId,
+      nodes: state.nodes.filter(n => n.id !== id),
+      edges: state.edges.filter(e => e.source !== id && e.target !== id),
+      selectedNodeId: state.selectedNodeId === id ? null : state.selectedNodeId,
+      focusedNodeId: state.focusedNodeId === id ? null : state.focusedNodeId,
+      aircraft: removeNodeModelSettings(state.aircraft, new Set([id])),
     });
   },
 
@@ -410,7 +454,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
 
   setFocusedNodeId: (id) => set({ focusedNodeId: id }),
 
-  setAircraft: (aircraft) => set({ aircraft }),
+  setAircraft: (aircraft) => set(state => ({ aircraft, nodes: withBatteryNode(state.nodes, aircraft) })),
 
   loadProject: (data) => {
     data = restoreHilTransport(data);
@@ -418,13 +462,14 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     data = { ...data, xmlFiles:data.xmlFiles?.map(file=>({...file,currentXml:removeLegacyForwarderXml(file.currentXml||file.originalXml||'')})) };
     useSignalMonitorStore.getState().load((data as any).monitoring);
     const xmlFiles = new Map(data.xmlFiles?.map(file => [file.path, file]));
-    const ownedNodes = data.nodes.map(node => normalizeNodeOwnership(node, xmlFiles));
+    const aircraft = data.aircraft || { name: 'Loaded Aircraft', version: '2.0', release: 'PRODUCTION' };
+    const ownedNodes = withBatteryNode(data.nodes.map(node => normalizeNodeOwnership(node, xmlFiles)), aircraft);
     const graph = { nodes: data.preserveLayout ? ownedNodes : compactDisplayNodes(ownedNodes), edges: data.edges };
     const canvas = data.editorLayout ? applyEditorLayout({ ...data, ...graph }, data.editorLayout) : graph;
     set({
       xmlEditBaseline: data.xmlEditBaseline || { aircraft: data.aircraft, nodes: ownedNodes, edges: data.edges, subFiles: data.subFiles || [], xmlFiles: data.xmlFiles || [] },
       ...canvas,
-      aircraft: data.aircraft || { name: 'Loaded Aircraft', version: '2.0', release: 'PRODUCTION' },
+      aircraft,
       subFiles: data.subFiles || [],
       xmlFiles: (data as any).xmlFiles || [],
       selectedNodeId: null,
@@ -441,10 +486,15 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     // additions. Keep the editor baseline and live monitoring state intact.
     nodeCounter = Math.max(nodeCounter, ...data.nodes.map(node => Number(node.id.match(/^node-(\d+)$/)?.[1]) || 0));
     subFileCounter = Math.max(subFileCounter, ...(data.subFiles || []).map(file => Number(file.id.match(/^sf-(\d+)$/)?.[1]) || 0));
-    set({ ...data, subFiles: data.subFiles || [], xmlFiles: data.xmlFiles || [], selectedNodeId: null, editingSubFileId: null, focusedNodeId: null });
+    set({ ...data, nodes: withBatteryNode(data.nodes, data.aircraft), subFiles: data.subFiles || [], xmlFiles: data.xmlFiles || [],
+      selectedNodeId: null, editingSubFileId: null, focusedNodeId: null });
   },
 
-  clearAll: () => { useSignalMonitorStore.getState().load(); set({ nodes: [], edges: [], selectedNodeId: null, subFiles: [], xmlFiles: [], xmlEditBaseline: null, editingSubFileId: null, focusedNodeId: null }); },
+  clearAll: () => {
+    useSignalMonitorStore.getState().load();
+    set(state => ({ nodes: [], edges: [], selectedNodeId: null, subFiles: [], xmlFiles: [], xmlEditBaseline: null,
+      editingSubFileId: null, focusedNodeId: null, aircraft: { ...state.aircraft, battery: undefined } }));
+  },
 
   addSubFile: (fileType, fileName) => {
     const id = `sf-${++subFileCounter}`;

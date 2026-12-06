@@ -199,14 +199,14 @@ pub fn require_manual(
 fn check_change(
     options: &Options,
     expected: &Telemetry,
-    scene: &(f64, String, u64),
+    scene: &SimulatorState,
 ) -> Result<Telemetry, String> {
     let t = telemetry(options)?;
     if !t.fresh(Instant::now()) || !t.hil || t.armed || !same_target(&t, expected) {
         return Err("切换期间飞控身份、HIL、心跳或上锁状态变化".into());
     }
     let s = simulator(options.instance)?;
-    if s.1 != scene.1 || s.2 != scene.2 {
+    if s.model != scene.model || s.epoch != scene.epoch {
         return Err("切换期间仿真实例变化".into());
     }
     Ok(t)
@@ -331,7 +331,7 @@ pub fn select(options: Options, source: u8) -> Result<SourceStatus, String> {
 fn start_idle(
     options: Options,
     expected: Telemetry,
-    scene: (f64, String, u64),
+    scene: SimulatorState,
 ) -> Result<(), String> {
     let cancel = Arc::new(AtomicBool::new(false));
     *IDLE.lock().map_err(|e| e.to_string())? = Some(IdleLease {

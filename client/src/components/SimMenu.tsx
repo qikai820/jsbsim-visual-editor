@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { useLanguage } from '../i18n';
+import { uiText, useLanguage } from '../i18n';
 import {
   simStart,
   simStop,
@@ -40,6 +40,8 @@ export interface FleetControls {
 }
 
 interface SimMenuProps {
+  inFlightScene?: boolean;
+  scenePx4StatusHost?: HTMLDivElement | null;
   fleetControls?: FleetControls;
   statusOnly?: boolean;
   loading?: boolean;
@@ -68,33 +70,48 @@ function flightMode(status: FlightControllerStatus | null): string {
     const sub = (status.custom_mode >>> 24) & 0xff;
     if (main === 4) {
       const autoModes: Record<number, string> = {
-        1: '自动待命', 2: '起飞', 3: '盘旋', 4: '任务', 5: '返航',
-        6: '降落', 7: '返场', 8: '跟随', 9: '精准降落',
+        1: uiText("自动待命", "Hold"), 2: uiText("起飞", "Takeoff"), 3: uiText("盘旋", "Loiter"), 4: uiText("任务", "Mission"), 5: uiText("返航", "Return to Launch"),
+        6: uiText("降落", "Land"), 7: uiText("返场", "Return"), 8: uiText("跟随", "Follow"), 9: uiText("精准降落", "Precision Land"),
       };
-      return autoModes[sub] || `自动(${sub})`;
+      return autoModes[sub] || uiText("自动({0})", "Auto ({0})", sub);
     }
     const modes: Record<number, string> = {
-      1: '手动', 2: '高度', 3: '位置', 5: '特技', 6: 'Offboard',
-      7: '增稳', 8: 'Rattitude',
+      1: uiText("手动", "Manual"), 2: uiText("高度", "Altitude"), 3: uiText("位置", "Position"), 5: uiText("特技", "Acro"), 6: 'Offboard',
+      7: uiText("增稳", "Stabilized"), 8: 'Rattitude',
     };
     return modes[main] || `PX4(${main})`;
   }
-  return status.base_mode & 1 ? `自定义(${status.custom_mode})` :
-    status.base_mode & 4 ? '自动' : status.base_mode & 8 ? '引导' : '手动';
+  return status.base_mode & 1 ? uiText("自定义({0})", "Custom ({0})", status.custom_mode) :
+    status.base_mode & 4 ? uiText("自动", "Auto") : status.base_mode & 8 ? uiText("引导", "Guided") : uiText("手动", "Manual");
 }
 
-function confirmRunExistingModel(model: string, error: unknown, action: '启动' | '重新运行'): boolean {
+function ScenePx4Status({ controller }: { controller: FlightControllerStatus | null }) {
+  const px4 = controller?.autopilot === 12 && controller.heartbeat_alive && !controller.status_stale ? controller : null;
+  const arming = px4?.armed === true ? 'armed' : px4?.armed === false ? 'disarmed' : 'unknown';
+  const mode = px4 && Number.isFinite(px4.custom_mode) ? flightMode(px4) : '—';
+  return <span className="scene-px4-status" role="status" title={uiText("仿真机上报的 PX4 飞控状态", "PX4 status reported by the simulator")}>
+    <span>{uiText("PX4 模式", "PX4 Mode")} <b>{mode}</b></span>
+    <span className="scene-px4-arming" data-state={arming}>
+      {arming === 'armed' ? uiText("已解锁", "Armed") : arming === 'disarmed' ? uiText("未解锁", "Disarmed") : uiText("解锁状态未知", "Arming status unknown")}
+    </span>
+  </span>;
+}
+
+function confirmRunExistingModel(model: string, error: unknown, action: 'start' | 'restart'): boolean {
   const detail = error instanceof Error ? error.message : String(error);
+  const verb = action === 'start' ? uiText('启动', 'Start') : uiText('重新运行', 'Restart');
   return window.confirm(
-    `本地模型同步失败：\n${detail}\n\n是否${action}仿真机上现有的 ${model}？本地新增或修改的模块不会生效。\n\n确定 = 使用板上现有模型；取消 = 留在编辑器修正配置。`,
+    uiText("本地模型同步失败：\n{0}\n\n是否{1}仿真机上现有的 {2}？本地新增或修改的模块不会生效。\n\n确定 = 使用板上现有模型；取消 = 留在编辑器修正配置。", "Local model sync failed:\n{0}\n\n{1} {2} using the copy already on the simulator? Local changes will be skipped.\n\nChoose OK to use the simulator copy, or Cancel to return to the editor.", detail, verb, model),
   );
 }
 
 // These IDs are unique in the PX4 board configurations used by this project.
 // Other IDs can be shared by different boards and must remain unidentified.
+const UNEXPECTED_EXIT = ['JSBSim 任务异常退出', 'JSBSim exited unexpectedly'] as const;
+
 const PX4_BOARD_MODELS: Record<number, string> = {
-  0x0033: 'PX4 FMU v5X 系列',
-  0x0035: 'PX4 FMU v6X 系列',
+  get 0x0033() { return uiText("PX4 FMU v5X 系列", "PX4 FMU v5X Series"); },
+  get 0x0035() { return uiText("PX4 FMU v6X 系列", "PX4 FMU v6X Series"); },
   0x0039: 'ARK FMU v6X',
   0x003a: 'ARK Pi6X',
   0x004e: 'Holybro Pix32 v5',
@@ -119,9 +136,9 @@ function flightControllerModel(status: FlightControllerStatus): string {
   if (usbProduct && !/^(PX4|ArduPilot|CDC ACM Serial|USB Serial|USB CDC|NuttX CDC\/ACM)$/i.test(usbProduct)) return usbProduct;
   if (status.heartbeat_alive && status.autopilot === 12 && status.board_id_available && status.board_id != null) {
     const boardModel = PX4_BOARD_MODELS[status.board_id];
-    return boardModel ? `${boardModel}（Board ID 推断）` : '未识别';
+    return boardModel ? uiText("{0}（Board ID 推断）", "{0} (inferred from board ID)", boardModel) : uiText("未识别", "Unknown");
   }
-  return '未识别';
+  return uiText("未识别", "Unknown");
 }
 
 function flightControllerUsbId(status: FlightControllerStatus): string {
@@ -133,7 +150,7 @@ function flightControllerUsbId(status: FlightControllerStatus): string {
 function flightControllerFirmware(autopilot: number): string {
   if (autopilot === 12) return 'PX4';
   if (autopilot === 3) return 'ArduPilot';
-  return `MAVLink 类型 ${autopilot}`;
+  return uiText("MAVLink 类型 {0}", "MAVLink type {0}", autopilot);
 }
 
 function readVariableCache(key: string): string[] {
@@ -181,9 +198,9 @@ function readSavedScriptEditor(path: string): ScriptEditorValue | null {
 function parseScriptEditorValue(file: string, xml: string): ScriptEditorValue {
   validateXmlSource(xml, file);
   const documentXml = new DOMParser().parseFromString(xml, 'application/xml');
-  if (documentXml.querySelector('parsererror')) throw new Error(`脚本 XML 解析失败: ${file}`);
+  if (documentXml.querySelector('parsererror')) throw new Error(uiText("脚本 XML 解析失败: {0}", "Script XML parsing failed: {0}", file));
   const aircraft = documentXml.querySelector('use')?.getAttribute('aircraft')?.trim();
-  if (!aircraft) throw new Error(`脚本 ${file} 未声明 <use aircraft="...">`);
+  if (!aircraft) throw new Error(uiText("脚本 {0} 未声明 <use aircraft=\"...\">", "Script {0} does not declare <use aircraft=\"...\"", file));
   return {
     name: file,
     aircraft,
@@ -192,8 +209,8 @@ function parseScriptEditorValue(file: string, xml: string): ScriptEditorValue {
     end: documentXml.querySelector('run')?.getAttribute('end') || '',
     dt: documentXml.querySelector('run')?.getAttribute('dt') || '',
     events: Array.from(documentXml.querySelectorAll('event')).map(event => ({
-      name: event.getAttribute('name') || '未命名事件',
-      condition: event.querySelector('condition')?.textContent?.trim().replace(/\s+/g, ' ') || '无条件',
+      name: event.getAttribute('name') || uiText("未命名事件", "Unnamed Event"),
+      condition: event.querySelector('condition')?.textContent?.trim().replace(/\s+/g, ' ') || uiText("无条件", "Unconditional"),
       sets: Array.from(event.querySelectorAll('set')).map(set => ({ name: set.getAttribute('name') || '', value: set.getAttribute('value') || '' })),
       notifies: Array.from(event.querySelectorAll('notify')).map(notify => notify.textContent?.trim().replace(/\s+/g, ' ') || notify.getAttribute('name') || ''),
     })),
@@ -213,10 +230,10 @@ function setOptionalAttribute(element: Element, name: string, value: string) {
 /** Patch the downloaded runscript DOM so comments and unsupported attributes survive. */
 function serializeRunScript(sourceXml: string, value: ScriptEditorValue): string {
   const documentXml = new DOMParser().parseFromString(sourceXml, 'application/xml');
-  if (documentXml.querySelector('parsererror')) throw new Error('原始脚本 XML 无法解析');
+  if (documentXml.querySelector('parsererror')) throw new Error(uiText("原始脚本 XML 无法解析", "Original script XML could not be parsed"));
   const use = documentXml.querySelector('runscript > use, use');
   const run = documentXml.querySelector('runscript > run, run');
-  if (!use || !run) throw new Error('脚本缺少 <use> 或 <run> 节点');
+  if (!use || !run) throw new Error(uiText("脚本缺少 <use> 或 <run> 节点", "Script is missing <use> or <run> node"));
 
   setOptionalAttribute(use, 'aircraft', value.aircraft);
   setOptionalAttribute(use, 'initialize', value.initialize);
@@ -294,14 +311,14 @@ function formatCondition(condition: string): string {
     .replace(/\bdifference\b/gi, '−')
     .replace(/\bquotient\b/gi, '÷')
     .replace(/\bsum\b/gi, 'Σ')
-    .replace(/\b(avg|average)\b/gi, '平均')
-    .replace(/\bpow\b/gi, '幂')
+    .replace(/\b(avg|average)\b/gi, uiText("平均", "avg"))
+    .replace(/\bpow\b/gi, uiText("幂", "pow"))
     .replace(/\bsqrt\b/gi, '√')
     .replace(/\b(abs)\b/gi, '|·|')
     .replace(/\b(mod)\b/gi, ' mod ')
     .replace(/\b(pi)\b/gi, 'π')
-    .replace(/\b(ifthen)\b/gi, '条件选择')
-    .replace(/\b(switch)\b/gi, '分支选择')
+    .replace(/\b(ifthen)\b/gi, uiText("条件选择", "ifthen"))
+    .replace(/\b(switch)\b/gi, uiText("分支选择", "switch"))
     .replace(/\s*&&\s*/g, ' ∧ ')
     .replace(/\s*\|\|\s*/g, ' ∨ ')
     .replace(/!=/g, ' ≠ ')
@@ -339,7 +356,7 @@ function formatNetworkRate(bytesPerSecond: number): string {
   return `${(bytesPerSecond / 1024).toFixed(1)} KiB/s`;
 }
 
-export default function SimMenu({ statusOnly = false, loading: parentLoading = false, onLog, fleetControls, onOpenRemoteModel, onSyncRemoteModel, selectedModelFromLibrary = '' }: SimMenuProps) {
+export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, statusOnly = false, loading: parentLoading = false, onLog, fleetControls, onOpenRemoteModel, onSyncRemoteModel, selectedModelFromLibrary = '' }: SimMenuProps) {
   const { isZh } = useLanguage();
   const tr = (zh: string, en: string) => isZh ? zh : en;
   const { telemetry } = useSimSocket();
@@ -363,7 +380,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   const returnToStatus = () => setPanel(current => current && {source: current.source, anchor: current.anchor});
   const closeStatus = () => { panel?.anchor.focus({preventScroll:true}); setPanel(null); };
   const chartAction = (tab: HistoryTab) => <button type="button" className="status-curve-link"
-    onClick={() => setPanel(current => current && {...current, tab})}>查看曲线详情 <span aria-hidden="true">→</span></button>;
+    onClick={() => setPanel(current => current && {...current, tab})}>{uiText("查看曲线详情 ", "View Curve Details ")}<span aria-hidden="true">→</span></button>;
   const [mcapStatus, setMcapStatus] = useState<McapStatus | null>(null);
   const [mcapRate, setMcapRate] = useState<number | null>(null);
   const mcapCounterRef = useRef<McapCounter | null>(null);
@@ -490,7 +507,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       setScriptEditor(value);
       setSelectedModel(value.aircraft);
       setPreparedTarget({ script: path, model: value.aircraft });
-    }).catch(error => appendLog(`恢复脚本编辑失败: ${error?.message || error}`));
+    }).catch(error => appendLog(uiText("恢复脚本编辑失败: {0}", "Restore script editing failed: {0}", error?.message || error)));
     return () => { cancelled = true; };
     // Restore once at startup; parent log callback identity is not stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -522,7 +539,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
             await onOpenRemoteModel('F450_PX4');
           }
         }
-      } catch (error) { if (!disposed) appendLog(`内置模型界面准备：${String(error)}`); }
+      } catch (error) { if (!disposed) appendLog(uiText("内置模型界面准备：{0}", "Internal model interface preparation: {0}", String(error))); }
       finally { polling = false; }
     };
     void detect(); const timer = setInterval(() => void detect(), 1500);
@@ -541,9 +558,9 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       setModels(modelList);
     } catch (err: any) {
       console.error('[SimMenu] Failed to load lists:', err);
-      const message = err?.message || String(err) || '无法读取 NuttX 模型目录';
-      setError(`模型/脚本列表加载失败: ${message}`);
-      onLog?.(`[${new Date().toLocaleTimeString()}] FTP 列表加载失败: ${message}`);
+      const message = err?.message || String(err) || uiText("无法读取 NuttX 模型目录", "Unable to read NuttX model directory");
+      setError(uiText("模型/脚本列表加载失败: {0}", "Failed to load model/script list: {0}", message));
+      onLog?.(uiText("[{0}] FTP 列表加载失败: {1}", "[{0}] FTP list failed to load: {1}", new Date().toLocaleTimeString(), message));
     }
   }, [onLog]);
 
@@ -700,12 +717,12 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       if (!launchInProgressRef.current && remoteCrashed) {
         if (!crashReportedRef.current) {
           crashReportedRef.current = true;
-          setError('JSBSim 任务异常退出');
-          appendLog('检测到 NuttX 上的 JSBSim 任务已退出');
+          setError(uiText(...UNEXPECTED_EXIT));
+          appendLog(uiText("检测到 NuttX 上的 JSBSim 任务已退出", "The JSBSim job on NutX has been logged out"));
         }
       } else if (status.running) {
         crashReportedRef.current = false;
-        setError(current => current === 'JSBSim 任务异常退出' ? '' : current);
+        setError(current => UNEXPECTED_EXIT.some(message => message === current) ? '' : current);
       }
       setCurrentScript(status.script || null);
       setCurrentModel(status.model || null);
@@ -797,8 +814,8 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   const runBusy = parentLoading || loading ||
     (external && connected && remoteState === 'loading');
   const phaseText: Record<SimPhase, string> = {
-    idle: '已停止', starting: '正在启动', running: '运行中', stopping: '正在停止',
-    restarting: '正在重新运行', pausing: '正在暂停', paused: '已暂停', resuming: '正在继续', loading: '正在加载模型',
+    idle: uiText("已停止", "Stopped"), starting: uiText("正在启动", "Starting"), running: uiText("运行中", "Running"), stopping: uiText("正在停止", "Stopping"),
+    restarting: uiText("正在重新运行", "Restarting"), pausing: uiText("正在暂停", "Pausing"), paused: uiText("已暂停", "Paused"), resuming: uiText("正在继续", "Resuming"), loading: uiText("正在加载模型", "Loading Model"),
   };
   // Prefer the user's current selection. The bridge status can still report
   // the previously running aircraft while a new script/model is selected.
@@ -822,27 +839,27 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
     launchInProgressRef.current = true;
     setLoading(true);
     setPhase('starting');
-    appendLog(`启动请求: ${selectedModel || selectedTest || '当前选择'}`);
+    appendLog(uiText("启动请求: {0}", "Request for commencement: {0}", selectedModel || selectedTest || uiText("当前选择", "Current Selection")));
     setError('');
     try {
       if (script && modelToSync && scriptEditor.aircraft.trim() && scriptEditor.aircraft.trim() !== modelToSync) {
-        throw new Error(`脚本关联模型是 ${scriptEditor.aircraft.trim()}，当前选择的是 ${modelToSync}。请重新选择对应脚本。`);
+        throw new Error(uiText("脚本关联模型是 {0}，当前选择的是 {1}。请重新选择对应脚本。", "Script-related models are {0}, and {1}. Select the corresponding script.", scriptEditor.aircraft.trim(), modelToSync));
       }
       if (!script && modelToSync === 'F450_PX4') {
-        throw new Error('F450_PX4 请从“脚本选择”启动 F450_PX4_lan.xml，以应用地面初始状态。');
+        throw new Error(uiText("F450_PX4 请从“脚本选择”启动 F450_PX4_lan.xml，以应用地面初始状态。", "F450_PX4 Please start F450_PX4_lan.xml from Script Select to apply the initial ground state."));
       }
       if (modelToSync && onSyncRemoteModel) {
         setPhase('loading');
         try {
           const synced = await onSyncRemoteModel(modelToSync);
-          if (synced) appendLog(`检测到本地修改，已同步模型到 NuttX: ${modelToSync}`);
-          else appendLog(`未上传本地修改，直接运行 NuttX 现有模型: ${modelToSync}`);
+          if (synced) appendLog(uiText("检测到本地修改，已同步模型到 NuttX: {0}", "Local changes detected, synchronized model to NuttX: {0}", modelToSync));
+          else appendLog(uiText("未上传本地修改，直接运行 NuttX 现有模型: {0}", "Do not upload local changes, run the NuttX current model: {0}", modelToSync));
         } catch (syncErr: any) {
-          if (!confirmRunExistingModel(modelToSync, syncErr, '启动')) {
-            appendLog(`模型同步失败，未启动 ${modelToSync}: ${syncErr?.message || syncErr}`);
+          if (!confirmRunExistingModel(modelToSync, syncErr, 'start')) {
+            appendLog(uiText("模型同步失败，未启动 {0}: {1}", "Model sync failed, not started {0}: {1}", modelToSync, syncErr?.message || syncErr));
             throw syncErr;
           }
-          appendLog(`模型未同步，按用户选择启动仿真机现有模型: ${modelToSync}`);
+          appendLog(uiText("模型未同步，按用户选择启动仿真机现有模型: {0}", "Models are not synchronized, starting the existing model of the simulator by user selection: {0}", modelToSync));
         }
       }
       localLifecycleControlUntilRef.current = Date.now() + 35000;
@@ -855,14 +872,14 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       setCurrentModel(res.model || null);
       setPhase('running');
     } catch (err: any) {
-      const message = err?.message || String(err || '启动失败');
+      const message = err?.message || String(err || uiText("启动失败", "Failed to Start"));
       localLifecycleControlUntilRef.current = 0;
       setError(message);
-      appendLog(`启动失败: ${message}`);
+      appendLog(uiText("启动失败: {0}", "Launch failure: {0}", message));
       setPhase('idle');
       setOpen(true);
       setSubmenu(null);
-      if (/xml|:\d+:\d+:/i.test(message)) showXmlDiagnostic(message, '仿真机加载诊断');
+      if (/xml|:\d+:\d+:/i.test(message)) showXmlDiagnostic(message, uiText("仿真机加载诊断", "Simulator Load Diagnosis"));
     }
     launchInProgressRef.current = false;
     setLoading(false);
@@ -872,11 +889,11 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
     setSubmenu(null);
     setLoading(true);
     setPhase('loading');
-    appendLog(`正在读取 NuttX 脚本: ${path.split('/').pop()}`);
+    appendLog(uiText("正在读取 NuttX 脚本: {0}", "Reading NutX script: {0}", path.split('/').pop()));
     setError('');
     try {
       if (running) {
-        appendLog('切换脚本，先停止当前仿真');
+        appendLog(uiText("切换脚本，先停止当前仿真", "Switch scripts, stop current simulations first"));
         setPhase('stopping');
         await simStop();
         setRunning(false);
@@ -891,7 +908,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       const editorValue = parseScriptEditorValue(file, script.xml);
       const aircraft = editorValue.aircraft;
       if (models.length > 0 && !models.some(model => model.path === aircraft)) {
-        throw new Error(`脚本关联模型 ${aircraft} 不在 NuttX 模型库中`);
+        throw new Error(uiText("脚本关联模型 {0} 不在 NuttX 模型库中", "Script Association Model {0} not in NuttX Library", aircraft));
       }
       setScriptEditor(editorValue);
       localStorage.setItem(scriptEditorCacheKey(path), JSON.stringify(editorValue));
@@ -903,31 +920,31 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       setSelectedModel(aircraft);
       setPreparedTarget({ script: path, model: aircraft });
       saveSimulationTarget(path, aircraft);
-      if (!onOpenRemoteModel) throw new Error('编辑器模型加载接口不可用');
-      appendLog(`脚本关联模型: ${aircraft}，正在加载到编辑器`);
+      if (!onOpenRemoteModel) throw new Error(uiText("编辑器模型加载接口不可用", "Editor Model Loading Interface Not Available"));
+      appendLog(uiText("正在准备脚本关联模型: {0}", "Preparing script aircraft: {0}", aircraft));
       await onOpenRemoteModel(aircraft);
-      appendLog(`脚本 ${file} 及模型 ${aircraft} 已选择，点击“运行”启动脚本`);
+      appendLog(uiText("脚本 {0} 及模型 {1} 已选择，点击“运行”启动脚本", "Script {0} and model {1} selected, click Run-start script", file, aircraft));
       setPhase('idle');
     } catch (err: any) {
       setSelectedModel('');
       const message = err?.message || String(err);
       setError(message);
-      showXmlDiagnostic(message, '脚本 XML 加载失败');
-      appendLog(`脚本加载失败: ${message}`);
+      showXmlDiagnostic(message, uiText("脚本 XML 加载失败", "Script XML Load failed"));
+      appendLog(uiText("脚本加载失败: {0}", "Script loading failed: {0}", message));
       setPhase('idle');
     }
       setLoading(false);
   }, [models, onOpenRemoteModel, running, paused, appendLog]);
 
   const handleSaveScript = useCallback(async (value: ScriptEditorValue) => {
-    if (!value.aircraft.trim()) throw new Error('关联模型不能为空');
+    if (!value.aircraft.trim()) throw new Error(uiText("关联模型不能为空", "Associated model cannot be empty"));
     const source = scriptSourceRef.current;
-    if (!source.path || !source.xml) throw new Error('缺少从仿真机下载的原始脚本');
+    if (!source.path || !source.xml) throw new Error(uiText("缺少从仿真机下载的原始脚本", "Missing original script downloaded from the simulator"));
     const remotePath = source.path.startsWith('scripts/')
       ? source.path
       : `scripts/${source.path.split('/').pop()}`;
     const xml = serializeRunScript(source.xml, value);
-    appendLog(`正在上传脚本到 NuttX: ${remotePath}`);
+    appendLog(uiText("正在上传脚本到 NuttX: {0}", "Uploading script to NuttX: {0}", remotePath));
     await ftpUploadFile(remotePath, xml);
 
     // Read the file back through the same FTP path. A successful upload alone
@@ -935,7 +952,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
     const file = remotePath.split('/').pop() || value.name;
     const verified = await ftpDownloadScript(file);
     if (verified.xml.trim() !== xml.trim()) {
-      throw new Error('上传后回读内容不一致，仿真机脚本未确认更新');
+      throw new Error(uiText("上传后回读内容不一致，仿真机脚本未确认更新", "Read back after uploading inconsistently, simulation script not confirmed for update"));
     }
     scriptSourceRef.current = { path: remotePath, xml: verified.xml };
     localStorage.setItem(`jsbsim-script-editor:${value.name}`, JSON.stringify(value));
@@ -944,7 +961,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
     setSelectedModel(value.aircraft.trim());
     setPreparedTarget({ script: remotePath, model: value.aircraft.trim() });
     saveSimulationTarget(remotePath, value.aircraft.trim());
-    appendLog(`脚本已写入并回读确认: /mnt/sdcard/jsbsim/${remotePath}`);
+    appendLog(uiText("脚本已写入并回读确认: /mnt/sdcard/jsbsim/{0}", "Script written and read back to confirm: /mnt/sdcard/jsbsim/{0}", remotePath));
     await loadLists();
   }, [appendLog, loadLists]);
 
@@ -967,7 +984,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
     setSubmenu(null);
     setLoading(true);
     setPhase('loading');
-    appendLog(`正在打开 NuttX 模型: ${path.split('/').pop()?.replace(/\.xml$/i, '')}`);
+    appendLog(uiText("正在打开 NuttX 模型: {0}", "Opening NutX model: {0}", path.split('/').pop()?.replace(/\.xml$/i, '')));
     setError('');
     try {
       // A direct model selection replaces the script context; do not leave
@@ -975,7 +992,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       setScriptEditor({ name: '', aircraft: '', initialize: '', start: '', end: '', dt: '', events: [] });
       setScriptEditorExpanded(false);
       if (running) {
-        appendLog('切换模型，先停止当前仿真');
+        appendLog(uiText("切换模型，先停止当前仿真", "Switch the model, stop current simulations first"));
         setPhase('stopping');
         await simStop();
         setRunning(false);
@@ -988,15 +1005,15 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       setSelectedTest('');
       setPreparedTarget({ script: '', model: path });
       saveSimulationTarget('', path);
-      if (!onOpenRemoteModel) throw new Error('编辑器模型加载接口不可用');
+      if (!onOpenRemoteModel) throw new Error(uiText("编辑器模型加载接口不可用", "Editor Model Loading Interface Not Available"));
       await onOpenRemoteModel(path);
-      appendLog(`模型已加载到编辑器: ${path}`);
+      appendLog(uiText("已选择仿真模型: {0}", "Selected simulation model: {0}", path));
       setPhase('idle');
     } catch (err: any) {
       const message = err?.message || String(err);
       setError(message);
-      showXmlDiagnostic(message, '模型 XML 加载失败');
-      appendLog(`模型加载失败: ${message}`);
+      showXmlDiagnostic(message, uiText("模型 XML 加载失败", "Model XML Load Failed"));
+      appendLog(uiText("模型加载失败: {0}", "Model load failed: {0}", message));
       setPhase('idle');
     }
     setLoading(false);
@@ -1005,7 +1022,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   const handleStop = useCallback(async () => {
     setLoading(true);
     setPhase('stopping');
-    appendLog('发送停止请求');
+    appendLog(uiText("发送停止请求", "Send Stop Request"));
     setError('');
     try {
       await simStop();
@@ -1018,9 +1035,9 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       setSelectedModel(current => current || preparedTarget.model);
       setPhase('idle');
     } catch (err: any) {
-      const message = err.message || '停止失败';
+      const message = err.message || uiText("停止失败", "Stop Failure");
       setError(message);
-      appendLog(`停止失败: ${message}`);
+      appendLog(uiText("停止失败: {0}", "Stop failure: {0}", message));
       setPhase(paused ? 'paused' : 'running');
     }
     setLoading(false);
@@ -1030,7 +1047,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
     launchInProgressRef.current = true;
     setLoading(true);
     setPhase('restarting');
-    appendLog(`重新运行当前模型: ${displayName || '当前模型'}`);
+    appendLog(uiText("重新运行当前模型: {0}", "Re-run current model: {0}", displayName || uiText("当前模型", "Current Model")));
     setError('');
     let syncFailed = false;
     try {
@@ -1038,14 +1055,14 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       if (modelToSync && onSyncRemoteModel) {
         try {
           const synced = await onSyncRemoteModel(modelToSync);
-          if (synced) appendLog(`检测到本地修改，已同步模型到 NuttX: ${modelToSync}`);
-          else appendLog(`未上传本地修改，重新运行 NuttX 现有模型: ${modelToSync}`);
+          if (synced) appendLog(uiText("检测到本地修改，已同步模型到 NuttX: {0}", "Local changes detected, synchronized model to NuttX: {0}", modelToSync));
+          else appendLog(uiText("未上传本地修改，重新运行 NuttX 现有模型: {0}", "Not upload local changes, restarting NuttX existing model: {0}", modelToSync));
         } catch (syncErr: any) {
-          if (!confirmRunExistingModel(modelToSync, syncErr, '重新运行')) {
+          if (!confirmRunExistingModel(modelToSync, syncErr, 'restart')) {
             syncFailed = true;
             throw syncErr;
           }
-          appendLog(`模型未同步，按用户选择重新运行仿真机现有模型: ${modelToSync}`);
+          appendLog(uiText("模型未同步，按用户选择重新运行仿真机现有模型: {0}", "Model not synchronized, rerun existing model of the simulator according to user selection: {0}", modelToSync));
         }
       }
       await simRestart();
@@ -1058,14 +1075,14 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       if (syncFailed) {
         setPhase(paused ? 'paused' : 'running');
         setError(message);
-        appendLog(`模型同步失败，未重新运行: ${message}`);
+        appendLog(uiText("模型同步失败，未重新运行: {0}", "Model sync failed, not restarted: {0}", message));
         setOpen(true);
         setSubmenu(null);
       } else {
         setError(message);
         setPhase('idle');
-        appendLog(`重新加载失败: ${message}`);
-        if (/xml|:\d+:\d+:/i.test(message)) showXmlDiagnostic(message, '仿真机加载诊断');
+        appendLog(uiText("重新加载失败: {0}", "Reload failed: {0}", message));
+        if (/xml|:\d+:\d+:/i.test(message)) showXmlDiagnostic(message, uiText("仿真机加载诊断", "Simulator Load Diagnosis"));
       }
     }
     launchInProgressRef.current = false;
@@ -1075,7 +1092,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   const handlePauseToggle = useCallback(async () => {
     setLoading(true);
     setPhase(paused ? 'resuming' : 'pausing');
-    appendLog(paused ? '发送继续请求' : '发送暂停请求');
+    appendLog(paused ? uiText("发送继续请求", "Send Continue Request") : uiText("发送暂停请求", "Send Pause Request"));
     setError('');
     try {
       if (paused) {
@@ -1090,7 +1107,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
           setPaused(false);
           setRunning(false);
           setPhase('idle');
-          appendLog('模型已自然结束，当前为停止状态');
+          appendLog(uiText("模型已自然结束，当前为停止状态", "The model has been automatically terminated and is currently in a state of cessation"));
         } else {
           setPaused(true);
           setPhase('paused');
@@ -1098,9 +1115,9 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
       }
     } catch (err: any) {
       const message = err instanceof Error ? err.message :
-        (typeof err === 'string' ? err : '操作失败');
+        (typeof err === 'string' ? err : uiText("操作失败", "Operation failed"));
       setError(message);
-      appendLog(`错误: ${message}`);
+      appendLog(uiText("错误: {0}", "Error: {0}", message));
     }
     setLoading(false);
   }, [paused]);
@@ -1121,7 +1138,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   }, [submenu, selectedTest, selectedModel]);
 
   const statusText = external
-    ? (!connected ? '等待连接' : remoteState === 'waiting' ? '已连接 · 等待开始' : phaseText[phase])
+    ? (!connected ? uiText("等待连接", "Waiting for connection") : remoteState === 'waiting' ? uiText("已连接 · 等待开始", "Connected · Ready to start") : phaseText[phase])
     : phaseText[phase];
   /* Reload creates a new bridge/UDP task.  It can legitimately take longer
    * than the two-second packet timeout, so distinguish that expected gap from
@@ -1130,8 +1147,8 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
     Date.now() < localLifecycleControlUntilRef.current;
   const connectionClass = connected ? 'online' :
     (awaitingReloadTelemetry ? 'syncing' : 'offline');
-  const connectionLabel = connected ? '已连接' :
-    (awaitingReloadTelemetry ? '重载中' : '等待连接');
+  const connectionLabel = connected ? uiText("已连接", "Connected") :
+    (awaitingReloadTelemetry ? uiText("重载中", "Reloading") : uiText("等待连接", "Waiting for connection"));
   const connectionDescription = tr(`仿真机${connected ? '在线' : connectionLabel}，仿真目标 ${activeName || '未选择'}`,
     `Simulator ${connected ? 'online' : awaitingReloadTelemetry ? 'reloading' : 'waiting for connection'}. Target ${activeName || 'unselected'}`);
   // On an external NuttX target this is a simulator/system status bar rather
@@ -1139,7 +1156,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   // timing visible while the model is stopped so board health remains
   // observable between runs and reloads.
   const showRuntimeStatus = external || running || phase !== 'idle';
-  const showBoardStatus = statusOnly || (showRuntimeStatus && external);
+  const showBoardStatus = statusOnly || inFlightScene || (showRuntimeStatus && external);
   const fdmLoading = external && (launchInProgressRef.current || remoteState === 'loading');
   const chartNow = Date.now();
   const fdmVisibleHistory = performancePopupOpen ? fdmHistory.filter(sample => chartNow - sample.at <= fdmWindow * 1000) : [];
@@ -1164,10 +1181,10 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   const fdmAverage = fdmSampleCount ? fdmVisibleHistory.reduce((sum, sample) => sum + sample.value * sample.samples, 0) / fdmSampleCount : 0;
   const fdmMaximum = fdmVisibleHistory.length ? Math.max(...fdmVisibleHistory.map(sample => sample.peak)) : 0;
   const fdmMinimum = fdmValues.length ? Math.min(...fdmValues) : 0;
-  const fdmCurveLabel = fdmIsWindow ? 'FDM 窗口均值' : 'FDM 周期采样';
+  const fdmCurveLabel = fdmIsWindow ? uiText("FDM 窗口均值", "FDM window average") : uiText("FDM 周期采样", "FDM periodic sampling");
   const fdmCurveDescription = fdmIsWindow
-    ? '板端统计窗口内的周期平均耗时，包含输入、输出等待'
-    : '板端每次上报最近一个周期的耗时，包含输入、输出等待；下方统计覆盖收到的样本';
+    ? uiText("板端统计窗口内的周期平均耗时，包含输入、输出等待", "Average cycle time over the board reporting window, including I/O wait.")
+    : uiText("板端每次上报最近一个周期的耗时，包含输入、输出等待；下方统计覆盖收到的样本", "Latest reported cycle time, including I/O wait. The statistics below cover the received samples.");
   const chartX = (at: number) => 35 + (1 - Math.min(fdmWindow * 1000, Math.max(0, chartNow - at)) / (fdmWindow * 1000)) * 290;
   const temperatureChartPath = (sensor: keyof Temperatures) => {
     let path = '';
@@ -1255,70 +1272,70 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
   const metricsDescription = isZh
     ? `CPU 最高核心 ${cpuSummary}${healthFresh && cpuCores.length > 0 ? `（${cpuCores.map((value, index) => `${index}: ${value.toFixed(1)}%`).join('，')}）` : ''}；内存 ${memorySummary}${memory ? `（已用 ${(memory.used / 1048576).toFixed(1)} / ${(memory.total / 1048576).toFixed(1)} MiB）` : ''}；FDM ${fdmLoading ? '加载中' : fdmRunMs == null ? '等待更新' : `${fdmRunMs.toFixed(3)} ms`}；CPU 温度 ${cpuTemperature}（处理器温区最高值）；SSD 温度 ${ssdTemperature}。点击查看性能曲线`
     : `Peak CPU core ${cpuSummary}, RAM ${memorySummary}, FDM ${fdmSummary}, CPU temperature ${cpuTemperature}, SSD temperature ${ssdTemperature}. Open performance charts.`;
-  const mcapState = !healthFresh || !mcapStatus ? '待更新'
-    : mcapStatus.stopping ? '保存中' : mcapStatus.bufferFull ? '缓存已满'
-      : mcapStatus.recording ? '录制中' : '未录制';
-  const mcapWriteState = !healthFresh || !mcapStatus ? '写入待更新'
-    : mcapStatus.writeFailed ? '写入失败'
-      : mcapStatus.writing ? '写入 SD'
-        : mcapStatus.recording ? '仅缓存' : mcapStatus.writtenBytes > 0 ? '已写入' : '未写入';
+  const mcapState = !healthFresh || !mcapStatus ? uiText("待更新", "Awaiting update")
+    : mcapStatus.stopping ? uiText("保存中", "Saving") : mcapStatus.bufferFull ? uiText("缓存已满", "Buffer Full")
+      : mcapStatus.recording ? uiText("录制中", "Recording") : uiText("未录制", "Not Recording");
+  const mcapWriteState = !healthFresh || !mcapStatus ? uiText("写入待更新", "Awaiting write status")
+    : mcapStatus.writeFailed ? uiText("写入失败", "Write Failed")
+      : mcapStatus.writing ? uiText("写入 SD", "Writing to SD")
+        : mcapStatus.recording ? uiText("仅缓存", "Buffered Only") : mcapStatus.writtenBytes > 0 ? uiText("已写入", "Written") : uiText("未写入", "Not Written");
 
   const fleetPrimary = fleetControls && (fleetControls.runningCount > 0 ? 'stop' :
     fleetControls.pausedCount > 0 ? 'resume' : 'start');
   const fleetActive = !!fleetControls && (fleetControls.runningCount > 0 || fleetControls.pausedCount > 0);
-  const fleetSection = fleetControls && <div className="sim-fleet-section" aria-label="编组控制">
-    <div className="sim-menu-section-title">编组控制</div>
+  const fleetSection = fleetControls && <div className="sim-fleet-section" aria-label={uiText("编组控制", "Group Control")}>
+    <div className="sim-menu-section-title">{uiText("编组控制", "Group Control")}</div>
     {(['start', 'pause', 'resume', 'stop'] as const).map((action, index) =>
       <button key={action} type="button" className="sim-menu-item"
         disabled={!fleetControls.connected || fleetControls.busy || (action === 'start' && !fleetControls.configuredCount)}
         onClick={() => fleetControls.onCommand(action)}>
-        {fleetControls.busy ? '⏳ ' : ''}{['全组启动', '全组暂停', '全组继续', '全组停止'][index]}
+        {fleetControls.busy ? '⏳ ' : ''}{[uiText("全组启动", "Start All"), uiText("全组暂停", "Pause All"), uiText("全组继续", "Resume All"), uiText("全组停止", "Stop All")][index]}
       </button>)}
     {fleetControls.error && <div className="sim-error" role="alert">{fleetControls.error}</div>}
   </div>;
 
   const overview = performancePopupOpen && (
-        <div id="sim-performance-popup" className="sim-performance-popup" role="region" aria-label="性能曲线">
+        <div id="sim-performance-popup" className="sim-performance-popup" role="region" aria-label={uiText("性能曲线", "Performance Curve")}>
           <div className="sim-performance-head">
-            <b>性能曲线</b>
-            <span>{healthFresh ? '实时' : '等待更新'}</span>
-            <div className="sim-performance-window" aria-label={`${performancePeriod} 秒周期时间范围`}>
-              <span>周期 {performancePeriod}s</span>
+            <b>{uiText("性能曲线", "Performance Curve")}</b>
+            <span>{healthFresh ? uiText("实时", "Real time") : uiText("等待更新", "Waiting for update")}</span>
+            <div className="sim-performance-window" aria-label={uiText("{0} 秒周期时间范围", "{0}-second cycle time window", performancePeriod)}>
+              <span>{uiText("周期 ", "Cycle ")}{performancePeriod}s</span>
               {([1, 2, 3, 4] as const).map(multiplier => <button key={multiplier} type="button" className={fdmMultiplier === multiplier ? 'active' : ''} aria-pressed={fdmMultiplier === multiplier} onClick={() => setFdmMultiplier(multiplier)}>×{multiplier}</button>)}
             </div>
-            <button type="button" className="sim-performance-close" aria-label="收起性能曲线" onClick={() => setPanel(current => current && {...current, overview:false})}>×</button>
+            <button type="button" className="sim-performance-close" aria-label={uiText("收起性能曲线", "Collapse Performance Curve")} onClick={() => setPanel(current => current && {...current, overview:false})}>×</button>
           </div>
           <div className="sim-performance-legend">
             {cpuCores.map((value, core) => <button key={core} type="button" className={`sim-performance-series core-${core}`}
-              aria-label={`CPU${core} 曲线`} aria-pressed={!hiddenPerformanceSeries[`cpu-${core}`]}
-              title={`${hiddenPerformanceSeries[`cpu-${core}`] ? '显示' : '隐藏'} CPU${core} 曲线`}
+              aria-label={uiText("CPU{0} 曲线", "CPU {0} Curve", core)} aria-pressed={!hiddenPerformanceSeries[`cpu-${core}`]}
+              title={uiText("{0} CPU{1} 曲线", "{0} CPU {1} Curve", hiddenPerformanceSeries[`cpu-${core}`] ? uiText("显示", "Show") : uiText("隐藏", "Hide"), core)}
               onClick={() => togglePerformanceSeries(`cpu-${core}`)}>
               <i aria-hidden="true" />CPU{core} <b>{healthFresh ? `${value.toFixed(1)}%` : '--'}</b>
             </button>)}
             {!fdmLoading && fdmRunMs != null && <>
-              <button type="button" className="sim-performance-series fdm-mean" aria-label={`${fdmCurveLabel}曲线`}
+              <button type="button" className="sim-performance-series fdm-mean" aria-label={uiText("{0}曲线", "{0} Curve", fdmCurveLabel)}
                 aria-pressed={!hiddenPerformanceSeries['fdm-mean']} title={fdmCurveDescription}
                 onClick={() => togglePerformanceSeries('fdm-mean')}><i aria-hidden="true" />{fdmCurveLabel}</button>
-              {fdmIsWindow && <button type="button" className="sim-performance-series fdm-peak" aria-label="FDM 峰值曲线"
-                aria-pressed={!hiddenPerformanceSeries['fdm-peak']} title={`${hiddenPerformanceSeries['fdm-peak'] ? '显示' : '隐藏'} FDM 峰值曲线`}
-                onClick={() => togglePerformanceSeries('fdm-peak')}><i aria-hidden="true" />峰值</button>}
+              {fdmIsWindow && <button type="button" className="sim-performance-series fdm-peak" aria-label={uiText("FDM 峰值曲线", "FDM peak curve")}
+                aria-pressed={!hiddenPerformanceSeries['fdm-peak']} title={uiText("{0} FDM 峰值曲线", "{0} FDM peak curve", hiddenPerformanceSeries['fdm-peak'] ? uiText("显示", "Show") : uiText("隐藏", "Hide"))}
+                onClick={() => togglePerformanceSeries('fdm-peak')}><i aria-hidden="true" />{uiText("峰值", "Peak")}</button>}
             </>}
           </div>
-          <div className="sim-performance-network-row" aria-label="板端网口实时速率">
+          <div className="sim-performance-network-row" aria-label={uiText("板端网口实时速率", "Real-time rate of the plate port")}>
             {(['eth0', 'eth1'] as const).map(name => {
               const rate = healthFresh && networkReported && networkAvailable.includes(name) ? networkRates[name] : undefined;
-              const status = !healthFresh ? '等待连接'
-                : !networkReported ? '遥测未上报网口统计'
-                : !networkAvailable.includes(name) ? '暂未取得统计'
-                : '采样中';
-              return <span key={name} className={`sim-performance-network network-${name}`} aria-label={`${name} 网速`}>
+              const status = !healthFresh ? uiText("等待连接", "Waiting for connection")
+                : !networkReported ? uiText("遥测未上报网口统计", "Network Statistics Not Reported")
+                : !networkAvailable.includes(name) ? uiText("暂未取得统计", "Statistics Unavailable")
+                : uiText("采样中", "Sampling");
+              return <span key={name} className={`sim-performance-network network-${name}`} aria-label={uiText("{0} 网速", "{0} Net speed", name)}>
                 <b>{name}</b>{rate
                   ? ([['rx', '↓'], ['tx', '↑']] as const).map(([direction, arrow]) => {
                     const key = `${name}-${direction}`;
                     return <button key={direction} type="button" className={`sim-network-series network-${key}`}
-                      aria-label={`${name} ${direction === 'rx' ? '接收' : '发送'}速率曲线`}
+                      aria-label={uiText("{0} {1}速率曲线", "{0} {1} Rate Curve", name, direction === 'rx' ? uiText("接收", "Receive") : uiText("发送", "Transmit"))}
                       aria-pressed={!hiddenPerformanceSeries[key]}
-                      title={`${hiddenPerformanceSeries[key] ? '显示' : '隐藏'} ${name} ${direction === 'rx' ? '接收' : '发送'}速率曲线`}
+                      title={uiText("{0} {1} {2}速率曲线", "{0} {1} {2}", hiddenPerformanceSeries[key] ? uiText("显示", "Show") : uiText("隐藏", "Hide"), name, direction === 'rx' ? uiText("接收", "Receive") : uiText("发送", "Transmit"))}
                       onClick={() => togglePerformanceSeries(key)}>
                       <i aria-hidden="true" />{arrow} {formatNetworkRate(rate[direction])}
                     </button>;
@@ -1327,7 +1344,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
               </span>;
             })}
           </div>
-          <svg className="sim-performance-chart" viewBox="0 0 360 152" role="img" aria-label="CPU 利用率与 FDM 周期耗时共用时间轴，左轴为 CPU 百分比，右轴为 FDM 毫秒">
+          <svg className="sim-performance-chart" viewBox="0 0 360 152" role="img" aria-label={uiText("CPU 利用率与 FDM 周期耗时共用时间轴，左轴为 CPU 百分比，右轴为 FDM 毫秒", "CPU utilization factor and FDM cycle time-consuming time axis, left axis CPU percentage, right axis FDM millisecond")}>
             <text x="35" y="14">CPU %</text><text x="325" y="14" textAnchor="end">FDM ms</text>
             {[0, 1, 2, 3, 4].map(step => {
               const y = 122 - step * 24;
@@ -1342,10 +1359,10 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
               {!hiddenPerformanceSeries['fdm-mean'] && <polyline points={fdmChartPoints} className="sim-performance-line fdm-mean" />}
               {fdmIsWindow && !hiddenPerformanceSeries['fdm-peak'] && <polyline points={fdmPeakPoints} className="sim-performance-line fdm-peak" />}
             </>}
-            <text x="35" y="145">-{fdmWindow}s</text><text x="325" y="145" textAnchor="end">现在</text>
+            <text x="35" y="145">-{fdmWindow}s</text><text x="325" y="145" textAnchor="end">{uiText("现在", "Now.")}</text>
           </svg>
-          <svg className="sim-performance-chart sim-network-chart" viewBox="0 0 360 128" role="img" aria-label={`eth0 与 eth1 接收和发送速率曲线，纵轴单位 ${networkUnitLabel}`}>
-            <text x="35" y="14">网速 {networkUnitLabel}</text>
+          <svg className="sim-performance-chart sim-network-chart" viewBox="0 0 360 128" role="img" aria-label={uiText("eth0 与 eth1 接收和发送速率曲线，纵轴单位 {0}", "Eth0 and eth1 receiving and transmitting rate curves in vertical axis {0}", networkUnitLabel)}>
+            <text x="35" y="14">{uiText("网速 ", "Net Speed ")}{networkUnitLabel}</text>
             {[0, 1, 2, 3, 4].map(step => {
               const y = 104 - step * 20;
               return <g key={step}>
@@ -1357,23 +1374,23 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
               const key = `${name}-${direction}`;
               return !hiddenPerformanceSeries[key] && <path key={key} d={networkChartPath(name, direction)} className={`sim-network-line network-${key}`} />;
             }))}
-            {!networkVisibleHistory.length && <text x="180" y="68" textAnchor="middle">等待网速采样</text>}
-            <text x="35" y="123">-{fdmWindow}s</text><text x="325" y="123" textAnchor="end">现在</text>
+            {!networkVisibleHistory.length && <text x="180" y="68" textAnchor="middle">{uiText("等待网速采样", "Waiting for netshot")}</text>}
+            <text x="35" y="123">-{fdmWindow}s</text><text x="325" y="123" textAnchor="end">{uiText("现在", "Now.")}</text>
           </svg>
-          <div className="sim-performance-legend" aria-label="板端温度">
+          <div className="sim-performance-legend" aria-label={uiText("板端温度", "Board temperature")}>
             {(['cpuC', 'ssdC'] as const).map(sensor => {
-              const label = sensor === 'cpuC' ? 'CPU 温度' : 'SSD 温度';
+              const label = sensor === 'cpuC' ? uiText("CPU 温度", "CPU temperature") : uiText("SSD 温度", "SSD Temperature");
               const key = `temperature-${sensor}`;
               return <button key={sensor} type="button" className={`sim-performance-series ${key}`}
-                aria-label={`${label}曲线`} aria-pressed={!hiddenPerformanceSeries[key]}
-                title={`${hiddenPerformanceSeries[key] ? '显示' : '隐藏'} ${label}曲线`}
+                aria-label={uiText("{0}曲线", "{0} Curve", label)} aria-pressed={!hiddenPerformanceSeries[key]}
+                title={uiText("{0} {1}曲线", "{0} {1} curve", hiddenPerformanceSeries[key] ? uiText("显示", "Show") : uiText("隐藏", "Hide"), label)}
                 onClick={() => togglePerformanceSeries(key)}>
                 <i aria-hidden="true" />{label} <b>{sensor === 'cpuC' ? cpuTemperature : ssdTemperature}</b>
               </button>;
             })}
           </div>
-          <svg className="sim-performance-chart sim-temperature-chart" viewBox="0 0 360 128" role="img" aria-label="CPU 与 SSD 温度曲线，纵轴单位摄氏度，共用性能曲线时间范围">
-            <text x="35" y="14">温度 °C</text>
+          <svg className="sim-performance-chart sim-temperature-chart" viewBox="0 0 360 128" role="img" aria-label={uiText("CPU 与 SSD 温度曲线，纵轴单位摄氏度，共用性能曲线时间范围", "CPU and SSD temperature curves, vertical axis °C, shared performance curve timescale")}>
+            <text x="35" y="14">{uiText("温度 °C", "Temperature °C")}</text>
             {[0, 1, 2, 3, 4].map(step => {
               const y = 104 - step * 20;
               return <g key={step}>
@@ -1383,35 +1400,38 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
             })}
             {(['cpuC', 'ssdC'] as const).map(sensor => !hiddenPerformanceSeries[`temperature-${sensor}`] &&
               <path key={sensor} d={temperatureChartPath(sensor)} className={`sim-performance-line temperature-${sensor}`} />)}
-            {!temperatureValues.length && <text x="180" y="68" textAnchor="middle">等待温度采样</text>}
-            <text x="35" y="123">-{fdmWindow}s</text><text x="325" y="123" textAnchor="end">现在</text>
+            {!temperatureValues.length && <text x="180" y="68" textAnchor="middle">{uiText("等待温度采样", "Waiting for temperature sampling")}</text>}
+            <text x="35" y="123">-{fdmWindow}s</text><text x="325" y="123" textAnchor="end">{uiText("现在", "Now.")}</text>
           </svg>
           {!fdmLoading && fdmVisibleHistory.length > 0 && <div className="sim-performance-stats">
-            <span>{fdmIsWindow ? '周期均值' : '采样均值'} <b>{fdmAverage.toFixed(3)} ms</b></span>
-            <span>{fdmIsWindow ? '最大' : '采样最大'} <b>{fdmMaximum.toFixed(3)} ms</b></span>
-            <span>{fdmIsWindow ? '最低均值' : '采样最小'} <b>{fdmMinimum.toFixed(3)} ms</b></span>
+            <span>{fdmIsWindow ? uiText("周期均值", "Periodic average") : uiText("采样均值", "Sample Mean")} <b>{fdmAverage.toFixed(3)} ms</b></span>
+            <span>{fdmIsWindow ? uiText("最大", "Max") : uiText("采样最大", "Maximum sample")} <b>{fdmMaximum.toFixed(3)} ms</b></span>
+            <span>{fdmIsWindow ? uiText("最低均值", "Minimum mean") : uiText("采样最小", "Minimal sample")} <b>{fdmMinimum.toFixed(3)} ms</b></span>
           </div>}
           {!fdmLoading && fdmDetails && fdmDetails.coreMs != null && <div className="sim-performance-stats"
-            title="最近统计窗口的每周期平均耗时；计算和 I/O 含调度等待，日志采样为读取变量耗时。超时按含遥测、日志入队的周期总工作时间超过目标周期统计。">
-            <span>计算 <b>{fdmDetails.coreMs.toFixed(3)} ms</b></span>
+            title={uiText("最近统计窗口的每周期平均耗时；计算和 I/O 含调度等待，日志采样为读取变量耗时。超时按含遥测、日志入队的周期总工作时间超过目标周期统计。", "The average time per cycle for the most recent statistical window; calculation and I/O contains scheduling waiting, and log sampling is time-consuming to read variables. Timeout is measured by total working time exceeding the target period in a cycle with telemetry and logs.")}>
+            <span>{uiText("计算 ", "Calculate ")}<b>{fdmDetails.coreMs.toFixed(3)} ms</b></span>
             <span>I/O <b>{fdmDetails.ioMs?.toFixed(3) ?? '--'} ms</b></span>
-            <span>日志采样 <b>{fdmDetails.captureMs?.toFixed(3) ?? '--'} ms</b></span>
-            <span>目标周期 <b>{fdmDetails.periodMs?.toFixed(2) ?? '--'} ms</b></span>
-            <span>实时倍率 <b>{fdmDetails.realtimeFactor?.toFixed(2) ?? '--'}×</b></span>
-            <span>超时周期 <b>{fdmDetails.overruns ?? '--'}/{fdmDetails.samples}</b></span>
+            <span>{uiText("日志采样 ", "Log Sample ")}<b>{fdmDetails.captureMs?.toFixed(3) ?? '--'} ms</b></span>
+            <span>{uiText("目标周期 ", "Target cycle ")}<b>{fdmDetails.periodMs?.toFixed(2) ?? '--'} ms</b></span>
+            <span>{uiText("实时倍率 ", "Real-time multiplier ")}<b>{fdmDetails.realtimeFactor?.toFixed(2) ?? '--'}×</b></span>
+            <span>{uiText("超时周期 ", "Timeout Period ")}<b>{fdmDetails.overruns ?? '--'}/{fdmDetails.samples}</b></span>
           </div>}
         </div>
       );
 
   return (
     <div className="sim-menu-wrap" ref={wrapRef}>
-      {!statusOnly && <div className={`sim-split-trigger ${running ? 'active' : ''}`}>
+      {inFlightScene && scenePx4StatusHost && createPortal(<ScenePx4Status controller={flightController} />, scenePx4StatusHost)}
+      {!statusOnly && <div className={`sim-split-trigger ${running ? 'active' : ''}`} role="group"
+        aria-label={tr('主实例 01 仿真控制', 'Simulation Controls for Instance 01')}>
         <button
           className="sim-primary-action"
           onClick={handlePrimaryAction}
           disabled={runBusy}
-          title={running ? (paused ? tr('继续当前仿真', 'Resume Simulation') : tr('停止当前仿真', 'Stop Simulation'))
-            : (selectedTest || selectedModel || preparedTarget.script || preparedTarget.model ? tr('启动当前选择', 'Start Selected Target') : tr('选择脚本或模型', 'Select a Script or Model'))}
+          title={(inFlightScene ? tr('主实例 01 · ', 'Instance 01 · ') : '') + (running
+            ? (paused ? tr('继续当前仿真', 'Resume Simulation') : tr('停止当前仿真', 'Stop Simulation'))
+            : (selectedTest || selectedModel || preparedTarget.script || preparedTarget.model ? tr('启动当前选择', 'Start Selected Target') : tr('选择脚本或模型', 'Select a Script or Model')))}
         >
           {phase === 'starting' || phase === 'loading' ? tr('⏳ 加载中', '⏳ Loading') :
            phase === 'stopping' ? tr('⏳ 停止中', '⏳ Stopping') :
@@ -1423,6 +1443,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
           disabled={runBusy}
           title={tr('仿真菜单', 'Simulation Menu')}
           aria-label={tr('打开仿真菜单', 'Open Simulation Menu')}
+          aria-expanded={open}
         >▾</button>
       </div>}
       {statusOnly && fleetControls && <div className={`sim-split-trigger ${fleetActive ? 'active' : ''}`}>
@@ -1472,78 +1493,78 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
         </button>
       </>}
       {panel && <StatusPopover anchor={panel.anchor} wide={!!panel.tab}
-        label={performancePopupOpen ? '性能总览' : panel.tab ? '状态曲线' : {board:'仿真机状态',performance:'性能监控',link:'飞控详细状态',log:'MCAP 日志状态'}[panel.source]}
+        label={performancePopupOpen ? uiText("性能总览", "Performance Overview") : panel.tab ? uiText("状态曲线", "Status Curve") : {board:'仿真机状态',performance:'性能监控',link:'飞控详细状态',log:'MCAP 日志状态'}[panel.source]}
         onClose={() => setPanel(null)} onEscape={performancePopupOpen ? () => setPanel({...panel, overview:false}) : panel.tab ? returnToStatus : closeStatus}>
         {performancePopupOpen ? overview : panel.tab ? <StatusHistoryChart tab={panel.tab} onTab={tab => setPanel({...panel,tab})}
           onBack={returnToStatus} onOverview={() => setPanel({...panel, overview: true})} now={chartNow} fresh={healthFresh}
           windowStats={fdmIsWindow} history={{fdm:fdmHistory,cpu:cpuHistory,temperature:temperatureHistory,network:networkHistory,resources:resourceHistory}}/>
         : panel.source === 'link' ? (
-            <div id="sim-flight-controller-popover" className="sim-flight-controller-popover" role="region" aria-label="飞控详细状态">
+            <div id="sim-flight-controller-popover" className="sim-flight-controller-popover" role="region" aria-label={uiText("飞控详细状态", "Flying Detail Status")}>
               <div className="sim-flight-controller-popover-head">
-                <strong>飞控信息</strong>
-                <button type="button" aria-label="关闭飞控信息" onClick={closeStatus}>×</button>
+                <strong>{uiText("飞控信息", "Flight Information")}</strong>
+                <button type="button" aria-label={uiText("关闭飞控信息", "Turn off flight control information")} onClick={closeStatus}>×</button>
               </div>
-              {!flightController && <p>等待仿真机上报飞控状态</p>}
+              {!flightController && <p>{uiText("等待仿真机上报飞控状态", "Waiting for flight control to be reported on the Simulator")}</p>}
               {flightController && <>
-                {flightController.status_stale && <p>状态上报已中断 {((flightController.status_age_ms ?? 0) / 1000).toFixed(1)} 秒，等待更新</p>}
+                {flightController.status_stale && <p>{uiText("状态上报已中断 ", "Status reported interrupted. ")}{((flightController.status_age_ms ?? 0) / 1000).toFixed(1)}{uiText(" 秒，等待更新", " Sec, waiting for update")}</p>}
                 <dl>
-                  <dt>当前链路</dt><dd>{flightTransport}{flightTransport === '网口' ? '（UDP HIL）' : ''}</dd>
-                  <dt>网口连接</dt><dd>{flightController.status_stale ? '待更新' : flightController.network_configured == null ? '未上报' : flightController.network_connected ? '已连接' : flightController.network_configured ? '等待飞控数据' : '未启用'}</dd>
+                  <dt>{uiText("当前链路", "Current link")}</dt><dd>{flightController?.network_configured ? uiText("网口（UDP HIL）", "Ethernet (UDP HIL)") : flightController ? 'USB' : uiText("飞控", "Flight Controller")}</dd>
+                  <dt>{uiText("网口连接", "Internet connection")}</dt><dd>{flightController.status_stale ? uiText("待更新", "Awaiting update") : flightController.network_configured == null ? uiText("未上报", "Not reported") : flightController.network_connected ? uiText("已连接", "Connected") : flightController.network_configured ? uiText("等待飞控数据", "Waiting for flight data") : uiText("未启用", "Not enabled")}</dd>
                   {flightController.network_configured && <>
-                    <dt>飞控地址</dt><dd>{!flightController.status_stale && flightController.network_connected && flightController.network_peer?.trim() || '--'}</dd>
-                    <dt>本地 HIL 端口</dt><dd>{!flightController.status_stale && flightController.network_local_port || '--'}</dd>
+                    <dt>{uiText("飞控地址", "Flying Address")}</dt><dd>{!flightController.status_stale && flightController.network_connected && flightController.network_peer?.trim() || '--'}</dd>
+                    <dt>{uiText("本地 HIL 端口", "Local HIL Port")}</dt><dd>{!flightController.status_stale && flightController.network_local_port || '--'}</dd>
                   </>}
-                  <dt>飞控型号</dt><dd>{flightControllerModel(flightController)}</dd>
+                  <dt>{uiText("飞控型号", "Flying Control Model")}</dt><dd>{flightControllerModel(flightController)}</dd>
                   <dt>Board ID</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale && flightController.board_id_available && flightController.board_id != null ? `0x${flightController.board_id.toString(16).toUpperCase().padStart(4, '0')} (${flightController.board_id})` : '--'}</dd>
-                  <dt>USB 产品名</dt><dd>{(!flightController.status_stale && flightController.usb_connected && flightController.usb_product?.trim()) || '--'}</dd>
+                  <dt>{uiText("USB 产品名", "USB Product Name")}</dt><dd>{(!flightController.status_stale && flightController.usb_connected && flightController.usb_product?.trim()) || '--'}</dd>
                   <dt>USB VID:PID</dt><dd>{flightControllerUsbId(flightController)}</dd>
-                  <dt>USB 设备路径</dt><dd>{(!flightController.status_stale && flightController.usb_connected && flightController.device_path?.trim()) || '--'}</dd>
-                  <dt>飞控固件</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? flightControllerFirmware(flightController.autopilot) : '--'}</dd>
-                  <dt>USB 连接</dt><dd>{flightController.status_stale ? '待更新' : flightController.usb_connected ? '已连接' : '未连接'}</dd>
-                  <dt>心跳</dt><dd>{flightController.status_stale ? '待更新' : flightController.heartbeat_alive ? '在线' : '离线'}</dd>
-                  <dt>已接收心跳</dt><dd>{flightController.heartbeat_count} 包</dd>
-                  <dt>最近心跳</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? `${flightController.heartbeat_age_ms} ms 前` : '--'}</dd>
+                  <dt>{uiText("USB 设备路径", "USB Device Path")}</dt><dd>{(!flightController.status_stale && flightController.usb_connected && flightController.device_path?.trim()) || '--'}</dd>
+                  <dt>{uiText("飞控固件", "Flying Solids")}</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? flightControllerFirmware(flightController.autopilot) : '--'}</dd>
+                  <dt>{uiText("USB 连接", "USB Connection")}</dt><dd>{flightController.status_stale ? uiText("待更新", "Awaiting update") : flightController.usb_connected ? uiText("已连接", "Connected") : uiText("未连接", "Disconnected")}</dd>
+                  <dt>{uiText("心跳", "Heart rate.")}</dt><dd>{flightController.status_stale ? uiText("待更新", "Awaiting update") : flightController.heartbeat_alive ? uiText("在线", "Online") : uiText("离线", "Offline")}</dd>
+                  <dt>{uiText("已接收心跳", "Heart beats received")}</dt><dd>{flightController.heartbeat_count}{uiText(" 包", " Package")}</dd>
+                  <dt>{uiText("最近心跳", "My heart's been beating lately.")}</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? uiText("{0} ms 前", "{0} ms", flightController.heartbeat_age_ms) : '--'}</dd>
                   <dt>HIL_ACTUATOR_CONTROLS</dt><dd>{!flightController.status_stale && flightController.actuator_rate_available && Number.isFinite(flightController.actuator_rate_hz) ? `${flightController.actuator_rate_hz!.toFixed(1)} Hz` : '--'}</dd>
-                  <dt>解锁状态</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? (flightController.armed ? '已解锁' : '未解锁') : '未知'}</dd>
-                  <dt>模式</dt><dd>{flightMode(flightController)}</dd>
+                  <dt>{uiText("解锁状态", "Unlock Status")}</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? (flightController.armed ? uiText("已解锁", "Armed") : uiText("未解锁", "Un unlocked")) : uiText("未知", "Unknown")}</dd>
+                  <dt>{uiText("模式", "Mode")}</dt><dd>{flightMode(flightController)}</dd>
                 </dl>
               </>}
               {chartAction('network')}
             </div>
         ) : panel.source === 'log' ? (
-            <div id="sim-mcap-popover" className="sim-flight-controller-popover sim-mcap-popover" role="region" aria-label="MCAP 日志状态">
+            <div id="sim-mcap-popover" className="sim-flight-controller-popover sim-mcap-popover" role="region" aria-label={uiText("MCAP 日志状态", "MMAP Log Status")}>
               <div className="sim-flight-controller-popover-head">
-                <strong>MCAP 日志</strong>
-                <button type="button" aria-label="关闭 MCAP 日志状态" onClick={closeStatus}>×</button>
+                <strong>{uiText("MCAP 日志", "MMAP Log")}</strong>
+                <button type="button" aria-label={uiText("关闭 MCAP 日志状态", "Close MMAP Log Status")} onClick={closeStatus}>×</button>
               </div>
-              {!mcapStatus && <p>等待任务机上报 MCAP 状态</p>}
+              {!mcapStatus && <p>{uiText("等待任务机上报 MCAP 状态", "Waiting for tasker to report MMAP status")}</p>}
               {mcapStatus && <>
-                {mcapStatus.bufferFull && <p>日志缓存暂满，新数据可能丢弃；写盘释放空间后自动恢复。</p>}
+                {mcapStatus.bufferFull && <p>{uiText("日志缓存暂满，新数据可能丢弃；写盘释放空间后自动恢复。", "Log caches are temporarily closed and new data may be discarded; write disks will automatically recover after release of space.")}</p>}
                 <dl>
-                  <dt>录制状态</dt><dd>{mcapState}</dd>
-                  <dt>已录制数据</dt><dd>{formatMcapBytes(mcapStatus.recordedBytes)}</dd>
+                  <dt>{uiText("录制状态", "Record Status")}</dt><dd>{mcapState}</dd>
+                  <dt>{uiText("已录制数据", "Recorded data")}</dt><dd>{formatMcapBytes(mcapStatus.recordedBytes)}</dd>
                   {typeof mcapStatus.bufferCapacityBytes === 'number' && mcapStatus.bufferCapacityBytes > 0 && <>
-                    <dt>缓存占用 / 容量</dt><dd>{formatMcapBytes(mcapStatus.bufferUsedBytes ?? 0)} / {formatMcapBytes(mcapStatus.bufferCapacityBytes)}</dd>
+                    <dt>{uiText("缓存占用 / 容量", "Cache Occupancy/ Capacity")}</dt><dd>{formatMcapBytes(mcapStatus.bufferUsedBytes ?? 0)} / {formatMcapBytes(mcapStatus.bufferCapacityBytes)}</dd>
                     {typeof mcapStatus.writeThresholdBytes === 'number' && mcapStatus.writeThresholdBytes > 0 && <>
-                      <dt>有效写入阈值</dt><dd>{formatMcapBytes(mcapStatus.writeThresholdBytes)}</dd>
+                      <dt>{uiText("有效写入阈值", "Effectively write thresholds")}</dt><dd>{formatMcapBytes(mcapStatus.writeThresholdBytes)}</dd>
                     </>}
                   </>}
-                  <dt>录制速度</dt><dd>{mcapRate == null ? (mcapStatus.recording ? '计算中' : '--') : formatNetworkRate(mcapRate)}</dd>
-                  <dt>SD 写入</dt><dd>{mcapWriteState}</dd>
-                  <dt>已写入 SD</dt><dd>{formatMcapBytes(mcapStatus.writtenBytes)}</dd>
+                  <dt>{uiText("录制速度", "Record speed")}</dt><dd>{mcapRate == null ? (mcapStatus.recording ? uiText("计算中", "Calculating") : '--') : formatNetworkRate(mcapRate)}</dd>
+                  <dt>{uiText("SD 写入", "SD Write")}</dt><dd>{mcapWriteState}</dd>
+                  <dt>{uiText("已写入 SD", "Written in SD")}</dt><dd>{formatMcapBytes(mcapStatus.writtenBytes)}</dd>
                 </dl>
-                <p className="sim-mcap-note">已录制数据为累计原始数据量。已同步写盘的数据会释放缓存，最终文件大小随压缩率变化。</p>
+                <p className="sim-mcap-note">{uiText("已录制数据为累计原始数据量。已同步写盘的数据会释放缓存，最终文件大小随压缩率变化。", "Recorded data are cumulative raw data volumes. Data that are synchronized will release caches, and the final file size changes with compression rate.")}</p>
               </>}
               {chartAction('log')}
             </div>
         ) : <>
-          <header className="status-heading"><strong>{panel.source === 'board' ? '仿真机状态' : '性能监控'}</strong><small>{healthFresh ? '实时遥测' : '等待更新'}</small></header>
-          {panel.source === 'board' && <dl className="status-fields"><dt>仿真目标</dt><dd>{activeName || '未选择'}</dd><dt>仿真机</dt><dd>{connectionLabel}</dd></dl>}
-          <div className="status-fdm"><span>FDM 耗时</span><b>{fdmSummary}</b></div>
-          <div className="status-meter"><span>CPU 最高核心</span><b>{cpuSummary}</b><meter min="0" max="100" value={cpuPeak ?? 0} hidden={cpuPeak == null}/></div>
-          <div className="status-meter"><span>内存占用</span><b>{memorySummary}</b><meter min="0" max="100" value={memory?.percent ?? 0} hidden={!healthFresh || !memory}/></div>
-          <div className="status-temperatures"><span>CPU 温度<b>{cpuTemperature}</b></span><span>SSD 温度<b>{ssdTemperature}</b></span></div>
-          <button type="button" className="status-log-shortcut" onClick={() => setPanel({...panel, source:'log'})}>MCAP 日志 · {mcapState} ›</button>
+          <header className="status-heading"><strong>{panel.source === 'board' ? uiText("仿真机状态", "Simulator State") : uiText("性能监控", "Performance monitoring")}</strong><small>{healthFresh ? uiText("实时遥测", "Real-time telemetry") : uiText("等待更新", "Waiting for update")}</small></header>
+          {panel.source === 'board' && <dl className="status-fields"><dt>{uiText("仿真目标", "Simulate Target")}</dt><dd>{activeName || uiText("未选择", "None selected")}</dd><dt>{uiText("仿真机", "Simulator")}</dt><dd>{connectionLabel}</dd></dl>}
+          <div className="status-fdm"><span>{uiText("FDM 耗时", "FDM time-consuming")}</span><b>{fdmSummary}</b></div>
+          <div className="status-meter"><span>{uiText("CPU 最高核心", "CPU Top Core")}</span><b>{cpuSummary}</b><meter min="0" max="100" value={cpuPeak ?? 0} hidden={cpuPeak == null}/></div>
+          <div className="status-meter"><span>{uiText("内存占用", "Memory Occupancy")}</span><b>{memorySummary}</b><meter min="0" max="100" value={memory?.percent ?? 0} hidden={!healthFresh || !memory}/></div>
+          <div className="status-temperatures"><span>{uiText("CPU 温度", "CPU temperature ")}<b>{cpuTemperature}</b></span><span>{uiText("SSD 温度", "SSD Temperature ")}<b>{ssdTemperature}</b></span></div>
+          <button type="button" className="status-log-shortcut" onClick={() => setPanel({...panel, source:'log'})}>{uiText("MCAP 日志 · ", "MMAP Log. ")}{mcapState} ›</button>
           {chartAction(panel.source === 'board' ? 'cpu' : 'fdm')}
         </>}
       </StatusPopover>}
@@ -1555,16 +1576,15 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
               <span className="sim-status-text">{statusText}</span>
               {displayName && <span className="sim-status-target" title={activeName}>{displayName}</span>}
               {phase !== 'idle' && (
-                <span className="sim-status-target sim-runtime-time">
-                  ⏱ 已运行 {elapsedSimulationTime == null ? '--' : `${elapsedSimulationTime.toFixed(1)} s`}
-                  {' / 总计 '}
-                  {totalSimulationTime == null ? '未设置' : `${totalSimulationTime.toFixed(1)} s`}
+                <span className="sim-status-target sim-runtime-time">{uiText("⏱ 已运行 ", "Elapsed ")}{elapsedSimulationTime == null ? '--' : `${elapsedSimulationTime.toFixed(1)} s`}
+                  {uiText(" / 总计 ", " Total ")}
+                  {totalSimulationTime == null ? uiText("未设置", "Not set") : `${totalSimulationTime.toFixed(1)} s`}
                 </span>
               )}
               {external && cpuLoad !== null && (
                 <span className="sim-status-target">
                   CPU {cpuLoad.toFixed(1)}%
-                  {simulationDt != null && ` · 步长 ${simulationDt.toFixed(4)} s · ${(1 / simulationDt).toFixed(0)} Hz`}
+                  {simulationDt != null && uiText(" · 步长 {0} s · {1} Hz", " · Time step {0} s · {1} Hz", simulationDt.toFixed(4), (1 / simulationDt).toFixed(0))}
                 </span>
               )}
             </div>
@@ -1572,19 +1592,19 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
 
           {external && (
             <div className="sim-menu-external-hint">
-              {localRuntime ? 'JSBSim 由上位机本机模型服务管理' : 'JSBSim 由 px4-jsbsim-bridge 管理'}
+              {localRuntime ? uiText("JSBSim 由上位机本机模型服务管理", "JSBSim is managed by an onboard machine model service") : uiText("JSBSim 由 px4-jsbsim-bridge 管理", "JSBSim managed by px4-jsbsim-bridge")}
             </div>
           )}
 
           <div className="sim-menu-list">
-            <div className="sim-menu-section-title">🎮 仿真</div>
+            <div className="sim-menu-section-title">{uiText("🎮 仿真", "♪ The simulations ♪")}</div>
             {running && (
               <>
                 <button className="sim-menu-item" onClick={handleRestart} disabled={runBusy || (external ? !connected : !running)}>
-                  {phase === 'restarting' ? '⏳ 重新运行中…' : '🔄 重新运行'}
+                  {phase === 'restarting' ? uiText("⏳ 重新运行中…", "⏳ Restarting…") : uiText("🔄 重新运行", "Rerun")}
                 </button>
                 <button className="sim-menu-item" onClick={handlePauseToggle} disabled={runBusy}>
-                  {phase === 'pausing' ? '⏳ 暂停中…' : phase === 'resuming' ? '⏳ 继续中…' : paused ? '▶ 继续' : '⏸ 暂停'}
+                  {phase === 'pausing' ? uiText("⏳ 暂停中…", "⏳ Pausing…") : phase === 'resuming' ? uiText("⏳ 继续中…", "⏳ Resuming…") : paused ? uiText("▶ 继续", "▶ Resume") : uiText("⏸ 暂停", "⏸ Pause")}
                 </button>
               </>
             )}
@@ -1595,12 +1615,11 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
               <button
                 className={`sim-menu-item sim-menu-parent ${submenu === 'script' ? 'open' : ''}`}
                 onClick={() => toggleSubmenu('script')}
-              >
-                📋 脚本选择{selectedTest && ` · ${selectedTest.split('/').pop()?.replace(/\.xml$/i, '')}`} <span className="sim-caret">▸</span>
+              >{uiText("📋 脚本选择", "Script Selection ")}{selectedTest && ` · ${selectedTest.split('/').pop()?.replace(/\.xml$/i, '')}`} <span className="sim-caret">▸</span>
               </button>
               {submenu === 'script' && (
                 <div className="sim-submenu-list">
-                  {tests.length === 0 && <div className="sim-submenu-empty">无可用脚本</div>}
+                  {tests.length === 0 && <div className="sim-submenu-empty">{uiText("无可用脚本", "No script available")}</div>}
                   {tests.map(t => (
                     <button
                       key={t.path}
@@ -1609,14 +1628,14 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
                       className={`sim-submenu-item sim-script-card ${selectedTest === t.path ? 'selected' : ''}`}
                       onClick={() => handleRunScript(t.path)}
                       disabled={runBusy}
-                      title={`选择脚本 ${t.file}`}
+                      title={uiText("选择脚本 {0}", "Select Script {0}", t.file)}
                     >
                       <span className="sim-script-icon">▶</span>
                       <span className="sim-script-info">
                         <span className="sim-script-name">{t.name}</span>
                         <span className="sim-script-file">{t.file}</span>
                       </span>
-                      <span className="sim-script-state">{selectedTest === t.path ? '已选' : '可运行'}</span>
+                      <span className="sim-script-state">{selectedTest === t.path ? uiText("已选", "Selected") : uiText("可运行", "Ready")}</span>
                     </button>
                   ))}
                 </div>
@@ -1627,12 +1646,11 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
               <button
                 className={`sim-menu-item sim-menu-parent ${submenu === 'model' ? 'open' : ''}`}
                 onClick={() => toggleSubmenu('model')}
-              >
-                🛩️ 模型{selectedModel && ` · ${selectedModel.split('/').pop()?.replace(/\.xml$/i, '')}`} <span className="sim-caret">▸</span>
+              >{uiText("🛩️ 模型", "Models ")}{selectedModel && ` · ${selectedModel.split('/').pop()?.replace(/\.xml$/i, '')}`} <span className="sim-caret">▸</span>
               </button>
               {submenu === 'model' && (
                 <div className="sim-submenu-list">
-                  {models.length === 0 && <div className="sim-submenu-empty">无可用模型</div>}
+                  {models.length === 0 && <div className="sim-submenu-empty">{uiText("无可用模型", "No model available")}</div>}
                   {models.map(m => (
                     <button
                       key={m.path}
@@ -1641,7 +1659,7 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
                       className={`sim-submenu-item ${selectedModel === m.path ? 'selected' : ''}`}
                       onClick={() => handleSelectModel(m.path)}
                       disabled={runBusy}
-                      title="从 NuttX 下载并在编辑器中打开；点击“运行”后启动仿真"
+                      title={uiText("选择仿真模型 {0}", "Select simulation model {0}", m.name)}
                     >
                       {m.name}
                     </button>
@@ -1655,17 +1673,16 @@ export default function SimMenu({ statusOnly = false, loading: parentLoading = f
           {error && <div className="sim-error">{error}</div>}
         </div>
       )}
-      {!statusOnly && scriptEditor.name && !scriptEditorExpanded && createPortal(
-        <button className="script-flow-mini" onClick={() => setScriptEditorExpanded(true)} title="点击查看完整脚本逻辑">
+      {!statusOnly && !inFlightScene && scriptEditor.name && !scriptEditorExpanded && createPortal(
+        <button className="script-flow-mini" onClick={() => setScriptEditorExpanded(true)} title={uiText("点击查看完整脚本逻辑", "Click to see full script logic")}>
           <span className="script-flow-mini-head">📋 {scriptEditor.name}</span>
           <span className="script-flow-mini-meta">
-            ✈️ {scriptEditor.aircraft}　⏱ 步长 {scriptEditor.dt || '—'}s
-            <span className="script-flow-mini-duration">
-              总时长 {totalSimulationTime == null ? '未设置' : `${totalSimulationTime.toFixed(1)}s`}
+            ✈️ {scriptEditor.aircraft}{uiText("　⏱ 步长 ", " Long walk. ")}{scriptEditor.dt || '—'}s
+            <span className="script-flow-mini-duration">{uiText("总时长 ", "Total duration ")}{totalSimulationTime == null ? uiText("未设置", "Not set") : `${totalSimulationTime.toFixed(1)}s`}
             </span>
           </span>
           <span className="script-flow-mini-track"><i>▶</i>{scriptEditor.events.slice(0, 4).map((event, index) => <i key={`${event.name}-${index}`}>{index + 1}</i>)}<i>■</i></span>
-          <span className="script-flow-mini-hint">点击展开完整逻辑</span>
+          <span className="script-flow-mini-hint">{uiText("点击展开完整逻辑", "Click to expand full logic")}</span>
         </button>, document.body
       )}
       {!statusOnly && scriptEditor.name && scriptEditorExpanded && <ScriptEditorDialog value={scriptEditor} variables={globalVariables} onChange={setScriptEditor} onSave={handleSaveScript} onClose={() => setScriptEditorExpanded(false)} />}

@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { DEFS, FIELDS, MAX_TEST_BLOCKS, type TestBlock, type TestDocument } from './model';
 import { compileTest, type LoopRound } from './xml';
 import type { TestContext, TestSnapshot } from './session';
@@ -127,15 +128,15 @@ function blockSpan(block: TestBlock, rate: number): Span {
 export type TestEstimate = { label: string; value: string; note?: string };
 
 function durationText(seconds: number) {
-  return seconds < 60 ? seconds + ' 秒' : Math.floor(seconds / 60) + ' 分'
-    + (seconds % 60 ? ' ' + (seconds % 60) + ' 秒' : '');
+  return seconds < 60 ? seconds + uiText(" 秒", " Sec") : Math.floor(seconds / 60) + uiText(" 分", " Min")
+    + (seconds % 60 ? ' ' + (seconds % 60) + uiText(" 秒", " Sec") : '');
 }
 function spanText(span: Span) {
   const min = Math.max(1, Math.floor(span.min));
-  if (!Number.isFinite(span.max)) return span.min >= 1 ? '至少 ' + durationText(min) : '待估算';
+  if (!Number.isFinite(span.max)) return span.min >= 1 ? uiText("至少 ", "At least. ") + durationText(min) : uiText("待估算", "Pending Estimate");
   const max = Math.max(min, Math.ceil(span.max));
-  if (min === max) return '约 ' + durationText(max);
-  return max < 60 ? min + '–' + max + ' 秒' : durationText(min) + '–' + durationText(max);
+  if (min === max) return uiText("约 ", "Approximately ") + durationText(max);
+  return max < 60 ? min + '–' + max + uiText(" 秒", " Sec") : durationText(min) + '–' + durationText(max);
 }
 function historicalText(values: number[]) {
   const min = Math.min(...values);
@@ -144,34 +145,34 @@ function historicalText(values: number[]) {
 }
 
 export function previewTestEstimate(document: TestDocument | null, samples: TimingSample[]): TestEstimate {
-  if (samples.length) return { label: '预计总耗时', value: historicalText(samples.map(sample => sample.total)),
-    note: '参考近期同配置的成功测试，包含运行前检查与退出确认' };
-  if (!document) return { label: '预计总耗时', value: '—' };
+  if (samples.length) return { label: uiText("预计总耗时", "Estimated Duration"), value: historicalText(samples.map(sample => sample.total)),
+    note: uiText("参考近期同配置的成功测试，包含运行前检查与退出确认", "Based on recent successful runs with the same configuration, including preflight and exit checks.") };
+  if (!document) return { label: uiText("预计总耗时", "Estimated Duration"), value: '—' };
   const span = sum(document.blocks.map(block => blockSpan(block, document.rateHz)));
-  return { label: '脚本估算', value: spanText(span),
-    note: '按脚本时间估算，运行前检查与退出确认另计' };
+  return { label: uiText("脚本估算", "Script Estimate"), value: spanText(span),
+    note: uiText("按脚本时间估算，运行前检查与退出确认另计", "Based on script timing. Preflight and exit checks take additional time.") };
 }
 
 export function waitingForBlock(block: TestBlock | undefined): string | undefined {
   if (!block) return;
   switch (block.type) {
-    case 'attitude': case 'attitude_delta': return '等待姿态稳定';
-    case 'heading': return '等待航向稳定';
-    case 'manual_recover': return '等待回位稳定';
-    case 'manual_takeoff': return '等待起飞稳定';
-    case 'mode': return '等待飞控确认模式';
-    case 'arm': case 'disarm': case 'land': case 'takeoff': return '等待飞控状态确认';
-    case 'wait_state': case 'assert': return '等待' + (FIELDS[String(block.p.field)] ?? '条件') + '满足';
+    case 'attitude': case 'attitude_delta': return uiText("等待姿态稳定", "Waiting for attitude to settle");
+    case 'heading': return uiText("等待航向稳定", "Waiting for heading to settle");
+    case 'manual_recover': return uiText("等待回位稳定", "Waiting for return to stability.");
+    case 'manual_takeoff': return uiText("等待起飞稳定", "Waiting for takeoff to stabilize.");
+    case 'mode': return uiText("等待飞控确认模式", "Waiting for flight confirmation mode");
+    case 'arm': case 'disarm': case 'land': case 'takeoff': return uiText("等待飞控状态确认", "Waiting for flight confirmation.");
+    case 'wait_state': case 'assert': return uiText("等待", "Wait") + (FIELDS[String(block.p.field)] ?? uiText("条件", "Conditions")) + uiText("满足", "Satisfied");
   }
 }
 
 export function runningTestEstimate(snapshot: TestSnapshot, document: TestDocument | null, samples: TimingSample[],
   waiting?: string): TestEstimate {
-  const result = { label: '预计剩余', value: '—' };
+  const result = { label: uiText("预计剩余", "Estimated Time Remaining"), value: '—' };
   const progress = snapshot.progress;
   if (!progress || !document || progress.scriptStartedAt === null || progress.total !== document.blocks.length) return result;
   const count = progress.completedAt.length;
-  if (count >= progress.total) return { ...result, value: '即将退出' };
+  if (count >= progress.total) return { ...result, value: uiText("即将退出", "Finishing") };
   const now = snapshot.runElapsed ?? snapshot.realElapsed;
   const stageStart = progress.completedAt[count - 1] ?? progress.scriptStartedAt;
   const spent = Math.max(0, now - stageStart);
@@ -184,23 +185,23 @@ export function runningTestEstimate(snapshot: TestSnapshot, document: TestDocume
     }));
     if (Number.isFinite(stage.max) || !candidates.every(sample => spent > sample.current * 1.1 + 1)) {
       return { ...result, value: historicalText(candidates.map(sample => Math.max(0, sample.current - spent) + sample.later)),
-        note: '参考近期同配置的成功测试' };
+        note: uiText("参考近期同配置的成功测试", "Based on recent successful runs with the same configuration.") };
     }
   }
   const rate = snapshot.dryRun ? 4 : document.clock === 'realtime' ? 1
     : now - progress.scriptStartedAt >= 2 && snapshot.elapsed > 0
       ? snapshot.elapsed / (now - progress.scriptStartedAt) : 0;
-  if (!Number.isFinite(stage.max) || rate <= 0) return { ...result, value: waiting ?? '估算中' };
+  if (!Number.isFinite(stage.max) || rate <= 0) return { ...result, value: waiting ?? uiText("估算中", "Estimating") };
   const later = sum(document.blocks.slice(count + 1).map(block => blockSpan(block, document.rateHz)));
   const remaining = { min: Math.max(0, stage.min / rate - spent) + later.min / rate,
     max: Math.max(0, stage.max / rate - spent) + later.max / rate };
-  return { label: '脚本剩余', value: spanText(remaining), note: '退出确认耗时另计' };
+  return { label: uiText("脚本剩余", "Script Time Remaining"), value: spanText(remaining), note: uiText("退出确认耗时另计", "Exit checks take additional time.") };
 }
 
 export function testStepLabel(block: TestBlock) {
   if (block.type === 'mode') return DEFS.mode.label + ' · ' + block.p.mode;
-  if (block.type === 'wait') return DEFS.wait.label + ' · ' + block.p.duration + ' 秒';
-  if (block.type === 'loop') return DEFS.loop.label + ' · ' + block.p.count + ' 轮';
-  if (block.type === 'parallel') return DEFS.parallel.label + ' · ' + (block.lanes?.length ?? 0) + ' 路';
+  if (block.type === 'wait') return DEFS.wait.label + ' · ' + block.p.duration + uiText(" 秒", " Sec");
+  if (block.type === 'loop') return DEFS.loop.label + ' · ' + block.p.count + uiText(" 轮", " Wheel");
+  if (block.type === 'parallel') return DEFS.parallel.label + ' · ' + (block.lanes?.length ?? 0) + uiText(" 路", " Road.");
   return DEFS[block.type].label;
 }

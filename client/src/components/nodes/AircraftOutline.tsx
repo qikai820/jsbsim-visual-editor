@@ -26,7 +26,7 @@ const contours = {
 const profiles: Record<ComponentType, keyof typeof contours> = {
   wing: 'wing', htail: 'tail', vtail: 'fin', fuselage: 'hull', aero_coefficients: 'screen',
   inertia: 'weight', point_mass: 'mass', landing_gear: 'feet', moving_platform: 'feet',
-  engine: 'engine', fuel_tank: 'tank', propeller: 'blade',
+  engine: 'engine', fuel_tank: 'tank', propeller: 'blade', battery: 'board',
   system: 'board', flight_control: 'board', pwm_capture: 'board', input: 'input', output: 'output',
   serial_hil: 'plug', serial_sensor: 'plug', uavcan: 'plug',
   environment: 'dome', mid360: 'dome', network_camera: 'camera', scope: 'screen',

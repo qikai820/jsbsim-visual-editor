@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import type { HilEndpoints } from './hilEndpoints';
 
 export const MAX_FLEET_SLOTS = 32;
@@ -82,7 +83,7 @@ export function buildFleetInitialGrid(origin: FleetInitialPose, spacingM = 0.5,
   if (!Number.isFinite(spacingM) || spacingM <= 0 ||
       !normalizeFleetInitialOverrides({ '01': origin })['01'] ||
       Math.abs(origin.latitudeDeg) >= 89.999) {
-    throw new Error('编组起点或间距无效。');
+    throw new Error(uiText("编组起点或间距无效。", "The starting point or spacing of the group is invalid."));
   }
   const latitudeRad = origin.latitudeDeg * Math.PI / 180;
   const sinLatitude = Math.sin(latitudeRad);

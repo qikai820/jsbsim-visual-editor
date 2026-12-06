@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   localSerialClose, localSerialExport, localSerialListPorts, localSerialOpen, localSerialPickCapture,
@@ -35,7 +36,7 @@ const DEFAULT_CONFIG: LocalSerialConfig = {
 const DEFAULT_NETWORK: LocalNetworkConfig = {
   mode: 'tcpClient', host: '127.0.0.1', port: 9000, localHost: '0.0.0.0', localPort: 9001,
 };
-const NETWORK_LABELS = { tcpClient: 'TCP 客户端', tcpServer: 'TCP 服务端', udp: 'UDP' };
+const NETWORK_LABELS = { get tcpClient() { return uiText("TCP 客户端", "TCP client"); }, get tcpServer() { return uiText("TCP 服务端", "TCP server"); }, udp: 'UDP' };
 
 function savedSettings(): SavedSettings {
   try {
@@ -65,7 +66,7 @@ function savedProfiles(): Record<string, FramingRule> {
 
 function formatTime(timeMs: number): string {
   const date = new Date(timeMs);
-  return `${date.toLocaleTimeString('zh-CN', { hour12: false })}.${String(date.getMilliseconds()).padStart(3, '0')}`;
+  return `${date.toLocaleTimeString(uiText('zh-CN', 'en-US'), { hour12: false })}.${String(date.getMilliseconds()).padStart(3, '0')}`;
 }
 
 function errorText(error: unknown): string { return error instanceof Error ? error.message : String(error); }
@@ -140,7 +141,7 @@ export default function SerialAssistantDialog({ onClose }: { onClose: () => void
   const canSend = connected && (isSerial || network.mode === 'tcpClient' || !!endpoint?.peerAddr);
   const showPeers = !isSerial || chunks.some(chunk => !!chunk.peer);
   const baudRateError = /^\d+$/.test(baudRateInput) && Number(baudRateInput) >= 300 && Number(baudRateInput) <= 4000000
-    ? '' : '请输入 300～4000000 之间的整数';
+    ? '' : uiText("请输入 300～4000000 之间的整数", "Enter an integer between 300 and 4000000.");
 
   const ruleError = useMemo(() => {
     try { validateFramingRule(rule); return ''; } catch (error) { return errorText(error); }
@@ -269,7 +270,7 @@ export default function SerialAssistantDialog({ onClose }: { onClose: () => void
     }
     if (event.kind === 'replayDone') {
       framesRef.current.push(...decoderRef.current.flush());
-      setNotice(`记录回放完成，共 ${event.records} 条数据`);
+      setNotice(uiText("记录回放完成，共 {0} 条数据", "Record playback complete, {0} data", event.records));
       refresh();
       return;
     }
@@ -309,15 +310,15 @@ export default function SerialAssistantDialog({ onClose }: { onClose: () => void
     setError('');
     try {
       if (sessionRef.current !== null) { await disconnect(); return; }
-      if (isSerial && !config.path.trim()) throw new Error('请选择本机串口，或输入设备路径');
+      if (isSerial && !config.path.trim()) throw new Error(uiText("请选择本机串口，或输入设备路径", "Please select your own serial, or enter the device path"));
       if (isSerial && baudRateError) throw new Error(baudRateError);
       if (!isSerial) {
         if (network.mode !== 'tcpServer' && (network.mode === 'tcpClient' || network.host.trim()) &&
           (!network.host.trim() || !Number.isInteger(network.port) || network.port < 1 || network.port > 65535)) {
-          throw new Error('请输入目标地址和 1～65535 的目标端口');
+          throw new Error(uiText("请输入目标地址和 1～65535 的目标端口", "Enter the target address and target port for 1-65535."));
         }
         if (network.mode !== 'tcpClient' && (!network.localHost.trim() || !Number.isInteger(network.localPort) || network.localPort < 0 || network.localPort > 65535)) {
-          throw new Error('请输入本地 IP 地址和 0～65535 的本地端口');
+          throw new Error(uiText("请输入本地 IP 地址和 0～65535 的本地端口", "Enter the local IP address and local port for 0-65535"));
         }
       }
       const generation = ++generationRef.current;
@@ -338,7 +339,7 @@ export default function SerialAssistantDialog({ onClose }: { onClose: () => void
       setRts(null);
       setOfflinePath('');
       setEndpoint(null);
-      setNotice(`${!isSerial && network.mode !== 'tcpClient' ? '已启动' : '已连接'} ${info.path}`);
+      setNotice(`${!isSerial && network.mode !== 'tcpClient' ? uiText("已启动", "Started") : uiText("已连接", "Connected")} ${info.path}`);
       ready = true;
       pending.forEach(event => handleEvent(event, generation));
     } catch (error) { setError(errorText(error)); } finally { setBusy(false); }
@@ -351,14 +352,14 @@ export default function SerialAssistantDialog({ onClose }: { onClose: () => void
       if (recording) {
         await localSerialRecordStop(sessionId);
         setRecording(false);
-        setNotice(`记录已保存：${recordPath}`);
+        setNotice(uiText("记录已保存：{0}", "Record kept: {0}", recordPath));
       } else {
         const path = await localSerialPickCapture(true);
         if (!path) return;
         await localSerialRecordStart(sessionId, path);
         setRecordPath(path);
         setRecording(true);
-        setNotice(`记录中：${path}`);
+        setNotice(uiText("记录中：{0}", "Record: {0}", path));
       }
     } catch (error) { setError(errorText(error)); }
   }
@@ -373,7 +374,7 @@ export default function SerialAssistantDialog({ onClose }: { onClose: () => void
       clearData();
       setPaused(false);
       setOfflinePath(path);
-      setNotice(`正在读取记录：${path}`);
+      setNotice(uiText("正在读取记录：{0}", "Reading records: {0}", path));
       const generation = ++generationRef.current;
       await localSerialReplay(path, event => handleEvent(event, generation));
     } catch (error) { setError(errorText(error)); }
@@ -385,7 +386,7 @@ export default function SerialAssistantDialog({ onClose }: { onClose: () => void
     if (ruleError) { setError(ruleError); return; }
     setBusy(true);
     clearData();
-    setNotice(`正在重新分析：${offlinePath}`);
+    setNotice(uiText("正在重新分析：{0}", "Reanalyzing: {0}", offlinePath));
     const generation = ++generationRef.current;
     try { await localSerialReplay(offlinePath, event => handleEvent(event, generation)); }
     catch (error) { setError(errorText(error)); }
@@ -416,7 +417,7 @@ export default function SerialAssistantDialog({ onClose }: { onClose: () => void
     const updated = [...savedCommands, command].slice(-30);
     setSavedCommands(updated);
     localStorage.setItem(COMMANDS_KEY, JSON.stringify(updated));
-    setNotice('已保存常用报文');
+    setNotice(uiText("已保存常用报文", "Common message saved"));
   }
 
   function chooseCommand(value: string) {
@@ -446,9 +447,9 @@ export default function SerialAssistantDialog({ onClose }: { onClose: () => void
         ].join('\n');
         bytes = Array.from(new TextEncoder().encode(content));
       }
-      if (!bytes.length) throw new Error('当前窗口没有可导出的数据');
+      if (!bytes.length) throw new Error(uiText("当前窗口没有可导出的数据", "The current window does not have exportable data"));
       const path = await localSerialExport(kind, bytes);
-      if (path) setNotice(`已导出：${path}${kind === 'binary' ? '。BIN 不含时间与方向，完整记录请使用 .serialcap' : ''}`);
+      if (path) setNotice(uiText("已导出：{0}{1}", "Exported: {0} {1}", path, kind === 'binary' ? uiText("。BIN 不含时间与方向，完整记录请使用 .serialcap", ". BIN does not contain time and direction, please use .serialcap for the complete record") : ''));
       setError('');
     } catch (error) { setError(errorText(error)); }
   }
@@ -463,12 +464,12 @@ export default function SerialAssistantDialog({ onClose }: { onClose: () => void
 
   function saveProfile() {
     if (ruleError) { setError(ruleError); return; }
-    const name = window.prompt('给这套拆帧规则命名：');
+    const name = window.prompt(uiText("给这套拆帧规则命名：", "Name this framing rule:"));
     if (!name?.trim()) return;
     const updated = { ...profiles, [name.trim()]: rule };
     setProfiles(updated);
     localStorage.setItem(PROFILES_KEY, JSON.stringify(updated));
-    setNotice(`已保存规则：${name.trim()}`);
+    setNotice(uiText("已保存规则：{0}", "Saved rules: {0}", name.trim()));
   }
 
   function updateRule(change: Partial<FramingRule>) { setRule(previous => ({ ...previous, ...change })); }
@@ -488,118 +489,118 @@ export default function SerialAssistantDialog({ onClose }: { onClose: () => void
     setRule(previous => ({ ...previous, fields: previous.fields.map((field, at) => at === index ? { ...field, ...change } : field) }));
   }
 
-  const frameStatus = selectedFrame?.problem || (selectedFrame?.valid === true ? '校验正确' : selectedFrame?.valid === false ? '校验错误' : '未配置校验');
-  const connectionStatus = !connected ? offlinePath ? `○ 离线记录 · ${offlinePath.split('/').pop()}` : '○ 未连接'
-    : isSerial ? `● 已连接 · ${config.path} · ${config.baudRate} ${config.dataBits}${config.parity === 'none' ? 'N' : config.parity === 'even' ? 'E' : 'O'}${config.stopBits}`
-    : `● ${NETWORK_LABELS[network.mode]} · 本地 ${endpoint?.localAddr || '…'} · ${endpoint?.peerAddr ? `对端 ${endpoint.peerAddr}` : network.mode === 'tcpServer' ? '等待客户端连接' : '等待报文，可回复最近来源'}`;
+  const frameStatus = selectedFrame?.problem || (selectedFrame?.valid === true ? uiText("校验正确", "Checksum valid") : selectedFrame?.valid === false ? uiText("校验错误", "Checksum invalid") : uiText("未配置校验", "No checksum configured"));
+  const connectionStatus = !connected ? offlinePath ? uiText("○ 离线记录 · {0}", "○ Offline capture · {0}", offlinePath.split('/').pop()) : uiText("○ 未连接", "○ Disconnected")
+    : isSerial ? uiText("● 已连接 · {0} · {1} {2}{3}{4}", "● Connected · {0} · {1} {2}{3}{4}", config.path, config.baudRate, config.dataBits, config.parity === 'none' ? 'N' : config.parity === 'even' ? 'E' : 'O', config.stopBits)
+    : uiText("● {0} · 本地 {1} · {2}", "● {0} · Local {1} · {2}", NETWORK_LABELS[network.mode], endpoint?.localAddr || '…', endpoint?.peerAddr ? uiText("对端 {0}", "Peer {0}", endpoint.peerAddr) : network.mode === 'tcpServer' ? uiText("等待客户端连接", "Waiting for a client") : uiText("等待报文，可回复最近来源", "Waiting for datagrams. Replies go to the most recent sender."));
 
-  return <div className="serial-assistant-overlay" role="dialog" aria-label="串口与网口助手">
+  return <div className="serial-assistant-overlay" role="dialog" aria-label={uiText("串口与网口助手", "Serial & Network Assistant")}>
     <section className="serial-assistant">
       <header className="serial-assistant-head">
-        <div className="serial-assistant-heading"><span className="serial-assistant-logo"><SerialAssistantIcon name="connection" /></span><div><strong>串口与网口助手</strong><small>收发监控 · 协议分析</small></div></div>
-        <div className="serial-assistant-window-actions"><span className={`serial-assistant-connection-badge ${connected ? 'connected' : ''}`}><i />{connected ? !isSerial && network.mode === 'tcpServer' && !endpoint?.peerAddr ? '监听中' : '已连接' : '未连接'}</span><button onClick={onClose} aria-label="关闭串口与网口助手"><SerialAssistantIcon name="close" /></button></div>
+        <div className="serial-assistant-heading"><span className="serial-assistant-logo"><SerialAssistantIcon name="connection" /></span><div><strong>{uiText("串口与网口助手", "Serial & Network Assistant")}</strong><small>{uiText("收发监控 · 协议分析", "- Protocol analysis.")}</small></div></div>
+        <div className="serial-assistant-window-actions"><span className={`serial-assistant-connection-badge ${connected ? 'connected' : ''}`}><i />{connected ? !isSerial && network.mode === 'tcpServer' && !endpoint?.peerAddr ? uiText("监听中", "Listening") : uiText("已连接", "Connected") : uiText("未连接", "Disconnected")}</span><button onClick={onClose} aria-label={uiText("关闭串口与网口助手", "Close Serial and Network Assistant")}><SerialAssistantIcon name="close" /></button></div>
       </header>
       <div className="serial-assistant-body">
-      <aside className="serial-assistant-connect" aria-label="连接配置">
-        <div className="serial-assistant-modes" role="group" aria-label="调试方式">
+      <aside className="serial-assistant-connect" aria-label={uiText("连接配置", "Connection Configuration")}>
+        <div className="serial-assistant-modes" role="group" aria-label={uiText("调试方式", "Debug")}>
           {(['serial', 'tcpClient', 'tcpServer', 'udp'] as const).map(mode => <button type="button" key={mode} data-mode={mode}
             aria-pressed={(isSerial ? 'serial' : network.mode) === mode} disabled={connected || busy} onClick={() => changeTransport(mode)}>
-            {mode === 'serial' ? '串口' : NETWORK_LABELS[mode]}
+            {mode === 'serial' ? uiText("串口", "Serial") : NETWORK_LABELS[mode]}
           </button>)}
         </div>
         {isSerial ? <div className="serial-assistant-serial-fields">
           <SerialPortPicker ports={ports} value={config.path} disabled={connected || busy} onChange={path => setConfig({ ...config, path })} onRefresh={() => void refreshPorts()} refreshing={busy} />
-          <EditableComboBox label="波特率" ariaLabel="选择或输入波特率" options={COMMON_BAUD_RATES.map(value => ({ value: String(value), label: String(value) }))}
-            value={baudRateInput} disabled={connected || busy} onChange={updateBaudRate} placeholder="选择或输入波特率" inputMode="numeric" suffix="bps" error={baudRateError} />
+          <EditableComboBox label={uiText("波特率", "Porter Rate")} ariaLabel={uiText("选择或输入波特率", "Select or enter baud rate")} options={COMMON_BAUD_RATES.map(value => ({ value: String(value), label: String(value) }))}
+            value={baudRateInput} disabled={connected || busy} onChange={updateBaudRate} placeholder={uiText("选择或输入波特率", "Select or enter baud rate")} inputMode="numeric" suffix="bps" error={baudRateError} />
         </div> : <div className="serial-assistant-network-fields">
           {network.mode !== 'tcpClient' && <>
-            <label>本地 IP<input aria-label="本地 IP" value={network.localHost} disabled={connected || busy} onChange={event => setNetwork({ ...network, localHost: event.target.value })} placeholder="0.0.0.0" /></label>
-            <label>本地端口<input aria-label="本地端口" type="number" min="0" max="65535" step="1" value={network.localPort} disabled={connected || busy} onChange={event => setNetwork({ ...network, localPort: Number(event.target.value) })} title="0 表示由系统分配端口" /></label>
+            <label>{uiText("本地 IP", "Local IP")}<input aria-label={uiText("本地 IP", "Local IP")} value={network.localHost} disabled={connected || busy} onChange={event => setNetwork({ ...network, localHost: event.target.value })} placeholder="0.0.0.0" /></label>
+            <label>{uiText("本地端口", "Local Port")}<input aria-label={uiText("本地端口", "Local Port")} type="number" min="0" max="65535" step="1" value={network.localPort} disabled={connected || busy} onChange={event => setNetwork({ ...network, localPort: Number(event.target.value) })} title={uiText("0 表示由系统分配端口", "0 means the port is allocated by the system")} /></label>
           </>}
           {network.mode !== 'tcpServer' && <>
-            <label>目标地址<input aria-label="目标地址" value={network.host} disabled={connected || busy} onChange={event => setNetwork({ ...network, host: event.target.value })} placeholder={network.mode === 'udp' ? '留空则回复最近来源' : 'IP 或主机名'} /></label>
-            <label>目标端口<input aria-label="目标端口" type="number" min="1" max="65535" step="1" value={network.port} disabled={connected || busy || (network.mode === 'udp' && !network.host.trim())} onChange={event => setNetwork({ ...network, port: Number(event.target.value) })} /></label>
+            <label>{uiText("目标地址", "Destination Address")}<input aria-label={uiText("目标地址", "Destination Address")} value={network.host} disabled={connected || busy} onChange={event => setNetwork({ ...network, host: event.target.value })} placeholder={network.mode === 'udp' ? uiText("留空则回复最近来源", "Leave empty and respond to the latest source") : uiText("IP 或主机名", "IP or hostname")} /></label>
+            <label>{uiText("目标端口", "Destination Port")}<input aria-label={uiText("目标端口", "Destination Port")} type="number" min="1" max="65535" step="1" value={network.port} disabled={connected || busy || (network.mode === 'udp' && !network.host.trim())} onChange={event => setNetwork({ ...network, port: Number(event.target.value) })} /></label>
           </>}
         </div>}
-        <button className="serial-assistant-primary" disabled={busy || (isSerial && !connected && !!baudRateError)} onClick={() => void toggleConnection()}><SerialAssistantIcon name="connection" />{busy ? '处理中…' : connected ? (!isSerial && network.mode !== 'tcpClient' ? '停止' : '断开') : !isSerial && network.mode !== 'tcpClient' ? '启动' : '连接'}</button>
+        <button className="serial-assistant-primary" disabled={busy || (isSerial && !connected && !!baudRateError)} onClick={() => void toggleConnection()}><SerialAssistantIcon name="connection" />{busy ? uiText("处理中…", "Processing...") : connected ? (!isSerial && network.mode !== 'tcpClient' ? uiText("停止", "Stop") : uiText("断开", "Disconnect")) : !isSerial && network.mode !== 'tcpClient' ? uiText("启动", "Start") : uiText("连接", "Connect")}</button>
         {isSerial ? <>
           <div className="serial-assistant-serial-options">
-            <label>数据位<select value={config.dataBits} disabled={connected || busy} onChange={event => setConfig({ ...config, dataBits: Number(event.target.value) })}>{[5, 6, 7, 8].map(value => <option key={value}>{value}</option>)}</select></label>
-            <label>校验<select value={config.parity} disabled={connected || busy} onChange={event => setConfig({ ...config, parity: event.target.value as LocalSerialConfig['parity'] })}><option value="none">无</option><option value="even">偶</option><option value="odd">奇</option></select></label>
-            <label>停止位<select value={config.stopBits} disabled={connected || busy} onChange={event => setConfig({ ...config, stopBits: Number(event.target.value) })}><option>1</option><option>2</option></select></label>
-            <label>流控<select value={config.flowControl} disabled={connected || busy} onChange={event => setConfig({ ...config, flowControl: event.target.value as LocalSerialConfig['flowControl'] })}><option value="none">无</option><option value="software">XON/XOFF</option><option value="hardware">RTS/CTS</option></select></label>
+            <label>{uiText("数据位", "Data bits ")}<select value={config.dataBits} disabled={connected || busy} onChange={event => setConfig({ ...config, dataBits: Number(event.target.value) })}>{[5, 6, 7, 8].map(value => <option key={value}>{value}</option>)}</select></label>
+            <label>{uiText("校验", "Verify ")}<select value={config.parity} disabled={connected || busy} onChange={event => setConfig({ ...config, parity: event.target.value as LocalSerialConfig['parity'] })}><option value="none">{uiText("无", "None")}</option><option value="even">{uiText("偶", "Meow.")}</option><option value="odd">{uiText("奇", "Chi.")}</option></select></label>
+            <label>{uiText("停止位", "Stop position ")}<select value={config.stopBits} disabled={connected || busy} onChange={event => setConfig({ ...config, stopBits: Number(event.target.value) })}><option>1</option><option>2</option></select></label>
+            <label>{uiText("流控", "Flow Control ")}<select value={config.flowControl} disabled={connected || busy} onChange={event => setConfig({ ...config, flowControl: event.target.value as LocalSerialConfig['flowControl'] })}><option value="none">{uiText("无", "None")}</option><option value="software">XON/XOFF</option><option value="hardware">RTS/CTS</option></select></label>
           </div>
           <details className="serial-assistant-line-settings"><summary>DTR / RTS<SerialAssistantIcon name="chevron" /></summary><div>
-            <label>DTR<select aria-label="DTR 电平" value={dtr === null ? 'keep' : dtr ? 'high' : 'low'} disabled={!connected} onChange={event => void changeLine('dtr', event.target.value === 'high')}><option value="keep" disabled={dtr !== null}>未设置</option><option value="low">低</option><option value="high">高</option></select></label>
-            <label>RTS<select aria-label="RTS 电平" value={rts === null ? 'keep' : rts ? 'high' : 'low'} disabled={!connected} onChange={event => void changeLine('rts', event.target.value === 'high')}><option value="keep" disabled={rts !== null}>未设置</option><option value="low">低</option><option value="high">高</option></select></label>
+            <label>DTR<select aria-label={uiText("DTR 电平", "DTR level")} value={dtr === null ? 'keep' : dtr ? 'high' : 'low'} disabled={!connected} onChange={event => void changeLine('dtr', event.target.value === 'high')}><option value="keep" disabled={dtr !== null}>{uiText("未设置", "Not set")}</option><option value="low">{uiText("低", "Low")}</option><option value="high">{uiText("高", "High")}</option></select></label>
+            <label>RTS<select aria-label={uiText("RTS 电平", "RTS level")} value={rts === null ? 'keep' : rts ? 'high' : 'low'} disabled={!connected} onChange={event => void changeLine('rts', event.target.value === 'high')}><option value="keep" disabled={rts !== null}>{uiText("未设置", "Not set")}</option><option value="low">{uiText("低", "Low")}</option><option value="high">{uiText("高", "High")}</option></select></label>
           </div></details>
-        </> : <p className="serial-assistant-network-hint">{network.mode === 'tcpServer' ? '一次调试一个客户端，断开后继续监听。' : network.mode === 'udp' ? '每次发送一个报文。目标留空时回复最近来源。' : '连接目标 TCP 服务端，按字节流拆帧。'}</p>}
+        </> : <p className="serial-assistant-network-hint">{network.mode === 'tcpServer' ? uiText("一次调试一个客户端，断开后继续监听。", "Debug one client at a time and continue listening after it is disconnected.") : network.mode === 'udp' ? uiText("每次发送一个报文。目标留空时回复最近来源。", "Each time you send a message. The target is left empty to respond to the latest source.") : uiText("连接目标 TCP 服务端，按字节流拆帧。", "Connects to the target TCP service end, debugging by byte.")}</p>}
       </aside>
       <div className="serial-assistant-main">
       <div className={`serial-assistant-workspace ${tab === 'frames' ? 'with-analysis' : ''}`}>
         <div className="serial-assistant-data">
           <div className="serial-assistant-data-head">
-            <div className="serial-assistant-tabs" role="tablist" aria-label="数据视图"><button role="tab" aria-selected={tab === 'raw'} onClick={() => setTab('raw')}>原始数据</button><button role="tab" aria-selected={tab === 'frames'} onClick={() => setTab('frames')}>帧分析 <span>{frames.length}</span></button></div>
-            <div className="serial-assistant-data-actions"><button onClick={() => setPaused(value => !value)}><SerialAssistantIcon name={paused ? 'play' : 'pause'} />{paused ? '继续显示' : '暂停显示'}</button><button className={recording ? 'recording' : ''} onClick={() => void toggleRecording()} disabled={!connected || busy}><SerialAssistantIcon name="record" />{recording ? '停止记录' : '开始记录'}</button><button onClick={() => void openRecording()} disabled={busy}><SerialAssistantIcon name="folder" />打开记录</button><button onClick={clearData}><SerialAssistantIcon name="clear" />清屏</button></div>
+            <div className="serial-assistant-tabs" role="tablist" aria-label={uiText("数据视图", "Data View")}><button role="tab" aria-selected={tab === 'raw'} onClick={() => setTab('raw')}>{uiText("原始数据", "Original data")}</button><button role="tab" aria-selected={tab === 'frames'} onClick={() => setTab('frames')}>{uiText("帧分析 ", "Frame Analysis ")}<span>{frames.length}</span></button></div>
+            <div className="serial-assistant-data-actions"><button onClick={() => setPaused(value => !value)}><SerialAssistantIcon name={paused ? 'play' : 'pause'} />{paused ? uiText("继续显示", "Continue Show") : uiText("暂停显示", "Pause Display")}</button><button className={recording ? 'recording' : ''} onClick={() => void toggleRecording()} disabled={!connected || busy}><SerialAssistantIcon name="record" />{recording ? uiText("停止记录", "Stop Recording") : uiText("开始记录", "Start Recording")}</button><button onClick={() => void openRecording()} disabled={busy}><SerialAssistantIcon name="folder" />{uiText("打开记录", "Open Record")}</button><button onClick={clearData}><SerialAssistantIcon name="clear" />{uiText("清屏", "Clear")}</button></div>
           </div>
-          <div className="serial-assistant-filter"><label className="serial-assistant-search"><SerialAssistantIcon name="search" /><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="查找 HEX 或文本" aria-label="查找数据" /></label><label><input type="checkbox" checked={showRx} onChange={event => setShowRx(event.target.checked)} />接收 RX</label><label><input type="checkbox" checked={showTx} onChange={event => setShowTx(event.target.checked)} />发送 TX</label><span></span><select aria-label="导出当前窗口数据" value="" onChange={event => { const kind = event.target.value as 'binary' | 'csv' | 'json'; if (kind) void exportData(kind); }}><option value="">导出当前窗口…</option><option value="binary">原始 BIN</option><option value="csv">帧列表 CSV</option><option value="json">帧列表 JSON</option></select></div>
-          {viewDropped > 0 && <p className="serial-assistant-limited">当前窗口已移出 {formatBytes(viewDropped)} 较早数据；已开启的记录文件仍保存完整字节。</p>}
+          <div className="serial-assistant-filter"><label className="serial-assistant-search"><SerialAssistantIcon name="search" /><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder={uiText("查找 HEX 或文本", "Find HEX or text")} aria-label={uiText("查找数据", "Find Data")} /></label><label><input type="checkbox" checked={showRx} onChange={event => setShowRx(event.target.checked)} />{uiText("接收 RX", "Receive (RX)")}</label><label><input type="checkbox" checked={showTx} onChange={event => setShowTx(event.target.checked)} />{uiText("发送 TX", "Transmit (TX)")}</label><span></span><select aria-label={uiText("导出当前窗口数据", "Export the current window data")} value="" onChange={event => { const kind = event.target.value as 'binary' | 'csv' | 'json'; if (kind) void exportData(kind); }}><option value="">{uiText("导出当前窗口…", "Export visible data…")}</option><option value="binary">{uiText("原始 BIN", "Original BIN")}</option><option value="csv">{uiText("帧列表 CSV", "Frames (CSV)")}</option><option value="json">{uiText("帧列表 JSON", "Frames (JSON)")}</option></select></div>
+          {viewDropped > 0 && <p className="serial-assistant-limited">{uiText("当前窗口已移出 ", "Current window moved out ")}{formatBytes(viewDropped)}{uiText(" 较早数据；已开启的记录文件仍保存完整字节。", " Early data; the open record file is still fully byte saved.")}</p>}
           <div className="serial-assistant-scroll">
-            {tab === 'raw' ? <div role="tabpanel"><div className={`serial-assistant-raw-grid serial-assistant-grid-head ${showPeers ? 'network' : ''}`}><span>时间</span><span>方向</span><span>长度</span>{showPeers && <span>对端地址</span>}<span>HEX</span><span>ASCII</span></div>
+            {tab === 'raw' ? <div role="tabpanel"><div className={`serial-assistant-raw-grid serial-assistant-grid-head ${showPeers ? 'network' : ''}`}><span>{uiText("时间", "Time")}</span><span>{uiText("方向", "Direction")}</span><span>{uiText("长度", "Length")}</span>{showPeers && <span>{uiText("对端地址", "End Address")}</span>}<span>HEX</span><span>ASCII</span></div>
               {filteredChunks.map((chunk, index) => <div className={`serial-assistant-raw-grid serial-assistant-row ${showPeers ? 'network' : ''}`} key={`${chunk.elapsedUs}-${chunk.direction}-${index}`}><span>{formatTime(chunk.timeMs)}</span><span className={chunk.direction === 'rx' ? 'serial-assistant-rx' : 'serial-assistant-tx'}>{chunk.direction === 'rx' ? '↓ RX' : '↑ TX'}</span><span>{chunk.bytes.length}</span>{showPeers && <span className="serial-assistant-peer" title={chunk.peer}>{chunk.peer || '—'}</span>}<code>{toHex(chunk.bytes)}</code><code>{toAscii(chunk.bytes)}</code></div>)}
-              {!filteredChunks.length && <div className="serial-assistant-empty">连接串口、启动网口调试，或打开本地记录文件后查看原始字节。</div>}<div ref={rawEndRef} /></div>
-              : <div role="tabpanel"><div className="serial-assistant-frame-grid serial-assistant-grid-head"><span>帧号</span><span>时间</span><span>方向</span><span>间隔</span><span>长度</span><span>校验</span><span>HEX</span></div>
-                {filteredFrames.map((frame, index) => <button className={`serial-assistant-frame-grid serial-assistant-frame-row ${selectedFrame?.id === frame.id ? 'selected' : ''}`} key={frame.id} onClick={() => setSelectedFrameId(frame.id)}><span>#{frame.id}</span><span>{formatTime(frame.timeMs)}</span><span className={frame.direction === 'rx' ? 'serial-assistant-rx' : 'serial-assistant-tx'}>{frame.direction === 'rx' ? '↓ RX' : '↑ TX'}</span><span>{index ? `${((frame.elapsedUs - filteredFrames[index - 1].elapsedUs) / 1000).toFixed(1)} ms` : '—'}</span><span>{frame.bytes.length} B</span><span className={frame.problem || frame.valid === false ? 'serial-assistant-bad' : 'serial-assistant-ok'}>{frame.problem ? '异常' : frame.valid === null ? '—' : frame.valid ? '正确' : '错误'}</span><code>{toHex(frame.bytes)}</code></button>)}
-                {!filteredFrames.length && <div className="serial-assistant-empty">选择拆帧规则后，收到的字节会在这里组成协议帧。</div>}</div>}
+              {!filteredChunks.length && <div className="serial-assistant-empty">{uiText("连接串口、启动网口调试，或打开本地记录文件后查看原始字节。", "Connects the serial, starts debugging the net or opens the local log file and looks at the original bytes.")}</div>}<div ref={rawEndRef} /></div>
+              : <div role="tabpanel"><div className="serial-assistant-frame-grid serial-assistant-grid-head"><span>{uiText("帧号", "Frame")}</span><span>{uiText("时间", "Time")}</span><span>{uiText("方向", "Direction")}</span><span>{uiText("间隔", "Interval")}</span><span>{uiText("长度", "Length")}</span><span>{uiText("校验", "Verify")}</span><span>HEX</span></div>
+                {filteredFrames.map((frame, index) => <button className={`serial-assistant-frame-grid serial-assistant-frame-row ${selectedFrame?.id === frame.id ? 'selected' : ''}`} key={frame.id} onClick={() => setSelectedFrameId(frame.id)}><span>#{frame.id}</span><span>{formatTime(frame.timeMs)}</span><span className={frame.direction === 'rx' ? 'serial-assistant-rx' : 'serial-assistant-tx'}>{frame.direction === 'rx' ? '↓ RX' : '↑ TX'}</span><span>{index ? `${((frame.elapsedUs - filteredFrames[index - 1].elapsedUs) / 1000).toFixed(1)} ms` : '—'}</span><span>{frame.bytes.length} B</span><span className={frame.problem || frame.valid === false ? 'serial-assistant-bad' : 'serial-assistant-ok'}>{frame.problem ? uiText("异常", "Unusual") : frame.valid === null ? '—' : frame.valid ? uiText("正确", "Correct.") : uiText("错误", "Error")}</span><code>{toHex(frame.bytes)}</code></button>)}
+                {!filteredFrames.length && <div className="serial-assistant-empty">{uiText("选择拆帧规则后，收到的字节会在这里组成协议帧。", "When the frame is selected, the byte received here will form the frame of agreement.")}</div>}</div>}
           </div>
         </div>
         {tab === 'frames' && <aside className="serial-assistant-analysis">
-          <div className="serial-assistant-side-title"><strong>拆帧规则</strong><button onClick={saveProfile}>保存配置</button></div>
-          <select aria-label="已保存的拆帧规则" defaultValue="" onChange={event => { const saved = profiles[event.target.value]; if (saved) setRule(saved); }}><option value="">自定义规则</option>{Object.keys(profiles).map(name => <option key={name}>{name}</option>)}</select>
-          <label>拆帧方式<select value={rule.mode} onChange={event => updateRule({ mode: event.target.value as FramingMode })}><option value="gap">空闲间隔</option><option value="fixed">固定帧长</option><option value="headerLength">帧头 + 长度字段</option><option value="headerFooter">帧头 + 帧尾</option><option value="delimiter">结束符</option></select></label>
-          {['headerLength', 'headerFooter'].includes(rule.mode) && <label>帧头 HEX<input value={rule.header} onChange={event => updateRule({ header: event.target.value })} /></label>}
-          {rule.mode === 'headerFooter' && <label>帧尾 HEX<input value={rule.footer} onChange={event => updateRule({ footer: event.target.value })} /></label>}
-          {rule.mode === 'delimiter' && <label>结束符 HEX<input value={rule.delimiter} onChange={event => updateRule({ delimiter: event.target.value })} /></label>}
-          {rule.mode === 'fixed' && <label>固定帧长<input type="number" value={rule.fixedLength} onChange={event => updateRule({ fixedLength: Number(event.target.value) })} /></label>}
-          {rule.mode === 'gap' && <label>间隔阈值 ms<input type="number" min="0.1" step="0.1" value={rule.gapMs} onChange={event => updateRule({ gapMs: Number(event.target.value) })} /></label>}
-          {rule.mode === 'headerLength' && <><div className="serial-assistant-rule-pair"><label>长度偏移<input type="number" min="0" value={rule.lengthOffset} onChange={event => updateRule({ lengthOffset: Number(event.target.value) })} /></label><label>长度字节<select value={rule.lengthWidth} onChange={event => updateRule({ lengthWidth: Number(event.target.value) as 1 | 2 | 4 })}><option>1</option><option>2</option><option>4</option></select></label></div><div className="serial-assistant-rule-pair"><label>字节序<select value={rule.lengthEndian} onChange={event => updateRule({ lengthEndian: event.target.value as 'little' | 'big' })}><option value="little">小端</option><option value="big">大端</option></select></label><label>长度含义<select value={rule.lengthMeaning} onChange={event => updateRule({ lengthMeaning: event.target.value as 'payload' | 'total' })}><option value="payload">后续数据</option><option value="total">整帧</option></select></label></div></>}
-          <div className="serial-assistant-rule-pair"><label>最大帧长<input type="number" min="2" max="65536" value={rule.maxLength} onChange={event => updateRule({ maxLength: Number(event.target.value) })} /></label><label>校验<select value={rule.checksum} onChange={event => updateRule({ checksum: event.target.value as FramingRule['checksum'] })}><option value="none">无</option><option value="sum8">SUM8</option><option value="xor8">XOR8</option><option value="crc16Modbus">CRC16 Modbus</option></select></label></div>
-          {rule.checksum !== 'none' && <label>校验起始字节偏移<input type="number" min="0" value={rule.checksumStart} onChange={event => updateRule({ checksumStart: Number(event.target.value) })} /></label>}
+          <div className="serial-assistant-side-title"><strong>{uiText("拆帧规则", "Frame-breaking Rules")}</strong><button onClick={saveProfile}>{uiText("保存配置", "Save Settings")}</button></div>
+          <select aria-label={uiText("已保存的拆帧规则", "Saved Framing Rules")} defaultValue="" onChange={event => { const saved = profiles[event.target.value]; if (saved) setRule(saved); }}><option value="">{uiText("自定义规则", "Custom Rule")}</option>{Object.keys(profiles).map(name => <option key={name}>{name}</option>)}</select>
+          <label>{uiText("拆帧方式", "Frame Dismantling ")}<select value={rule.mode} onChange={event => updateRule({ mode: event.target.value as FramingMode })}><option value="gap">{uiText("空闲间隔", "Free interval")}</option><option value="fixed">{uiText("固定帧长", "Fixed Frame Length")}</option><option value="headerLength">{uiText("帧头 + 长度字段", "Frame + Length Field")}</option><option value="headerFooter">{uiText("帧头 + 帧尾", "Frame + frametail")}</option><option value="delimiter">{uiText("结束符", "Ender")}</option></select></label>
+          {['headerLength', 'headerFooter'].includes(rule.mode) && <label>{uiText("帧头 HEX", "Frame HEX")}<input value={rule.header} onChange={event => updateRule({ header: event.target.value })} /></label>}
+          {rule.mode === 'headerFooter' && <label>{uiText("帧尾 HEX", "Frametail HEX")}<input value={rule.footer} onChange={event => updateRule({ footer: event.target.value })} /></label>}
+          {rule.mode === 'delimiter' && <label>{uiText("结束符 HEX", "Ender HEX")}<input value={rule.delimiter} onChange={event => updateRule({ delimiter: event.target.value })} /></label>}
+          {rule.mode === 'fixed' && <label>{uiText("固定帧长", "Fixed Frame Length")}<input type="number" value={rule.fixedLength} onChange={event => updateRule({ fixedLength: Number(event.target.value) })} /></label>}
+          {rule.mode === 'gap' && <label>{uiText("间隔阈值 ms", "Interval threshold ms")}<input type="number" min="0.1" step="0.1" value={rule.gapMs} onChange={event => updateRule({ gapMs: Number(event.target.value) })} /></label>}
+          {rule.mode === 'headerLength' && <><div className="serial-assistant-rule-pair"><label>{uiText("长度偏移", "Length Offset")}<input type="number" min="0" value={rule.lengthOffset} onChange={event => updateRule({ lengthOffset: Number(event.target.value) })} /></label><label>{uiText("长度字节", "Length bytes ")}<select value={rule.lengthWidth} onChange={event => updateRule({ lengthWidth: Number(event.target.value) as 1 | 2 | 4 })}><option>1</option><option>2</option><option>4</option></select></label></div><div className="serial-assistant-rule-pair"><label>{uiText("字节序", "Byte Order ")}<select value={rule.lengthEndian} onChange={event => updateRule({ lengthEndian: event.target.value as 'little' | 'big' })}><option value="little">{uiText("小端", "Small End")}</option><option value="big">{uiText("大端", "Large")}</option></select></label><label>{uiText("长度含义", "Length Meaning ")}<select value={rule.lengthMeaning} onChange={event => updateRule({ lengthMeaning: event.target.value as 'payload' | 'total' })}><option value="payload">{uiText("后续数据", "Subsequent data")}</option><option value="total">{uiText("整帧", "Full Frame")}</option></select></label></div></>}
+          <div className="serial-assistant-rule-pair"><label>{uiText("最大帧长", "Maximum frame length")}<input type="number" min="2" max="65536" value={rule.maxLength} onChange={event => updateRule({ maxLength: Number(event.target.value) })} /></label><label>{uiText("校验", "Verify ")}<select value={rule.checksum} onChange={event => updateRule({ checksum: event.target.value as FramingRule['checksum'] })}><option value="none">{uiText("无", "None")}</option><option value="sum8">SUM8</option><option value="xor8">XOR8</option><option value="crc16Modbus">CRC16 Modbus</option></select></label></div>
+          {rule.checksum !== 'none' && <label>{uiText("校验起始字节偏移", "Verify Start Bytes Offset")}<input type="number" min="0" value={rule.checksumStart} onChange={event => updateRule({ checksumStart: Number(event.target.value) })} /></label>}
           {ruleError && <span className="serial-assistant-bad" role="alert">{ruleError}</span>}
-          {offlinePath && <button disabled={busy || !!ruleError} onClick={() => void replayAgain()}>按当前规则重新分析记录</button>}
+          {offlinePath && <button disabled={busy || !!ruleError} onClick={() => void replayAgain()}>{uiText("按当前规则重新分析记录", "Reanalysing the records according to current rules")}</button>}
           <div className="serial-assistant-divider" />
-          <div className="serial-assistant-side-title"><strong>{selectedFrame ? `帧 #${selectedFrame.id}` : '字段解析'}</strong><span className={selectedFrame?.valid === false || selectedFrame?.problem ? 'serial-assistant-bad' : 'serial-assistant-ok'}>{selectedFrame ? frameStatus : '选择一帧'}</span></div>
-          {selectedFrame?.peer && <span className="serial-assistant-peer" title={selectedFrame.peer}>对端：{selectedFrame.peer}{selectedFrame.datagram ? ' · UDP 报文' : ''}</span>}
-          {selectedFrame && <><div className="serial-assistant-byte-strip">{selectedFrame.bytes.slice(0, 80).map((byte, index) => <span key={index} title={`偏移 ${index}`}>{byte.toString(16).padStart(2, '0').toUpperCase()}</span>)}{selectedFrame.bytes.length > 80 && <span>…</span>}</div>{selectedFrame.problem && <span className="serial-assistant-bad">{selectedFrame.problem}</span>}</>}
-          <div className="serial-assistant-side-title"><strong>字段定义</strong><button onClick={() => updateRule({ fields: [...rule.fields, { name: '新字段', offset: 0, length: 1, type: 'u8', endian: 'little', scale: 1 }] })}>＋ 添加</button></div>
-          {rule.fields.map((field, index) => <div className="serial-assistant-field-editor" key={index}><div><input aria-label="字段名" value={field.name} onChange={event => updateField(index, { name: event.target.value })} /><button aria-label={`删除字段 ${field.name}`} onClick={() => updateRule({ fields: rule.fields.filter((_, at) => at !== index) })}>×</button></div><div><label>偏移<input type="number" min="0" value={field.offset} onChange={event => updateField(index, { offset: Number(event.target.value) })} /></label><label>长度<input type="number" min="1" value={field.length} onChange={event => updateField(index, { length: Number(event.target.value) })} /></label></div><div><select aria-label="字段类型" value={field.type} onChange={event => updateField(index, { type: event.target.value as SerialField['type'] })}>{['u8','s8','u16','s16','u32','s32','f32','f64','ascii','hex'].map(type => <option key={type}>{type}</option>)}</select><select aria-label="字段字节序" value={field.endian} onChange={event => updateField(index, { endian: event.target.value as SerialField['endian'] })}><option value="little">小端</option><option value="big">大端</option></select><input type="number" step="any" aria-label="比例系数" value={field.scale} onChange={event => updateField(index, { scale: Number(event.target.value) })} /></div>{selectedFrame && <output>{field.name}：{decodeField(selectedFrame, field)}</output>}</div>)}
+          <div className="serial-assistant-side-title"><strong>{selectedFrame ? uiText("帧 #{0}", "Frame #{0}", selectedFrame.id) : uiText("字段解析", "Field Parsing")}</strong><span className={selectedFrame?.valid === false || selectedFrame?.problem ? 'serial-assistant-bad' : 'serial-assistant-ok'}>{selectedFrame ? frameStatus : uiText("选择一帧", "Select a frame")}</span></div>
+          {selectedFrame?.peer && <span className="serial-assistant-peer" title={selectedFrame.peer}>{uiText("对端：",  "Peer: ")}{selectedFrame.peer}{selectedFrame.datagram ? uiText(" · UDP 报文", " UDP Information") : ''}</span>}
+          {selectedFrame && <><div className="serial-assistant-byte-strip">{selectedFrame.bytes.slice(0, 80).map((byte, index) => <span key={index} title={uiText("偏移 {0}", "Offset {0}", index)}>{byte.toString(16).padStart(2, '0').toUpperCase()}</span>)}{selectedFrame.bytes.length > 80 && <span>…</span>}</div>{selectedFrame.problem && <span className="serial-assistant-bad">{selectedFrame.problem}</span>}</>}
+          <div className="serial-assistant-side-title"><strong>{uiText("字段定义", "Field definition")}</strong><button onClick={() => updateRule({ fields: [...rule.fields, { name: '新字段', offset: 0, length: 1, type: 'u8', endian: 'little', scale: 1 }] })}>{uiText("＋ 添加", "+ Add")}</button></div>
+          {rule.fields.map((field, index) => <div className="serial-assistant-field-editor" key={index}><div><input aria-label={uiText("字段名", "Field name")} value={field.name} onChange={event => updateField(index, { name: event.target.value })} /><button aria-label={uiText("删除字段 {0}", "Delete Field {0}", field.name)} onClick={() => updateRule({ fields: rule.fields.filter((_, at) => at !== index) })}>×</button></div><div><label>{uiText("偏移", "Offset")}<input type="number" min="0" value={field.offset} onChange={event => updateField(index, { offset: Number(event.target.value) })} /></label><label>{uiText("长度", "Length")}<input type="number" min="1" value={field.length} onChange={event => updateField(index, { length: Number(event.target.value) })} /></label></div><div><select aria-label={uiText("字段类型", "Field Type")} value={field.type} onChange={event => updateField(index, { type: event.target.value as SerialField['type'] })}>{['u8','s8','u16','s16','u32','s32','f32','f64','ascii','hex'].map(type => <option key={type}>{type}</option>)}</select><select aria-label={uiText("字段字节序", "Field bytes")} value={field.endian} onChange={event => updateField(index, { endian: event.target.value as SerialField['endian'] })}><option value="little">{uiText("小端", "Small End")}</option><option value="big">{uiText("大端", "Large")}</option></select><input type="number" step="any" aria-label={uiText("比例系数", "Ratio coefficient")} value={field.scale} onChange={event => updateField(index, { scale: Number(event.target.value) })} /></div>{selectedFrame && <output>{field.name}：{decodeField(selectedFrame, field)}</output>}</div>)}
         </aside>}
       </div>
       <div className="serial-assistant-send">
         <div className="serial-assistant-send-options">
-          <strong>发送</strong>
-          <select value={sendMode} onChange={event => setSendMode(event.target.value as 'hex' | 'text')} aria-label="发送格式"><option value="hex">HEX</option><option value="text">文本</option></select>
-          <select aria-label="历史与常用报文" value="" onChange={event => chooseCommand(event.target.value)}>
-            <option value="">历史与常用报文</option>
-            {savedCommands.length > 0 && <optgroup label="常用报文">{savedCommands.map((value, index) => <option key={`saved-${index}`} value={`saved:${index}`}>{value.mode.toUpperCase()} · {value.text}</option>)}</optgroup>}
-            {sendHistory.length > 0 && <optgroup label="本次发送">{sendHistory.map((value, index) => <option key={`history-${index}`} value={`history:${index}`}>{value.mode.toUpperCase()} · {value.text}</option>)}</optgroup>}
+          <strong>{uiText("发送", "Transmit")}</strong>
+          <select value={sendMode} onChange={event => setSendMode(event.target.value as 'hex' | 'text')} aria-label={uiText("发送格式", "Send Format")}><option value="hex">HEX</option><option value="text">{uiText("文本", "Text")}</option></select>
+          <select aria-label={uiText("历史与常用报文", "History & Common Messages")} value="" onChange={event => chooseCommand(event.target.value)}>
+            <option value="">{uiText("历史与常用报文", "History & Common Messages")}</option>
+            {savedCommands.length > 0 && <optgroup label={uiText("常用报文", "Common submission")}>{savedCommands.map((value, index) => <option key={`saved-${index}`} value={`saved:${index}`}>{value.mode.toUpperCase()} · {value.text}</option>)}</optgroup>}
+            {sendHistory.length > 0 && <optgroup label={uiText("本次发送", "Organisation")}>{sendHistory.map((value, index) => <option key={`history-${index}`} value={`history:${index}`}>{value.mode.toUpperCase()} · {value.text}</option>)}</optgroup>}
           </select>
-          <button onClick={saveCommand} disabled={!sendText.trim()}><SerialAssistantIcon name="save" />保存报文</button>
+          <button onClick={saveCommand} disabled={!sendText.trim()}><SerialAssistantIcon name="save" />{uiText("保存报文", "Save Message")}</button>
         </div>
         <div className="serial-assistant-send-input">
-          <textarea value={sendText} onChange={event => setSendText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(); } }} placeholder={sendMode === 'hex' ? '例如 AA 55 01 00' : '输入要发送的文本，Shift + Enter 换行'} aria-label="发送内容" spellCheck={false} />
-          <button className="serial-assistant-primary" disabled={!canSend || !sendText.trim()} onClick={() => void send()}><SerialAssistantIcon name="send" />发送</button>
+          <textarea value={sendText} onChange={event => setSendText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(); } }} placeholder={sendMode === 'hex' ? uiText("例如 AA 55 01 00", "For example, AA 55 01 00") : uiText("输入要发送的文本，Shift + Enter 换行", "Enter text to send, Shift + Enter line break")} aria-label={uiText("发送内容", "Send Contents")} spellCheck={false} />
+          <button className="serial-assistant-primary" disabled={!canSend || !sendText.trim()} onClick={() => void send()}><SerialAssistantIcon name="send" />{uiText("发送", "Transmit")}</button>
         </div>
         <div className="serial-assistant-send-settings">
-          <label>换行<select value={lineEnding} disabled={sendMode === 'hex'} onChange={event => setLineEnding(event.target.value as typeof lineEnding)} aria-label="换行方式"><option value="none">不追加</option><option value="lf">LF</option><option value="cr">CR</option><option value="crlf">CRLF</option></select></label>
-          <label>间隔<input type="number" min="50" step="50" value={repeatMs} onChange={event => setRepeatMs(Number(event.target.value))} aria-label="定时发送间隔" />ms</label>
-          <button disabled={!canSend || !sendText.trim() || !Number.isFinite(repeatMs) || repeatMs < 50} onClick={() => setRepeating(value => !value)}><SerialAssistantIcon name="timer" />{repeating ? '停止定时' : '定时发送'}</button>
+          <label>{uiText("换行", "Line Break ")}<select value={lineEnding} disabled={sendMode === 'hex'} onChange={event => setLineEnding(event.target.value as typeof lineEnding)} aria-label={uiText("换行方式", "Line Break")}><option value="none">{uiText("不追加", "Do Not Add")}</option><option value="lf">LF</option><option value="cr">CR</option><option value="crlf">CRLF</option></select></label>
+          <label>{uiText("间隔", "Interval")}<input type="number" min="50" step="50" value={repeatMs} onChange={event => setRepeatMs(Number(event.target.value))} aria-label={uiText("定时发送间隔", "Time sent interval")} />ms</label>
+          <button disabled={!canSend || !sendText.trim() || !Number.isFinite(repeatMs) || repeatMs < 50} onClick={() => setRepeating(value => !value)}><SerialAssistantIcon name="timer" />{repeating ? uiText("停止定时", "Stop Time") : uiText("定时发送", "Send on time")}</button>
         </div>
       </div>
       </div>
       </div>
-      <footer className="serial-assistant-status"><span>{connectionStatus}</span><span>RX {formatBytes(rxBytes)}　TX {formatBytes(txBytes)}　{recording ? '● 记录中' : '记录未开始'}</span></footer>
-      {(error || notice) && <div className={`serial-assistant-message ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>{error || notice}<button onClick={() => { setError(''); setNotice(''); }} aria-label="关闭提示">×</button></div>}
+      <footer className="serial-assistant-status"><span>{connectionStatus}</span><span>RX {formatBytes(rxBytes)}　TX {formatBytes(txBytes)}　{recording ? uiText("● 记录中", "• In the record") : uiText("记录未开始", "Records not started")}</span></footer>
+      {(error || notice) && <div className={`serial-assistant-message ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>{error || notice}<button onClick={() => { setError(''); setNotice(''); }} aria-label={uiText("关闭提示", "Close Hint")}>×</button></div>}
     </section>
   </div>;
 }

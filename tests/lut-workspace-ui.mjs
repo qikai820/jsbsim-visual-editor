@@ -15,6 +15,7 @@ const table = {kind:'table',tableType:'3D',var1:'aero/alpha-rad',var2:'fcs/eleva
 for(let z=0;z<4;z++) for(const x of table.breakpoints1) table.data.push(table.breakpoints2.map(y=>Number(((3*x+1.4*y)*(1+.3*z)+.9*x*y).toFixed(6))));
 const plane={...table,tableType:'2D',var3:'',breakpoints3:[],data:table.data.slice(0,7)};
 const expression={kind:'product',children:[{kind:'value',value:2},table,plane]};
+const inlineExpression={kind:'sum',children:[{kind:'sin',child:table},plane]};
 await writeFile(entry,`<html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="/${name}.tsx"></script></body></html>`);
 await writeFile(module,`
 import React,{useState} from 'react';import{createRoot}from'react-dom/client';
@@ -23,7 +24,11 @@ import ModuleExpressionCanvas from './src/components/expression/ModuleExpression
 import {buildSignalGraph} from './src/utils/signalGraph';
 import './src/App.css';
 const initial=${JSON.stringify(expression)};
-const channels=[{name:'LUT test',items:[{type:'function',name:'fcs/multiple-tables',expression:initial}]}];
+const channels=[{name:'LUT test',items:[
+ {type:'function',name:'fcs/multiple-tables',expression:initial},
+ {type:'function',name:'fcs/inline-tables',expression:${JSON.stringify(inlineExpression)}},
+ {type:'function',name:'fcs/root-table',expression:${JSON.stringify(plane)}},
+]}];
 const layout=Object.fromEntries(buildSignalGraph(channels).nodes.map(node=>[node.id,node.position]));
 function Harness(){const[expr,setExpr]=useState(initial),[open,setOpen]=useState(true),[canvas,setCanvas]=useState(false),[version,setVersion]=useState(0);
 window.__open=(expression=initial)=>{setCanvas(false);setExpr(expression);setVersion(value=>value+1);setOpen(true);};window.__canvas=()=>{setOpen(false);setCanvas(true);};
@@ -36,7 +41,12 @@ const profile=await mkdtemp(path.join(tmpdir(),'lut-ui-chrome-'));
 const chrome=spawn('/usr/bin/google-chrome-stable',['--headless=new','--no-sandbox','--disable-gpu','--no-first-run','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{stdio:['ignore','ignore','pipe']});
 let ws;
 try {
- const endpoint=await new Promise((resolve,reject)=>{let out='';const timer=setTimeout(()=>reject(Error('Chrome timeout')),15000);chrome.stderr.on('data',chunk=>{out+=chunk;const match=out.match(/DevTools listening on (ws:\/\/[^\s]+)/);if(match){clearTimeout(timer);resolve(match[1]);}});});
+ const endpoint=await new Promise((resolve,reject)=>{
+   let out='';
+   const timer=setTimeout(()=>reject(Error('Chrome startup timed out')),15000);
+   chrome.stderr.on('data',chunk=>{out+=chunk;const match=out.match(/DevTools listening on (ws:\/\/[^\s]+)/);if(match){clearTimeout(timer);resolve(match[1]);}});
+   chrome.once('exit',(code,signal)=>{clearTimeout(timer);reject(Error(`Chrome exited during startup (${code ?? signal}): ${out.trim()}`));});
+ });
  const targets=await fetch(`http://${new URL(endpoint).host}/json/list`).then(r=>r.json());
  ws=new WebSocket(targets.find(t=>t.type==='page').webSocketDebuggerUrl);await new Promise(resolve=>ws.addEventListener('open',resolve,{once:true}));
  let sequence=0;const pending=new Map(),exceptions=[];
@@ -158,9 +168,34 @@ try {
  const saved=await evaluate('window.__channels[0].items[0].expression');
  assert.equal(saved.children[2].data[0][0],42.5);
  assert.deepEqual(saved.children[1],table,'editing a derived LUT node preserves the first table');
+
+ const rootLookup='[data-id="c-0-2"] button.inline-function-table';
+ await click(rootLookup);
+ await until('document.querySelector(".lut-workspace-dimension")?.textContent.includes("2D")');
+ assert.equal(await evaluate(`document.querySelector(${JSON.stringify(rootLookup)}).getAttribute('aria-pressed')`),'true');
+ await input(cell,'-12.5');await click('.lut-apply-button');
+ await until('window.__channels[0].items[2].expression.data[0][0] === -12.5');
+
+ const nestedOwner='[data-id="c-0-1"]';
+ const sinButton=`${nestedOwner} button[aria-label="编辑sin"]`;
+ await click(sinButton);
+ await until('document.querySelector(".inline-expression-editor select[aria-label=运算符]")?.value === "sin"');
+ assert.equal(await evaluate(`document.querySelector(${JSON.stringify(sinButton)}).getAttribute('aria-pressed')`),'true');
+ await select('.inline-expression-editor select[aria-label="运算符"]','cos');
+ await until('window.__channels[0].items[1].expression.children[0].kind === "cos"');
+ const nestedLookup=`${nestedOwner} button.inline-function-table`;
+ await click(nestedLookup);
+ await until('document.querySelector(".lut-workspace-dimension")?.textContent.includes("3D")');
+ await input(cell,'23.75');await click('.lut-apply-button');
+ await until('window.__channels[0].items[1].expression.children[0].child.data[0][0] === 23.75');
+ assert.deepEqual(await evaluate('window.__channels[0].items[1].expression.children[1]'),plane,'editing a nested LUT preserves its sibling table');
  assert.deepEqual(exceptions,[],'No browser runtime exceptions');
- console.log('PASS: real 3D rotation, heatmap/grid linking, arbitrary-axis slices, precision edits, paste rejection, breakpoint validation, axis resize, Apply/Cancel, nested tables, frontend XML round-trip, narrow layout, and editing the correct canvas table.');
+ console.log('PASS: LUT workspace, derived and inline table editing, and inline operator selection and editing.');
 } finally {
- ws?.close();const stopped=new Promise(resolve=>chrome.once('exit',resolve));chrome.kill('SIGTERM');await stopped;
+ ws?.close();
+ if (chrome.exitCode === null && chrome.signalCode === null) {
+   const stopped=new Promise(resolve=>chrome.once('exit',resolve));
+   chrome.kill('SIGTERM');await stopped;
+ }
  await rm(profile,{recursive:true,force:true,maxRetries:10,retryDelay:100});await rm(entry,{force:true});await rm(module,{force:true});
 }

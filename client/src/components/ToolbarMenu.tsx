@@ -100,13 +100,15 @@ export default function ToolbarMenu({ id, label, icon, columns, categories, onCa
   useLayoutEffect(() => {
     const panel = ref.current!;
     const bar = panel.closest<HTMLElement>('.editor-toolbar')!;
+    const workspaceTrigger = visibleMenuTrigger(bar, 'workspace');
     const position = () => {
       const trigger = visibleMenuTrigger(bar, id);
       const parent = panel.offsetParent as HTMLElement | null;
       if (!trigger || !parent) return;
       const zoom = bar.getBoundingClientRect().width / bar.offsetWidth || 1;
       const origin = parent.getBoundingClientRect();
-      const top = bar.getBoundingClientRect().bottom + 3 * zoom;
+      const toolbarBottom = bar.getBoundingClientRect().bottom;
+      const top = Math.max(toolbarBottom, workspaceTrigger?.getBoundingClientRect().bottom ?? toolbarBottom) + 3 * zoom;
       const left = Math.max(5 * zoom, Math.min(trigger.getBoundingClientRect().left, window.innerWidth - (panel.offsetWidth + 5) * zoom));
       panel.style.top = (top - origin.top) / zoom - parent.clientTop + 'px';
       panel.style.left = (left - origin.left) / zoom - parent.clientLeft + 'px';
@@ -114,6 +116,7 @@ export default function ToolbarMenu({ id, label, icon, columns, categories, onCa
     };
     const observer = new ResizeObserver(position);
     observer.observe(bar);
+    if (workspaceTrigger) observer.observe(workspaceTrigger);
     observer.observe(panel);
     position();
     const body = panel.querySelector<HTMLElement>('.command-body')!;

@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { command, encode, Parser, type Frame, stringAt, view } from './protocol';
 import { ToolTransport, type TransportConfig } from './transport';
 export type Target = { system: number; component: number };
@@ -75,7 +76,7 @@ export class Px4Connection {
   async open(config: TransportConfig) {
     this.aborter = new AbortController(); this.parser.reset(); this.peer = undefined; this.pinning = Promise.resolve(); this.lastHeartbeat = 0; this.heartbeatMode = undefined; this.bootTimeMs = undefined;
     await this.transport.open(config);
-    if (this.signal.aborted) throw Error('连接已断开');
+    if (this.signal.aborted) throw Error(uiText("连接已断开", "Connection disconnected"));
     this.timer = setInterval(() => {
       if (!this.lastHeartbeat && config.network?.mode === 'udp' && !config.network.host) { this.onChange(); return; }
       const p = new Uint8Array([0, 0, 0, 0, 6, 8, 0, 4, 3]);
@@ -90,12 +91,12 @@ export class Px4Connection {
   async requestMessage(id: number) { await this.send(76, command(this.target, 512, [id])); }
   wait(predicate: (frame: Frame) => boolean, timeout: number, signal?: AbortSignal): Promise<Frame> {
     return new Promise((resolve, reject) => {
-      if (this.signal.aborted || signal?.aborted) { reject(Error('操作已取消或连接已断开')); return; }
+      if (this.signal.aborted || signal?.aborted) { reject(Error(uiText("操作已取消或连接已断开", "Operation canceled or connection disconnected"))); return; }
       let timer: ReturnType<typeof setTimeout>;
       const clean = () => { unsubscribe(); clearTimeout(timer); this.signal.removeEventListener('abort', abort); signal?.removeEventListener('abort', abort); };
-      const abort = () => { clean(); reject(Error('操作已取消或连接已断开')); };
+      const abort = () => { clean(); reject(Error(uiText("操作已取消或连接已断开", "Operation canceled or connection disconnected"))); };
       const unsubscribe = this.subscribe(frame => { if (predicate(frame)) { clean(); resolve(frame); } });
-      timer = setTimeout(() => { clean(); reject(Error('等待飞控响应超时')); }, timeout);
+      timer = setTimeout(() => { clean(); reject(Error(uiText("等待飞控响应超时", "Waiting for flight response time out."))); }, timeout);
       this.signal.addEventListener('abort', abort, { once: true }); signal?.addEventListener('abort', abort, { once: true });
     });
   }
@@ -104,12 +105,12 @@ export class Px4Connection {
     await this.transport.close(); this.onChange();
   }
 }
-export function aborted(...signals: Array<AbortSignal | undefined>) { if (signals.some(s => s?.aborted)) throw Error('操作已取消或连接已断开'); }
+export function aborted(...signals: Array<AbortSignal | undefined>) { if (signals.some(s => s?.aborted)) throw Error(uiText("操作已取消或连接已断开", "Operation canceled or connection disconnected")); }
 export function delay(ms: number, ...signals: Array<AbortSignal | undefined>): Promise<void> {
   return new Promise((resolve, reject) => {
     try { aborted(...signals); } catch (e) { reject(e); return; }
     const cleanup = () => { signals.forEach(s => s?.removeEventListener('abort', abort)); clearTimeout(timer); };
-    const abort = () => { cleanup(); reject(Error('操作已取消或连接已断开')); };
+    const abort = () => { cleanup(); reject(Error(uiText("操作已取消或连接已断开", "Operation canceled or connection disconnected"))); };
     const timer = setTimeout(() => { cleanup(); resolve(); }, ms); signals.forEach(s => s?.addEventListener('abort', abort, { once: true }));
   });
 }
@@ -131,27 +132,27 @@ export class FtpReader {
       try { response = await waiting; } catch (e) { if (attempt === 3 || signal?.aborted || this.connection.signal.aborted) throw e; continue; }
       if (response.payload[6] === 129) {
         const code = response.payload[15];
-        throw Error(`飞控 FTP ${code === 10 ? '文件或目录不存在' : '拒绝请求'}（错误码 ${code}）`);
+        throw Error(uiText("飞控 FTP {0}（错误码 {1}）", "Flight control FTP {0} (microcode {1})", code === 10 ? '文件或目录不存在' : '拒绝请求', code));
       }
-      if (response.payload[6] !== 128 || response.payload[7] > 239) throw Error('飞控 FTP 响应无效');
+      if (response.payload[6] !== 128 || response.payload[7] > 239) throw Error(uiText("飞控 FTP 响应无效", "Flight Control FTP response invalid"));
       return response.payload;
     }
-    throw Error('飞控 FTP 无响应');
+    throw Error(uiText("飞控 FTP 无响应", "Flight Control FTP no response"));
   }
   async read(uri: string, signal?: AbortSignal): Promise<Uint8Array> {
     // PX4's first path segment (e.g. etc/) is a device directory, not a hostname.
-    const match = uri.match(/^mftp:\/\/(.+)$/); if (!match) throw Error('无效的 MAVLink FTP URI');
-    const path = new TextEncoder().encode(decodeURIComponent(match[1]) + '\0'); if (path.length > 239) throw Error('元数据路径过长');
+    const match = uri.match(/^mftp:\/\/(.+)$/); if (!match) throw Error(uiText("无效的 MAVLink FTP URI", "Invalid MAVLink FTP URI"));
+    const path = new TextEncoder().encode(decodeURIComponent(match[1]) + '\0'); if (path.length > 239) throw Error(uiText("元数据路径过长", "The metadata path is too long"));
     let opened: Uint8Array;
     try { opened = await this.request(4, 0, 0, path, path.length, signal); }
-    catch (error) { throw Error(`无法打开飞控元数据 ${uri}：${error instanceof Error ? error.message : String(error)}`); }
+    catch (error) { throw Error(uiText("无法打开飞控元数据 {0}：{1}", "Could not open flight metadata {0}: {1}", uri, error instanceof Error ? error.message : String(error))); }
     const session = opened[5];
     try {
-      const length = view(opened).getUint32(15, true); if (opened[7] < 4 || length > 16 * 1024 * 1024) throw Error('元数据文件过大或响应无效');
+      const length = view(opened).getUint32(15, true); if (opened[7] < 4 || length > 16 * 1024 * 1024) throw Error(uiText("元数据文件过大或响应无效", "The metadata file is too large or the response is invalid"));
       const file = new Uint8Array(length); let offset = 0;
       while (offset < length) {
         const response = await this.request(5, session, offset, new Uint8Array(), Math.min(239, length - offset), signal), n = response[7];
-        if (!n || n > length - offset) throw Error('元数据传输提前结束'); file.set(response.subarray(15, 15 + n), offset); offset += n;
+        if (!n || n > length - offset) throw Error(uiText("元数据传输提前结束", "The transfer of metadata ends early.")); file.set(response.subarray(15, 15 + n), offset); offset += n;
       }
       return file;
     } finally { await this.request(1, session, 0, new Uint8Array(), 0).catch(() => {}); }

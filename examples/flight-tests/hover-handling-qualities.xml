@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<runscript name="Hover handling qualities / 悬停飞行品质">
+  <use aircraft="current" initialize="current-instance"/>
+  <run start="0" end="180" dt="0.01">
+    <property value="1">test/requirements/hover-handling-qualities</property>
+    <event name="Hover assessment time limit">
+      <condition>simulation/sim-time-sec ge 180</condition>
+      <notify/>
+    </event>
+  </run>
+</runscript>

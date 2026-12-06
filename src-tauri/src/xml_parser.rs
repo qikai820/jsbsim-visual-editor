@@ -483,8 +483,28 @@ fn parse_ground_reactions(
     }
 }
 
+fn parse_propeller_aero(el: &XmlElement) -> Value {
+    let mut settings = json!({});
+    if let Some(coefficient) = find_child(el, "disk-drag-coefficient")
+        .and_then(|value| get_text(value).parse::<f64>().ok()).filter(|value| value.is_finite())
+    {
+        settings["diskDragCoefficient"] = json!(coefficient);
+    }
+    if let Some(element) = find_child(el, "ground-effect") {
+        let mut ground = json!({ "tables": extract_tables(element).0 });
+        if let Some(ratio) = get_attr(element, "max-crossflow-ratio")
+            .and_then(|value| value.parse::<f64>().ok()).filter(|value| value.is_finite())
+        {
+            ground["maxCrossflowRatio"] = json!(ratio);
+        }
+        settings["groundEffect"] = ground;
+    }
+    settings
+}
+
 fn parse_propulsion(
     fdm_config: &XmlElement,
+    aircraft: &mut Value,
     nodes: &mut Vec<Value>,
     edges: &mut Vec<Value>,
     layout: &mut LayoutState,
@@ -495,14 +515,16 @@ fn parse_propulsion(
         None => return,
     };
 
-    let mut _engine_ids: Vec<String> = Vec::new();
+    let mut active_engine_ids: Vec<String> = Vec::new();
     let mut _propeller_ids: Vec<String> = Vec::new();
     let mut _tank_ids: Vec<String> = Vec::new();
 
     // Engines
     let engines = find_children(prop, "engine");
-    for (runtime_index, eng) in engines.iter().enumerate() {
+    for eng in engines {
         let mut eng_params = json!({});
+        if eng.disabled { eng_params["disabled"] = json!(true); }
+        if get_attr(eng, "_editor_inline").is_some() { eng_params["_propulsion_inline"] = json!(true); }
         let inline_name = get_attr(eng, "name").unwrap_or("").to_string();
         if !inline_name.is_empty() {
             eng_params["name"] = json!(inline_name);
@@ -577,7 +599,8 @@ fn parse_propulsion(
         }
 
         let eng_id = layout.next_id();
-        _engine_ids.push(eng_id.clone());
+        let runtime_index = active_engine_ids.len();
+        if !eng.disabled { active_engine_ids.push(eng_id.clone()); }
 
         // Build label
         let eng_type_str = eng_params["engine_type"].as_str().unwrap_or("").to_string();
@@ -626,16 +649,29 @@ fn parse_propulsion(
         if let Some(thruster) = find_child(eng, "thruster") {
             let thruster_file = get_attr(thruster, "file").unwrap_or("").to_string();
             let mut thr_params = json!({});
-            thr_params["_runtime_index"] = json!(runtime_index);
+            if !eng.disabled { thr_params["_runtime_index"] = json!(runtime_index); }
+            if thruster.disabled { thr_params["disabled"] = json!(true); }
 
             if !thruster_file.is_empty() {
+                thr_params["file"] = json!(thruster_file);
                 if let Some(content) = file_map.get(&thruster_file) {
                     if let Ok(thr_root) = parse_xml_tree(content) {
                         extract_element_params(&thr_root, &mut thr_params);
                         thr_params["_source_file"] = json!(thruster_file);
-                        thr_params["file"] = json!(thruster_file);
+                        thr_params["_thruster_kind"] = json!(thr_root.tag);
+                        if thr_root.tag == "propeller" {
+                            thr_params["_propeller_aero_defaults"] = parse_propeller_aero(&thr_root);
+                        }
                     }
                 }
+            }
+            if let Some(definition) = find_child(thruster, "propeller") {
+                thr_params["_thruster_kind"] = json!("propeller");
+                thr_params["_propeller_aero_defaults"] = parse_propeller_aero(definition);
+            }
+            let aero = parse_propeller_aero(thruster);
+            if aero.as_object().is_some_and(|object| !object.is_empty()) {
+                thr_params["propeller_aero"] = aero;
             }
 
             // Inline tables on thruster
@@ -724,11 +760,65 @@ fn parse_propulsion(
         }
     }
 
+    if let Some(battery) = find_children(prop, "battery").into_iter().find(|element| !element.disabled) {
+        let mut config = json!({});
+        for attribute in ["name", "file"] {
+            if let Some(value) = get_attr(battery, attribute).filter(|value| !value.is_empty()) {
+                let decoded = quick_xml::escape::unescape(value)
+                    .map(|text| text.into_owned()).unwrap_or_else(|_| value.to_owned());
+                config[attribute] = json!(decoded);
+            }
+        }
+        if get_attr(battery, "_editor_inline").is_some() {
+            config["inline"] = json!(true);
+        }
+        for (tag, key) in [
+            ("capacity-ah", "capacityAh"),
+            ("empty-voltage-v", "emptyVoltageV"),
+            ("full-voltage-v", "fullVoltageV"),
+            ("initial-soc", "initialSoc"),
+            ("internal-resistance-ohm", "internalResistanceOhm"),
+            ("discharge-c-rate", "dischargeCRate"),
+        ] {
+            if let Some(value) = find_child(battery, tag)
+                .and_then(|element| get_text(element).parse::<f64>().ok())
+                .filter(|value| value.is_finite())
+            {
+                config[key] = json!(value);
+            }
+        }
+        aircraft["battery"] = config;
+    }
+
+    let mut coaxial_pairs = Vec::new();
+    for pair in find_children(prop, "coaxial-pair").into_iter().filter(|pair| !pair.disabled) {
+        let engine_id = |attribute| get_attr(pair, attribute)
+            .and_then(|index| index.parse::<usize>().ok())
+            .and_then(|index| active_engine_ids.get(index));
+        let (Some(first), Some(second)) = (engine_id("first"), engine_id("second")) else { continue };
+        let mut config = json!({
+            "firstEngineId": first,
+            "secondEngineId": second,
+            "tables": extract_tables(pair).0
+        });
+        for (attribute, key) in [("strength", "strength"), ("max-flow-ratio", "maxFlowRatio")] {
+            if let Some(value) = get_attr(pair, attribute)
+                .and_then(|value| value.parse::<f64>().ok()).filter(|value| value.is_finite())
+            {
+                config[key] = json!(value);
+            }
+        }
+        if get_attr(pair, "_editor_inline").is_some() { config["inline"] = json!(true); }
+        coaxial_pairs.push(config);
+    }
+    if !coaxial_pairs.is_empty() { aircraft["coaxialPairs"] = json!(coaxial_pairs); }
+
     // Standalone thrusters
     let thrusters = find_children(prop, "thruster");
     for thr in &thrusters {
         let file = get_attr(thr, "file").unwrap_or("").to_string();
         let mut params = json!({});
+        if get_attr(thr, "_editor_inline").is_some() { params["_propulsion_inline"] = json!(true); }
 
         if !file.is_empty() {
             if let Some(content) = file_map.get(&file) {
@@ -789,6 +879,7 @@ fn parse_propulsion(
     let tanks = find_children(prop, "tank");
     for tank in &tanks {
         let mut params = json!({});
+        if get_attr(tank, "_editor_inline").is_some() { params["_propulsion_inline"] = json!(true); }
         let name = get_attr(tank, "name").unwrap_or("").to_string();
         if !name.is_empty() {
             params["name"] = json!(name);
@@ -1263,6 +1354,11 @@ fn parse_output(fdm_config: &XmlElement, nodes: &mut Vec<Value>, layout: &mut La
         let mut params = json!({});
         params["name"] = json!(get_attr(out, "name").unwrap_or("localhost"));
         params["type"] = json!(get_attr(out, "type").unwrap_or("SOCKET"));
+        if get_attr(out, "type") == Some("HIL_SENSOR") {
+            if let Some(rotation) = get_attr(out, "imu_rotation") {
+                params["imu_rotation"] = json!(rotation.trim());
+            }
+        }
         let is_uavcan = get_attr(out, "type") == Some("UAVCAN");
         let is_serial_hil = get_attr(out, "transport") == Some("SERIAL") &&
             matches!(get_attr(out, "type"), Some("HIL_SENSOR") | Some("HIL_GPS")) &&
@@ -1322,6 +1418,7 @@ fn parse_output(fdm_config: &XmlElement, nodes: &mut Vec<Value>, layout: &mut La
                         "hil_imu_gyro_x", "hil_imu_gyro_y", "hil_imu_gyro_z",
                         "hil_imu_mag_x", "hil_imu_mag_y", "hil_imu_mag_z",
                         "hil_pressure_abs", "hil_pressure_diff", "hil_pressure_alt",
+                        "hil_temperature",
                     ].iter().zip(&prop_names) {
                         params[*key] = json!(property);
                     }
@@ -1411,6 +1508,12 @@ fn parse_input(fdm_config: &XmlElement, nodes: &mut Vec<Value>, layout: &mut Lay
         let is_serial_hil = get_attr(input, "transport") == Some("SERIAL") &&
             get_attr(input, "type") == Some("HIL_ACTUATOR_CONTROLS") &&
             get_attr(input, "editor_module") != Some("input");
+        if get_attr(input, "type") == Some("HIL_ACTUATOR_CONTROLS") {
+            for key in ["latency_rx_gap_ms", "latency_probe_axis",
+                        "latency_probe_positive_channel", "latency_probe_negative_channel"] {
+                if let Some(value) = get_attr(input, key) { params[key] = json!(value); }
+            }
+        }
         if matches!(get_attr(input, "transport"), Some("SERIAL") | Some("AUTO")) {
             params["transport"] = json!(get_attr(input, "transport").unwrap());
             for key in ["device", "baud"] {
@@ -1420,6 +1523,9 @@ fn parse_input(fdm_config: &XmlElement, nodes: &mut Vec<Value>, layout: &mut Lay
         if is_serial_hil {
             for key in ["device", "baud", "data_bits", "parity", "stop_bits", "flow_control", "mavlink_version"] {
                 if let Some(value) = get_attr(input, key) { params[key] = json!(value); }
+            }
+            if let Some(rate) = params.get("rate").cloned() {
+                params["actuator_rate"] = rate;
             }
             params["actuator_properties"] = json!(properties.join(","));
             if let Some(existing) = nodes.iter_mut().find(|node|
@@ -1812,6 +1918,15 @@ fn resolve_section_files(
                                 // without this, the signal flow is parsed but
                                 // later treated as part of the main model.
                                 merged.attrs.insert("file".to_string(), file.to_string());
+                                if *section == "propulsion" {
+                                    // The runtime reads inline engine declarations before the file.
+                                    let mut children = child.children.clone();
+                                    for inline in &mut children {
+                                        inline.attrs.insert("_editor_inline".into(), "1".into());
+                                    }
+                                    children.append(&mut merged.children);
+                                    merged.children = children;
+                                }
                                 new_children.push(merged);
                                 continue;
                             }
@@ -1890,7 +2005,7 @@ pub fn parse_xml(xml: &str, file_map: &HashMap<String, String>) -> Result<Value,
     parse_metrics(&fdm_config, &mut nodes, &mut layout);
     parse_mass_balance(&fdm_config, &mut nodes, &mut layout);
     parse_ground_reactions(&fdm_config, &mut nodes, &mut layout);
-    parse_propulsion(&fdm_config, &mut nodes, &mut edges, &mut layout, file_map);
+    parse_propulsion(&fdm_config, &mut aircraft, &mut nodes, &mut edges, &mut layout, file_map);
     parse_component_section(
         &fdm_config,
         &mut nodes,
@@ -1966,6 +2081,12 @@ pub fn parse_xml(xml: &str, file_map: &HashMap<String, String>) -> Result<Value,
     let main_path = format!("aircraft/{model_name}/{model_name}.xml");
     let mut owned_paths = std::collections::BTreeSet::new();
     owned_paths.insert(main_path.clone());
+    if let Some(section) = find_child(fdm_config_raw, "propulsion") {
+        if let Some(file) = get_attr(section, "file") {
+            let name = if file.to_ascii_lowercase().ends_with(".xml") { file.into() } else { format!("{file}.xml") };
+            owned_paths.insert(format!("aircraft/{model_name}/{name}"));
+        }
+    }
     for node in &mut nodes {
         let data = node.get_mut("data").and_then(|v| v.as_object_mut());
         let Some(data) = data else { continue };
@@ -2088,11 +2209,11 @@ mod ownership_tests {
     #[test]
     fn hil_output_mapping_edits_are_written_to_xml() {
         let xml = r#"<fdm_config name="F450_PX4" version="2.0">
-  <output name="PX4" type="HIL_SENSOR" port="14560" rate="250">
+  <output name="PX4" type="HIL_SENSOR" imu_rotation="0" port="14560" rate="250">
     <property>imu/ax</property><property>imu/ay</property><property>imu/az</property>
     <property>imu/gx</property><property>imu/gy</property><property>imu/gz</property>
     <property>imu/mx</property><property>imu/my</property><property>imu/mz</property>
-    <property>baro/pressure</property><property>aero/qbar</property><property>position/alt</property>
+    <property>baro/pressure</property><property>aero/qbar</property><property>position/alt</property><property>baro/temp</property>
   </output>
   <output name="PX4" type="HIL_GPS" port="14560" rate="10">
     <property>gps/lat</property><property>gps/lon</property><property>gps/alt</property>
@@ -2105,12 +2226,24 @@ mod ownership_tests {
             .filter(|item| item["data"]["componentType"] == "output")
             .collect();
         assert_eq!(outputs[0]["data"]["params"]["hil_pressure_abs"], "baro/pressure");
+        assert_eq!(outputs[0]["data"]["params"]["imu_rotation"], "0");
+        assert_eq!(outputs[0]["data"]["params"]["hil_temperature"], "baro/temp");
         assert_eq!(outputs[1]["data"]["params"]["hil_gps_vd"], "gps/vd");
         outputs[0]["data"]["params"]["hil_pressure_abs"] = json!("baro/new_pressure");
+        outputs[0]["data"]["params"]["imu_rotation"] = json!("6");
+        outputs[1]["data"]["params"]["imu_rotation"] = json!("24");
         outputs[1]["data"]["params"]["hil_gps_vd"] = json!("gps/new_vd");
 
         let saved = crate::xml_generator::generate_xml(&graph).expect("save HIL output");
         assert!(saved.contains("<property>baro/new_pressure</property>"));
+        assert!(saved.contains("<property>baro/temp</property>"));
+        assert!(saved.contains("imu_rotation=\"6\""));
+        assert!(!saved.contains("imu_rotation=\"24\""));
+        let reparsed = parse_xml(&saved, &HashMap::new()).expect("reopen HIL output");
+        let sensor = reparsed["nodes"].as_array().unwrap().iter()
+            .find(|node| node["data"]["params"]["type"] == "HIL_SENSOR").unwrap();
+        assert_eq!(sensor["data"]["params"]["imu_rotation"], "6");
+        assert_eq!(sensor["data"]["params"]["hil_temperature"], "baro/temp");
         assert!(saved.contains("<property>gps/new_vd</property>"));
         assert!(saved.contains("<property>gps/speed</property>"));
         assert!(saved.contains("<property>gps/course</property>"));
@@ -2279,24 +2412,32 @@ mod ownership_tests {
     #[test]
     fn serial_hil_round_trip_merges_three_mavlink_channels() {
         let xml = r#"<fdm_config name="Serial" version="2.0" release="TEST">
-  <input name="PX4" type="HIL_ACTUATOR_CONTROLS" transport="SERIAL" device="/dev/ttyS1" baud="921600"><property>fcs/a</property></input>
-  <output name="PX4" type="HIL_SENSOR" transport="SERIAL" device="/dev/ttyS1" baud="921600" rate="250"><property>sensor/imu/x</property></output>
+  <input name="PX4" type="HIL_ACTUATOR_CONTROLS" transport="SERIAL" device="/dev/ttyS1" baud="921600" rate="200" latency_rx_gap_ms="11" latency_probe_axis="roll" latency_probe_positive_channel="0" latency_probe_negative_channel="2"><property>fcs/a</property></input>
+  <output name="PX4" type="HIL_SENSOR" transport="SERIAL" device="/dev/ttyS1" baud="921600" rate="250" imu_rotation="2"><property>sensor/imu/x</property></output>
   <output name="PX4" type="HIL_GPS" transport="SERIAL" device="/dev/ttyS1" baud="921600" rate="10"><property>sensor/gps/lat</property></output>
 </fdm_config>"#;
         let graph = parse_xml(xml, &HashMap::new()).expect("parse serial HIL");
         let serial = node(&graph, "serial_hil");
         assert_eq!(serial["data"]["params"]["device"], "/dev/ttyS1");
         assert_eq!(serial["data"]["params"]["sensor_rate"], 250.0);
+        assert_eq!(serial["data"]["params"]["imu_rotation"], "2");
         assert_eq!(serial["data"]["params"]["gps_rate"], 10.0);
         assert_eq!(serial["data"]["params"]["actuator_properties"], "fcs/a");
 
         let saved = crate::xml_generator::generate_xml(&graph).expect("save serial HIL");
+        assert_eq!(saved.matches("imu_rotation=\"2\"").count(), 1);
         assert!(saved.contains("type=\"HIL_SENSOR\" transport=\"SERIAL\""));
         assert!(saved.contains("type=\"HIL_GPS\" transport=\"SERIAL\""));
         assert!(saved.contains("type=\"HIL_ACTUATOR_CONTROLS\" transport=\"SERIAL\""));
         let reloaded = parse_xml(&saved, &HashMap::new()).expect("reload serial HIL");
         assert_eq!(reloaded["nodes"].as_array().unwrap().iter()
             .filter(|item| item["data"]["componentType"] == "serial_hil").count(), 1);
+        let params = &node(&reloaded, "serial_hil")["data"]["params"];
+        assert_eq!(params["actuator_rate"], 200.0);
+        assert_eq!(params["latency_rx_gap_ms"], "11");
+        assert_eq!(params["latency_probe_axis"], "roll");
+        assert_eq!(params["latency_probe_positive_channel"], "0");
+        assert_eq!(params["latency_probe_negative_channel"], "2");
     }
 
     #[test]

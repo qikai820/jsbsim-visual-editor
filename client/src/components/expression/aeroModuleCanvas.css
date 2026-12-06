@@ -33,13 +33,13 @@
 .aero-view-nav button:hover, .aero-axis-card:hover { border-color: var(--accent); }
 .aero-view-nav .aero-full-button { margin-left: auto; }
 
-.aero-overview { background-color: #f6f9fd; }
+.aero-overview { background-color: var(--theme-surface, #f6f9fd); }
 .aero-overview {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: clamp(16px, 4vw, 44px);
-  background-image: radial-gradient(#d6e1ee 1px, transparent 1px);
+  background-image: radial-gradient(var(--theme-info-bg, #d6e1ee) 1px, transparent 1px);
   background-size: 18px 18px;
 }
 .aero-overview-heading, .aero-overview-grid { max-width: 780px; margin-inline: auto; }

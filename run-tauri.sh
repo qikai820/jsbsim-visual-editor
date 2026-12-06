@@ -20,6 +20,12 @@ if [ -f "${SCRIPT_DIR}/.toolchains/env.sh" ]; then
   source "${SCRIPT_DIR}/.toolchains/env.sh"
 fi
 
+# WebKitGTK can abort with EGL_NOT_INITIALIZED while creating its GBM display.
+# Use its alternate EGL backend. Set the variable to 0 to re-enable GBM.
+if [[ "$(uname -s)" == Linux ]]; then
+  export WEBKIT_DMABUF_RENDERER_DISABLE_GBM="${WEBKIT_DMABUF_RENDERER_DISABLE_GBM:-1}"
+fi
+
 # Keep the original Tauri entry point, but default it to the external HIL
 # setup: JSBSim is owned by px4-jsbsim-bridge, while this app is the ground
 # station.  All values remain overridable for local-only JSBSim testing.

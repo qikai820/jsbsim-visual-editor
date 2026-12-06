@@ -1,7 +1,7 @@
 import { memo, useContext, useMemo, type CSSProperties } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { AircraftNodeData, ComponentDef } from '../../types';
-import { getComponentDef } from '../../utils/componentDefs';
+import { AIRCRAFT_PROPERTY_INPUT, getComponentDef } from '../../utils/componentDefs';
 import { aircraftCardWidth, aircraftOutlineSize, aircraftPresentation, AIRCRAFT_PIN_REACH } from '../../utils/componentPresentation';
 import { useDiagramNodeInternals } from '../expression/useDiagramNodeInternals';
 import { useLanguage } from '../../i18n';
@@ -33,7 +33,7 @@ function AircraftPorts({ ports, type, isConnectable, sample, directionLabel }: {
     {ports.map(port => <div className="aircraft-pin" key={port.id}>
       {sample
         ? <i className="aircraft-pin-handle" aria-hidden="true" />
-        : <Handle type={type} position={position} id={port.id} isConnectable={isConnectable}
+        : <Handle type={type} position={position} id={port.id} isConnectable={isConnectable && port.id !== AIRCRAFT_PROPERTY_INPUT.id}
             className="aircraft-pin-handle" title={port.label} aria-label={`${directionLabel} · ${port.label}`} />}
       <span className="aircraft-pin-label" title={port.label}>{port.label}</span>
     </div>)}

@@ -1,5 +1,7 @@
 import type { Node } from '@xyflow/react';
 import type { AircraftNodeData, ProjectXmlFile, SubFile, SystemDef } from '../types';
+import { getComponentDef } from './componentDefs';
+import { aircraftComponentName } from './componentPresentation';
 
 export type SignalOriginKind = 'xml-definition' | 'xml-reference' | 'graph-output' | 'graph-input' | 'runtime';
 export interface SignalOrigin { kind: SignalOriginKind; source: string }
@@ -93,11 +95,14 @@ function parsedArray(value: unknown): any[] {
   catch { return []; }
 }
 
-export function indexGraphSignals(nodes: Node<AircraftNodeData>[]): SignalEntry[] {
+export function indexGraphSignals(nodes: Node<AircraftNodeData>[], isZh = true): SignalEntry[] {
   const index = new Map<string, SignalEntry>();
   for (const node of nodes) {
     const params = node.data.params || {};
-    const source = String(params.referencePath || params.source?.path || node.data.label || node.id);
+    const definition = getComponentDef(node.data.componentType);
+    const label = definition && node.data.label === definition.label
+      ? aircraftComponentName(definition, isZh) : node.data.label;
+    const source = String(params.referencePath || params.source?.path || label || node.id);
     for (const key of ['channels', 'topLevelItems', 'coefficients']) {
       const entries = parsedArray(params[key]);
       if (key === 'channels') entries.forEach(channel => collectItems(index, channel?.items || [], source));
@@ -125,9 +130,9 @@ export function mergeSignalIndexes(...groups: SignalEntry[][]): SignalEntry[] {
   return [...index.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
 
-export function runtimeSignalIndex(paths: string[]): SignalEntry[] {
+export function runtimeSignalIndex(paths: string[], isZh = true): SignalEntry[] {
   const index = new Map<string, SignalEntry>();
-  paths.forEach(path => add(index, path, 'runtime', '已发现属性缓存'));
+  paths.forEach(path => add(index, path, 'runtime', isZh ? '已发现属性缓存' : 'Discovered Property Cache'));
   return [...index.values()];
 }
 

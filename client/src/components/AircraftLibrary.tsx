@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useState, useEffect, useRef } from 'react';
 import {
   getAircraftLibrary, loadAircraft, simListTests, ftpDownloadScript, ftpListEngineCatalog,
@@ -24,10 +25,10 @@ interface AircraftEntry {
 }
 
 const TYPE_INFO: Record<string, { icon: string; label: string; color: string }> = {
-  fixed_wing: { icon: '🛩️', label: '固定翼', color: '#3b82f6' },
-  multirotor: { icon: '🚁', label: '多旋翼', color: '#10b981' },
-  helicopter: { icon: '🚀', label: '直升机', color: '#f59e0b' },
-  rocket: { icon: '🚀', label: '火箭', color: '#ef4444' },
+  fixed_wing: { icon: '🛩️', get label() { return uiText("固定翼", "Fixed wing"); }, color: '#3b82f6' },
+  multirotor: { icon: '🚁', get label() { return uiText("多旋翼", "Multiple Wings"); }, color: '#10b981' },
+  helicopter: { icon: '🚀', get label() { return uiText("直升机", "Helicopter"); }, color: '#f59e0b' },
+  rocket: { icon: '🚀', get label() { return uiText("火箭", "Rocket."); }, color: '#ef4444' },
 };
 
 interface Props {
@@ -51,7 +52,7 @@ function waitForModelLoad<T>(request: Promise<T>, stage: string, signal: AbortSi
     const abort = () => { cleanup(); reject(new DOMException('已取消加载', 'AbortError')); };
     const timer = window.setTimeout(() => {
       cleanup();
-      reject(new Error(`${stage}超过 90 秒，请检查仿真机连接后重试`));
+      reject(new Error(uiText("{0}超过 90 秒，请检查仿真机连接后重试", "{0} in more than 90 seconds. Check the simulator connection and try again.", stage)));
     }, 90_000);
     signal.addEventListener('abort', abort, { once: true });
     request.then(
@@ -123,9 +124,9 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
       } catch (err: any) {
         if (!active) return;
         console.error(err);
-        const message = err?.message || String(err) || '无法读取 NuttX 模型库';
+        const message = err?.message || String(err) || uiText("无法读取 NuttX 模型库", "Unable to read NuttX model library");
         setLoadError(message.includes('USB file response timed out')
-          ? `${message}。可在“本地配置 → 仿真机通讯”切换到“网络”，然后重新打开模型库。`
+          ? uiText("{0}。可在“本地配置 → 仿真机通讯”切换到“网络”，然后重新打开模型库。", "{0}. You can switch to \"Network\" for Local Configure Simulator Communications, and then reopen the model library.", message)
           : message);
         setLoading(false);
         return;
@@ -163,7 +164,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
     try {
       const result = await ftpDownloadScript(entry.file || entry.name);
       const documentXml = new DOMParser().parseFromString(result.xml, 'application/xml');
-      if (documentXml.querySelector('parsererror')) throw new Error('XML 解析失败');
+      if (documentXml.querySelector('parsererror')) throw new Error(uiText("XML 解析失败", "XML Parsing Failed"));
       const use = documentXml.querySelector('use'); const run = documentXml.querySelector('run');
       const detail = { ...entry, aircraft: use?.getAttribute('aircraft') || '未声明', initialize: use?.getAttribute('initialize') || '默认', start: run?.getAttribute('start') || '0', end: run?.getAttribute('end') || '未设置', dt: run?.getAttribute('dt') || '未设置', events: documentXml.querySelectorAll('event').length };
       setScripts(current => current.map(item => item.path === entry.path ? detail : item));
@@ -212,15 +213,15 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
   const createFleetGroup = () => {
     const slots = normalizeFleetSlots(currentFleetSlots);
     if (!fleetSlotIds(slots).some(id => slots[id])) {
-      alert('请先在多机仿真页面为至少一个实例选择模型');
+      alert(uiText("请先在多机仿真页面为至少一个实例选择模型", "Select a model for at least one instance first on a multiple machine simulation page"));
       return;
     }
-    const input = window.prompt('模型组名称', `模型组 ${fleetGroups.length + 1}`);
+    const input = window.prompt(uiText("模型组名称", "Model Group Name"), uiText("模型组 {0}", "Model Group {0}", fleetGroups.length + 1));
     if (input === null) return;
     const name = input.trim();
-    if (!name) { alert('模型组名称不能为空'); return; }
+    if (!name) { alert(uiText("模型组名称不能为空", "Model group name cannot be empty")); return; }
     if (fleetGroups.some(item => item.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
-      alert('模型组名称已存在'); return;
+      alert(uiText("模型组名称已存在", "Model group name already exists")); return;
     }
     const created = { id: `fleet-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name, slots,
       initialOverrides: normalizeFleetInitialOverrides(currentFleetInitialOverrides),
@@ -229,19 +230,19 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
     setSelectedFleetGroup(created);
   };
   const renameFleetGroup = (entry: FleetModelGroup) => {
-    const input = window.prompt('重命名模型组', entry.name);
+    const input = window.prompt(uiText("重命名模型组", "Rename Model Group"), entry.name);
     if (input === null) return;
     const name = input.trim();
-    if (!name) { alert('模型组名称不能为空'); return; }
+    if (!name) { alert(uiText("模型组名称不能为空", "Model group name cannot be empty")); return; }
     if (fleetGroups.some(item => item.id !== entry.id && item.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
-      alert('模型组名称已存在'); return;
+      alert(uiText("模型组名称已存在", "Model group name already exists")); return;
     }
     persistFleetGroups(fleetGroups.map(item => item.id === entry.id ? { ...item, name } : item));
   };
   const updateFleetGroup = (entry: FleetModelGroup) => {
     const slots = normalizeFleetSlots(currentFleetSlots);
     if (!fleetSlotIds(slots).some(id => slots[id])) {
-      alert('当前编组没有已绑定模型的实例');
+      alert(uiText("当前编组没有已绑定模型的实例", "There are no instances of binding models in the current grouping"));
       return;
     }
     const updated = { ...entry, slots,
@@ -251,7 +252,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
     setSelectedFleetGroup(updated);
   };
   const deleteFleetGroup = (entry: FleetModelGroup) => {
-    if (!window.confirm(`从本机模型库删除「${entry.name}」？`)) return;
+    if (!window.confirm(uiText("从本机模型库删除「{0}」？", "Delete \"{0}\" from the machine model library?", entry.name))) return;
     persistFleetGroups(fleetGroups.filter(item => item.id !== entry.id));
     setSelectedFleetGroup(null);
   };
@@ -264,30 +265,30 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
     setUserScripts(next);
   };
   const renameUserModel = (aircraft: AircraftEntry) => {
-    const input = window.prompt('重命名用户模型', aircraft.name);
+    const input = window.prompt(uiText("重命名用户模型", "Rename User Model"), aircraft.name);
     if (input === null) return;
     const name = input.trim();
-    if (!name) { alert('用户模型名称不能为空'); return; }
+    if (!name) { alert(uiText("用户模型名称不能为空", "User model name cannot be empty")); return; }
     if (userModels.some(item => item.id !== aircraft.id && item.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
-      alert('用户模型名称已存在'); return;
+      alert(uiText("用户模型名称已存在", "User model name already exists")); return;
     }
     const renamed = { ...aircraft, name };
     saveUserModels(userModels.map(item => item.id === aircraft.id ? renamed : item));
     setSelected(renamed);
   };
   const deleteUserModel = (aircraft: AircraftEntry) => {
-    if (!window.confirm(`从用户模型库删除「${aircraft.name}」？\n\n仅删除本机库中的条目，不会删除 NuttX 上的原始模型。`)) return;
+    if (!window.confirm(uiText("从用户模型库删除「{0}」？\n\n仅删除本机库中的条目，不会删除 NuttX 上的原始模型。", "Delete \"{0}\" from the user model library? Only entries in this hangar will be deleted, and the original model on Nutx will not be removed.", aircraft.name))) return;
     saveUserModels(userModels.filter(item => item.id !== aircraft.id));
     setSelected(null);
   };
   const renameUserScript = (script: ScriptEntry) => {
-    const input = window.prompt('重命名用户脚本', (script.name || script.file).replace(/\.xml$/i, ''));
+    const input = window.prompt(uiText("重命名用户脚本", "Rename user script"), (script.name || script.file).replace(/\.xml$/i, ''));
     if (input === null) return;
     const name = input.trim().replace(/\.xml$/i, '').trim();
-    if (!name) { alert('用户脚本名称不能为空'); return; }
+    if (!name) { alert(uiText("用户脚本名称不能为空", "User script name cannot be empty")); return; }
     const filename = `${name}.xml`;
     if (userScripts.some(item => item.path !== script.path && item.name.toLocaleLowerCase() === filename.toLocaleLowerCase())) {
-      alert('用户脚本名称已存在'); return;
+      alert(uiText("用户脚本名称已存在", "User script name already exists")); return;
     }
     const renamed = { ...script, name: filename };
     saveUserScripts(userScripts.map(item => item.path === script.path ? renamed : item));
@@ -295,19 +296,19 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
   };
   const deleteUserScript = (script: ScriptEntry) => {
     const name = (script.name || script.file).replace(/\.xml$/i, '');
-    if (!window.confirm(`从用户脚本库删除「${name}」？\n\n仅删除本机库中的条目，不会删除 NuttX 上的原始脚本。`)) return;
+    if (!window.confirm(uiText("从用户脚本库删除「{0}」？\n\n仅删除本机库中的条目，不会删除 NuttX 上的原始脚本。", "Remove \"{0}\" from the user script library? Delete only entries in this hangar and not the original script on NuttX.", name))) return;
     saveUserScripts(userScripts.filter(item => item.path !== script.path));
     setSelectedScript(null);
   };
   const copyModel = (aircraft: AircraftEntry) => {
-    const name = window.prompt('请输入用户模型名称', `${aircraft.name} 副本`);
+    const name = window.prompt(uiText("请输入用户模型名称", "Please enter the user model name"), uiText("{0} 副本", "{0} Copy", aircraft.name));
     if (!name?.trim()) return;
     const copy = { ...aircraft, id: `user-${Date.now()}`, name: name.trim(), sourceId: aircraft.sourceId || aircraft.id };
     saveUserModels([...userModels, copy]);
     setGroup('user'); setSelected(copy);
   };
   const copyScript = (script: ScriptEntry) => {
-    const name = window.prompt('请输入用户脚本名称', `${(script.name || script.file).replace(/\.xml$/i, '')} 副本`);
+    const name = window.prompt(uiText("请输入用户脚本名称", "Please enter a user script name"), uiText("{0} 副本", "{0} Copy", (script.name || script.file).replace(/\.xml$/i, '')));
     if (!name?.trim()) return;
     const copy = { ...script, name: `${name.trim()}.xml`, path: `user-script-${Date.now()}`, sourcePath: script.sourcePath || script.path };
     saveUserScripts([...userScripts, copy]);
@@ -320,11 +321,11 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
     loadController.current = controller;
     setModelLoadError('');
     setLoadingAircraft(true);
-    setLoadStage('读取模型文件');
+    setLoadStage(uiText("读取模型文件", "Read Model File"));
     try {
       const data = await waitForModelLoad(loadAircraft(aircraft.sourceId || aircraft.id, controller.signal), '读取模型文件', controller.signal);
       if (controller.signal.aborted) return;
-      setLoadStage('读取附加配置并导入画布');
+      setLoadStage(uiText("读取附加配置并导入画布", "Read additional configuration and import canvass"));
       await waitForModelLoad(Promise.resolve().then(() => {
         if (!controller.signal.aborted) return onLoad(data, controller.signal);
       }), '读取附加配置并导入画布', controller.signal);
@@ -339,7 +340,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
       controller.abort();
       if (!cancelled) {
         const msg = typeof err === 'string' ? err : (err?.message || err?.toString() || '未知错误');
-        setModelLoadError(`加载 ${aircraft.name} 失败：${msg}`);
+        setModelLoadError(uiText("加载 {0} 失败：{1}", "Load {0} Failed: {1}", aircraft.name, msg));
       }
     } finally {
       if (loadController.current === controller) {
@@ -362,19 +363,19 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
     <div className="wizard-overlay" onPointerDown={event => { if (event.target === event.currentTarget) closeLibrary(); }}>
       <div className="library-modal" onClick={e => e.stopPropagation()}>
         <div className="library-header">
-          <h2>📚 模型与脚本库</h2>
-          <span className="library-count">{library.length} 个模型 · {fleetGroups.length} 个多机模型组 · {scripts.length} 个脚本 · {engineFiles.length} 个发动机 · {propellerFiles.length} 个螺旋桨</span>
+          <h2>{uiText("📚 模型与脚本库", "Models and Scripts")}</h2>
+          <span className="library-count">{library.length}{uiText(" 个模型 · ", " A model... ")}{fleetGroups.length}{uiText(" 个多机模型组 · ", " A multi-machine model group. ")}{scripts.length}{uiText(" 个脚本 · ", " A script. ")}{engineFiles.length}{uiText(" 个发动机 · ", " It's an engine. ")}{propellerFiles.length}{uiText(" 个螺旋桨", " A propeller.")}</span>
           <button className="wizard-close" onClick={closeLibrary}>✕</button>
         </div>
 
         {modelLoadError && <div className="library-load-error" role="alert">{modelLoadError}</div>}
 
-        <div className="library-resource-tabs"><button className={tab === 'models' && group === 'nuttx' ? 'active' : ''} onClick={() => selectResource('models', 'nuttx')}>🛩️ NuttX 模型库 <b>{library.length}</b></button><button className={tab === 'fleet' ? 'active' : ''} onClick={() => selectResource('fleet', 'user')}>🛩️ 多机模型组 <b>{fleetGroups.length}</b></button><button className={tab === 'scripts' && group === 'nuttx' ? 'active' : ''} onClick={() => selectResource('scripts', 'nuttx')}>📋 NuttX 脚本库 <b>{scripts.length}</b></button><button className={tab === 'engines' ? 'active' : ''} onClick={() => selectResource('engines', 'nuttx')}>⚙️ 发动机/电机库 <b>{engineFiles.length}</b></button><button className={tab === 'propellers' ? 'active' : ''} onClick={() => selectResource('propellers', 'nuttx')}>🌀 螺旋桨库 <b>{propellerFiles.length}</b></button><button className={tab === 'models' && group === 'user' ? 'active' : ''} onClick={() => selectResource('models', 'user')}>👤 用户模型 <b>{userModels.length}</b></button><button className={tab === 'scripts' && group === 'user' ? 'active' : ''} onClick={() => selectResource('scripts', 'user')}>👤 用户脚本 <b>{userScripts.length}</b></button></div>
+        <div className="library-resource-tabs"><button className={tab === 'models' && group === 'nuttx' ? 'active' : ''} onClick={() => selectResource('models', 'nuttx')}>{uiText("🛩️ NuttX 模型库 ", "NuttX Model Library ")}<b>{library.length}</b></button><button className={tab === 'fleet' ? 'active' : ''} onClick={() => selectResource('fleet', 'user')}>{uiText("🛩️ 多机模型组 ", "Multi-Aircraft Model Groups ")}<b>{fleetGroups.length}</b></button><button className={tab === 'scripts' && group === 'nuttx' ? 'active' : ''} onClick={() => selectResource('scripts', 'nuttx')}>{uiText("📋 NuttX 脚本库 ", "NuttX Script Library ")}<b>{scripts.length}</b></button><button className={tab === 'engines' ? 'active' : ''} onClick={() => selectResource('engines', 'nuttx')}>{uiText("⚙️ 发动机/电机库 ", "Engine and Motor Library ")}<b>{engineFiles.length}</b></button><button className={tab === 'propellers' ? 'active' : ''} onClick={() => selectResource('propellers', 'nuttx')}>{uiText("🌀 螺旋桨库 ", "Propeller Library ")}<b>{propellerFiles.length}</b></button><button className={tab === 'models' && group === 'user' ? 'active' : ''} onClick={() => selectResource('models', 'user')}>{uiText("👤 用户模型 ", "User Models ")}<b>{userModels.length}</b></button><button className={tab === 'scripts' && group === 'user' ? 'active' : ''} onClick={() => selectResource('scripts', 'user')}>{uiText("👤 用户脚本 ", "User Scripts ")}<b>{userScripts.length}</b></button></div>
         <div className="library-toolbar">
           <input
             type="text"
             className="library-search"
-            placeholder={tab === 'fleet' ? '🔍 搜索模型组名称...' : tab === 'models' ? '🔍 搜索模型名称...' : tab === 'scripts' ? '🔍 搜索脚本名称...' : '🔍 搜索文件名称...'}
+            placeholder={tab === 'fleet' ? uiText("🔍 搜索模型组名称...", "Search model groups…") : tab === 'models' ? uiText("🔍 搜索模型名称...", "Search models…") : tab === 'scripts' ? uiText("🔍 搜索脚本名称...", "Search scripts…") : uiText("🔍 搜索文件名称...", "Search files…")}
             value={search}
             onChange={e => setSearch(e.target.value)}
           />
@@ -385,11 +386,11 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
                 className={`library-filter-btn ${typeFilter === type ? 'active' : ''}`}
                 onClick={() => setTypeFilter(type)}
               >
-                {type === 'all' ? '📋' : TYPE_INFO[type]?.icon} {type === 'all' ? '全部' : TYPE_INFO[type]?.label} ({count})
+                {type === 'all' ? '📋' : TYPE_INFO[type]?.icon} {type === 'all' ? uiText("全部", "All") : TYPE_INFO[type]?.label} ({count})
               </button>
             ))}
           </div>}
-          {tab === 'fleet' && <button className="library-fleet-create" onClick={createFleetGroup}>＋ 保存当前编组为模型组</button>}
+          {tab === 'fleet' && <button className="library-fleet-create" onClick={createFleetGroup}>{uiText("＋ 保存当前编组为模型组", "+ Save the current grouping as a model group")}</button>}
         </div>
 
         <div className="library-body">
@@ -398,13 +399,13 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
               visibleFleetGroups.length ?
                 visibleFleetGroups.map(item =>
                   <div key={item.id} className={`library-item ${activeFleetGroup?.id === item.id ? 'selected' : ''}`} onClick={() => setSelectedFleetGroup(item)}>
-                    <span className="library-item-icon">🛩️</span><div className="library-item-info"><div className="library-item-name">{item.name}</div><div className="library-item-meta"><span>{fleetSlotIds(item.slots).filter(id => item.slots[id]).length} 架模型</span><span>· 本机保存</span></div></div>
-                  </div>) : <div className="library-loading">{search ? '没有找到匹配的模型组' : '暂无模型组，请先在多机仿真页配置槽位，再保存为模型组'}</div>
+                    <span className="library-item-icon">🛩️</span><div className="library-item-info"><div className="library-item-name">{item.name}</div><div className="library-item-meta"><span>{fleetSlotIds(item.slots).filter(id => item.slots[id]).length}{uiText(" 架模型", " Frame Model")}</span><span>{uiText("· 本机保存", "• Preservation of the aircraft")}</span></div></div>
+                  </div>) : <div className="library-loading">{search ? uiText("没有找到匹配的模型组", "No matching model group found") : uiText("暂无模型组，请先在多机仿真页配置槽位，再保存为模型组", "No model group for now, please save as model group in multi-mode page configuration slots")}</div>
             ) : loading ? (
-              <div className="library-loading">加载中...</div>
+              <div className="library-loading">{uiText("加载中...", "Loading...")}</div>
             ) : tab === 'models' && visibleModels.length === 0 ? (
               <div className="library-loading">
-                {loadError ? `NuttX 模型库加载失败：${loadError}` : '没有找到匹配的飞机'}
+                {loadError ? uiText("NuttX 模型库加载失败：{0}", "NuttX model library load failed: {0}", loadError) : uiText("没有找到匹配的飞机", "No match for the plane.")}
               </div>
             ) : tab === 'models' ? (
               visibleModels.map(a => {
@@ -420,15 +421,15 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
                     <div className="library-item-info">
                       <div className="library-model-title">
                         <div className="library-item-name">{a.name}</div>
-                        {modelVersion && <span className="library-version-badge" title="最新提交版本">{modelVersion}</span>}
+                        {modelVersion && <span className="library-version-badge" title={uiText("最新提交版本", "Latest submission version")}>{modelVersion}</span>}
                       </div>
                       <div className="library-item-meta">
                         <span style={{ color: typeInfo.color }}>{typeInfo.label}</span>
                         {a.author && <span>· {a.author}</span>}
-                        {a.subFileCount > 0 && <span>· {a.subFileCount} 个子文件</span>}
+                        {a.subFileCount > 0 && <span>· {a.subFileCount}{uiText(" 个子文件", " A file.")}</span>}
                       </div>
                     </div>
-                    <span className="library-item-size">{group === 'user' ? '用户' : `${(a.size / 1024).toFixed(0)}K`}</span>
+                    <span className="library-item-size">{group === 'user' ? uiText("用户", "User") : `${(a.size / 1024).toFixed(0)}K`}</span>
                   </div>
                 );
               })
@@ -442,22 +443,22 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
                   <div className="library-item-info">
                     <div className="library-item-name">{(script.name || script.file).replace(/\.xml$/i, '')}</div>
                     <div className="library-item-meta">
-                      <span>{group === 'user' ? '用户脚本' : '测试脚本'}</span>
-                      {script.aircraft && <span>· 模型 {script.aircraft}</span>}
-                      {modelVersion && <span className="library-version-badge" title="关联模型最新提交版本">{modelVersion}</span>}
+                      <span>{group === 'user' ? uiText("用户脚本", "User Script") : uiText("测试脚本", "Test script")}</span>
+                      {script.aircraft && <span>{uiText("· 模型 ", "• Models ")}{script.aircraft}</span>}
+                      {modelVersion && <span className="library-version-badge" title={uiText("关联模型最新提交版本", "Latest submission version of the association model")}>{modelVersion}</span>}
                     </div>
                   </div>
                   <span className="library-item-size">XML</span>
                 </div>;
-              }) : catalogLoading ? <div className="library-loading">发动机/螺旋桨库加载中...</div> : visibleComponents.filter(file => !search || file.toLowerCase().includes(search.toLowerCase())).map(file => <div key={file} className="library-item"><span className="library-item-icon">{tab === 'engines' ? '⚙️' : '🌀'}</span><div className="library-item-info"><div className="library-item-name">{file.replace(/\.xml$/i, '')}</div><div className="library-item-meta"><span>{tab === 'engines' ? '发动机 / 电机' : '螺旋桨'}</span><span>· ROMFS → SD</span></div></div><span className="library-item-size">XML</span></div>)}
+              }) : catalogLoading ? <div className="library-loading">{uiText("发动机/螺旋桨库加载中...", "Loading engines and propellers…")}</div> : visibleComponents.filter(file => !search || file.toLowerCase().includes(search.toLowerCase())).map(file => <div key={file} className="library-item"><span className="library-item-icon">{tab === 'engines' ? '⚙️' : '🌀'}</span><div className="library-item-info"><div className="library-item-name">{file.replace(/\.xml$/i, '')}</div><div className="library-item-meta"><span>{tab === 'engines' ? uiText("发动机 / 电机", "Engine / Motor") : uiText("螺旋桨", "Propeller")}</span><span>· ROMFS → SD</span></div></div><span className="library-item-size">XML</span></div>)}
           </div>
 
           {tab === 'fleet' && activeFleetGroup && <div className="library-detail">
-            <div className="library-detail-header"><span className="library-detail-icon">🛩️</span><div><h3>{activeFleetGroup.name}</h3><span className="library-detail-id">多机模型组 · 本机保存</span></div></div>
-            <p className="library-detail-desc">载入后将替换当前槽位的模型绑定、初始状态和网络覆盖；请在多机仿真页面启动实例。组参数不修改单模型配置。</p>
-            <div className="library-fleet-slots">{fleetSlotIds(activeFleetGroup.slots).map(id => <div key={id}><strong>{id}</strong><span>{activeFleetGroup.slots[id] || '未配置'}{activeFleetGroup.initialOverrides[id] ? ' · 初始状态覆盖' : ''}{activeFleetGroup.networkOverrides[id] ? ' · 网口覆盖' : ''}</span></div>)}</div>
-            <button className="library-load-btn" onClick={() => { if (onLoadFleetGroup?.(activeFleetGroup) !== false) onClose(); }} disabled={!onLoadFleetGroup}>📥 加载此模型组</button>
-            <div className="library-user-actions"><button onClick={() => updateFleetGroup(activeFleetGroup)}>↻ 用当前编组更新</button><button onClick={() => renameFleetGroup(activeFleetGroup)}>✎ 重命名</button><button className="library-delete-btn" onClick={() => deleteFleetGroup(activeFleetGroup)}>删除</button></div>
+            <div className="library-detail-header"><span className="library-detail-icon">🛩️</span><div><h3>{activeFleetGroup.name}</h3><span className="library-detail-id">{uiText("多机模型组 · 本机保存", "Multi-machine model group.")}</span></div></div>
+            <p className="library-detail-desc">{uiText("载入后将替换当前槽位的模型绑定、初始状态和网络覆盖；请在多机仿真页面启动实例。组参数不修改单模型配置。", "Loads the model binding, initial state and network cover that replaces the current slot; start an instance on a multi-mode page. Group parameters do not change the single model configuration.")}</p>
+            <div className="library-fleet-slots">{fleetSlotIds(activeFleetGroup.slots).map(id => <div key={id}><strong>{id}</strong><span>{activeFleetGroup.slots[id] || uiText("未配置", "Unconfigured")}{activeFleetGroup.initialOverrides[id] ? uiText(" · 初始状态覆盖", " • Initial state coverage") : ''}{activeFleetGroup.networkOverrides[id] ? uiText(" · 网口覆盖", " • Net coverage") : ''}</span></div>)}</div>
+            <button className="library-load-btn" onClick={() => { if (onLoadFleetGroup?.(activeFleetGroup) !== false) onClose(); }} disabled={!onLoadFleetGroup}>{uiText("📥 加载此模型组", "Load this model group")}</button>
+            <div className="library-user-actions"><button onClick={() => updateFleetGroup(activeFleetGroup)}>{uiText("↻ 用当前编组更新", "Update with Current Group")}</button><button onClick={() => renameFleetGroup(activeFleetGroup)}>{uiText("✎ 重命名", "Rename")}</button><button className="library-delete-btn" onClick={() => deleteFleetGroup(activeFleetGroup)}>{uiText("删除", "Delete")}</button></div>
           </div>}
           {tab === 'models' && activeModel && (
             <div className="library-detail">
@@ -470,18 +471,18 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
               </div>
               {activeModel.description && <p className="library-detail-desc">{activeModel.description}</p>}
               <div className="library-detail-grid">
-                <div><span>类型</span><strong>{TYPE_INFO[activeModel.type]?.label || activeModel.type}</strong></div>
+                <div><span>{uiText("类型", "Type")}</span><strong>{TYPE_INFO[activeModel.type]?.label || activeModel.type}</strong></div>
                 {activeModel.remote || activeModelVersion
-                  ? <div><span>最新提交版本</span><strong>{activeModelVersion || versionStatus}</strong></div>
-                  : <div><span>XML 版本</span><strong>{activeModel.version || '—'}</strong></div>}
-                <div><span>阶段</span><strong>{activeModel.release || '-'}</strong></div>
-                <div><span>作者</span><strong>{activeModel.author || '-'}</strong></div>
-                <div><span>主文件</span><strong>{activeModel.mainFile}</strong></div>
-                <div><span>文件大小</span><strong>{(activeModel.size / 1024).toFixed(1)} KB</strong></div>
+                  ? <div><span>{uiText("最新提交版本", "Latest submission version")}</span><strong>{activeModelVersion || versionStatus}</strong></div>
+                  : <div><span>{uiText("XML 版本", "XML Version")}</span><strong>{activeModel.version || '—'}</strong></div>}
+                <div><span>{uiText("阶段", "Phase")}</span><strong>{activeModel.release || '-'}</strong></div>
+                <div><span>{uiText("作者", "Author")}</span><strong>{activeModel.author || '-'}</strong></div>
+                <div><span>{uiText("主文件", "Main File")}</span><strong>{activeModel.mainFile}</strong></div>
+                <div><span>{uiText("文件大小", "File Size")}</span><strong>{(activeModel.size / 1024).toFixed(1)} KB</strong></div>
               </div>
               {activeModel.subFiles.length > 0 && (
                 <div className="library-detail-files">
-                  <strong>子文件 ({activeModel.subFileCount}):</strong>
+                  <strong>{uiText("子文件 (", "Subfile (%1) ")}{activeModel.subFileCount}):</strong>
                   <div className="library-file-list">
                     {activeModel.subFiles.map(f => <span key={f} className="library-file-tag">{f}</span>)}
                   </div>
@@ -492,22 +493,20 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
                 onClick={() => handleLoad(activeModel)}
                 disabled={loadingAircraft}
               >
-                {loadingAircraft ? `⏳ ${loadStage}...` : '📥 加载此模型'}
+                {loadingAircraft ? `⏳ ${loadStage}...` : uiText("📥 加载此模型", "Load this model")}
               </button>
-              {loadingAircraft && <button className="library-select-sim-btn" onClick={() => loadController.current?.abort()}>取消加载</button>}
+              {loadingAircraft && <button className="library-select-sim-btn" onClick={() => loadController.current?.abort()}>{uiText("取消加载", "Unload")}</button>}
               {activeModelId && onOpenModelVersions && (activeModel.remote || activeModelVersion) &&
-                <button className="library-select-sim-btn" disabled={loadingAircraft} onClick={() => onOpenModelVersions(activeModelId)}>模型版本历史</button>}
-              {group === 'nuttx' && <button className="library-select-sim-btn" onClick={() => copyModel(activeModel)}>📄 复制到用户模型并重命名</button>}
-              {group === 'user' && <div className="library-user-actions"><button onClick={() => renameUserModel(activeModel)}>✎ 重命名</button><button className="library-delete-btn" onClick={() => deleteUserModel(activeModel)}>删除</button></div>}
+                <button className="library-select-sim-btn" disabled={loadingAircraft} onClick={() => onOpenModelVersions(activeModelId)}>{uiText("模型版本历史", "Model version history")}</button>}
+              {group === 'nuttx' && <button className="library-select-sim-btn" onClick={() => copyModel(activeModel)}>{uiText("📄 复制到用户模型并重命名", "Copy to user model and rename")}</button>}
+              {group === 'user' && <div className="library-user-actions"><button onClick={() => renameUserModel(activeModel)}>{uiText("✎ 重命名", "Rename")}</button><button className="library-delete-btn" onClick={() => deleteUserModel(activeModel)}>{uiText("删除", "Delete")}</button></div>}
               {onSelectForSimulation && (
                 <button
                   className="library-select-sim-btn"
                   onClick={() => { onSelectForSimulation(activeModel.sourceId || activeModel.id); onClose(); }}
                   disabled={loadingAircraft}
-                  title="选择后回到工具栏，点击“开始”运行该 NuttX 模型"
-                >
-                  ▶ 选择为待运行模型
-                </button>
+                  title={uiText("选择后回到工具栏，点击“开始”运行该 NuttX 模型", "Select and then go back to the toolbar and click Start to run the NuttX model")}
+                >{uiText("▶ 选择为待运行模型", "Select as Run Target")}</button>
               )}
             </div>
           )}
@@ -519,25 +518,25 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
                 <span className="library-detail-id">{activeScript.path}</span>
               </div>
             </div>
-            {activeScript.error ? <p className="library-detail-desc">读取失败：{activeScript.error}</p> : <>
+            {activeScript.error ? <p className="library-detail-desc">{uiText("读取失败：", "Can not open message ")}{activeScript.error}</p> : <>
               <div className="library-detail-grid">
-                <div><span>关联模型</span><strong>{activeScript.aircraft || '读取中…'}</strong></div>
+                <div><span>{uiText("关联模型", "Association Model")}</span><strong>{activeScript.aircraft || uiText("读取中…", "Reading…")}</strong></div>
                 {activeScript.aircraft && activeScript.aircraft !== '未声明' && <div>
-                  <span>关联模型最新提交版本</span><strong>{activeScriptModelVersion || versionStatus}</strong>
+                  <span>{uiText("关联模型最新提交版本", "Latest submission version of the association model")}</span><strong>{activeScriptModelVersion || versionStatus}</strong>
                 </div>}
-                <div><span>初始化</span><strong>{activeScript.initialize || '默认'}</strong></div>
-                <div><span>开始时间</span><strong>{activeScript.start || '—'}</strong></div>
-                <div><span>结束时间</span><strong>{activeScript.end || '—'}</strong></div>
-                <div><span>仿真间隔</span><strong>{activeScript.dt || '—'}</strong></div>
-                <div><span>事件数量</span><strong>{activeScript.events ?? '—'}</strong></div>
+                <div><span>{uiText("初始化", "Initialize")}</span><strong>{activeScript.initialize || uiText("默认", "Default")}</strong></div>
+                <div><span>{uiText("开始时间", "Start Time")}</span><strong>{activeScript.start || '—'}</strong></div>
+                <div><span>{uiText("结束时间", "End Time")}</span><strong>{activeScript.end || '—'}</strong></div>
+                <div><span>{uiText("仿真间隔", "Simulate interval")}</span><strong>{activeScript.dt || '—'}</strong></div>
+                <div><span>{uiText("事件数量", "Number of events")}</span><strong>{activeScript.events ?? '—'}</strong></div>
               </div>
-              {group === 'nuttx' && <button className="library-select-sim-btn" onClick={() => copyScript(activeScript)}>📄 复制到用户脚本并重命名</button>}
+              {group === 'nuttx' && <button className="library-select-sim-btn" onClick={() => copyScript(activeScript)}>{uiText("📄 复制到用户脚本并重命名", "Copy to user script and rename")}</button>}
               <button className="library-load-btn" disabled={!activeScript.aircraft || activeScript.aircraft === '未声明'}
-                onClick={() => { onSelectScriptForSimulation?.(activeScript.sourcePath || activeScript.path); onClose(); }}>✎ 打开脚本编辑器</button>
+                onClick={() => { onSelectScriptForSimulation?.(activeScript.sourcePath || activeScript.path); onClose(); }}>{uiText("✎ 打开脚本编辑器", "Open Script Editor")}</button>
             </>}
             {group === 'user' && <div className="library-user-actions">
-              <button onClick={() => renameUserScript(activeScript)}>✎ 重命名</button>
-              <button className="library-delete-btn" onClick={() => deleteUserScript(activeScript)}>删除</button>
+              <button onClick={() => renameUserScript(activeScript)}>{uiText("✎ 重命名", "Rename")}</button>
+              <button className="library-delete-btn" onClick={() => deleteUserScript(activeScript)}>{uiText("删除", "Delete")}</button>
             </div>}
           </div>}
         </div>

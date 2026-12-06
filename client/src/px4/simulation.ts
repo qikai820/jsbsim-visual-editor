@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { aborted, delay, Px4Connection } from './connection';
 import { command, view } from './protocol';
 import { readParameter, writeParameter, type Parameter } from './services';
@@ -28,13 +29,13 @@ function loadBackup(storage: SimulationBackupStore, uid: string): GpsBackup | nu
   const raw = storage.getItem(backupKey(uid));
   if (raw === null) return null;
   const value = JSON.parse(raw) as GpsBackup;
-  if (!value || value.version !== 1 || value.uid !== uid || !Number.isInteger(value.gps1Config) || value.gps1Config < 0 || value.gps1Config > 2147483647) throw Error('此飞控的 GPS 配置备份无效，未修改参数');
+  if (!value || value.version !== 1 || value.uid !== uid || !Number.isInteger(value.gps1Config) || value.gps1Config < 0 || value.gps1Config > 2147483647) throw Error(uiText("此飞控的 GPS 配置备份无效，未修改参数", "The flight-controlled GPS configuration backup is invalid, no arguments modified"));
   return value;
 }
 function assertDisarmed(link: Px4Connection, signal: AbortSignal) {
   aborted(signal, link.signal);
-  if (!link.alive || Date.now() - link.lastHeartbeat > 2500 || link.armed === undefined) throw Error('请等待飞控最新心跳后操作');
-  if (link.armed) throw Error('飞控已解锁，请先上锁后操作');
+  if (!link.alive || Date.now() - link.lastHeartbeat > 2500 || link.armed === undefined) throw Error(uiText("请等待飞控最新心跳后操作", "Please wait for the latest heartbeat of the flight control."));
+  if (link.armed) throw Error(uiText("飞控已解锁，请先上锁后操作", "Disarm the flight controller before continuing."));
 }
 export async function readFlightControllerUid(link: Px4Connection, signal: AbortSignal): Promise<string> {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -49,11 +50,11 @@ export async function readFlightControllerUid(link: Px4Connection, signal: Abort
       // MAVLink 2 hardware UID is used by firmware that leaves the legacy UID empty.
       const uid2 = frame.payload.subarray(60, 78);
       if (uid2.some(byte => byte !== 0)) return Array.from(uid2, b => b.toString(16).padStart(2, '0')).join('');
-      throw Error('飞控未提供硬件标识，无法安全保存和恢复 GPS 配置');
+      throw Error(uiText("飞控未提供硬件标识，无法安全保存和恢复 GPS 配置", "The flight control did not provide a hardware identifier to safely save and restore the GPS configuration"));
     } catch (e) { aborted(signal, link.signal); if (attempt === 2) throw e; }
     finally { control.abort(); signal.removeEventListener('abort', cancel); }
   }
-  throw Error('无法识别飞控硬件');
+  throw Error(uiText("无法识别飞控硬件", "Could not identify flight control hardware"));
 }
 async function readBootTime(link: Px4Connection, signal: AbortSignal): Promise<number> {
   const waiting = link.wait(frame => frame.id === 2 && view(frame.payload).getUint32(8, true) > 0, 1500, signal);
@@ -79,7 +80,7 @@ async function reboot(link: Px4Connection, signal: AbortSignal, checkTarget: () 
     let result: number;
     try { result = (await waiting).payload[2]; }
     catch { aborted(signal); return false; } // ACK can be lost when the USB device restarts.
-    if (result !== 0) throw Error(`飞控拒绝重启（结果 ${result}），请检查后重试`);
+    if (result !== 0) throw Error(uiText("飞控拒绝重启（结果 {0}），请检查后重试", "Flight refused to restart (result {0}), please check and try again", result));
     return true;
   } finally { control.abort(); signal.removeEventListener('abort', cancel); }
 }
@@ -93,7 +94,7 @@ async function rebootAndWait(options: FlightControllerRebootOptions, link: Px4Co
   const sentMonotonic = performance.now();
   progress('正在发送飞控重启指令…');
   const accepted = await reboot(link, signal, () => {
-    if (getLink() !== link) throw Error('飞控连接已变化，未发送重启指令');
+    if (getLink() !== link) throw Error(uiText("飞控连接已变化，未发送重启指令", "Flying connection changed, no restart command sent"));
   });
   progress(accepted ? '飞控已接受重启，等待重新连接…' : '重启回执未收到，正在检查飞控是否重启…');
   const deadline = sentAt + (options.timeoutMs ?? 90000);
@@ -115,10 +116,10 @@ async function rebootAndWait(options: FlightControllerRebootOptions, link: Px4Co
       if (restarted) {
         try {
           progress('飞控已重新连接，正在核实状态…');
-          if (await readFlightControllerUid(current, signal) !== uid) throw Error('重新连接的是另一块飞控，未确认本次重启');
+          if (await readFlightControllerUid(current, signal) !== uid) throw Error(uiText("重新连接的是另一块飞控，未确认本次重启", "The reconnection is another flight control, which does not confirm this restart."));
           if (options.requireBootReset) {
             assertDisarmed(current, signal);
-            if (getLink() !== current) throw Error('重启确认期间飞控连接已变化');
+            if (getLink() !== current) throw Error(uiText("重启确认期间飞控连接已变化", "Flight connection changed during restart confirmation"));
           }
           await verify?.(current);
           return;
@@ -131,12 +132,12 @@ async function rebootAndWait(options: FlightControllerRebootOptions, link: Px4Co
     }
     await delay(250, signal);
   }
-  throw Error('等待飞控重启及状态确认超时，请检查转发链路后重新连接核实' + (lastError ? `：${lastError}` : ''));
+  throw Error(uiText("等待飞控重启及状态确认超时，请检查转发链路后重新连接核实", "Please check the forward link and reconnect it.") + (lastError ? `：${lastError}` : ''));
 }
 
 export async function rebootFlightController(options: FlightControllerRebootOptions): Promise<string> {
   const link = options.getLink();
-  if (!link) throw Error('请先连接飞控');
+  if (!link) throw Error(uiText("请先连接飞控", "Connect a flight controller first."));
   assertDisarmed(link, options.signal);
   options.progress('正在确认飞控身份…');
   const uid = await readFlightControllerUid(link, options.signal);
@@ -147,23 +148,23 @@ export async function rebootFlightController(options: FlightControllerRebootOpti
 export async function switchSimulationMode(options: SimulationSwitchOptions): Promise<string> {
   const { enabled, getLink, getShell, signal, storage, progress, parameter = () => {} } = options;
   const link = getLink(), shell = getShell(), desired = enabled ? 1 : 0;
-  if (!link || !shell) throw Error('请先连接飞控');
+  if (!link || !shell) throw Error(uiText("请先连接飞控", "Connect a flight controller first."));
   assertDisarmed(link, signal);
   progress('正在读取飞控配置…');
   const uid = await readFlightControllerUid(link, signal), hitl = await readParameter(link, 'SYS_HITL', signal);
-  if (hitl.type !== 6) throw Error('SYS_HITL 参数类型不受支持');
+  if (hitl.type !== 6) throw Error(uiText("SYS_HITL 参数类型不受支持", "SYS_HITL parameter type not supported"));
   parameter(hitl);
   const backup = loadBackup(storage, uid);
   if (hitl.value === desired && link.hilEnabled === enabled && (enabled || !backup)) return enabled ? '飞控已处于仿真模式' : '飞控已处于正常模式';
 
   const gps = await readParameter(link, 'GPS_1_CONFIG', signal);
-  if (gps.type !== 6) throw Error('GPS_1_CONFIG 参数类型不受支持');
+  if (gps.type !== 6) throw Error(uiText("GPS_1_CONFIG 参数类型不受支持", "GPS_1_CONFIG parameter type not supported"));
   let restoredGps: number | undefined, gpsNotice = '';
   if (enabled && !backup && !link.hilEnabled) {
     // Persist before touching SYS_HITL; a reload or failed reboot must retain the original port.
     const saved: GpsBackup = { version: 1, uid, gps1Config: gps.value };
     const text = JSON.stringify(saved); storage.setItem(backupKey(uid), text);
-    if (storage.getItem(backupKey(uid)) !== text) throw Error('无法保存 GPS 配置备份，未修改参数');
+    if (storage.getItem(backupKey(uid)) !== text) throw Error(uiText("无法保存 GPS 配置备份，未修改参数", "Could not save GPS configuration backup, no arguments modified"));
   }
   if (!enabled && backup) {
     if (gps.value === 0 || gps.value === backup.gps1Config) {
@@ -189,13 +190,13 @@ export async function switchSimulationMode(options: SimulationSwitchOptions): Pr
     rebootSent = true;
     await rebootAndWait(options, link, uid, async current => {
       const actual = await readParameter(current, 'SYS_HITL', signal); parameter(actual);
-      if (actual.value !== desired || current.hilEnabled !== enabled) throw Error(`重启后模式不符：SYS_HITL=${actual.value}，HIL=${current.hilEnabled ? '开' : '关'}，请检查固件和机型启动配置`);
-      if (restoredGps !== undefined && (await readParameter(current, 'GPS_1_CONFIG', signal)).value !== restoredGps) throw Error('重启后 GPS 端口配置未恢复，请检查机型启动配置');
+      if (actual.value !== desired || current.hilEnabled !== enabled) throw Error(uiText("重启后模式不符：SYS_HITL={0}，HIL={1}，请检查固件和机型启动配置", "Rebooted mode does not match: SYS_HITL={0}, HIL={1}, check solid and machine-type startup configuration", actual.value, current.hilEnabled ? '开' : '关'));
+      if (restoredGps !== undefined && (await readParameter(current, 'GPS_1_CONFIG', signal)).value !== restoredGps) throw Error(uiText("重启后 GPS 端口配置未恢复，请检查机型启动配置", "GPS port configuration not restored after restart. Check machine startup configuration"));
     });
     if (!enabled && backup) storage.removeItem(backupKey(uid));
     return (enabled ? '已进入仿真模式（HITL），飞控重启及模式已确认' : '已退出仿真模式，飞控重启及正常模式已确认') + gpsNotice;
   } catch (e) {
     const detail = e instanceof Error ? e.message : String(e);
-    throw Error(wrote ? `${detail}；飞控参数可能已变更${rebootSent ? '' : '，未发送重启指令'}${backup || (enabled && !link.hilEnabled) ? '，GPS 备份已保留' : ''}` : detail);
+    throw Error(wrote ? uiText("{0}；飞控参数可能已变更{1}{2}", "{0}; flight control parameters may have changed {1} {2}", detail, rebootSent ? '' : '，未发送重启指令', backup || (enabled && !link.hilEnabled) ? '，GPS 备份已保留' : '') : detail);
   }
 }

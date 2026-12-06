@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useEffect, useRef, useState } from 'react';
 
 export default function XmlDiagnosticDialog() {
@@ -24,13 +25,13 @@ export default function XmlDiagnosticDialog() {
   }}>
     <section className="xml-diagnostic-dialog" role="dialog" aria-labelledby="xml-diagnostic-title">
       <header><strong id="xml-diagnostic-title">{diagnostic.title}</strong>
-        <button ref={close} aria-label="关闭诊断" onClick={() => setDiagnostic(null)}>×</button></header>
-      <p>请根据文件路径和行列位置修正 XML，然后重新加载。</p>
+        <button ref={close} aria-label={uiText("关闭诊断", "Close Diagnosis")} onClick={() => setDiagnostic(null)}>×</button></header>
+      <p>{uiText("请根据文件路径和行列位置修正 XML，然后重新加载。", "Please fix XML according to the file path and column position, and then reload.")}</p>
       <pre>{diagnostic.message}</pre>
       <footer><span role="status">{copyStatus}</span><button onClick={async () => {
         try { await navigator.clipboard.writeText(diagnostic.message); setCopyStatus('已复制'); }
         catch { setCopyStatus('复制失败，可直接选择上方文字复制'); }
-      }}>复制诊断</button><button onClick={() => setDiagnostic(null)}>关闭</button></footer>
+      }}>{uiText("复制诊断", "Copy Diagnosis")}</button><button onClick={() => setDiagnostic(null)}>{uiText("关闭", "Close")}</button></footer>
     </section>
   </div>;
 }

@@ -27,7 +27,7 @@ function compact(points: P[]) {
 /** Fixed port leads are deliberately excluded from libavoid's nudging. Split
  * residual coincident tracks here, moving only bends through obstacle-free
  * space and keeping every source/target coordinate unchanged. */
-export function separateSignalTracks(edges: Edge[], nodes: Node[], fixed?: ReadonlyMap<string, P[]>): Edge[] {
+export function separateSignalTracks(edges: Edge[], nodes: Node[], fixed?: ReadonlyMap<string, P[]>, clearance?: number): Edge[] {
   const obstacles = signalObstacles(nodes);
   const occupied: { a: P; b: P; net: string }[] = [];
   const ordered = fixed?.size ? [...edges].sort((a, b) => Number(fixed.has(b.id)) - Number(fixed.has(a.id))) : edges;
@@ -42,7 +42,7 @@ export function separateSignalTracks(edges: Edge[], nodes: Node[], fixed?: Reado
     const others = occupied.filter(s => s.net !== signal);
     const conflicts = (points: P[]) => segments(points).reduce((n, s) =>
       n + others.filter(o => overlap(s.a, s.b, o.a, o.b)).length, 0);
-    const clear = (points: P[]) => signalRouteIsClear(points, edge, obstacles);
+    const clear = (points: P[]) => signalRouteIsClear(points, edge, obstacles, clearance);
     let points = compact(route.points), count = conflicts(points);
     for (let pass = 0; count && pass < 40; pass++) {
       let best: P[] | undefined;

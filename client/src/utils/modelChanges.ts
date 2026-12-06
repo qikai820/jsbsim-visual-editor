@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { modelStorage } from './modelStorage';
 import type { ProjectXmlFile } from '../types';
 import { xmlContentEqual } from './xmlContentEqual';
@@ -8,10 +9,13 @@ export interface ModelProject {
   edges: any[];
   subFiles?: any[];
   xmlFiles?: ProjectXmlFile[];
+  propulsionSourceProjection?: boolean;
 }
 
-const nonXmlTypes = new Set(['scope', 'environment', 'force_moment', 'six_dof']);
-const editorParams = new Set(['layout', 'source', 'referencePath', '_source_file']);
+// The propulsion battery is serialized from aircraft.battery; its canvas card has no XML fields.
+const nonXmlTypes = new Set(['scope', 'environment', 'force_moment', 'six_dof', 'battery']);
+const editorParams = new Set(['layout', 'source', 'referencePath', '_source_file',
+  '_propeller_aero_defaults', '_thruster_kind']);
 
 function stable(value: any): any {
   if (Array.isArray(value)) return value.map(stable);
@@ -64,8 +68,12 @@ export function changedModelPaths(current: ModelProject, baseline: ModelProject,
   for (const id of new Set([...before.keys(), ...after.keys()])) {
     const old = before.get(id), next = after.get(id);
     if (old && next && nodeXmlFingerprint(old) === nodeXmlFingerprint(next)) continue;
-    if (old) paths.add(nodeXmlPath(old, baseline, model));
-    if (next) paths.add(nodeXmlPath(next, current, model));
+    const mountingOnly = old && next && next.data.componentType === 'propeller' &&
+      nodeXmlFingerprint({ ...old, data: { ...old.data, params: {
+        ...old.data.params, propeller_aero: next.data.params.propeller_aero,
+      } } }) === nodeXmlFingerprint(next);
+    if (old && !mountingOnly) paths.add(nodeXmlPath(old, baseline, model));
+    if (next && !mountingOnly) paths.add(nodeXmlPath(next, current, model));
     if (!!old?.data.params?.disabled !== !!next?.data.params?.disabled) paths.add(main);
     // File-backed modules also have declarations / mounting data in the main
     // model. The XML delta later removes candidates whose content is unchanged.
@@ -143,7 +151,7 @@ export function restoreModelBaseline(current: ModelProject, baseline: ModelProje
   restored.xmlFiles = restored.xmlFiles?.map(file => {
     const live = current.xmlFiles?.find(candidate => candidate.path === file.path);
     const source = file.currentXml || file.originalXml || live?.originalXml;
-    if (!source) throw new Error(`无法恢复 ${file.path}：缺少原始 XML，请重新加载模型。`);
+    if (!source) throw new Error(uiText("无法恢复 {0}：缺少原始 XML，请重新加载模型。", "Could not restore {0}: The original XML is missing, please reload the model.", file.path));
     return { ...file, originalXml: source, currentXml: source, dirty: false };
   });
   return restored;

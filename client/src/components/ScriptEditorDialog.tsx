@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import SignalPathInput from './SignalPathInput';
@@ -29,11 +30,11 @@ interface Props {
 }
 
 const parameters = [
-  { key: 'aircraft', label: '模型', placeholder: '机型名称', time: false },
-  { key: 'initialize', label: '初始化', placeholder: '默认初始化', time: false },
-  { key: 'start', label: '起始时间', placeholder: '未设置', time: true },
-  { key: 'end', label: '结束时间', placeholder: '未设置', time: true },
-  { key: 'dt', label: '步长 Δt', placeholder: '未设置', time: true },
+  { key: 'aircraft', get label() { return uiText("模型", "Model"); }, get placeholder() { return uiText("机型名称", "Type Name"); }, time: false },
+  { key: 'initialize', get label() { return uiText("初始化", "Initialize"); }, get placeholder() { return uiText("默认初始化", "Default Initialization"); }, time: false },
+  { key: 'start', get label() { return uiText("起始时间", "Start Time"); }, get placeholder() { return uiText("未设置", "Not set"); }, time: true },
+  { key: 'end', get label() { return uiText("结束时间", "End Time"); }, get placeholder() { return uiText("未设置", "Not set"); }, time: true },
+  { key: 'dt', get label() { return uiText("步长 Δt", "Step length"); }, get placeholder() { return uiText("未设置", "Not set"); }, time: true },
 ] as const;
 
 const operators = [
@@ -89,22 +90,22 @@ export default function ScriptEditorDialog({ value, variables, onChange, onSave,
 
   return createPortal(
     <div className="script-editor-overlay">
-      <div className="script-editor-modal" role="dialog" aria-label="测试脚本逻辑" onClick={event => event.stopPropagation()}>
+      <div className="script-editor-modal" role="dialog" aria-label={uiText("测试脚本逻辑", "Test script logic")} onClick={event => event.stopPropagation()}>
         <header className="script-editor-head">
           <div className="script-editor-heading">
-            <h2>测试脚本逻辑</h2>
+            <h2>{uiText("测试脚本逻辑", "Test script logic")}</h2>
             <code title={value.name}>{value.name}</code>
           </div>
           <div className="script-editor-toolbar">
             <button type="button" className="script-editor-save" disabled={saving} onClick={save}>
-              {saving ? '正在上传…' : '保存到仿真机'}
+              {saving ? uiText("正在上传…", "Uploading...") : uiText("保存到仿真机", "Save to Simulator")}
             </button>
-            <button type="button" className="script-icon-button" aria-label="关闭脚本编辑器" title="关闭" onClick={onClose}>×</button>
+            <button type="button" className="script-icon-button" aria-label={uiText("关闭脚本编辑器", "Close Script Editor")} title={uiText("关闭", "Close")} onClick={onClose}>×</button>
           </div>
         </header>
-        {saveError && <div className="script-editor-save-error" role="alert">保存失败：{saveError}</div>}
+        {saveError && <div className="script-editor-save-error" role="alert">{uiText("保存失败：", "Save failed: ")}{saveError}</div>}
 
-        <section className="script-editor-summary" aria-label="仿真参数">
+        <section className="script-editor-summary" aria-label={uiText("仿真参数", "Simulation Parameters")}>
           {parameters.map(({ key, label, placeholder, time }) => (
             <label key={key} className={time ? 'script-parameter-time' : 'script-parameter-model'}>
               <span>{label}{time && <small> / s</small>}</span>
@@ -117,7 +118,7 @@ export default function ScriptEditorDialog({ value, variables, onChange, onSave,
         <div className="script-flow-board">
           <div className="script-flow-timeline">
             <div className="script-flow-stage script-flow-start">
-              <span>开始仿真</span><code>{value.start ? `${value.start} s` : '未设置'}</code>
+              <span>{uiText("开始仿真", "Start Simulation")}</span><code>{value.start ? `${value.start} s` : uiText("未设置", "Not set")}</code>
             </div>
 
             {value.events.map((scriptEvent, eventIndex) => {
@@ -129,54 +130,54 @@ export default function ScriptEditorDialog({ value, variables, onChange, onSave,
 
               return (
                 <article className="script-flow-event" key={eventIndex}>
-                  <span className="script-event-number" aria-label={`事件 ${eventIndex + 1}`}>{eventIndex + 1}</span>
+                  <span className="script-event-number" aria-label={uiText("事件 {0}", "Incident {0}", eventIndex + 1)}>{eventIndex + 1}</span>
                   <header className="script-flow-node-title">
-                    <input ref={eventIndex === value.events.length - 1 ? lastEventName : undefined} aria-label="事件名称"
-                      value={scriptEvent.name} placeholder="事件名称"
+                    <input ref={eventIndex === value.events.length - 1 ? lastEventName : undefined} aria-label={uiText("事件名称", "Event Name")}
+                      value={scriptEvent.name} placeholder={uiText("事件名称", "Event Name")}
                       onChange={event => updateEvent(eventIndex, { name: event.target.value })} />
-                    <button type="button" className="script-icon-button script-delete" aria-label="删除事件" title="删除事件"
+                    <button type="button" className="script-icon-button script-delete" aria-label={uiText("删除事件", "Delete Event")} title={uiText("删除事件", "Delete Event")}
                       onClick={() => onChange({ ...value, events: value.events.filter((_, i) => i !== eventIndex) })}>×</button>
                   </header>
 
                   <div className="script-event-fields">
                     <div className="script-field-row script-flow-condition">
-                      <span className="script-field-label">触发条件</span>
-                      <SignalPathInput inputLabel="条件变量" title={left} value={left} placeholder={variablePlaceholder}
+                      <span className="script-field-label">{uiText("触发条件", "Trigger Condition")}</span>
+                      <SignalPathInput inputLabel={uiText("条件变量", "Conditional variable")} title={left} value={left} placeholder={variablePlaceholder}
                         onChange={path => updateCondition(path, operator, right)} />
-                      <select aria-label="条件运算符" value={selectedOperator?.value || '=='}
+                      <select aria-label={uiText("条件运算符", "Conditional Operators")} value={selectedOperator?.value || '=='}
                         onChange={event => updateCondition(left, event.target.value, right)}>
                         {operators.map(item => <option key={item.value} value={item.value}>{item.symbol}</option>)}
                       </select>
-                      <SignalPathInput className="script-field-value" inputLabel="条件比较值" title={right} value={right} placeholder="数值或信号"
+                      <SignalPathInput className="script-field-value" inputLabel={uiText("条件比较值", "Conditional comparison value")} title={right} value={right} placeholder={uiText("数值或信号", "Value or signal")}
                         onChange={next => updateCondition(left, operator, next)} />
                     </div>
 
                     {scriptEvent.sets.map((set, setIndex) => (
                       <div className="script-field-row" key={`set-${setIndex}`}>
-                        <span className="script-field-label">{setIndex === 0 && '设置变量'}</span>
-                        <SignalPathInput inputLabel="设置变量" title={set.name} value={set.name} placeholder={variablePlaceholder}
+                        <span className="script-field-label">{setIndex === 0 && uiText("设置变量", "Set Variables")}</span>
+                        <SignalPathInput inputLabel={uiText("设置变量", "Set Variables")} title={set.name} value={set.name} placeholder={variablePlaceholder}
                           onChange={name => updateEvent(eventIndex, {
                             sets: scriptEvent.sets.map((item, i) => i === setIndex ? { ...item, name } : item),
                           })} />
                         <span className="script-field-equals" aria-hidden="true">=</span>
-                        <SignalPathInput className="script-field-value" inputLabel="设置值" title={set.value} value={set.value} placeholder="数值或信号"
+                        <SignalPathInput className="script-field-value" inputLabel={uiText("设置值", "Set Value")} title={set.value} value={set.value} placeholder={uiText("数值或信号", "Value or signal")}
                           onChange={next => updateEvent(eventIndex, {
                             sets: scriptEvent.sets.map((item, i) => i === setIndex ? { ...item, value: next } : item),
                           })} />
-                        <button type="button" className="script-icon-button script-delete" aria-label="删除变量" title="删除变量"
+                        <button type="button" className="script-icon-button script-delete" aria-label={uiText("删除变量", "Delete Variable")} title={uiText("删除变量", "Delete Variable")}
                           onClick={() => updateEvent(eventIndex, { sets: scriptEvent.sets.filter((_, i) => i !== setIndex) })}>−</button>
                       </div>
                     ))}
 
                     {scriptEvent.notifies.map((notify, notifyIndex) => (
                       <div className="script-field-row" key={`notify-${notifyIndex}`}>
-                        <span className="script-field-label">{notifyIndex === 0 && '通知'}</span>
-                        <SignalPathInput className="script-notify-input" inputLabel="通知信号" title={notify} value={notify}
-                          placeholder="输入通知信号或从索引选择"
+                        <span className="script-field-label">{notifyIndex === 0 && uiText("通知", "Announcements")}</span>
+                        <SignalPathInput className="script-notify-input" inputLabel={uiText("通知信号", "Notify the signal.")} title={notify} value={notify}
+                          placeholder={uiText("输入通知信号或从索引选择", "Enter a notification signal or select it from the index")}
                           onChange={path => updateEvent(eventIndex, {
                             notifies: scriptEvent.notifies.map((item, i) => i === notifyIndex ? path : item),
                           })} />
-                        <button type="button" className="script-icon-button script-delete" aria-label="删除通知" title="删除通知"
+                        <button type="button" className="script-icon-button script-delete" aria-label={uiText("删除通知", "Delete Notification")} title={uiText("删除通知", "Delete Notification")}
                           onClick={() => updateEvent(eventIndex, { notifies: scriptEvent.notifies.filter((_, i) => i !== notifyIndex) })}>−</button>
                       </div>
                     ))}
@@ -185,12 +186,10 @@ export default function ScriptEditorDialog({ value, variables, onChange, onSave,
                   <footer className="script-event-actions">
                     <button type="button" className="script-add-button"
                       onClick={() => updateEvent(eventIndex, { sets: [...scriptEvent.sets, { name: '', value: '' }] })}>
-                      <span aria-hidden="true">+</span>添加变量
-                    </button>
+                      <span aria-hidden="true">+</span>{uiText("添加变量", " Add Variable")}</button>
                     <button type="button" className="script-add-button"
                       onClick={() => updateEvent(eventIndex, { notifies: [...scriptEvent.notifies, ''] })}>
-                      <span aria-hidden="true">+</span>添加通知
-                    </button>
+                      <span aria-hidden="true">+</span>{uiText("添加通知", " Organisation")}</button>
                   </footer>
                 </article>
               );
@@ -198,11 +197,10 @@ export default function ScriptEditorDialog({ value, variables, onChange, onSave,
 
             <div className="script-event-insert">
               <button type="button" className="script-add-button" onClick={addEvent}>
-                <span aria-hidden="true">+</span>添加事件
-              </button>
+                <span aria-hidden="true">+</span>{uiText("添加事件", " Add Event")}</button>
             </div>
             <div className="script-flow-stage script-flow-end">
-              <span>结束仿真</span><code>{value.end ? `${value.end} s` : '未设置'}</code>
+              <span>{uiText("结束仿真", "End Simulation")}</span><code>{value.end ? `${value.end} s` : uiText("未设置", "Not set")}</code>
             </div>
           </div>
         </div>

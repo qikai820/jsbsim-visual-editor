@@ -158,6 +158,7 @@ pub struct Telemetry {
     pub rc_channels: Option<([u16; 18], Instant)>,
     pub rc_health: Option<(bool, Instant)>,
     pub manual_control: Option<([i16; 4], Instant)>,
+    pub attitude_interval_s: Option<f64>,
 }
 fn u32_at(p: &[u8], i: usize) -> u32 {
     u32::from_le_bytes(p[i..i + 4].try_into().unwrap())
@@ -223,6 +224,12 @@ impl Telemetry {
                 }
                 self.boot_ms = Some(boot);
                 if frame.id == 31 {
+                    if let Some((_, last)) = self.samples.get("test/fc/q1") {
+                        let delta = now.saturating_duration_since(*last).as_secs_f64();
+                        if delta > 0.002 {
+                            self.attitude_interval_s = Some(self.attitude_interval_s.map_or(delta, |period| 0.9 * period + 0.1 * delta));
+                        }
+                    }
                     for (i, name) in [
                         "q1",
                         "q2",
@@ -256,6 +263,7 @@ impl Telemetry {
                     ("local-z-m", f32_at(p, 12)),
                     ("local-vx-mps", f32_at(p, 16)),
                     ("local-vy-mps", f32_at(p, 20)),
+                    ("local-vz-mps", f32_at(p, 24)),
                 ]);
             }
             33 => {
@@ -326,6 +334,7 @@ impl Telemetry {
                     "CA_MQ_ARANGE",
                     "CA_MQ_BRANGE",
                     "COM_RC_IN_MODE",
+                    super::hil_latency::PREFLIGHT_DISARM,
                 ]
                 .contains(&name)
                     || super::channels::is_parameter(name) || super::xcd20::is_parameter(name)
@@ -451,6 +460,16 @@ pub fn set_int_parameter(target: (u8,u8), name: &str, value: i32, bytewise: bool
     assert!(name.len() <= 16);
     let mut p=vec![0;23];p[..4].copy_from_slice(&if bytewise{value.to_le_bytes()}else{(value as f32).to_le_bytes()});
     p[4]=target.0;p[5]=target.1;p[6..6+name.len()].copy_from_slice(name.as_bytes());p[22]=6;encode(23,&p,sequence)
+}
+pub fn set_float_parameter(target: (u8, u8), name: &str, value: f32, sequence: u8) -> Vec<u8> {
+    assert!(name.len() <= 16);
+    let mut payload = [0; 23];
+    payload[..4].copy_from_slice(&value.to_le_bytes());
+    payload[4] = target.0;
+    payload[5] = target.1;
+    payload[6..6 + name.len()].copy_from_slice(name.as_bytes());
+    payload[22] = 9;
+    encode(23, &payload, sequence)
 }
 pub fn mode_args(mode: u8) -> Result<[f32; 7], String> {
     let (main, sub) = match mode {

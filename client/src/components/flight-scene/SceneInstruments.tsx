@@ -1,9 +1,10 @@
+import { uiText } from '../../i18n';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { canonicalMonitorProperty } from '../../sim/monitorIdentity';
 import { propertyAgeMs, STALE_MS, type ScenePose } from '../../sim/flightSceneState';
 import { useSignalMonitorStore } from '../../store/signalMonitorStore';
 import { compassAttitude, MAX_VALUE_COLUMNS, MAX_VALUE_ROWS, newSceneValue, resizeSceneValues, SCENE_VALUE_SOURCES,
-  sceneCustomPath, sceneUnitOptions, sceneValueReading, type SceneDisplay, type SceneValue, type SceneValueLayout } from '../../sim/sceneInstruments';
+  sceneCustomPath, sceneUnitOptions, sceneValueLabel, sceneValueReading, type SceneDisplay, type SceneValue, type SceneValueLayout } from '../../sim/sceneInstruments';
 
 export function SceneIcon({ name }: { name: 'plane' | 'layers' | 'gauge' | 'chart' | 'settings' | 'close' | 'pin' | 'focus' | 'map' | 'camera' | 'chevron' | 'test' }) {
   const paths = {
@@ -29,11 +30,12 @@ export function CircularSceneHud({ pose, noseUp, now, onConfigure }: { pose?: Sc
   const cx = 85, cy = 99, radius = 68, radians = (angle: number) => angle * Math.PI / 180;
   const point = (r: number, angle: number) => [cx + r * Math.cos(radians(angle)), cy + r * Math.sin(radians(angle))];
   const arc = (start: number, end: number) => { const p = point(83, start), q = point(83, end); return `M${p[0]} ${p[1]} A83 83 0 0 1 ${q[0]} ${q[1]}`; };
-  const age = pose ? ` · ${stale ? '位姿过期' : pose.state === 'paused' ? '已暂停' : '实时位姿'}` : ' · 等待位姿';
+  const age = ' · ' + (!pose ? uiText('等待位姿', 'Waiting for Pose')
+    : stale ? uiText('位姿过期', 'Stale Pose') : pose.state === 'paused' ? uiText('已暂停', 'Paused') : uiText('实时位姿', 'Live Pose'));
   return <button className={`scene-round-hud ${stale ? 'stale' : ''}`} onClick={onConfigure}
     data-heading={pose ? a.heading : ''} data-dial={a.dial} data-roll={a.rollArc} data-pitch={a.pitchArc}
-    aria-label={`圆形 HUD 设置${age}`} title={`航向 ${pose ? a.heading.toFixed(1) + '°' : '—'} · 横滚 ${pose?.roll.toFixed(1) ?? '—'}° · 俯仰 ${pose?.pitch.toFixed(1) ?? '—'}°${age}`}>
-    <svg viewBox="0 0 184 184" role="img" aria-label={`航向 ${pose ? Math.round(a.heading) + ' 度' : '未知'}，${noseUp ? '机头朝上' : '北向上'}；上弧横滚、右弧俯仰`}>
+    aria-label={uiText("圆形 HUD 设置{0}", "Circular HUD Settings{0}", age)} title={uiText("航向 {0} · 横滚 {1}° · 俯仰 {2}°{3}", "Heading {0} · Roll {1}° · Pitch {2}°{3}", pose ? a.heading.toFixed(1) + '°' : '—', pose?.roll.toFixed(1) ?? '—', pose?.pitch.toFixed(1) ?? '—', age)}>
+    <svg viewBox="0 0 184 184" role="img" aria-label={uiText("航向 {0}，{1}；上弧横滚、右弧俯仰", "Heading {0}, {1}; upper arc rolls, right arc bow", pose ? Math.round(a.heading) + uiText(" 度", " Degrees") : uiText("未知", "Unknown"), noseUp ? uiText("机头朝上", "Nose Up") : uiText("北向上", "North Up"))}>
       <g className="scene-hud-arc" fill="none" strokeWidth="13">
         <path d={arc(-120, -60)} /><path d={arc(-30, 30)} />
         {pose && Math.abs(pose.roll) > 1 && <path className="value" d={arc(Math.min(-90, -90 + a.rollArc), Math.max(-90, -90 + a.rollArc))} />}
@@ -68,7 +70,7 @@ export function SceneValueGrid({ layout, pose, ground, now, demo, editing, selec
   const custom = new Map(Object.entries(monitor.samples).filter(([key]) => pose && key.startsWith(pose.id + ':'))
     .map(([key, sample]) => [canonicalMonitorProperty(key.slice(key.indexOf(':') + 1)), { ...sample, generation: run?.generation ?? '' }]));
   const clearDrag = () => grid.current?.querySelectorAll('[data-drop]').forEach(element => element.removeAttribute('data-drop'));
-  return <div className={`scene-values ${editing ? 'editing' : ''}`} aria-label="飞行数值信息条">
+  return <div className={`scene-values ${editing ? 'editing' : ''}`} aria-label={uiText("飞行数值信息条", "Flight numeric information entry")}>
     <div className="scene-values-grid" ref={grid} style={{ '--value-columns': columns } as CSSProperties} onPointerDown={event => {
       const cell = (event.target as Element).closest<HTMLElement>('[data-value-cell]');
       if (editing && cell && event.button === 0) pointer.current = { id: event.pointerId, from: Number(cell.dataset.valueCell), x: event.clientX, y: event.clientY, moving: false };
@@ -83,17 +85,18 @@ export function SceneValueGrid({ layout, pose, ground, now, demo, editing, selec
       clearDrag(); window.setTimeout(() => { suppressClick.current = false; }, 0);
     }} onPointerCancel={() => { pointer.current = null; clearDrag(); }}>
       {layout.cells.map((cell, index) => {
+        const label = cell ? sceneValueLabel(cell) : uiText('添加指标', 'Add Metric');
         const reading = cell ? sceneValueReading(cell, pose, ground, now, !demo ? custom.get(sceneCustomPath(cell.path)) : undefined) : null;
         return <button key={index} className={`scene-value-cell ${!cell ? 'empty' : ''} ${reading?.stale ? 'stale' : ''}`}
           data-value-cell={index} data-source={cell?.source} aria-pressed={editing && index === Math.max(0, Math.min(selected, layout.cells.length - 1))}
-          aria-label={`${cell?.label ?? '添加指标'}，第 ${Math.floor(index / layout.columns) + 1} 行第 ${index % layout.columns + 1} 列`}
-          title={cell ? `${cell.label} · ${reading?.text} ${cell.unit} · ${reading?.status}` : '添加数值指标'}
+          aria-label={uiText("{0}，第 {1} 行第 {2} 列", "{0}, line {1}, column {2}", label, Math.floor(index / layout.columns) + 1, index % layout.columns + 1)}
+          title={cell ? `${label} · ${reading?.text} ${cell.unit} · ${reading?.status}` : uiText("添加数值指标", "Add Numeric Indicators")}
           onClick={() => { if (!suppressClick.current) onSelect(index); }} tabIndex={!cell && !editing ? -1 : undefined}>
-          {cell ? <><span className="scene-value-label">{cell.source === 'time' && ['仿真时间', '航时'].includes(cell.label) ? '◴' : cell.label}</span><span className="scene-value-number">{reading?.text}</span><span className="scene-value-unit">{cell.unit}</span></> : '+'}
+          {cell ? <><span className="scene-value-label">{cell.source === 'time' && ['仿真时间', '航时'].includes(cell.label) ? '◴' : label}</span><span className="scene-value-number">{reading?.text}</span><span className="scene-value-unit">{cell.unit}</span></> : '+'}
         </button>;
       })}
     </div>
-    <button className="scene-values-config" onClick={onConfigure} aria-label={editing ? '完成数值配置' : '配置数值行列'}><SceneIcon name="settings" />{editing ? '完成' : '数值'}</button>
+    <button className="scene-values-config" onClick={onConfigure} aria-label={editing ? uiText("完成数值配置", "Complete Numeric Configuration") : uiText("配置数值行列", "Configure Numeric Rows")}><SceneIcon name="settings" />{editing ? uiText("完成", "Completed") : uiText("数值", "Value")}</button>
   </div>;
 }
 
@@ -113,38 +116,38 @@ export function SceneInstrumentSettings({ display, selected, onSelected, onChang
     updateLayout({ ...next, cells, overflow: spare === undefined ? next.overflow : next.overflow.filter((_, i) => i !== spare) }); onSelected(empty);
   };
   const full = layout.cells.every(Boolean) && layout.rows >= MAX_VALUE_ROWS;
-  return <aside className="scene-inspector scene-instrument-settings" aria-label="数值与 HUD 设置">
-    <header><strong>数值显示</strong><button className="scene-action" onClick={onClose}>完成</button></header>
-    <section><div className="scene-value-dimensions">{(['rows', 'columns'] as const).map((key, i) => <label key={key}>{i ? '列数' : '行数'}
-      <div><button aria-label={`减少一${i ? '列' : '行'}`} disabled={layout[key] <= 1} onClick={() => updateLayout(resizeSceneValues(layout, layout.rows - (i ? 0 : 1), layout.columns - (i ? 1 : 0)))}>−</button>
-        <output aria-label={i ? '数值列数' : '数值行数'}>{layout[key]}</output>
-        <button aria-label={`增加一${i ? '列' : '行'}`} disabled={layout[key] >= (i ? MAX_VALUE_COLUMNS : MAX_VALUE_ROWS)} onClick={() => updateLayout(resizeSceneValues(layout, layout.rows + (i ? 0 : 1), layout.columns + (i ? 1 : 0)))}>+</button></div></label>)}</div>
-      <p className="scene-muted">点击单元格编辑，拖动交换位置。窄窗口自动换行。</p>
+  return <aside className="scene-inspector scene-instrument-settings" aria-label={uiText("数值与 HUD 设置", "Values and HUD Settings")}>
+    <header><strong>{uiText("数值显示", "Value Display")}</strong><button className="scene-action" onClick={onClose}>{uiText("完成", "Completed")}</button></header>
+    <section><div className="scene-value-dimensions">{(['rows', 'columns'] as const).map((key, i) => <label key={key}>{i ? uiText("列数", "Columns") : uiText("行数", "Rows")}
+      <div><button aria-label={uiText("减少一{0}", "Reduction of 1 {0}", i ? uiText("列", "Column") : uiText("行", "Row"))} disabled={layout[key] <= 1} onClick={() => updateLayout(resizeSceneValues(layout, layout.rows - (i ? 0 : 1), layout.columns - (i ? 1 : 0)))}>−</button>
+        <output aria-label={i ? uiText("数值列数", "Number of numerical columns") : uiText("数值行数", "Numeric rows")}>{layout[key]}</output>
+        <button aria-label={uiText("增加一{0}", "Add 1 {0}", i ? uiText("列", "Column") : uiText("行", "Row"))} disabled={layout[key] >= (i ? MAX_VALUE_COLUMNS : MAX_VALUE_ROWS)} onClick={() => updateLayout(resizeSceneValues(layout, layout.rows + (i ? 0 : 1), layout.columns + (i ? 1 : 0)))}>+</button></div></label>)}</div>
+      <p className="scene-muted">{uiText("点击单元格编辑，拖动交换位置。窄窗口自动换行。", "Click on the cell edit, drag the switch position. A narrow window breaks lines automatically.")}</p>
     </section>
-    <section><h3>第 {Math.floor(index / layout.columns) + 1} 行 · 第 {index % layout.columns + 1} 列</h3>
-      <label>数据项<select aria-label="数值数据项" value={cell?.source ?? ''} onChange={event => updateLayout({ ...layout, cells: layout.cells.map((item, i) => i === index ? event.target.value ? newSceneValue(event.target.value) : null : item) })}>
-        <option value="">选择数据项…</option>{SCENE_VALUE_SOURCES.map(source => <option key={source.id} value={source.id}>{source.id === 'custom' ? '自定义 JSBSim 属性' : source.label}</option>)}
+    <section><h3>{uiText("第 {0} 行 · 第 {1} 列", "Row {0} · Column {1}", Math.floor(index / layout.columns) + 1, index % layout.columns + 1)}</h3>
+      <label>{uiText("数据项", "Data Entry ")}<select aria-label={uiText("数值数据项", "Metric Source")} value={cell?.source ?? ''} onChange={event => updateLayout({ ...layout, cells: layout.cells.map((item, i) => i === index ? event.target.value ? newSceneValue(event.target.value) : null : item) })}>
+        <option value="">{uiText("选择数据项…", "Select Data Entry...")}</option>{SCENE_VALUE_SOURCES.map(source => <option key={source.id} value={source.id}>{source.id === 'custom' ? uiText("自定义 JSBSim 属性", "Customize JSBSim Properties") : uiText(source.label, source.en)}</option>)}
       </select></label>
       {cell && <>
-        {cell.source === 'custom' && <label>JSBSim 属性路径<input key={`${index}:${cell.source}`} aria-label="JSBSim 属性路径" maxLength={200} placeholder="fcs/voliro_t/pitch-rad" defaultValue={cell.path} onBlur={event => updateCell({ path: event.target.value.trim() })} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
-          {cell.path && !sceneCustomPath(cell.path) && <small className="scene-editor-error">请输入有效的属性路径</small>}</label>}
-        <label>显示名称<input aria-label="数值显示名称" maxLength={24} value={cell.label} onChange={event => updateCell({ label: event.target.value })} /></label>
-        <div className="scene-value-field-pair"><label>单位{cell.source === 'custom' ? <input aria-label="数值单位" maxLength={16} value={cell.unit} onChange={event => updateCell({ unit: event.target.value })} />
-          : <select aria-label="数值单位" value={cell.unit} onChange={event => updateCell({ unit: event.target.value })}>{sceneUnitOptions(cell.source).map(unit => <option key={unit} value={unit}>{unit || '无'}</option>)}</select>}</label>
-          <label>小数位<select aria-label="数值小数位" value={cell.precision} onChange={event => updateCell({ precision: Number(event.target.value) })}>{[0, 1, 2, 3, 4, 5, 6].map(value => <option key={value}>{value}</option>)}</select></label></div>
-        {cell.source === 'custom' && <details><summary>原始值换算</summary><div className="scene-value-field-pair">{(['scale', 'offset'] as const).map((key, i) => <label key={key}>{i ? '偏移' : '倍率'}<input type="number" step="any" aria-label={i ? '自定义数值偏移' : '自定义数值倍率'} key={`${index}:${key}`} defaultValue={cell[key]} onBlur={event => { if (Number.isFinite(event.target.valueAsNumber)) updateCell({ [key]: event.target.valueAsNumber }); else event.target.value = String(cell[key]); }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} /></label>)}</div><p className="scene-muted">显示值 = 原始值 × 倍率 + 偏移</p></details>}
+        {cell.source === 'custom' && <label>{uiText("JSBSim 属性路径", "JSBSim Properties Path")}<input key={`${index}:${cell.source}`} aria-label={uiText("JSBSim 属性路径", "JSBSim Properties Path")} maxLength={200} placeholder="fcs/voliro_t/pitch-rad" defaultValue={cell.path} onBlur={event => updateCell({ path: event.target.value.trim() })} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+          {cell.path && !sceneCustomPath(cell.path) && <small className="scene-editor-error">{uiText("请输入有效的属性路径", "Please enter a valid attribute path")}</small>}</label>}
+        <label>{uiText("显示名称", "Display Name")}<input aria-label={uiText("数值显示名称", "Value Display Name")} maxLength={24} value={sceneValueLabel(cell)} onChange={event => updateCell({ label: event.target.value })} /></label>
+        <div className="scene-value-field-pair"><label>{uiText("单位", "Unit ")}{cell.source === 'custom' ? <input aria-label={uiText("数值单位", "Numeric units")} maxLength={16} value={cell.unit} onChange={event => updateCell({ unit: event.target.value })} />
+          : <select aria-label={uiText("数值单位", "Numeric units")} value={cell.unit} onChange={event => updateCell({ unit: event.target.value })}>{sceneUnitOptions(cell.source).map(unit => <option key={unit} value={unit}>{unit || uiText("无", "None")}</option>)}</select>}</label>
+          <label>{uiText("小数位", "Decimal places ")}<select aria-label={uiText("数值小数位", "Numeric decimal places")} value={cell.precision} onChange={event => updateCell({ precision: Number(event.target.value) })}>{[0, 1, 2, 3, 4, 5, 6].map(value => <option key={value}>{value}</option>)}</select></label></div>
+        {cell.source === 'custom' && <details><summary>{uiText("原始值换算", "Original value converted")}</summary><div className="scene-value-field-pair">{(['scale', 'offset'] as const).map((key, i) => <label key={key}>{i ? uiText("偏移", "Offset") : uiText("倍率", "Multiplier")}<input type="number" step="any" aria-label={i ? uiText("自定义数值偏移", "Custom value offset") : uiText("自定义数值倍率", "Custom value multiplier")} key={`${index}:${key}`} defaultValue={cell[key]} onBlur={event => { if (Number.isFinite(event.target.valueAsNumber)) updateCell({ [key]: event.target.valueAsNumber }); else event.target.value = String(cell[key]); }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} /></label>)}</div><p className="scene-muted">{uiText("显示值 = 原始值 × 倍率 + 偏移", "Display value = original value x multiplier + offset")}</p></details>}
       </>}
-      <div className="scene-editor-actions"><button className="scene-action" disabled={index === 0} onClick={() => move(index - 1)}>← 前移</button><button className="scene-action" disabled={index === layout.cells.length - 1} onClick={() => move(index + 1)}>后移 →</button>
-        <button className="scene-action" disabled={!cell} onClick={() => updateLayout({ ...layout, cells: layout.cells.map((value, i) => i === index ? null : value) })}>移除</button></div>
+      <div className="scene-editor-actions"><button className="scene-action" disabled={index === 0} onClick={() => move(index - 1)}>{uiText("← 前移", "Move forward")}</button><button className="scene-action" disabled={index === layout.cells.length - 1} onClick={() => move(index + 1)}>{uiText("后移 →", "Backwards")}</button>
+        <button className="scene-action" disabled={!cell} onClick={() => updateLayout({ ...layout, cells: layout.cells.map((value, i) => i === index ? null : value) })}>{uiText("移除", "Remove")}</button></div>
     </section>
-    <section><button className="scene-action" disabled={full} onClick={() => findSlot()}>＋ 添加指标</button>
-      {!!layout.overflow.length && <details><summary>未放置指标 · {layout.overflow.length}</summary><div className="scene-editor-actions">{layout.overflow.map((value, i) => <button className="scene-action" key={i} disabled={full} onClick={() => findSlot(value, i)}>＋ {value.label}</button>)}</div></details>}
-      {unavailableKeys.length > 0 && <p className="scene-editor-error" role="status">监视通道已满，以下属性等待空闲通道：{unavailableKeys.join('、')}</p>}
+    <section><button className="scene-action" disabled={full} onClick={() => findSlot()}>{uiText("＋ 添加指标", "+ Add Indicators")}</button>
+      {!!layout.overflow.length && <details><summary>{uiText("未放置指标 · ", "No indicators placed. ")}{layout.overflow.length}</summary><div className="scene-editor-actions">{layout.overflow.map((value, i) => <button className="scene-action" key={i} disabled={full} onClick={() => findSlot(value, i)}>＋ {sceneValueLabel(value)}</button>)}</div></details>}
+      {unavailableKeys.length > 0 && <p className="scene-editor-error" role="status">{uiText("监视通道已满，以下属性等待空闲通道：", "The monitoring channel is full and the following properties are waiting for an empty passage: ")}{unavailableKeys.join('、')}</p>}
     </section>
-    <section><details open={initialHud || undefined}><summary>圆形 HUD</summary>
-      <label className="scene-editor-check"><input type="checkbox" checked={display.hud} onChange={event => onChange({ ...display, hud: event.target.checked })} />显示圆形 HUD</label>
-      <label>航向模式<select aria-label="航向显示模式" value={display.noseUp ? 'nose' : 'north'} onChange={event => onChange({ ...display, noseUp: event.target.value === 'nose' })}><option value="north">北向上</option><option value="nose">机头朝上</option></select></label>
-      <p className="scene-muted">上弧：横滚；右弧：俯仰；箭头：机头方向。随所选飞机切换。</p>
-    </details><label className="scene-editor-check"><input type="checkbox" checked={display.numbers} onChange={event => onChange({ ...display, numbers: event.target.checked })} />显示数值信息条</label><p className="scene-muted">布局保存在本机。灰色为过期采样，未收到的值显示为 —。</p></section>
+    <section><details open={initialHud || undefined}><summary>{uiText("圆形 HUD", "Circular HUD")}</summary>
+      <label className="scene-editor-check"><input type="checkbox" checked={display.hud} onChange={event => onChange({ ...display, hud: event.target.checked })} />{uiText("显示圆形 HUD", "Show circle HUD")}</label>
+      <label>{uiText("航向模式", "Course mode ")}<select aria-label={uiText("航向显示模式", "Course Display Mode")} value={display.noseUp ? 'nose' : 'north'} onChange={event => onChange({ ...display, noseUp: event.target.value === 'nose' })}><option value="north">{uiText("北向上", "North Up")}</option><option value="nose">{uiText("机头朝上", "Nose Up")}</option></select></label>
+      <p className="scene-muted">{uiText("上弧：横滚；右弧：俯仰；箭头：机头方向。随所选飞机切换。", "Arc: Rolling; Right Arc: Tilting; Arrow: Head direction. Switch with the selected aircraft.")}</p>
+    </details><label className="scene-editor-check"><input type="checkbox" checked={display.numbers} onChange={event => onChange({ ...display, numbers: event.target.checked })} />{uiText("显示数值信息条", "Show Numeric Info Bars")}</label><p className="scene-muted">{uiText("布局保存在本机。灰色为过期采样，未收到的值显示为 —。", "Layouts are stored on this machine. Grey is an out-of-date sample, and the value not received is shown –")}</p></section>
   </aside>;
 }

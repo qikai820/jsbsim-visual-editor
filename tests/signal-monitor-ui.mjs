@@ -17,6 +17,7 @@ import Canvas from './src/components/Canvas';
 import {ReactFlowProvider} from '@xyflow/react';
 import {useFlowStore} from './src/store/flowStore';
 import {useSignalMonitorStore as store,monitorRecord} from './src/store/signalMonitorStore';
+import {setLanguage} from './src/i18n';
 import './src/App.css'; import './src/components/monitor/monitor.css';
 const channels=[{name:'Monitor test',items:[
  {type:'pure_gain',name:'test/gain',componentProps:{input:{value:'test/input'},gain:{value:'2'}},output:'test/gain'},
@@ -27,6 +28,7 @@ const originalGraph=buildSignalGraph(channels); const farLayout=Object.fromEntri
 // signal used by the telemetry assertions rather than choosing the first path.
 window.__wireId=originalGraph.edges.find(edge=>edge.data?.signal==='test/result').id;
 window.__store=store; window.__record=monitorRecord; window.__changes=0; window.__channels=JSON.stringify(channels);
+window.__setLanguage=setLanguage;
 function Harness(){const [view,setView]=React.useState('module');const [baseline,setBaseline]=React.useState(channels);window.__setBaseline=setBaseline;window.__initialChannels=channels;window.__view=setView;window.__flow=useFlowStore;
 return <>{view==='module'?<ModuleExpressionCanvas mode="signal" embedded modelId="monitor-test" title="通用信号监视" channels={channels} baselineChannels={baseline} initialLayout={farLayout} onBack={()=>{}} onChannelsChange={()=>window.__changes++}/>:view==='expr'?<ExpressionEditor expression={channels[0].items[1].expression} baselineExpression={baseline?.[0].items[1].expression || null} monitorOwner="test/formula" onBack={()=>{}} onChange={()=>window.__changes++}/>:<ReactFlowProvider><div style={{height:'100vh',display:'flex'}}><Canvas dragType={null} onDragStart={()=>{}}/></div></ReactFlowProvider>}<ScopeWindow/></>;}
 createRoot(document.getElementById('root')).render(<Harness/>);
@@ -56,13 +58,101 @@ try {
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(resolve,100))))');
   };
   await send('Emulation.setDeviceMetricsOverride',{width:1500,height:1000,deviceScaleFactor:1,mobile:false});
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', {source: "localStorage.setItem('jsbsim-language', 'zh-CN');"});
   await send('Page.navigate',{url:`${base}/.signal-monitor-test.html`});
+  const checkPalette = async ({ zh, en, payload, item, zhLabel, enLabel }) => {
+    const snapshot = (heading, scope) => evaluate(`(() => {
+      const palette = document.querySelector('.expr-palette');
+      return [...palette.querySelectorAll('.expr-palette-item')].map(button => {
+        const dataTransfer = new DataTransfer();
+        button.dispatchEvent(new DragEvent('dragstart', {bubbles:true, dataTransfer}));
+        return {
+          heading: palette.querySelector('.expr-palette-title').textContent,
+          scope: palette.querySelector('.monitor-palette-button').textContent,
+          type: dataTransfer.getData(${JSON.stringify(payload)}),
+          label: button.querySelector('.expr-palette-name')?.textContent ?? button.textContent.trim(),
+          title: button.title,
+          ariaLabel: button.getAttribute('aria-label'),
+        };
+      });
+    })()`).then(entries => {
+      assert.ok(entries.length > 20);
+      assert.ok(entries.every(entry => entry.heading === heading && entry.scope === scope && entry.type));
+      return entries;
+    });
+    await until(`document.querySelector('.expr-palette-title')?.textContent === ${JSON.stringify(zh)}`);
+    const chinese = await snapshot(zh, '示波器');
+    assert.equal(chinese.find(entry => entry.type === item).label, zhLabel);
+    for (const {label, title, ariaLabel} of chinese) {
+      assert.match(label, /\p{Script=Han}/u);
+      assert.doesNotMatch([label, title, ariaLabel].join(' '), /[a-z]/i);
+      if (ariaLabel) assert.equal(ariaLabel, label);
+    }
+    await evaluate('window.__setLanguage("en-US")');
+    await until(`document.querySelector('.expr-palette-title')?.textContent === ${JSON.stringify(en)}`);
+    const english = await snapshot(en, 'Scope');
+    assert.equal(english.find(entry => entry.type === item).label, enLabel);
+    assert.deepEqual(english.map(entry => entry.type), chinese.map(entry => entry.type));
+    for (const {label, title, ariaLabel} of english) {
+      assert.doesNotMatch([label, title, ariaLabel].join(' '), /\p{Script=Han}|_/u);
+      if (ariaLabel) assert.equal(ariaLabel, label);
+    }
+    await evaluate('window.__setLanguage("zh-CN")');
+    await until(`document.querySelector('.expr-palette-title')?.textContent === ${JSON.stringify(zh)}`);
+  };
+  const checkSidebar = async (kind) => {
+    const toggle = 'document.querySelector(".palette-frame-toggle")';
+    const sidebar = `${toggle}.closest('.expr-palette')`;
+    const content = `document.getElementById(${toggle}.getAttribute('aria-controls'))`;
+    const width = selector => evaluate(`${selector}.offsetWidth`);
+    const canvas = 'document.querySelector(".expr-canvas-wrapper")';
+    const openWidth = await width(sidebar);
+    const canvasWidth = await width(canvas);
+    assert.equal(await evaluate(`${toggle}.getAttribute('aria-label')`), '折叠左侧栏');
+    await evaluate(`${toggle}.focus(); ${toggle}.click()`);
+    await until(`${toggle}.getAttribute('aria-expanded') === 'false'`);
+    assert.equal(await width(sidebar), 30);
+    assert.ok(Math.abs((await width(canvas)) - canvasWidth - (openWidth - 30)) <= 1, 'the canvas takes the freed width');
+    assert.equal(await evaluate(`${content}.hidden && document.activeElement === ${toggle}`), true);
+    assert.equal(await evaluate(`localStorage.getItem('jsbsim-${kind}-palette-collapsed')`), 'true');
+    await evaluate('window.__setLanguage("en-US")');
+    await until(`${toggle}.getAttribute('aria-label') === 'Expand Left Sidebar'`);
+    await evaluate(`${toggle}.click(); window.__setLanguage('zh-CN')`);
+    await until(`${toggle}.getAttribute('aria-expanded') === 'true'`);
+    assert.equal(await width(sidebar), openWidth);
+    assert.equal(await width(canvas), canvasWidth);
+    assert.equal(await evaluate(`${content}.hidden`), false);
+  };
+  await checkPalette({ zh:'组件', en:'Components', payload:'application/signal-component', item:'pure_gain', zhLabel:'增益', enLabel:'Gain' });
+  const groups = () => evaluate(`[...document.querySelectorAll('.palette-frame-body details')].map(details => ({
+    name:details.querySelector('summary').textContent,
+    open:details.open,
+    size:details.querySelectorAll('button').length,
+  }))`);
+  const chineseGroups = await groups();
+  assert.deepEqual(chineseGroups.map(group => group.name), ['控制与增益','函数与逻辑','基础运算','滤波器','执行与运动','传感器与导航']);
+  assert.deepEqual(chineseGroups.map(group => group.size), [6, 3, 7, 4, 4, 6]);
+  assert.ok(chineseGroups.every(group => group.open));
+  const firstGroup = 'document.querySelector(".signal-palette details")';
+  await evaluate(`${firstGroup}.querySelector('summary').click()`);
+  await until(`!${firstGroup}.open`);
+  await evaluate('window.__setLanguage("en-US")');
+  await until(`${firstGroup}.querySelector('summary').textContent === 'Control & Gain'`);
+  assert.deepEqual((await groups()).map(group => group.name), ['Control & Gain','Functions & Logic','Arithmetic','Filters','Actuation & Motion','Sensors & Navigation']);
+  assert.equal((await groups())[0].open, false, 'switching language retains collapsed groups');
+  await evaluate('window.__setLanguage("zh-CN")');
+  await until(`${firstGroup}.querySelector('summary').textContent === '控制与增益'`);
+  await checkSidebar('signal');
+  assert.equal((await groups())[0].open, false, 'closing the sidebar retains collapsed groups');
+  await evaluate(`${firstGroup}.querySelector('summary').click()`);
+  await until(`${firstGroup}.open`);
   await until('document.querySelectorAll(".react-flow__edge").length >= 3');
   assert.equal(await evaluate(`document.querySelectorAll('.diagram-block.pending-sync').length`),0,'confirmed blocks start clean');
   await evaluate(`document.querySelector('.react-flow__node[data-id="c-0-0"]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
-  await until(`Array.from(document.querySelectorAll('.comp-prop-panel .field-row')).some(row=>row.textContent.includes('增益 gain'))`);
+  await until(`Boolean(document.querySelector('.comp-prop-panel [data-parameter="gain"] input'))`);
   const setGain=async value=>{
-    await evaluate(`(()=>{const row=[...document.querySelectorAll('.comp-prop-panel .field-row')].find(row=>row.textContent.includes('增益 gain')),input=row.querySelector('input');input.focus();input.select();})()`);
+    await evaluate(`(()=>{const input=document.querySelector('.comp-prop-panel [data-parameter="gain"] input');input.focus();input.select();})()`);
     await send('Input.insertText',{text:String(value)});
     await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
     await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
@@ -115,7 +205,7 @@ try {
   await evaluate(`window.__tapDistance=()=>{const edge=[...document.querySelectorAll('.react-flow__edge')].find(e=>e.dataset.id===window.__wireId),path=edge?.querySelector('path.react-flow__edge-path, path.bp-add-hit'),tap=document.querySelector('[data-testid=monitor-tap]');if(!path||!tap)return Infinity;const r=tap.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,m=path.getScreenCTM(),length=path.getTotalLength(),steps=Math.max(1,Math.min(20000,Math.ceil(length*Math.hypot(m.a,m.b)*2)));let best=Infinity;for(let i=0;i<=steps;i++){const p=path.getPointAtLength(length*i/steps),s=new DOMPoint(p.x,p.y).matrixTransform(m);best=Math.min(best,Math.hypot(x-s.x,y-s.y));}return best;}`);
   await evaluate(`window.__wireEvent('dblclick')`);
   await until('document.querySelectorAll("[data-testid=signal-value-label]").length===1');
-  await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes('示波器 Scope')).click()`);
+  await evaluate(`document.querySelector('.monitor-palette-button').click()`);
   await until('document.querySelectorAll("[data-testid=scope-node]").length===1');
   const scopeVisible = `(() => {const node=document.querySelector('[data-testid=scope-node]'), canvas=document.querySelector('.react-flow');if(!node||!canvas)return false;const n=node.getBoundingClientRect(),c=canvas.getBoundingClientRect(),style=getComputedStyle(node);return style.visibility==='visible'&&style.display!=='none'&&n.width>=100&&n.height>=40&&n.left>=c.left&&n.top>=c.top&&n.right<=c.right&&n.bottom<=c.bottom;})()`;
   await until(scopeVisible);
@@ -248,10 +338,22 @@ try {
   assert.equal(await evaluate(scopeVisible),true,'scope stays visible while moving a model component');
   assert.deepEqual(await evaluate('window.__store.getState().project.scopes[0].position'),boundScopePosition,'model movement does not move the scope');
   await evaluate(`window.__view('expr')`);
+  await checkPalette({ zh:'运算块', en:'Expression Blocks', payload:'application/expression-block', item:'sin', zhLabel:'正弦', enLabel:'Sine' });
+  const expressionGroups = await groups();
+  assert.deepEqual(expressionGroups.map(group => group.name), ['输入与查表','算术运算','三角函数','数学函数','比较与逻辑']);
+  assert.deepEqual(expressionGroups.map(group => group.size), [4, 10, 9, 8, 11]);
+  assert.ok(expressionGroups.every(group => group.open));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.expression-palette .palette-frame-header .monitor-palette-button'))`), true);
+  const trigGroup = 'document.querySelectorAll(".expression-palette details")[2]';
+  await evaluate(`${trigGroup}.querySelector('summary').click()`);
+  await until(`!${trigGroup}.open`);
+  await checkSidebar('expression');
+  assert.equal(await evaluate(`${trigGroup}.open`), false, 'closing the expression sidebar retains collapsed groups');
+  await evaluate(`${trigGroup}.querySelector('summary').click()`);
   await until('document.querySelectorAll(".react-flow__node-functionBlock").length>=3');
   await evaluate(`window.__wireEvent('dblclick')`);
   await until('document.querySelectorAll("[data-testid=signal-value-label]").length===1');
-  await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes('示波器 Scope')).click()`);
+  await evaluate(`document.querySelector('.monitor-palette-button').click()`);
   await until('document.querySelectorAll("[data-testid=scope-node]").length===1');
   await until(scopeVisible);
   assert.equal(await evaluate(scopeVisible),true,'formula scope is visible');
@@ -278,5 +380,5 @@ try {
   await evaluate(`window.__wireEvent('click',5)`);
   await until('window.__tapDistance()<1');
   assert.equal(await evaluate('window.__store.getState().project.scopes[0].channels.length'),3);
-  console.log('PASS: default/custom time window, full-run background recording, historical origin and frozen-run reset; scope placement/dragging, module/formula/main values and project restore');
+  console.log('PASS: collapsible sidebars, bilingual groups and drag payloads, time window, recording and history, scope placement and dragging, module/formula/main values, and project restore');
 } finally {ws?.close();chrome.kill('SIGTERM');await rm(html,{force:true});await rm(module,{force:true});await rm(profile,{recursive:true,force:true,maxRetries:10,retryDelay:100});}

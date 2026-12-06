@@ -1,3 +1,4 @@
+use crate::dialog_language::DialogLanguage;
 use serde::Serialize;
 use tauri::Manager;
 use crate::px4_metadata::{decode, MAX_METADATA};
@@ -334,6 +335,7 @@ pub(crate) async fn choose(
     title: &str,
     name: &str,
     patterns: &[&str],
+    language: DialogLanguage,
 ) -> Result<Option<PathBuf>, String> {
     use gtk::prelude::*;
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -354,8 +356,8 @@ pub(crate) async fn choose(
                         } else {
                             gtk::FileChooserAction::Open
                         },
-                        Some(if save { "保存" } else { "打开" }),
-                        Some("取消"),
+                        Some(if save { language.text("保存", "Save") } else { language.text("打开", "Open") }),
+                        Some(language.text("取消", "Cancel")),
                     );
                     dialog.set_modal(true);
                     dialog.set_do_overwrite_confirmation(true);
@@ -389,8 +391,9 @@ pub(crate) async fn choose(
     _: &str,
     _: &str,
     _: &[&str],
+    language: DialogLanguage,
 ) -> Result<Option<PathBuf>, String> {
-    Err("此平台暂不支持原生文件选择器".into())
+    Err(language.text("此平台暂不支持原生文件选择器", "The native file chooser is unavailable on this platform").into())
 }
 
 #[tauri::command]
@@ -398,13 +401,15 @@ pub async fn px4_log_begin(
     window: tauri::WebviewWindow,
     name: String,
     size: u64,
+    language: Option<DialogLanguage>,
 ) -> Result<Option<u64>, String> {
+    let language = language.unwrap_or_default();
     let safe = Path::new(&name)
         .file_name()
         .ok_or("文件名无效")?
         .to_string_lossy()
         .into_owned();
-    let Some(mut path) = choose(window, true, "保存 PX4 日志", &safe, &["*.ulg"]).await? else {
+    let Some(mut path) = choose(window, true, language.text("保存 PX4 日志", "Save PX4 log"), &safe, &["*.ulg"], language).await? else {
         return Ok(None);
     };
     path.set_extension("ulg");
@@ -448,8 +453,9 @@ pub async fn px4_log_cancel(id: u64) -> Result<(), String> {
     .await
 }
 #[tauri::command]
-pub async fn px4_log_pick(window: tauri::WebviewWindow) -> Result<Option<UlogSummary>, String> {
-    let Some(path) = choose(window, false, "打开 PX4 ULog", "", &["*.ulg", "*.ULG"]).await?
+pub async fn px4_log_pick(window: tauri::WebviewWindow, language: Option<DialogLanguage>) -> Result<Option<UlogSummary>, String> {
+    let language = language.unwrap_or_default();
+    let Some(path) = choose(window, false, language.text("打开 PX4 ULog", "Open PX4 ULog"), "", &["*.ulg", "*.ULG"], language).await?
     else {
         return Ok(None);
     };
@@ -459,11 +465,13 @@ pub async fn px4_log_pick(window: tauri::WebviewWindow) -> Result<Option<UlogSum
 pub async fn px4_parameters_save(
     window: tauri::WebviewWindow,
     text: String,
+    language: Option<DialogLanguage>,
 ) -> Result<Option<String>, String> {
+    let language = language.unwrap_or_default();
     if text.len() > MAX_METADATA {
         return Err("参数文件过大".into());
     }
-    let Some(mut path) = choose(window, true, "导出 PX4 参数", "px4.params", &["*.params"]).await?
+    let Some(mut path) = choose(window, true, language.text("导出 PX4 参数", "Export PX4 parameters"), "px4.params", &["*.params"], language).await?
     else {
         return Ok(None);
     };
@@ -543,13 +551,16 @@ pub struct ImportedMetadata {
 #[tauri::command]
 pub async fn px4_metadata_pick(
     window: tauri::WebviewWindow,
+    language: Option<DialogLanguage>,
 ) -> Result<Option<ImportedMetadata>, String> {
+    let language = language.unwrap_or_default();
     let Some(path) = choose(
         window,
         false,
-        "导入 PX4 参数元数据",
+        language.text("导入 PX4 参数元数据", "Import PX4 parameter metadata"),
         "",
         &["*.json", "*.json.xz", "*.xml"],
+        language,
     )
     .await?
     else {

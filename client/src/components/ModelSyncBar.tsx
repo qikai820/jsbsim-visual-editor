@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useRef, useState } from 'react';
 
 interface ModelSyncBarProps {
@@ -23,22 +24,21 @@ export default function ModelSyncBar({ paths, initialUpload, busy, canDiscard, o
   const continueButton = useRef<HTMLButtonElement>(null);
   const [discardError, setDiscardError] = useState('');
   return <>
-    <div className="model-sync-bar" role="status" aria-label="模型待保存状态">
+    <div className="model-sync-bar" role="status" aria-label={uiText("模型待保存状态", "Model to Save Status")}>
       <span className="model-sync-mark"><SyncIcon kind="pending" /></span>
       <div className="model-sync-summary">
         <div className="model-sync-heading">
-          <strong>{initialUpload ? '本地模型尚未保存到仿真机' : '有本地修改，需要保存到仿真机'}</strong>
-          <span className="model-sync-count">{paths.length} 个文件待核对</span>
+          <strong>{initialUpload ? uiText("本地模型尚未保存到仿真机", "Local model not saved to simulator") : uiText("有本地修改，需要保存到仿真机", "There are local changes that need to be saved to the simulator")}</strong>
+          <span className="model-sync-count">{paths.length}{uiText(" 个文件待核对", " Documents to be verified")}</span>
         </div>
         <small title={paths.join('、')}><SyncIcon kind="file" /><span>{paths.join('、')}</span></small>
       </div>
       <div className="model-sync-actions">
         <button type="button" className="model-sync-discard" disabled={busy || !canDiscard}
-          title={canDiscard ? '恢复到上次加载或成功保存时的版本' : '没有可取消的本地更改'} onClick={() => { setDiscardError(''); dialog.current?.showModal(); continueButton.current?.focus(); }}>
-          <SyncIcon kind="undo" />取消本地更改
-        </button>
+          title={canDiscard ? uiText("恢复到上次加载或成功保存时的版本", "Restore to last loaded or successfully saved version") : uiText("没有可取消的本地更改", "No local changes to cancel")} onClick={() => { setDiscardError(''); dialog.current?.showModal(); continueButton.current?.focus(); }}>
+          <SyncIcon kind="undo" />{uiText("取消本地更改", "Cancel Local Changes")}</button>
         <button type="button" className="model-sync-save" disabled={busy} onClick={onSave} aria-busy={busy}>
-          <SyncIcon kind="save" />{busy ? '正在核对…' : '对比并保存到仿真机'}
+          <SyncIcon kind="save" />{busy ? uiText("正在核对…", "Checking...") : uiText("对比并保存到仿真机", "Review and Save to Simulator")}
         </button>
       </div>
     </div>
@@ -46,18 +46,18 @@ export default function ModelSyncBar({ paths, initialUpload, busy, canDiscard, o
       onKeyDown={event => event.stopPropagation()}>
       <header>
         <span className="model-discard-mark"><SyncIcon kind="undo" /></span>
-        <div><h2 id="model-discard-title">取消本地更改？</h2><p>恢复模型的上次版本</p></div>
-        <button type="button" className="model-discard-close" aria-label="关闭取消本地更改弹窗" onClick={() => dialog.current?.close()}>×</button>
+        <div><h2 id="model-discard-title">{uiText("取消本地更改？", "Cancel Local Changes?")}</h2><p>{uiText("恢复模型的上次版本", "Restore last version of the model")}</p></div>
+        <button type="button" className="model-discard-close" aria-label={uiText("关闭取消本地更改弹窗", "Close cancel local change bullet windows")} onClick={() => dialog.current?.close()}>×</button>
       </header>
       <div className="model-discard-body">
-        <p id="model-discard-description">{initialUpload ? '将恢复到导入时的模型，放弃之后的本地修改。' : '将恢复到上次从仿真机加载或成功保存时的版本，放弃当前本地修改。'}</p>
-        <div className="model-discard-files"><strong>涉及 {paths.length} 个文件</strong><ul>{paths.map(path => <li key={path}><SyncIcon kind="file" /><span>{path}</span></li>)}</ul></div>
-        <p className="model-discard-note">画布布局会保留，仿真机上的文件不会更改。</p>
+        <p id="model-discard-description">{initialUpload ? uiText("将恢复到导入时的模型，放弃之后的本地修改。", "Resumes the model that you want to import, discards the local changes that follow.") : uiText("将恢复到上次从仿真机加载或成功保存时的版本，放弃当前本地修改。", "Reverts the current local changes to the version that was last loaded or saved successfully from the simulator.")}</p>
+        <div className="model-discard-files"><strong>{uiText("涉及 ", "Involving ")}{paths.length}{uiText(" 个文件", " A file")}</strong><ul>{paths.map(path => <li key={path}><SyncIcon kind="file" /><span>{path}</span></li>)}</ul></div>
+        <p className="model-discard-note">{uiText("画布布局会保留，仿真机上的文件不会更改。", "The layout will be kept and the files on the simulation will not be changed.")}</p>
         {discardError && <p className="model-discard-error" role="alert">{discardError}</p>}
       </div>
       <footer>
-        <button ref={continueButton} type="button" onClick={() => dialog.current?.close()}>继续编辑</button>
-        <button type="button" className="danger" onClick={() => { const error = onDiscard(); if (error) setDiscardError(error); else dialog.current?.close(); }}>确认取消本地更改</button>
+        <button ref={continueButton} type="button" onClick={() => dialog.current?.close()}>{uiText("继续编辑", "Continue editing")}</button>
+        <button type="button" className="danger" onClick={() => { const error = onDiscard(); if (error) setDiscardError(error); else dialog.current?.close(); }}>{uiText("确认取消本地更改", "Confirm local changes cancelled")}</button>
       </footer>
     </dialog>
   </>;

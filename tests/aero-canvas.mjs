@@ -40,7 +40,7 @@ try {
         export * from './client/src/utils/aeroCanvas';
         export * from './client/src/utils/aeroAxisLayout';
         export { buildInlineFunctionDiagram } from './client/src/utils/inlineFunctionDiagram';
-        export { portCenterFraction, SIGNAL_ENDPOINT_SIZE } from './client/src/utils/diagramPortGeometry';
+        export { portCenterFraction, estimateSignalEndpointSize } from './client/src/utils/diagramPortGeometry';
         export { canvasLayoutNeedsRepair } from './client/src/utils/canvasLayoutIntegrity';
         export { measureSignalLayout } from './client/src/utils/signalLayoutQuality';
         export const renderNode = node => renderToStaticMarkup(
@@ -63,7 +63,7 @@ try {
     buildSignalGraph, graphToChannels, groupAeroChannels, aeroAxisChannels, aeroCoefficientsToChannels,
     channelsToAeroCoefficients, findAeroAxisSource, replaceAeroAxisCoefficients, aeroAxisLayout,
     mergeAeroLayout, serializeEditorLayout, parseEditorLayout, applyEditorLayout, renderNode,
-    layoutAeroAxis, savedAeroRoutesAreClear, buildInlineFunctionDiagram, portCenterFraction, SIGNAL_ENDPOINT_SIZE,
+    layoutAeroAxis, savedAeroRoutesAreClear, buildInlineFunctionDiagram, portCenterFraction, estimateSignalEndpointSize,
     canvasLayoutNeedsRepair, measureSignalLayout,
   } = createRequire(import.meta.url)(bundle);
   const { fdm_config: { aerodynamics } } = new XMLParser({ ignoreAttributes: false }).parse(await readFile(model, 'utf8'));
@@ -93,7 +93,7 @@ try {
     const diagram = data.kind === 'component'
       ? buildInlineFunctionDiagram(data.expression, data.diagramInputIndices ?? data.inputs.map((_, i) => i), true)
       : undefined;
-    const { width, height } = diagram ?? SIGNAL_ENDPOINT_SIZE;
+    const { width, height } = diagram ?? estimateSignalEndpointSize(data.signalName);
     const handle = (id, x, y) => ({ id, x, y: y - 6, width: 12, height: 12 });
     return [node.id, {
       measured: { width, height },

@@ -1,5 +1,6 @@
 import type { AircraftNodeData, ComponentDef, ComponentType } from '../types';
 import { getPwmCaptureChannels } from './pwmCaptureConfig';
+import { AIRCRAFT_PROPERTY_INPUT } from './componentDefs';
 
 // Distance from the card border to the outer end of a side pin, in canvas pixels.
 export const AIRCRAFT_PIN_REACH = 16;
@@ -37,7 +38,7 @@ const summaryFields: Record<ComponentType, string[]> = {
   wing: ['wingspan', 'wingarea'], fuselage: ['emptywt', 'cg'],
   htail: ['htailarea', 'htailarm'], vtail: ['vtailarea', 'vtailarm'],
   landing_gear: ['type', 'max_steer'], inertia: ['ixx', 'iyy'], point_mass: ['weight', 'name'],
-  engine: ['engine_type', 'feed'], propeller: ['sense', 'p_factor'], fuel_tank: ['contents', 'capacity'],
+  engine: ['engine_type', 'feed'], propeller: ['sense', 'p_factor'], fuel_tank: ['contents', 'capacity'], battery: [],
   aero_coefficients: ['coefficients'], system: ['channels', 'file'], flight_control: ['channels', 'properties'],
   input: ['type', 'port'], output: ['type', 'port'], serial_hil: ['device', 'baud'], serial_sensor: ['device', 'baud'],
   pwm_capture: ['channels'], uavcan: ['sensor_type', 'interface'], scope: [],
@@ -60,7 +61,7 @@ const labels: Partial<Record<ComponentType, string>> = {
 const englishNames: Record<ComponentType, string> = {
   wing: 'Wing', fuselage: 'Fuselage', htail: 'Horizontal Tail', vtail: 'Vertical Tail',
   landing_gear: 'Landing Gear', inertia: 'Inertia', point_mass: 'Point Mass', engine: 'Engine',
-  propeller: 'Propeller', fuel_tank: 'Fuel Tank', aero_coefficients: 'Aerodynamic Coefficients',
+  propeller: 'Propeller', fuel_tank: 'Fuel Tank', battery: 'Propulsion Battery', aero_coefficients: 'Aerodynamic Coefficients',
   system: 'System', flight_control: 'Flight Control', input: 'Input', output: 'Output',
   serial_hil: 'PX4 Serial HIL', serial_sensor: 'Serial Sensor', pwm_capture: 'PWM Capture',
   uavcan: 'UAVCAN Sensor', scope: 'Scope', environment: 'Environment',
@@ -91,6 +92,61 @@ export function aircraftComponentName(def: ComponentDef, isZh: boolean) {
   return isZh ? (labels[def.type] || def.label.replace(/ [A-Za-z].*$/, '')) : englishNames[def.type];
 }
 
+const propertyLabelsZh: Record<string, string> = {
+  orient: '安装角度',
+  atmosphere_model: '大气模型',
+  turbulence_type: '湍流模型',
+  node_id: '节点编号',
+  subject_id: '主题编号',
+};
+
+const propertyLabelsEn: Record<string, string> = {
+  cg: 'Center of Gravity', chord: 'Chord', wing_incidence: 'Incidence', orient: 'Orientation',
+  location: 'Position', thruster_file: 'Thruster File', static_friction: 'Static Friction',
+  dynamic_friction: 'Dynamic Friction', rolling_friction: 'Rolling Friction',
+  spring_coeff: 'Spring Rate', damping_coeff: 'Damping', brake_group: 'Brake Group',
+  retractable: 'Retractable', ixx: 'Ixx (Roll)', iyy: 'Iyy (Pitch)', izz: 'Izz (Yaw)',
+  ixy: 'Ixy', ixz: 'Ixz', iyz: 'Iyz', pressure_sl_psf: 'Sea-Level Pressure',
+  temperature_bias_r: 'Temperature Bias', relative_humidity_pct: 'Relative Humidity',
+  wind_east_fps: 'East Wind', wind_down_fps: 'Downward Wind',
+  turbulence_type: 'Turbulence Model', turbulence_windspeed_20ft_fps: 'Wind at 20 ft',
+  turbulence_severity: 'Turbulence Severity', transport: 'Connection',
+  host: 'Destination IP', rate: 'Rate (Hz)', device: 'Serial Device', protocol: 'Protocol',
+  data_bits: 'Data Bits', stop_bits: 'Stop Bits', parity: 'Parity', flow_control: 'Flow Control',
+  mavlink_version: 'MAVLink Version', system_id: 'Simulation System ID',
+  component_id: 'Simulation Component ID', sensor_rate: 'HIL_SENSOR Rate (Hz)',
+  gps_rate: 'HIL_GPS Rate (Hz)', sensor_properties: 'HIL_SENSOR Mapping',
+  gps_properties: 'HIL_GPS Mapping', actuator_properties: 'HIL_ACTUATOR_CONTROLS Mapping',
+  prefix: 'Frame Header (Hex)', suffix: 'Frame Trailer (Hex)', byte_order: 'Byte Order',
+  checksum: 'Checksum', checksum_start: 'Checksum Start Byte', fields_xml: 'Serial Fields XML',
+  logic_name: 'Sensor Logic', node_id: 'Node ID', subject_id: 'Subject ID',
+  dsdl_path: 'DSDL Path', dsdl_type: 'DSDL Type', simulation: 'Simulation Data',
+  atmosphere: 'Atmospheric Data', massprops: 'Mass Properties', rates: 'Angular Rates',
+  aerosurfaces: 'Aerodynamic Surfaces', fcs: 'Flight Control', ground_reactions: 'Ground Reactions',
+  viztra_north: 'Relative Target North (m)', viztra_east: 'Relative Target East (m)',
+  viztra_down: 'Relative Target Down (m)', hil_fields_updated: 'HIL Fields Updated',
+  hil_imu_accel_x: 'HIL IMU Acceleration X', hil_imu_accel_y: 'HIL IMU Acceleration Y',
+  hil_imu_accel_z: 'HIL IMU Acceleration Z', hil_imu_gyro_x: 'HIL IMU Angular Rate X',
+  hil_imu_gyro_y: 'HIL IMU Angular Rate Y', hil_imu_gyro_z: 'HIL IMU Angular Rate Z',
+  hil_imu_mag_x: 'HIL Magnetometer X (gauss)', hil_imu_mag_y: 'HIL Magnetometer Y (gauss)',
+  hil_imu_mag_z: 'HIL Magnetometer Z (gauss)', hil_pressure_abs: 'HIL Absolute Pressure (Pa)',
+  hil_pressure_diff: 'HIL Dynamic Pressure (psf)', hil_pressure_alt: 'HIL Pressure Altitude (m)',
+  hil_temperature: 'HIL Temperature (°C)', hil_sensor_id: 'HIL Sensor ID', hil_gps_id: 'HIL GPS ID',
+  hil_gps_lat: 'HIL GPS Latitude', hil_gps_lon: 'HIL GPS Longitude', hil_gps_alt: 'HIL GPS Altitude',
+  hil_gps_vn: 'HIL GPS North Velocity', hil_gps_ve: 'HIL GPS East Velocity',
+  hil_gps_vd: 'HIL GPS Down Velocity', ip: 'Local IPv4', serial: 'Virtual LiDAR Serial Number',
+  codec: 'Codec', quality: 'JPEG Quality', fov_deg: 'Horizontal Field of View',
+  x_m: 'Position (Forward)', y_m: 'Position (Right)', z_m: 'Position (Down)',
+  roll_deg: 'Mount Roll', pitch_deg: 'Mount Pitch', yaw_deg: 'Mount Yaw',
+};
+
+export function aircraftPropertyName(def: ComponentDef, key: string, isZh: boolean) {
+  if (isZh) return propertyLabelsZh[key] || def.params[key]?.label || key;
+  if (def.type === 'wing' && key === 'location') return 'Aerodynamic Reference Point';
+  return propertyLabelsEn[key] || englishFields[key] ||
+    key.replace(/_/g, ' ').replace(/\b[a-z]/g, letter => letter.toUpperCase());
+}
+
 export function systemComponentTitle(data: AircraftNodeData, def: ComponentDef, isZh: boolean) {
   const { name, file } = data.params;
   const reference = String(file ?? '').trim();
@@ -101,10 +157,10 @@ export function systemComponentTitle(data: AircraftNodeData, def: ComponentDef, 
 
 export function aircraftInputs(def: ComponentDef, type: unknown) {
   if (def.type !== 'output') return def.inputs;
-  if (type === 'HIL_GPS') return [{ id: 'gps', label: 'GPS' }];
+  if (type === 'HIL_GPS') return def.inputs.filter(port => port.id === 'gps');
   if (type === 'HIL_SENSOR') return def.inputs.filter(port => port.id !== 'gps');
   if (type === 'VIZTRA_UDP_JSON' || type === 'VIZTRA_UDP_QGC') return [{ id: 'viztra', label: 'Viztra 系统' }];
-  return [];
+  return type === 'NONE' ? [] : [AIRCRAFT_PROPERTY_INPUT];
 }
 
 export function hilInterface(data: AircraftNodeData, isZh = true) {

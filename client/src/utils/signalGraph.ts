@@ -12,7 +12,7 @@
 import type { ExprNode, ExprTable } from '../types';
 import { expressionMonitorKey } from '../sim/monitorIdentity';
 import dagre from 'dagre';
-import { operatorPortHeight, SIGNAL_ENDPOINT_SIZE } from './diagramPortGeometry';
+import { estimateSignalEndpointSize, operatorPortHeight } from './diagramPortGeometry';
 import { BLOCK_DEFS } from './expressionConverter';
 import { exprToFormula } from './exprToFormula';
 import { orderRanksByBarycenter } from './layoutUtils';
@@ -36,7 +36,7 @@ export interface SignalGraph {
 }
 
 function signalNodeSize(node: any): { width: number; height: number } {
-  if (node.data?.kind === 'signal') return SIGNAL_ENDPOINT_SIZE;
+  if (node.data?.kind === 'signal') return estimateSignalEndpointSize(node.data.signalName);
   const type = node.data?.itemType;
   const height = operatorPortHeight(node.data?.diagramInputIndices?.length ?? node.data?.inputs?.length ?? 0);
   if (type === 'pure_gain' || type === 'scheduled_gain') return { width: 64, height };
@@ -173,55 +173,60 @@ function applyDagreSignalLayout(
 // keyed by the raw XML element name emitted by xmlParser (e.g. "lag_filter",
 // "integrator"). Components not listed here fall back to a generic "•" glyph,
 // so completeness here == how many blocks the module diagram can "recognize".
-export const COMPONENT_META: Record<string, { label: string; icon: string; color: string }> = {
+export const COMPONENT_META: Record<string, { label: string; englishName: string; icon: string; color: string }> = {
   // ── Math / arithmetic (mirror func_group operators) ──
-  function:    { label: '函数 function', icon: 'ƒ', color: '#3b82f6' },
-  fcs_function:{ label: '函数 fcs_function', icon: 'ƒ', color: '#2563eb' },
-  aero_table:  { label: '插值表 LUT', icon: 'LUT', color: '#0ea5e9' },
-  summer:      { label: '求和 summer', icon: 'Σ', color: '#f97316' },
-  pure_gain:   { label: '增益 pure_gain', icon: 'G', color: '#10b981' },
-  pid:         { label: 'PID 控制器', icon: 'PID', color: '#10b981' },
-  integrator:  { label: '积分 integrator', icon: '∫', color: '#10b981' },
-  scheduled_gain: { label: '调度增益', icon: 'G(t)', color: '#10b981' },
-  bias:        { label: '偏置 bias', icon: '+b', color: '#0ea5e9' },
-  constant:    { label: '常数 constant', icon: 'c', color: '#10b981' },
-  difference:  { label: '差 difference', icon: '−', color: '#e11d48' },
-  product:     { label: '乘积 product', icon: '×', color: '#ef4444' },
-  quotient:    { label: '商 quotient', icon: '÷', color: '#dc2626' },
-  pow:         { label: '幂 pow', icon: '^', color: '#be123c' },
-  atan2:       { label: 'atan2', icon: 'atan2', color: '#6d28d9' },
+  function:    { label: '函数', englishName: 'Function', icon: 'ƒ', color: '#3b82f6' },
+  fcs_function:{ label: '飞控函数', englishName: 'Flight Control Function', icon: 'ƒ', color: '#2563eb' },
+  aero_table:  { label: '插值表', englishName: 'Lookup Table', icon: 'LUT', color: '#0ea5e9' },
+  summer:      { label: '求和', englishName: 'Sum', icon: 'Σ', color: '#f97316' },
+  pure_gain:   { label: '增益', englishName: 'Gain', icon: 'G', color: '#10b981' },
+  pid:         { label: '比例积分微分控制器', englishName: 'PID Controller', icon: 'PID', color: '#10b981' },
+  integrator:  { label: '积分器', englishName: 'Integrator', icon: '∫', color: '#10b981' },
+  scheduled_gain: { label: '调度增益', englishName: 'Scheduled Gain', icon: 'G(t)', color: '#10b981' },
+  bias:        { label: '偏置', englishName: 'Bias', icon: '+b', color: '#0ea5e9' },
+  constant:    { label: '常数', englishName: 'Constant', icon: 'c', color: '#10b981' },
+  difference:  { label: '差', englishName: 'Difference', icon: '−', color: '#e11d48' },
+  product:     { label: '乘积', englishName: 'Product', icon: '×', color: '#ef4444' },
+  quotient:    { label: '商', englishName: 'Quotient', icon: '÷', color: '#dc2626' },
+  pow:         { label: '幂', englishName: 'Power', icon: '^', color: '#be123c' },
+  atan2:       { label: '双参数反正切', englishName: 'Two-Argument Arctangent', icon: 'atan2', color: '#6d28d9' },
 
   // ── Logic / selection ──
-  switch:      { label: '开关 switch', icon: '⇄', color: '#f59e0b' },
+  switch:      { label: '开关', englishName: 'Switch', icon: '⇄', color: '#f59e0b' },
 
   // ── Actuators / surfaces ──
-  actuator:    { label: '作动器 actuator', icon: '⊳', color: '#ec4899' },
-  aerosurface_scale: { label: '舵面比例尺', icon: '↔', color: '#8b5cf6' },
-  angle:       { label: '角度 angle', icon: '∠', color: '#8b5cf6' },
-  kinematic:   { label: '运动学 kinematic', icon: '⚙', color: '#8b5cf6' },
-  deadband:    { label: '死区 deadband', icon: '⊓', color: '#0ea5e9' },
+  actuator:    { label: '作动器', englishName: 'Actuator', icon: '⊳', color: '#ec4899' },
+  aerosurface_scale: { label: '舵面比例映射', englishName: 'Control Surface Scaling', icon: '↔', color: '#8b5cf6' },
+  angle:       { label: '角度', englishName: 'Angle', icon: '∠', color: '#8b5cf6' },
+  kinematic:   { label: '运动学', englishName: 'Kinematic', icon: '⚙', color: '#8b5cf6' },
+  deadband:    { label: '死区', englishName: 'Deadband', icon: '⊓', color: '#0ea5e9' },
 
   // ── Filters ──
-  lag_filter:  { label: '滞后 lag_filter', icon: '⏱', color: '#6366f1' },
-  lead_lag_filter: { label: '超前滞后 lead_lag', icon: '⏩', color: '#6366f1' },
-  second_order_filter: { label: '二阶滤波 2nd', icon: '2nd', color: '#6366f1' },
-  washout_filter: { label: '洗出 washout', icon: '⊘', color: '#6366f1' },
+  lag_filter:  { label: '滞后滤波器', englishName: 'Lag Filter', icon: '⏱', color: '#6366f1' },
+  lead_lag_filter: { label: '超前滞后滤波器', englishName: 'Lead-Lag Filter', icon: '⏩', color: '#6366f1' },
+  second_order_filter: { label: '二阶滤波器', englishName: 'Second-Order Filter', icon: '2nd', color: '#6366f1' },
+  washout_filter: { label: '洗出滤波器', englishName: 'Washout Filter', icon: '⊘', color: '#6366f1' },
 
   // ── Sensors ──
-  sensor:      { label: '传感器 sensor', icon: '◉', color: '#ec4899' },
-  gyro:        { label: '陀螺仪 gyro', icon: '↻', color: '#ec4899' },
-  accelerometer: { label: '加速度计', icon: 'a', color: '#ec4899' },
-  magnetometer: { label: '磁力计', icon: 'm', color: '#ec4899' },
+  sensor:      { label: '传感器', englishName: 'Sensor', icon: '◉', color: '#ec4899' },
+  gyro:        { label: '陀螺仪', englishName: 'Gyroscope', icon: '↻', color: '#ec4899' },
+  accelerometer: { label: '加速度计', englishName: 'Accelerometer', icon: 'a', color: '#ec4899' },
+  magnetometer: { label: '磁力计', englishName: 'Magnetometer', icon: 'm', color: '#ec4899' },
 
   // ── Navigation ──
-  waypoint_distance: { label: '航点距离', icon: '⌖', color: '#0ea5e9' },
-  waypoint_heading:  { label: '航点方位', icon: '➤', color: '#0ea5e9' },
+  waypoint_distance: { label: '航点距离', englishName: 'Waypoint Distance', icon: '⌖', color: '#0ea5e9' },
+  waypoint_heading:  { label: '航点方位', englishName: 'Waypoint Heading', icon: '➤', color: '#0ea5e9' },
 
   // ── Backward-compat aliases (legacy saved files) ──
-  lag:         { label: '滞后 lag', icon: '⏱', color: '#6366f1' },
-  filter:      { label: '滤波 filter', icon: '2nd', color: '#6366f1' },
-  aerosurface: { label: '舵面', icon: '↔', color: '#8b5cf6' },
+  lag:         { label: '滞后', englishName: 'Lag', icon: '⏱', color: '#6366f1' },
+  filter:      { label: '滤波器', englishName: 'Filter', icon: '2nd', color: '#6366f1' },
+  aerosurface: { label: '舵面', englishName: 'Control Surface', icon: '↔', color: '#8b5cf6' },
 };
+
+export function signalComponentName(type: string, isZh: boolean) {
+  const meta = COMPONENT_META[type];
+  return (isZh ? meta?.label : meta?.englishName) || type;
+}
 
 // Compact arithmetic symbol for the top-level operation inside a function
 // block, so the module diagram "recognizes" what math a function performs.
@@ -273,6 +278,28 @@ export function extractOutputSignal(item: ChannelItem): string {
   const out = item.componentProps?.output?.value;
   if (out && typeof out === 'string' && out.trim()) return out.trim();
   return item.name || '';
+}
+
+function actuatorNumberFrom(label: unknown): string | undefined {
+  if (typeof label !== 'string') return undefined;
+  const match = label.trim().match(/\[(\d+)\]$|(\d+)$/);
+  return match?.[1] ?? match?.[2];
+}
+
+export function assignActuatorNumbers(nodes: SignalGraph['nodes']): void {
+  const actuators = nodes.filter(node => node.data?.itemType === 'actuator');
+  const explicitNumbers = new Set<string>();
+  for (const { data } of actuators) {
+    const number = actuatorNumberFrom(data.name) ?? actuatorNumberFrom(data.outputSignal);
+    data.actuatorNumber = number;
+    if (number !== undefined) explicitNumbers.add(number.replace(/^0+(?=\d)/, ''));
+  }
+  let next = 1;
+  for (const { data } of actuators) {
+    if (data.actuatorNumber !== undefined) continue;
+    while (explicitNumbers.has(String(next))) next++;
+    data.actuatorNumber = String(next++);
+  }
 }
 
 // Walk an expression tree collecting property / function_ref node references
@@ -552,6 +579,7 @@ export function buildSignalGraph(
     // Keep an independent snapshot so only actual edits reach the source model.
     data.sourceItem = structuredClone({ original: e.item, projection: serializeComponent(data, inputs) });
   }
+  assignActuatorNumbers(nodes);
 
   // Signal endpoint nodes
   const sourceIds = new Map<string, string>(); // signal -> nodeId

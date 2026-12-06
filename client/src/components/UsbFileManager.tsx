@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { useLanguage } from '../i18n';
+import { uiText, useLanguage } from '../i18n';
 import {
   getSimulatorTransportMode, isTauri, usbFileDelete, usbFileDeleteDirectory, usbFileDirectory, usbFileDownload, usbFileList, usbFileListWithModified, usbFileMkdir,
   listenUsbFolderUploadProgress, usbFileEditSessions, usbFileFinishEditor, usbFileOpenBuiltIn,
@@ -49,7 +49,7 @@ function validName(name: string): boolean {
 function browserFolderFiles(files: FileList, directory: string) {
   const selected = Array.from(files);
   const first = selected[0]?.webkitRelativePath.split('/') || [];
-  if (first.length < 2 || !validName(first[0])) throw new Error('文件夹选择结果无效');
+  if (first.length < 2 || !validName(first[0])) throw new Error(uiText("文件夹选择结果无效", "Synchronising folder"));
   const rootName = first[0];
   const rootPath = `${directory}/${rootName}`;
   const paths = new Set<string>();
@@ -57,13 +57,13 @@ function browserFolderFiles(files: FileList, directory: string) {
   const entries = selected.map(file => {
     const parts = file.webkitRelativePath.split('/');
     if (parts.length < 2 || parts[0] !== rootName || parts.some(part => !validName(part))) {
-      throw new Error(`文件夹内含无效路径: ${file.webkitRelativePath || file.name}`);
+      throw new Error(uiText("文件夹内含无效路径: {0}", "Folder contains invalid path: {0}", file.webkitRelativePath || file.name));
     }
     const relative = parts.slice(1).join('/');
     if (new TextEncoder().encode(`${rootPath}/${relative}`).length > 220 || paths.has(relative)) {
-      throw new Error(`路径过长或重复: ${relative}`);
+      throw new Error(uiText("路径过长或重复: {0}", "Too long or repeat: {0}", relative));
     }
-    if (file.size > 16 * 1024 * 1024) throw new Error(`文件超过 16 MiB: ${relative}`);
+    if (file.size > 16 * 1024 * 1024) throw new Error(uiText("文件超过 16 MiB: {0}", "More than 16 MiB: {0}", relative));
     paths.add(relative);
     for (let index = 2; index < parts.length; index++) folders.add(parts.slice(1, index).join('/'));
     return { file, relative };

@@ -1,16 +1,17 @@
+import { uiText } from '../../i18n';
 import type { ReactNode } from 'react';
 import type { ExprTable } from '../../types';
 
 const LABELS: Record<string, string> = {
   sum: 'Σ', summer: 'Σ', product: '×', difference: '−', quotient: '÷',
-  pow: 'uⁿ', sqrt: '√u', abs: '|u|', exp: 'eᵘ', log: 'ln', log10: 'log₁₀',
+  pow: '^', sqrt: '√', abs: '|·|', exp: 'eᵘ', log: 'ln', log10: 'log₁₀',
   gt: '>', lt: '<', ge: '≥', le: '≤', eq: '=', nq: '≠',
-  and: 'AND', or: 'OR', not: 'NOT', ifthen: 'if', min: 'min', max: 'max',
+  and: '∧', or: '∨', not: '¬', ifthen: 'if', min: 'min', max: 'max',
   avg: 'mean', mod: 'mod', fraction: 'frac', integer: 'floor',
   toradians: 'deg→rad', todegrees: 'rad→deg', random: 'rand', urandom: 'U',
   pi: 'π', roundmultiple: 'round', pid: 'PID(s)', second_order_filter: 'H(s)',
   waypoint_distance: 'Δr', waypoint_heading: 'ψ', filter: 'H(s)', lag: 'G(s)', aerosurface: 'δ',
-  actuator: '执行器', kinematic: 'K', angle: '∠', sensor: 'S', gyro: 'ω',
+  get actuator() { return uiText("作动器输出", "Actuator Output"); }, kinematic: 'K', angle: '∠', sensor: 'sensor', gyro: 'ω',
   accelerometer: 'a', magnetometer: 'B', bias: '+ b', constant: 'C',
   function: 'ƒ', fcs_function: 'ƒ', function_ref: 'ƒ', property: 'u', value: 'C',
 };
@@ -50,16 +51,15 @@ function tableCurvePoints(table: ExprTable): { x: number; y: number }[] {
 export default function OperatorSymbol({ kind, value, table }: { kind: string; value?: string; table?: ExprTable }) {
   let content: ReactNode;
   const fraction = FRACTIONS[kind];
-  const text = kind === 'saturation' ? `限幅 ${value || ''}` : value || LABELS[kind] || kind;
+  const text = value || LABELS[kind] || kind;
   const curvePoints = table ? tableCurvePoints(table) : [];
   const curvePath = curvePoints.map((point, index) =>
     `${index ? 'L' : 'M'}${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join(' ');
-  if (kind === 'saturation') {
-    content = <><text x="40" y="16" fontSize="17">限幅</text>
-      <text x="40" y="37" fontSize={Math.min(14, 112 / Math.max(value?.length || 1, 1))}>{value}</text></>;
-  } else if (fraction) {
+  if (fraction) {
     content = <><text x="40" y="16" fontSize="13">{fraction[0]}</text>
       <path d="M 10 26 H 70" /><text x="40" y="36" fontSize="13">{fraction[1]}</text></>;
+  } else if (kind === 'actuator') {
+    content = <path d="M 8 36 H 24 V 16 H 56 V 36 H 72" strokeWidth="3.5" />;
   } else if (kind === 'pure_gain' || kind === 'scheduled_gain') {
     content = <><path d="M 13 6 L 69 26 L 13 46 Z" fill="none" />
       <text x="33" y="27" fontSize="14">{value || 'K'}</text></>;
@@ -83,7 +83,9 @@ export default function OperatorSymbol({ kind, value, table }: { kind: string; v
     const size = text.length <= 2 ? 28 : text.length <= 5 ? 17 : Math.max(9, 76 / (text.length * .6));
     content = <text x="40" y="26" fontSize={size}>{text}</text>;
   }
-  const accessibleText = curvePath ? `1D LUT，${table!.breakpoints1.length} 个断点的真实插值曲线` : text;
+  const accessibleText = curvePath && table
+    ? uiText('一维插值曲线，{0} 个断点', '1D interpolation curve with {0} breakpoints', table.breakpoints1.length)
+    : text;
   const isTable = kind === 'table' || kind === 'aero_table';
   return <svg className={`operator-symbol${isTable ? ' operator-symbol-table' : ''}`}
     viewBox="0 0 80 52" preserveAspectRatio={isTable ? 'none' : undefined} aria-label={accessibleText}

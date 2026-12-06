@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { validateXmlSource } from './xmlDiagnostics';
 
 export type HilEndpointKey = 'input' | 'sensor' | 'gps';
@@ -48,7 +49,7 @@ function topLevelIo(xml: string): IoTag[] {
 }
 
 function one<T>(items: T[], label: string): T | null {
-  if (items.length > 1) throw new Error(`模型 XML 中有多个网口 ${label}，无法确定要修改哪一个`);
+  if (items.length > 1) throw new Error(uiText("模型 XML 中有多个网口 {0}，无法确定要修改哪一个", "The XML model contains several gateways {0}, which cannot be changed", label));
   return items[0] || null;
 }
 
@@ -74,7 +75,7 @@ function portValid(port: string): boolean {
 
 export function readHilEndpoints(xml: string): HilEndpoints {
   const tags = selectTags(topLevelIo(xml));
-  if (KEYS.every(key => !tags[key])) throw new Error('模型 XML 没有可用的网口 HIL Input/Output');
+  if (KEYS.every(key => !tags[key])) throw new Error(uiText("模型 XML 没有可用的网口 HIL Input/Output", "Model XML no gateway available HIL Input/output"));
   return {
     input: tags.input ? { ip: tags.input.name, port: attribute(tags.input.tag, 'port') } : null,
     sensor: tags.sensor ? { ip: attribute(tags.sensor.tag, 'host'), port: attribute(tags.sensor.tag, 'port') } : null,
@@ -89,11 +90,11 @@ export function patchHilEndpoints(xml: string, values: HilEndpoints): string {
     const tag = selected[key];
     const value = values[key];
     if (!tag && !value) continue;
-    if (!tag || !value) throw new Error(`${key} 节点已变化，请重新读取模型 XML`);
+    if (!tag || !value) throw new Error(uiText("{0} 节点已变化，请重新读取模型 XML", "{0} node changed, please reread the model XML", key));
     const ip = value.ip.trim();
     const port = value.port.trim();
-    if ((key === 'input' || ip) && !isIpv4(ip)) throw new Error(`${key} IP 不是有效的 IPv4 地址`);
-    if (!portValid(port)) throw new Error(`${key} 端口须为 1～65535`);
+    if ((key === 'input' || ip) && !isIpv4(ip)) throw new Error(uiText("{0} IP 不是有效的 IPv4 地址", "{0} IP is not a valid IPv4 address", key));
+    if (!portValid(port)) throw new Error(uiText("{0} 端口须为 1～65535", "{0} port must be 1-65535", key));
     let updated = key === 'input' ? setAttribute(tag.tag, 'name', ip)
       : ip ? setAttribute(tag.tag, 'host', ip) : removeAttribute(tag.tag, 'host');
     updated = setAttribute(updated, 'port', port);

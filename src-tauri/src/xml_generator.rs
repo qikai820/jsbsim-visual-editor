@@ -1328,16 +1328,45 @@ fn build_external_reactions(groups: &std::collections::HashMap<String, Vec<&Valu
     xml_element_raw("external_reactions", &[], Some(&children.join("\n")), 0)
 }
 
+fn internal_factor_tables(config: &Value, dimension: &str, level: usize) -> String {
+    config.get("tables").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|table| {
+            let name = table.get("name")?.as_str()?;
+            let expression = table.get("expression")?;
+            let data = if dimension == "2D" {
+                table_data_2d_to_xml(expression, level + 1)
+            } else {
+                table_data_1d_to_xml(expression, level + 1)
+            };
+            Some(xml_element_raw("table", &[("name", name), ("type", "internal")], Some(&data), level))
+        }).collect::<Vec<_>>().join("\n")
+}
+
+fn append_propeller_aero(params: &Value, level: usize, lines: &mut Vec<String>) {
+    let aero = &params["propeller_aero"];
+    if let Some(coefficient) = aero["diskDragCoefficient"].as_f64() {
+        lines.push(xml_element("disk-drag-coefficient", &[], Some(&fmt_num(coefficient)), level));
+    }
+    if let Some(ground) = aero.get("groundEffect").filter(|ground| ground.is_object()) {
+        let ratio = ground["maxCrossflowRatio"].as_f64().map(fmt_num);
+        let attrs = ratio.as_deref().map(|value| vec![("max-crossflow-ratio", value)]).unwrap_or_default();
+        let tables = internal_factor_tables(ground, "1D", level + 1);
+        lines.push(xml_element_raw("ground-effect", &attrs, Some(&tables), level));
+    }
+}
+
 fn build_propulsion(
     groups: &std::collections::HashMap<String, Vec<&Value>>,
     input: &Value,
-) -> String {
+) -> Result<String, String> {
     let mut lines = vec![];
 
-    let engine_nodes = groups.get("engine").cloned().unwrap_or_default();
+    let mut engine_nodes = groups.get("engine").cloned().unwrap_or_default();
     let propeller_nodes = groups.get("propeller").cloned().unwrap_or_default();
     let fuel_tank_nodes = groups.get("fuel_tank").cloned().unwrap_or_default();
     let edges = input.get("edges").and_then(|v| v.as_array());
+    let source_projection = input["propulsionSourceProjection"].as_bool() == Some(true);
+    engine_nodes.sort_by_key(|node| get_params(node)["_propulsion_inline"].as_bool() != Some(true));
 
     // Engines
     for eng in &engine_nodes {
@@ -1395,12 +1424,21 @@ fn build_propulsion(
             let pp = prop_node.map(|pr| get_params(pr)).unwrap_or(&Value::Null);
 
             if !pp.is_null() {
+                let thruster_file = pp["file"].as_str().filter(|file| !file.is_empty())
+                    .or_else(|| p["thruster_file"].as_str().filter(|file| !file.is_empty()));
                 if let Some(loc) = pp.get("location").and_then(|v| v.as_object()) {
                     let x = loc.get("x").and_then(|v| v.as_f64());
                     let y = loc.get("y").and_then(|v| v.as_f64());
                     let z = loc.get("z").and_then(|v| v.as_f64());
                     let unit = loc.get("unit").and_then(|v| v.as_str());
                     thr_lines.push(xml_location(x, y, z, unit, "location", 3));
+                }
+                if let Some(orient) = pp["orient"].as_object() {
+                    let angles = ["roll", "pitch", "yaw"].iter().map(|axis| {
+                        xml_simple(axis, &fmt_num(orient.get(*axis).and_then(Value::as_f64).unwrap_or(0.0)), None, 4)
+                    }).collect::<Vec<_>>().join("\n");
+                    let unit = orient.get("unit").and_then(Value::as_str).unwrap_or("DEG");
+                    thr_lines.push(xml_element_raw("orient", &[("unit", unit)], Some(&angles), 3));
                 }
                 if let Some(s) = pp.get("sense").map(|v| val_to_str(v)) {
                     if !s.is_empty() {
@@ -1412,67 +1450,24 @@ fn build_propulsion(
                         thr_lines.push(xml_element("p_factor", &[], Some(&s), 3));
                     }
                 }
-                if let Some(v) = pp.get("diameter") {
-                    thr_lines.push(xml_simple(
-                        "diameter",
-                        &get_val_or(v, ""),
-                        get_unit(v).as_deref(),
-                        3,
-                    ));
-                }
-                if let Some(s) = pp.get("numblades").map(|v| val_to_str(v)) {
-                    if !s.is_empty() {
-                        thr_lines.push(xml_element("numblades", &[], Some(&s), 3));
-                    }
-                }
-                if let Some(s) = pp.get("gearratio").map(|v| val_to_str(v)) {
-                    if !s.is_empty() {
-                        thr_lines.push(xml_element("gearratio", &[], Some(&s), 3));
-                    }
-                }
-
-                // Inline tables
-                let tbls = pp
-                    .get("tables")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                let thr_content = if thr_lines.is_empty() {
-                    None
+                append_propeller_aero(pp, 3, &mut thr_lines);
+                if let Some(file) = thruster_file {
+                    eng_lines.push(xml_element_raw("thruster", &[("file", file)], Some(&thr_lines.join("\n")), 2));
                 } else {
-                    Some(thr_lines.join("\n"))
-                };
-                if !tbls.is_empty() {
-                    for t in &tbls {
-                        if let Some(expr) = t.get("expression") {
-                            thr_lines.push(expr_to_xml(expr, 3));
+                    if let Some(v) = pp.get("diameter") {
+                        thr_lines.push(xml_simple("diameter", &get_val_or(v, ""), get_unit(v).as_deref(), 3));
+                    }
+                    for tag in ["numblades", "gearratio"] {
+                        if let Some(value) = pp.get(tag).map(val_to_str).filter(|value| !value.is_empty()) {
+                            thr_lines.push(xml_element(tag, &[], Some(&value), 3));
                         }
                     }
-                    let thr_body = thr_lines.join("\n");
-                    eng_lines.push(xml_element_raw("thruster", &[], Some(&thr_body), 2));
-                } else if let Some(tf) = p.get("thruster_file").and_then(|v| v.as_str()) {
-                    if !tf.is_empty() {
-                        eng_lines.push(xml_element_raw(
-                            "thruster",
-                            &[("file", tf)],
-                            thr_content.as_deref(),
-                            2,
-                        ));
-                    } else {
-                        eng_lines.push(xml_element_raw(
-                            "thruster",
-                            &[],
-                            thr_content.as_deref(),
-                            2,
-                        ));
+                    for table in pp["tables"].as_array().into_iter().flatten() {
+                        if let Some(expression) = table.get("expression") {
+                            thr_lines.push(expr_to_xml(expression, 3));
+                        }
                     }
-                } else {
-                    eng_lines.push(xml_element_raw(
-                        "thruster",
-                        &[],
-                        thr_content.as_deref(),
-                        2,
-                    ));
+                    eng_lines.push(xml_element_raw("thruster", &[], Some(&thr_lines.join("\n")), 2));
                 }
             } else {
                 // No propeller connected
@@ -1499,12 +1494,15 @@ fn build_propulsion(
                 eng_attrs.push(("name", n));
             }
         }
-        lines.push(xml_element_raw(
+        if source_projection && p["_propulsion_inline"].as_bool() == Some(true) {
+            eng_attrs.push(("_editor_inline", "1"));
+        }
+        lines.push(maybe_disabled(xml_element_raw(
             "engine",
             &eng_attrs,
             Some(&eng_lines.join("\n")),
             1,
-        ));
+        ), p, 1));
     }
 
     // Propellers (standalone, not linked to engine)
@@ -1527,6 +1525,10 @@ fn build_propulsion(
 
         let p = get_params(prop);
         let mut prop_lines = vec![];
+        let mut attrs = vec![];
+        if source_projection && p["_propulsion_inline"].as_bool() == Some(true) {
+            attrs.push(("_editor_inline", "1"));
+        }
 
         if let Some(loc) = p.get("location").and_then(|v| v.as_object()) {
             let x = loc.get("x").and_then(|v| v.as_f64());
@@ -1545,6 +1547,7 @@ fn build_propulsion(
                 prop_lines.push(xml_element("p_factor", &[], Some(&s), 2));
             }
         }
+        append_propeller_aero(p, 2, &mut prop_lines);
         if let Some(v) = p.get("diameter") {
             prop_lines.push(xml_simple(
                 "diameter",
@@ -1577,20 +1580,19 @@ fn build_propulsion(
             }
             lines.push(xml_element_raw(
                 "thruster",
-                &[],
+                &attrs,
                 Some(&prop_lines.join("\n")),
                 1,
             ));
         } else {
-            let mut thr_attrs = vec![];
             if let Some(f) = p.get("file").and_then(|v| v.as_str()) {
                 if !f.is_empty() {
-                    thr_attrs.push(("file", f));
+                    attrs.push(("file", f));
                 }
             }
             lines.push(xml_element_raw(
                 "thruster",
-                &thr_attrs,
+                &attrs,
                 Some(&prop_lines.join("\n")),
                 1,
             ));
@@ -1632,6 +1634,9 @@ fn build_propulsion(
                 tank_attrs.push(("name", name));
             }
         }
+        if source_projection && p["_propulsion_inline"].as_bool() == Some(true) {
+            tank_attrs.push(("_editor_inline", "1"));
+        }
         lines.push(xml_element_raw(
             "tank",
             &tank_attrs,
@@ -1640,12 +1645,59 @@ fn build_propulsion(
         ));
     }
 
+    let battery = &input["aircraft"]["battery"];
+    if battery.is_object() {
+        let mut attrs: Vec<_> = ["name", "file"].into_iter()
+            .filter_map(|attr| battery[attr].as_str().filter(|value| !value.is_empty()).map(|value| (attr, value)))
+            .collect();
+        if source_projection && battery["inline"].as_bool() == Some(true) {
+            attrs.push(("_editor_inline", "1"));
+        }
+        let fields: Vec<_> = [
+            ("capacity-ah", "capacityAh"),
+            ("empty-voltage-v", "emptyVoltageV"),
+            ("full-voltage-v", "fullVoltageV"),
+            ("initial-soc", "initialSoc"),
+            ("internal-resistance-ohm", "internalResistanceOhm"),
+            ("discharge-c-rate", "dischargeCRate"),
+        ].into_iter().filter_map(|(tag, key)| battery[key].as_f64()
+            .map(|value| xml_element(tag, &[], Some(&fmt_num(value)), 2))).collect();
+        lines.push(xml_element_raw("battery", &attrs, Some(&fields.join("\n")), 1));
+    }
+
+    if let Some(pairs) = input["aircraft"]["coaxialPairs"].as_array() {
+        let engine_indices: std::collections::HashMap<_, _> = engine_nodes.iter()
+            .filter(|node| get_params(node)["disabled"].as_bool() != Some(true))
+            .enumerate().filter_map(|(index, node)| Some((node["id"].as_str()?, index))).collect();
+        let mut paired = std::collections::HashSet::new();
+        for pair in pairs {
+            let index = |role: &str| pair[role].as_str().and_then(|id| engine_indices.get(id));
+            let (Some(first), Some(second)) = (index("firstEngineId"), index("secondEngineId")) else {
+                return Err("共轴配对引用了已删除或禁用的发动机。".into());
+            };
+            if !paired.insert(*first) || !paired.insert(*second) {
+                return Err("每台发动机只能加入一组共轴配对。".into());
+            }
+            let (first, second) = (first.to_string(), second.to_string());
+            let strength = pair["strength"].as_f64().map(fmt_num);
+            let flow = pair["maxFlowRatio"].as_f64().map(fmt_num);
+            let mut attrs = vec![("first", first.as_str()), ("second", second.as_str())];
+            if let Some(value) = strength.as_deref() { attrs.push(("strength", value)); }
+            if let Some(value) = flow.as_deref() { attrs.push(("max-flow-ratio", value)); }
+            if source_projection && pair["inline"].as_bool() == Some(true) {
+                attrs.push(("_editor_inline", "1"));
+            }
+            let tables = internal_factor_tables(pair, "2D", 2);
+            lines.push(xml_element_raw("coaxial-pair", &attrs, Some(&tables), 1));
+        }
+    }
+
     let content = if lines.is_empty() {
         String::new()
     } else {
         lines.join("\n")
     };
-    xml_element_raw("propulsion", &[], Some(&content), 0)
+    Ok(xml_element_raw("propulsion", &[], Some(&content), 0))
 }
 
 fn build_system_references(groups: &std::collections::HashMap<String, Vec<&Value>>) -> String {
@@ -1907,6 +1959,9 @@ fn build_output(groups: &std::collections::HashMap<String, Vec<&Value>>) -> Stri
                 if let Some(value) = p.get(key) { attrs.push((key.to_string(), val_to_str(value))); }
             }
             if let Some(value) = p.get(rate_key) { attrs.push(("rate".to_string(), val_to_str(value))); }
+            if message_type == "HIL_SENSOR" {
+                append_imu_rotation(p, &mut attrs);
+            }
             let lines = p.get(properties_key).and_then(Value::as_str).unwrap_or("")
                 .split(',').map(str::trim).filter(|value| !value.is_empty())
                 .map(|property| xml_element("property", &[], Some(property), 1))
@@ -1985,6 +2040,14 @@ fn build_output(groups: &std::collections::HashMap<String, Vec<&Value>>) -> Stri
             for property in hil_properties {
                 out_lines.push(xml_element("property", &[], Some(property), 1));
             }
+            if output_type == "HIL_SENSOR" {
+                if let Some(temperature) = p.get("hil_temperature").and_then(Value::as_str)
+                    .map(str::trim).filter(|value| !value.is_empty())
+                    .or_else(|| legacy_properties.get(12).copied())
+                {
+                    out_lines.push(xml_element("property", &[], Some(temperature), 1));
+                }
+            }
         } else if let Some(props) = p.get("properties") {
             let prop_list: Vec<String> = if let Some(s) = props.as_str() {
                 s.split(',')
@@ -2060,6 +2123,9 @@ fn build_output(groups: &std::collections::HashMap<String, Vec<&Value>>) -> Stri
                 if !host.trim().is_empty() { attrs.push(("host".to_string(), host.trim().to_string())); }
             }
         } else if matches!(output_type, "HIL_SENSOR" | "HIL_GPS") {
+            if output_type == "HIL_SENSOR" {
+                append_imu_rotation(p, &mut attrs);
+            }
             let transport = p.get("transport").and_then(Value::as_str).unwrap_or("UDP");
             let serial = transport == "SERIAL";
             if serial || transport == "AUTO" {
@@ -2094,6 +2160,25 @@ fn build_output(groups: &std::collections::HashMap<String, Vec<&Value>>) -> Stri
     blocks.join("\n\n")
 }
 
+fn append_imu_rotation(params: &Value, attrs: &mut Vec<(String, String)>) {
+    if let Some(value) = params.get("imu_rotation") {
+        let rotation = val_to_str(value);
+        if !rotation.trim().is_empty() {
+            attrs.push(("imu_rotation".to_string(), rotation.trim().to_string()));
+        }
+    }
+}
+
+fn append_hil_timing_attributes(params: &Value, attrs: &mut Vec<(String, String)>) {
+    for key in ["latency_rx_gap_ms", "latency_probe_axis",
+                "latency_probe_positive_channel", "latency_probe_negative_channel"] {
+        if let Some(value) = params.get(key) {
+            let text = val_to_str(value);
+            if !text.is_empty() { attrs.push((key.to_string(), text)); }
+        }
+    }
+}
+
 fn build_input(groups: &std::collections::HashMap<String, Vec<&Value>>) -> String {
     let input_nodes = groups.get("input").cloned().unwrap_or_default();
     let mut blocks = Vec::new();
@@ -2107,6 +2192,8 @@ fn build_input(groups: &std::collections::HashMap<String, Vec<&Value>>) -> Strin
         for key in ["device", "baud", "data_bits", "parity", "stop_bits", "flow_control", "mavlink_version"] {
             if let Some(value) = p.get(key) { attrs.push((key.to_string(), val_to_str(value))); }
         }
+        if let Some(rate) = p.get("actuator_rate") { attrs.push(("rate".to_string(), val_to_str(rate))); }
+        append_hil_timing_attributes(p, &mut attrs);
         let lines = p.get("actuator_properties").and_then(Value::as_str).unwrap_or("")
             .split(',').map(str::trim).filter(|value| !value.is_empty())
             .map(|property| xml_element("property", &[], Some(property), 1))
@@ -2126,6 +2213,9 @@ fn build_input(groups: &std::collections::HashMap<String, Vec<&Value>>) -> Strin
                     attrs.push((key.to_string(), text));
                 }
             }
+        }
+        if params.get("type").and_then(Value::as_str) == Some("HIL_ACTUATOR_CONTROLS") {
+            append_hil_timing_attributes(params, &mut attrs);
         }
         if params.get("type").and_then(Value::as_str) == Some("HIL_ACTUATOR_CONTROLS") &&
             matches!(params.get("transport").and_then(Value::as_str), Some("SERIAL") | Some("AUTO")) {
@@ -2197,7 +2287,7 @@ pub fn generate_xml(data: &Value) -> Result<String, String> {
     section_content.push(build_mass_balance(&groups));
     section_content.push(build_ground_reactions(&groups));
     section_content.push(build_external_reactions(&groups));
-    section_content.push(build_propulsion(&groups, data));
+    section_content.push(build_propulsion(&groups, data)?);
     if let Some(nodes) = groups.get("mid360") {
         if nodes.iter().filter(|node| !get_params(node)["disabled"].as_bool().unwrap_or(false)).count() > 1 {
             return Err("每个飞机模型仅支持一个启用的 MID-360 部件。".into());

@@ -1,3 +1,4 @@
+use crate::dialog_language::DialogLanguage;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -20,7 +21,7 @@ pub fn inspect_firmware(path: &Path) -> Result<FirmwareSelection, String> {
 }
 
 #[cfg(target_os = "linux")]
-pub async fn pick_firmware(window: tauri::WebviewWindow, previous_path: Option<String>) -> Result<Option<FirmwareSelection>, String> {
+pub async fn pick_firmware(window: tauri::WebviewWindow, previous_path: Option<String>, language: DialogLanguage) -> Result<Option<FirmwareSelection>, String> {
     use gtk::prelude::*;
     let (sender, receiver) = tokio::sync::oneshot::channel::<Result<Option<PathBuf>, String>>();
     let parent = window.clone();
@@ -29,8 +30,8 @@ pub async fn pick_firmware(window: tauri::WebviewWindow, previous_path: Option<S
             let result = async {
                 let parent = parent.gtk_window().map_err(|e| e.to_string())?;
                 let dialog = gtk::FileChooserNative::new(
-                    Some("选择固件 .bin 文件"), Some(&parent), gtk::FileChooserAction::Open,
-                    Some("选择"), Some("取消"),
+                    Some(language.text("选择固件 .bin 文件", "Select firmware .bin file")), Some(&parent), gtk::FileChooserAction::Open,
+                    Some(language.text("选择", "Select")), Some(language.text("取消", "Cancel")),
                 );
                 dialog.set_modal(true);
                 if let Some(previous) = previous_path.as_deref().map(Path::new) {
@@ -41,7 +42,7 @@ pub async fn pick_firmware(window: tauri::WebviewWindow, previous_path: Option<S
                     }
                 }
                 let filter = gtk::FileFilter::new();
-                filter.set_name(Some("固件文件 (*.bin)"));
+                filter.set_name(Some(language.text("固件文件 (*.bin)", "Firmware files (*.bin)")));
                 for pattern in ["*.bin", "*.BIN", "*.Bin", "*.bIn", "*.biN", "*.BIn", "*.BiN", "*.bIN"] {
                     filter.add_pattern(pattern);
                 }

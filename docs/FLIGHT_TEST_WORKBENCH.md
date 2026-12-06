@@ -235,3 +235,18 @@ cargo test --offline --manifest-path src-tauri/Cargo.toml --test flight_test
 ## 兼容调用
 
 桌面工作台、MCP 和 CLI 默认采用 `MANUAL_CONTROL`（启动选项 `rcEmulation=false`，省略时也默认为 false），实时执行要求 `COM_RC_IN_MODE=1`。高级集成可显式传 `rcEmulation=true` 使用完整原始 RC 模拟；该路径与按钮的 MAVLink 主杆切换分开，不能代替主输入来源选择。此模拟覆盖 PX4 接收原始通道后的校准、映射及选择链路，不覆盖真实接收机、射频或 SBUS/CRSF 硬件传输。
+
+## 悬停飞行品质评估
+
+在上位机电脑安装 pyAircraftIden。源码运行的上位机可使用仓库内独立环境。在其他工作目录或从已安装的应用启动时，将 `JSBSIM_HOVER_PYTHON` 指向该环境的 Python 可执行文件。
+
+```sh
+python3 -m venv .toolchains/hover-hq
+.toolchains/hover-hq/bin/python -m pip install -r examples/flight-tests/hover-handling-qualities-requirements.txt
+```
+
+连接双向 PX4 HIL，选中运行中的主实例 01，使用工具箱模拟遥控输入。飞行器在 ALTCTL、POSCTL 或 Hold 稳定悬停后，点击 **飞行视景 → 底部状态栏「悬停品质」→ 开始三轴评估**。评估在 ALTCTL 进行，完成或中止后请求 Hold。已启用台架延迟探测时，关闭探测并按模型设置重新载入后再测。
+
+上位机后台对横滚、俯仰和偏航逐轴采集扫频和阶跃。每轴辨识完成后，底栏更新带宽、相位延迟和阶跃上升时间。展开可看相干性、采样率、最大采样间隔、阶跃曲线、峰值、超调及 ±5% 稳定时间。使用上位机主杆发送和 PX4 姿态反馈的同一单调时钟，结果包含工具箱转发和遥测链路的影响。频响用主杆到姿态角，偏航阶跃显示偏航角速度。扫频范围为横滚、俯仰 0.45–8 Hz，偏航 0.25–8 Hz。测试在 ALTCTL 下用低频杆量修正水平漂移，分析使用包含修正量的实际发送指令。
+
+带宽和相位延迟采用 ADS-33 的相位与增益判据定义。频响计算要求至少 36 Hz 的采样率，对少量缺帧重采样，对最大间断超过 240 ms 或估计缺帧时长超过扫频窗口 2.5% 的数据留空。相干频段覆盖不足的指标同样留空。阶跃末段没有形成稳定值时，保留实测曲线和峰值。数值适合相同 HIL 条件下的对比。实际机型的正式飞行品质判级还涉及任务、可视条件和飞行验证。

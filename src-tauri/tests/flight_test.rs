@@ -10,6 +10,8 @@ where
 }
 #[path = "../src/serial_assistant.rs"]
 mod serial_assistant;
+#[path = "../src/dialog_language.rs"]
+mod dialog_language;
 mod tool_transport {
     pub fn manager() -> &'static crate::serial_assistant::SerialManager {
         static M: std::sync::OnceLock<crate::serial_assistant::SerialManager> =
@@ -23,11 +25,26 @@ mod tool_transport {
 mod scene_telemetry {
     pub static MORPHQUAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     pub static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    pub static HIL_PROBE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    pub static HIL_BENCH_SAMPLES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     pub fn snapshots() -> Vec<serde_json::Value> {
         static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        vec![
-            serde_json::json!({"instance_id":"01","model":if MORPHQUAD.load(std::sync::atomic::Ordering::Relaxed){"MorphQuad"}else{"ball"},"scene_epoch":1,"timestamp":START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64(),"age_ms":0,"state":if PAUSED.load(std::sync::atomic::Ordering::Relaxed){"paused"}else{"running"}}),
-        ]
+        let mut frame = serde_json::json!({"instance_id":"01","model":if MORPHQUAD.load(std::sync::atomic::Ordering::Relaxed){"MorphQuad"}else{"ball"},"scene_epoch":1,"timestamp":START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64(),"age_ms":0,"state":if PAUSED.load(std::sync::atomic::Ordering::Relaxed){"paused"}else{"running"}});
+        if HIL_PROBE.load(std::sync::atomic::Ordering::Relaxed) {
+            frame["hil_closed_loop_probe_enabled"] = serde_json::json!(true);
+            let samples = HIL_BENCH_SAMPLES.load(std::sync::atomic::Ordering::Relaxed);
+            frame["altitude_m"] = serde_json::json!(100.);
+            frame["hil_closed_loop_timing"] = serde_json::json!({
+                "transport":"udp","closed_loop_attempts":samples,"closed_loop_samples":samples,
+                "closed_loop_timeouts":0,"closed_loop_send_errors":0,"closed_loop_state":6,
+                "closed_loop_valid":1,"closed_loop_ms":17.5
+            });
+        }
+        let timing = &mut frame["hil_closed_loop_timing"];
+        timing["rtt_ms"] = serde_json::json!(1.8);
+        timing["rx_gap_ms"] = serde_json::json!(5.0);
+        timing["rx_jitter_ms"] = serde_json::json!(0.3);
+        vec![frame]
     }
 }
 #[path = "../src/flight_test/mod.rs"]
@@ -1011,6 +1028,9 @@ fn flight_udp_runner_commands_timing_and_failures() {
         silent: bool,
         receiver_unhealthy: bool,
         source_writes: Vec<u8>,
+        preflight_disarm_timeout: f32,
+        preflight_disarm_writes: Vec<f32>,
+        bench_power_since: Option<Instant>,
         reject_source: bool,
         manual: Vec<(Instant, [i16; 4])>,
         last_input_change: Option<Instant>,
@@ -1062,11 +1082,19 @@ fn flight_udp_runner_commands_timing_and_failures() {
         p[24] = 6;
         packet(22, &p)
     }
+    fn preflight_disarm_parameter(value: f32) -> Vec<u8> {
+        let mut p = vec![0; 25];
+        p[..4].copy_from_slice(&value.to_le_bytes());
+        p[8..24].copy_from_slice(b"COM_DISARM_PRFLT");
+        p[24] = 9;
+        packet(22, &p)
+    }
     let state = Arc::new(Mutex::new(State {
         hil: true,
         armed: true,
         mode: 3,
         rc_mode: Some(1),
+        preflight_disarm_timeout: 10.,
         parameter_reads: Vec::new(),
         uid: 0xabcd,
         ..State::default()
@@ -1163,6 +1191,14 @@ fn flight_udp_runner_commands_timing_and_failures() {
                         continue;
                     }
                     if f.id == 23 {
+                        if &f.payload[6..22] == b"COM_DISARM_PRFLT" {
+                            assert_eq!(f.payload[22], 9);
+                            let value = f32::from_le_bytes(f.payload[..4].try_into().unwrap());
+                            s.preflight_disarm_writes.push(value);
+                            s.preflight_disarm_timeout = value;
+                            socket.send_to(&preflight_disarm_parameter(value), target).unwrap();
+                            continue;
+                        }
                         assert_eq!(&f.payload[6..20], b"COM_RC_IN_MODE", "source switch only writes the existing input selector");
                         let value=i32::from_le_bytes(f.payload[..4].try_into().unwrap()) as u8;
                         s.source_writes.push(value);if !s.reject_source{s.rc_mode=Some(value as i32);}
@@ -1170,7 +1206,9 @@ fn flight_udp_runner_commands_timing_and_failures() {
                         let name=String::from_utf8_lossy(&f.payload[4..20]).trim_end_matches('\0').to_string();s.parameter_reads.push(name.clone());
                         if name=="COM_RC_IN_MODE" { if let Some(mode) = s.rc_mode {
                             socket.send_to(&rc_mode_parameter(mode), target).unwrap();
-                        }} else if flight_test::channels::is_parameter(&name)||["RC_MAP_ARM_SW","RC_ARMSWITCH_TH"].contains(&name.as_str()) {
+                        }} else if name == "COM_DISARM_PRFLT" {
+                            socket.send_to(&preflight_disarm_parameter(s.preflight_disarm_timeout), target).unwrap();
+                        } else if flight_test::channels::is_parameter(&name)||["RC_MAP_ARM_SW","RC_ARMSWITCH_TH"].contains(&name.as_str()) {
                             let mut p = vec![0;25];
                             let value: f32 = match name.as_str() {
                                 "RC_MAP_VECTOR_SW" => 8., "RC_CHAN_CNT" => 18., "RC_MAP_ROLL" => 3., "RC_MAP_PITCH" => 1.,
@@ -1187,6 +1225,12 @@ fn flight_udp_runner_commands_timing_and_failures() {
                         let p = &f.payload;
                         assert_eq!(p[10], 7);
                         let input = std::array::from_fn(|i| i16::from_le_bytes(p[i * 2..i * 2 + 2].try_into().unwrap()));
+                        if s.mode == 1 && s.armed && input == [0, 0, 250, 0] {
+                            let since = s.bench_power_since.get_or_insert_with(Instant::now);
+                            if since.elapsed() >= Duration::from_millis(250) {
+                                scene_telemetry::HIL_BENCH_SAMPLES.store(1, Ordering::Relaxed);
+                            }
+                        }
                         if s.manual.last().is_none_or(|(_,previous)| *previous!=input) {s.last_input_change=Some(Instant::now());}
                         s.manual.push((
                             Instant::now(),
@@ -1288,6 +1332,7 @@ fn flight_udp_runner_commands_timing_and_failures() {
         std::fs::read_to_string(html).unwrap()
     };
     thread::sleep(Duration::from_millis(120));
+    scene_telemetry::HIL_PROBE.store(true, Ordering::Relaxed);
     let run = flight_test::start_run(
         fixture("live"),
         options.clone(),
@@ -1297,12 +1342,16 @@ fn flight_udp_runner_commands_timing_and_failures() {
     // No frontend polling or timing drives this run.
     thread::sleep(Duration::from_millis(650));
     let done = wait_done(run.id);
+    scene_telemetry::HIL_PROBE.store(false, Ordering::Relaxed);
     assert_eq!(
         done.status,
         "passed",
         "{:?}",
         done.logs.iter().map(|l| &l.message).collect::<Vec<_>>()
     );
+    let warnings: Vec<_> = done.logs.iter().filter(|entry| entry.level == "warning").collect();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].message.contains("台架闭环延迟探测"));
     assert!(done.exit_result.contains("已确认"));
     let progress = done.progress.as_ref().expect("structured progress");
     assert_eq!(progress.total, 2);
@@ -1348,6 +1397,14 @@ fn flight_udp_runner_commands_timing_and_failures() {
     let html = check_archive(&first_archive, "passed", "confirmed");
     assert!(html.contains("测试 &amp; &lt;杆量&gt;"));
     assert!(html.contains("HIL 仿真"));
+    assert!(html.contains("MAVLink PING 往返时间"));
+    assert!(html.contains("执行器报文间隔与抖动"));
+    assert!(!html.contains("闭环延迟测量"));
+    assert!(record["trace"].as_array().unwrap().iter().any(|point| {
+        point["values"]["test/hil/rtt-ms"] == 1.8
+            && point["values"]["test/hil/rx-gap-ms"] == 5.0
+            && point["values"]["test/hil/rx-jitter-ms"] == 0.3
+    }));
     // Receiver emulation sends the complete sticks/AUX/switch sample through
     // RC_CHANNELS_OVERRIDE for the run and Hold cleanup, without a joystick stream.
     { let mut s = state.lock().unwrap(); s.manual.clear(); s.rc_frames.clear(); s.parameter_reads.clear(); }
@@ -1356,6 +1413,8 @@ fn flight_udp_runner_commands_timing_and_failures() {
     let done = wait_done(flight_test::start(fixture("receiver_live"), receiver_options.clone()).unwrap().id);
     assert_eq!(done.status, "passed", "{:?}", done.logs.iter().map(|l| &l.message).collect::<Vec<_>>());
     assert_eq!(done.values.get("test/receiver/ready"), Some(&1.), "readiness remains visible in runtime snapshots and reports");
+    assert_eq!(done.values.get("test/hil/rtt-ms"), Some(&1.8));
+    assert!(!done.values.contains_key("test/hil/attempts"));
     {
         let s = state.lock().unwrap();
         assert!(s.manual.is_empty(), "never mix MANUAL_CONTROL with emulated receiver input");
@@ -1610,6 +1669,40 @@ fn flight_udp_runner_commands_timing_and_failures() {
     state.lock().unwrap().reject_source=false;
     assert!(!flight_test::receiver::status(options.clone()).unwrap().idle_sending);
     state.lock().unwrap().rc_mode=Some(1);thread::sleep(Duration::from_millis(80));
+
+    let bench_xml = include_str!("../../examples/flight-tests/hil-latency/closed_loop.xml")
+        .replace("<value>90</value>", "<value>0.6</value>")
+        .replace("test/hil/samples ge 3", "test/hil/samples ge 1");
+    scene_telemetry::HIL_PROBE.store(true, Ordering::Relaxed);
+    for cancel in [false, true] {
+        {
+            let mut s = state.lock().unwrap();
+            s.mode = 3;
+            s.manual.clear();
+            s.commands.clear();
+            s.bench_power_since = None;
+            s.preflight_disarm_writes.clear();
+        }
+        scene_telemetry::HIL_BENCH_SAMPLES.store(0, Ordering::Relaxed);
+        thread::sleep(Duration::from_millis(80));
+        let run = flight_test::start(bench_xml.clone(), options.clone()).unwrap();
+        let result = if cancel {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while state.lock().unwrap().bench_power_since.is_none() {
+                assert!(Instant::now() < deadline && flight_test::running(), "bench did not reach 25% throttle");
+                thread::sleep(Duration::from_millis(10));
+            }
+            flight_test::stop(Some(run.id)).unwrap()
+        } else { wait_done(run.id) };
+        assert_eq!(result.status, if cancel { "stopped" } else { "passed" }, "{:?}", result.logs.iter().map(|log| &log.message).collect::<Vec<_>>());
+        if !cancel { assert_eq!(result.values["test/hil/median-ms"], 17.5); }
+        let s = state.lock().unwrap();
+        assert_eq!(s.commands, [176, 400, 400]);
+        assert!(!s.armed);
+        assert_eq!(s.manual.last().unwrap().1, [0; 4]);
+        assert_eq!(s.preflight_disarm_writes, [150., 10.]);
+    }
+    scene_telemetry::HIL_PROBE.store(false, Ordering::Relaxed);
     let run = flight_test::start_run(fixture("long"), options.clone(), None, archive()).unwrap();
     thread::sleep(Duration::from_millis(150));
     state.lock().unwrap().silent = true;

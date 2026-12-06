@@ -1,5 +1,6 @@
 import type { Edge, InternalNode, Node } from '@xyflow/react';
 import { SIGNAL_NODE_CLEARANCE, signalObstacles, signalRouteIsClear } from './signalClearance';
+import { separateAircraftPortLeads } from './aircraftPortLeads';
 import { separateSignalTracks } from './separateSignalTracks';
 import { findSignalJunctions, mergeSignalBranches } from './mergeSignalBranches';
 import { findSmoothSignalSteps } from './signalStepTransition';
@@ -54,15 +55,16 @@ function addJunctions(edges: Edge[]) {
 /** Route without moving any node. libavoid separates parallel paths globally;
  * shared output pins remain non-exclusive so a signal can branch naturally. */
 export async function computeSignalRoutes(
-  nodes: Node[], edges: Edge[], getInternalNode: (id: string) => InternalNode | undefined, wasmUrl: string,
+  nodes: Node[], edges: Edge[], getInternalNode: (id: string) => InternalNode | undefined, wasmUrl: string, aircraft = false,
 ): Promise<Edge[]> {
   const a = await loadRouter(wasmUrl);
+  const clearance = aircraft ? 6 : SIGNAL_NODE_CLEARANCE;
   const router = new a.Router(2); // Avoid::OrthogonalRouting bit flag
   const temporaries: any[] = [];
   const keep = <T,>(object: T): T => { temporaries.push(object); return object; };
   try {
     for (const [name, value] of Object.entries({ segmentPenalty: 30, crossingPenalty: 100,
-      fixedSharedPathPenalty: 10000, shapeBufferDistance: SIGNAL_NODE_CLEARANCE, idealNudgingDistance: 12 })) {
+      fixedSharedPathPenalty: 10000, shapeBufferDistance: clearance, idealNudgingDistance: aircraft ? 8 : 12 })) {
       router.setRoutingParameter(a.RoutingParameter[name], value);
     }
     router.setRoutingOption(a.RoutingOption.nudgeOrthogonalSegmentsConnectedToShapes, false);
@@ -116,7 +118,7 @@ export async function computeSignalRoutes(
         // A complete, clear manual polyline is already the intended route.
         // Keep its geometry during reload and let the other wires route around it.
         const points = [anchors.get(source)!, ...bps, anchors.get(target)!];
-        if (signalRouteIsClear(points, e, obstacles)) fixed.set(e.id, points);
+        if (signalRouteIsClear(points, e, obstacles, clearance)) fixed.set(e.id, points);
         const checkpoints = keep(new a.CheckpointVector());
         for (const p of bps) checkpoints.push_back(keep(new a.Checkpoint(keep(new a.Point(p.x, p.y)))));
         conn.setRoutingCheckpoints(checkpoints);
@@ -141,15 +143,16 @@ export async function computeSignalRoutes(
         elkRoute: { points: path, junctions: [] } satisfies SignalRoute } };
     });
     const routed = result.filter(edge => connections.has(edge.id));
-    separateSignalTracks(routed, nodes, fixed);
-    mergeSignalBranches(routed, nodes, fixed);
-    const junctions = addJunctions(routed);
+    separateSignalTracks(routed, nodes, fixed, clearance);
+    if (aircraft) separateAircraftPortLeads(routed, nodes, clearance);
+    else mergeSignalBranches(routed, nodes, fixed);
+    const junctions = aircraft ? undefined : addJunctions(routed);
     for (const edge of result) {
       const route = edge.data?.elkRoute as SignalRoute | undefined;
-      const routingBlocked = !edge.hidden && (!route || !signalRouteIsClear(route.points, edge, obstacles));
+      const routingBlocked = !edge.hidden && (!route || !signalRouteIsClear(route.points, edge, obstacles, clearance));
       edge.data = { ...edge.data, routingBlocked };
       const bendpoints = edge.data.bendpoints as Point[] | undefined;
-      if (route && connections.has(edge.id) && !routingBlocked && !bendpoints?.length) {
+      if (junctions && route && connections.has(edge.id) && !routingBlocked && !bendpoints?.length) {
         const steps = findSmoothSignalSteps(route.points, junctions.get(route) ?? [], obstacles);
         if (steps.length) route.smoothSteps = steps;
       }

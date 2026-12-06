@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useRef, useMemo, useState, Component, type ReactNode } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Html } from '@react-three/drei';
@@ -17,11 +18,11 @@ class ViewerErrorBoundary extends Component<{ children: ReactNode }, { hasError:
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center',
           width: '100%', height: '100%', background: '#1a1a2e', color: '#fff' }}>
           <div style={{ textAlign: 'center', padding: 32 }}>
-            <p style={{ color: '#ef4444', fontSize: 14 }}>⚠️ 3D 渲染错误</p>
+            <p style={{ color: '#ef4444', fontSize: 14 }}>{uiText("⚠️ 3D 渲染错误", "3D Rendering Error")}</p>
             <p style={{ color: '#888', fontSize: 12, marginTop: 8 }}>{this.state.error}</p>
             <button onClick={() => this.setState({ hasError: false })}
               style={{ marginTop: 16, padding: '8px 20px', background: '#3b82f6', color: '#fff',
-                border: 'none', borderRadius: 6, cursor: 'pointer' }}>重试</button>
+                border: 'none', borderRadius: 6, cursor: 'pointer' }}>{uiText("重试", "Try again")}</button>
           </div>
         </div>
       );
@@ -109,12 +110,12 @@ export default function Airplane3DViewer({ onClose }: Airplane3DViewerProps) {
       <div className="viewer3d-overlay" style={{ alignItems: 'center', justifyContent: 'center' }}>
         <div style={{ textAlign: 'center', color: '#fff', padding: 40 }}>
           <div style={{ fontSize: 48, marginBottom: 16 }}>🖥️</div>
-          <h2 style={{ marginBottom: 8 }}>WebGL 不可用</h2>
-          <p style={{ color: '#888', marginBottom: 20 }}>您的浏览器或设备不支持 WebGL 3D 渲染</p>
+          <h2 style={{ marginBottom: 8 }}>{uiText("WebGL 不可用", "WebGL unavailable")}</h2>
+          <p style={{ color: '#888', marginBottom: 20 }}>{uiText("您的浏览器或设备不支持 WebGL 3D 渲染", "WebGL 3D rendering is not supported by your browser or device")}</p>
           <button onClick={onClose} style={{
             padding: '10px 24px', background: '#3b82f6', color: '#fff',
             border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 14,
-          }}>← 返回编辑器</button>
+          }}>{uiText("← 返回编辑器", "← Back to Editor")}</button>
         </div>
       </div>
     );
@@ -125,11 +126,11 @@ export default function Airplane3DViewer({ onClose }: Airplane3DViewerProps) {
     <div className="viewer3d-overlay">
       {/* Top bar */}
       <div className="viewer3d-topbar">
-        <button className="viewer3d-back-btn" onClick={onClose}>← 返回编辑器</button>
-        <span className="viewer3d-title">🛩️ 3D 飞机预览</span>
+        <button className="viewer3d-back-btn" onClick={onClose}>{uiText("← 返回编辑器", "← Back to Editor")}</button>
+        <span className="viewer3d-title">{uiText("🛩️ 3D 飞机预览", "3D aircraft preview")}</span>
         <div className="viewer3d-info">
-          <span>{spatialNodes.length ? `${spatialNodes.length} 个部件` : '默认参考飞机 · 0 个部件'}</span>
-          <span className="viewer3d-hint">🖱️ 左键旋转 | 右键平移 | 滚轮缩放 | 点击选中</span>
+          <span>{spatialNodes.length ? uiText("{0} 个部件", "{0} parts", spatialNodes.length) : uiText("默认参考飞机 · 0 个部件", "Default reference aircraft 0 parts")}</span>
+          <span className="viewer3d-hint">{uiText("🖱️ 左键旋转 | 右键平移 | 滚轮缩放 | 点击选中", "Left-drag to rotate, right-drag to pan, scroll to zoom, click to select.")}</span>
         </div>
       </div>
 
@@ -194,7 +195,7 @@ function AxisHelper() {
         <meshBasicMaterial color="#ef4444" />
       </mesh>
       <Html position={[len + 0.05, 0.001, 0]} center style={{ pointerEvents: 'none' }}>
-        <div style={{ color: '#ef4444', fontSize: 11, fontWeight: 'bold', whiteSpace: 'nowrap', textShadow: '0 0 3px #000' }}>Y (右翼)</div>
+        <div style={{ color: '#ef4444', fontSize: 11, fontWeight: 'bold', whiteSpace: 'nowrap', textShadow: '0 0 3px #000' }}>{uiText("Y (右翼)", "Y (right wing)")}</div>
       </Html>
       {/* Y axis (green) - up (JSBSim Z) */}
       <mesh position={[0, len / 2, 0]}>
@@ -202,7 +203,7 @@ function AxisHelper() {
         <meshBasicMaterial color="#22c55e" />
       </mesh>
       <Html position={[0, len + 0.05, 0]} center style={{ pointerEvents: 'none' }}>
-        <div style={{ color: '#22c55e', fontSize: 11, fontWeight: 'bold', whiteSpace: 'nowrap', textShadow: '0 0 3px #000' }}>Z (上)</div>
+        <div style={{ color: '#22c55e', fontSize: 11, fontWeight: 'bold', whiteSpace: 'nowrap', textShadow: '0 0 3px #000' }}>{uiText("Z (上)", "Z (up)")}</div>
       </Html>
       {/* Z axis (blue) - forward (JSBSim X, negative in Three.js) */}
       <mesh position={[0, 0.001, -len / 2]} rotation={[Math.PI / 2, 0, 0]}>
@@ -210,7 +211,7 @@ function AxisHelper() {
         <meshBasicMaterial color="#3b82f6" />
       </mesh>
       <Html position={[0, 0.001, -len - 0.05]} center style={{ pointerEvents: 'none' }}>
-        <div style={{ color: '#3b82f6', fontSize: 11, fontWeight: 'bold', whiteSpace: 'nowrap', textShadow: '0 0 3px #000' }}>X (机头)</div>
+        <div style={{ color: '#3b82f6', fontSize: 11, fontWeight: 'bold', whiteSpace: 'nowrap', textShadow: '0 0 3px #000' }}>{uiText("X (机头)", "X (head)")}</div>
       </Html>
     </group>
   );
@@ -487,11 +488,11 @@ function SelectedInfo({ nodeId, onClose }: { nodeId: string; onClose: () => void
       </div>
       <div className="viewer3d-info-body">
         <div className="viewer3d-info-row">
-          <span>类型</span>
+          <span>{uiText("类型", "Type")}</span>
           <span>{def?.category} · {node.data.componentType}</span>
         </div>
         <div className="viewer3d-info-row">
-          <span>位置 (IN)</span>
+          <span>{uiText("位置 (IN)", "Location (IN)")}</span>
           <span>X: {loc.x.toFixed(1)}, Y: {loc.y.toFixed(1)}, Z: {loc.z.toFixed(1)}</span>
         </div>
         {Object.entries(def?.params || {}).slice(0, 4).map(([key, pDef]) => {

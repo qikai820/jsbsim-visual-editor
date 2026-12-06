@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {build} from 'esbuild';
 const dir=await mkdtemp('/tmp/flight-test-compiler-');
@@ -101,6 +101,20 @@ try{
  const ground=all.find(n=>n.id==='bground');assert.equal(ground.type,'branch');assert(ground.yes.some(n=>n.type==='arm'));assert(all.some(n=>n.type==='manual_takeoff'));assert(!all.some(n=>n.type==='takeoff'));assert(!ground.no.some(n=>n.type==='arm'||n.type==='takeoff'));
  assert(all.filter(n=>n.type==='input_mode').some(n=>n.p.input==='vector'));
  assert.throws(()=>builtinDocument('complete',0),/高度/);
+ assert(!BUILTIN_TESTS.some(p=>p.id==='hil_closed_loop'));
+ const latencyXml=await readFile('examples/flight-tests/hil-latency/closed_loop.xml','utf8');
+ const latency=documentFromXml(latencyXml);
+ assert(latency,'previously exported bench scripts can still be imported');
+ assert.equal(compileTest(latency),latencyXml);
+ assert.match(latencyXml,/test\/hil\/samples ge 3/);
+ assert.deepEqual(latency.blocks.slice(0,6).map(block=>block.type),['mode','arm','wait_state','throttle','wait_state','observe']);
+ assert.equal(latency.blocks[3].p.value,25);
+ assert.equal(latency.blocks[5].p.duration,90);
+ assert.match(latencyXml,/test\/hil\/throttle-confirmed eq 1/);
+ assert.throws(()=>compileTest({...latency,blocks:[...latency.blocks,makeBlock('takeoff')]}),/台架测试/);
+ const passive={...latency,requirements:{'hil-closed-loop':1},blocks:[wait('bpassive',90)]};
+ assert.doesNotMatch(compileTest(passive),/test\/(?:rc|command|input)\//);
+ assert.throws(()=>compileTest({...passive,blocks:[...passive.blocks,makeBlock('arm')]}),/流程控制/);
  const four=builtinDocument('four_mode_complete'),fourBlocks=flatten(four.blocks);
  assert.deepEqual(four.requirements,{'manual-tilt-deg':35,'altitude-tilt-deg':20,'morphquad-servo-range-deg':35});
  assert.equal(four.onAbort,'land');assert.equal(fourBlocks.filter(n=>n.type==='heading').length,52);

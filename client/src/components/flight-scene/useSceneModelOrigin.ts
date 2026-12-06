@@ -1,3 +1,4 @@
+import { uiText } from '../../i18n';
 import { useEffect, useState } from 'react';
 import { ftpDownloadSimConfig, ftpDownloadXml, listRemoteXmlParent, isTauri } from '../../utils/tauriApi';
 import { modelGeocentricToGpsLatitude } from '../../utils/fleetModelGroups';
@@ -14,7 +15,7 @@ export function sceneOriginFromModelConfig(config: unknown, ground: InitialGroun
     || typeof longitude !== 'number' || !Number.isFinite(longitude) || Math.abs(longitude) > 180
     || typeof altitude !== 'number' || !Number.isFinite(altitude) || Math.abs(altitude) > 100000
     || !Number.isFinite(ground.elevation) || Math.abs(ground.elevation) > 100000) {
-    throw new Error('模型初始状态缺少有效的纬度、经度或海拔');
+    throw new Error(uiText("模型初始状态缺少有效的纬度、经度或海拔", "The initial state of the model lacks effective latitude, longitude or altitude"));
   }
   // The simulator applies only nonzero JSON overrides; zero retains the XML coordinate.
   const xmlLatitude = latitude === 0 ? ground.latitude : undefined;
@@ -28,15 +29,15 @@ export function sceneOriginFromModelConfig(config: unknown, ground: InitialGroun
 
 export function readSceneInitialGround(source: string): InitialGround | null {
   const xml = new DOMParser().parseFromString(source, 'application/xml');
-  if (xml.querySelector('parsererror') || xml.documentElement.tagName !== 'initialize') throw new Error('模型地面初始化 XML 无效');
+  if (xml.querySelector('parsererror') || xml.documentElement.tagName !== 'initialize') throw new Error(uiText("模型地面初始化 XML 无效", "Model ground initialisation XML is invalid"));
   const root = xml.documentElement;
   const elevation = [...root.children].find(child => child.tagName === 'elevation');
   if (!elevation) return null;
   const text = elevation.textContent?.trim() ?? '', value = Number(text);
   const unit = (elevation.getAttribute('unit') || 'FT').toUpperCase();
-  if (!text || !Number.isFinite(value) || !['M', 'FT'].includes(unit)) throw new Error('模型地面高程或单位无效');
+  if (!text || !Number.isFinite(value) || !['M', 'FT'].includes(unit)) throw new Error(uiText("模型地面高程或单位无效", "Models are not valid for surface heights or units"));
   const metres = value * (unit === 'FT' ? .3048 : 1);
-  if (Math.abs(metres) > 100000) throw new Error('模型地面高程超出范围');
+  if (Math.abs(metres) > 100000) throw new Error(uiText("模型地面高程超出范围", "Model Earth High Ranges Beyond Range"));
   const position = [...root.children].find(child => child.tagName === 'position') ?? root;
   const latitude = [...position.children].find(child => child.tagName === 'latitude');
   const longitude = [...position.children].find(child => child.tagName === 'longitude');
@@ -65,12 +66,12 @@ async function readModelGround(model: string, signal: AbortSignal): Promise<Init
   for (const name of ['initGrnd.xml', 'initfile.xml', 'reset.xml']) {
     const actual = listing.files.find(file => file.toLowerCase() === name.toLowerCase());
     if (!actual) continue;
-    if (signal.aborted) throw new Error('已取消读取模型基准');
+    if (signal.aborted) throw new Error(uiText("已取消读取模型基准", "Read model benchmark cancelled"));
     const file = await ftpDownloadXml(`${parent}/${actual}`);
     const ground = readSceneInitialGround(file.content);
     if (ground !== null) return { ...ground, source: actual };
   }
-  throw new Error('模型初始化文件未提供地面高程 elevation，请手动设置地图基准海拔');
+  throw new Error(uiText("模型初始化文件未提供地面高程 elevation，请手动设置地图基准海拔", "The model initialization file does not provide a high range on the ground. Please set map reference altitude manually"));
 }
 
 export type SceneModelOrigin = {
@@ -96,7 +97,7 @@ export function useSceneModelOrigin(model: string, enabled: boolean,
     const read = async () => {
       // These requests share the simulator file channel; keep them sequential.
       const file = await ftpDownloadSimConfig(`config/models/${safeModel}.json`);
-      if (controller.signal.aborted) throw new Error('已取消读取模型基准');
+      if (controller.signal.aborted) throw new Error(uiText("已取消读取模型基准", "Read model benchmark cancelled"));
       const config = JSON.parse(file.content);
       const ground = await readModelGround(safeModel, controller.signal);
       return { config, ground };

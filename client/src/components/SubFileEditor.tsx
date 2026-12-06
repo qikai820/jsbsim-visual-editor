@@ -2,8 +2,11 @@ import FloatInput from './FloatInput';
 import { useFlowStore } from '../store/flowStore';
 import type { EngineDef, ThrusterDef, SystemDef } from '../types';
 import SignalPathInput from './SignalPathInput';
+import { useLanguage } from '../i18n';
 
 export default function SubFileEditor() {
+  const { isZh } = useLanguage();
+  const tr = (zh: string, en: string) => isZh ? zh : en;
   const { subFiles, editingSubFileId, updateSubFile, setEditingSubFile } = useFlowStore();
   const subFile = subFiles.find(f => f.id === editingSubFileId);
 
@@ -18,34 +21,34 @@ export default function SubFileEditor() {
     return (
       <>
         <div className="sfe-field">
-          <label>发动机类型</label>
+          <label>{tr('发动机类型', 'Engine Type')}</label>
           <select value={d.engineType} onChange={e => updateData({ engineType: e.target.value })}>
-            <option value="piston">活塞 Piston</option>
-            <option value="turbine">涡轮 Turbine</option>
-            <option value="rocket">火箭 Rocket</option>
-            <option value="electric">电动 Electric</option>
+            <option value="piston">{tr('活塞', 'Piston')}</option>
+            <option value="turbine">{tr('涡轮', 'Turbine')}</option>
+            <option value="rocket">{tr('火箭', 'Rocket')}</option>
+            <option value="electric">{tr('电动', 'Electric')}</option>
           </select>
         </div>
         {(d.engineType === 'piston' || d.engineType === 'electric') && (
           <div className="sfe-field">
-            <label>最大功率 (HP)</label>
+            <label>{tr('最大功率 (HP)', 'Maximum Power (hp)')}</label>
             <FloatInput value={d.maxHP ?? 0} onValueChange={value => updateData({ maxHP: value })} />
           </div>
         )}
         {(d.engineType === 'turbine' || d.engineType === 'rocket') && (
           <div className="sfe-field">
-            <label>最大推力 (lbs)</label>
+            <label>{tr('最大推力 (lbs)', 'Maximum Thrust (lbf)')}</label>
             <FloatInput value={d.maxThrust ?? 0} onValueChange={value => updateData({ maxThrust: value })} />
           </div>
         )}
         {d.engineType === 'piston' && (
           <>
             <div className="sfe-field">
-              <label>排量 (CID)</label>
+              <label>{tr('排量 (CID)', 'Displacement (in³)')}</label>
               <FloatInput value={d.displacement ?? 0} onValueChange={value => updateData({ displacement: value })} />
             </div>
             <div className="sfe-field">
-              <label>冲程数</label>
+              <label>{tr('冲程数', 'Strokes')}</label>
               <input type="number" value={d.cycles || 4} onChange={e => updateData({ cycles: parseInt(e.target.value) || 4 })} />
             </div>
             <div className="sfe-field">
@@ -53,23 +56,23 @@ export default function SubFileEditor() {
               <FloatInput value={d.bsfc ?? 0.45} onValueChange={value => updateData({ bsfc: value })} />
             </div>
             <div className="sfe-field">
-              <label>启动扭矩 (lb*ft)</label>
+              <label>{tr('启动扭矩 (lb*ft)', 'Starter Torque (lb·ft)')}</label>
               <FloatInput value={d.starterTorque ?? 0} onValueChange={value => updateData({ starterTorque: value })} />
             </div>
             <div className="sfe-field">
-              <label>怠速 RPM</label>
+              <label>{tr('怠速 RPM', 'Idle RPM')}</label>
               <FloatInput value={d.idleRPM ?? 600} onValueChange={value => updateData({ idleRPM: value })} />
             </div>
             <div className="sfe-field">
-              <label>最大 RPM</label>
+              <label>{tr('最大 RPM', 'Maximum RPM')}</label>
               <FloatInput value={d.maxRPM ?? 2700} onValueChange={value => updateData({ maxRPM: value })} />
             </div>
             <div className="sfe-field">
-              <label>最小进气压力 (inHg)</label>
+              <label>{tr('最小进气压力 (inHg)', 'Minimum Manifold Pressure (inHg)')}</label>
               <FloatInput value={d.minMP ?? 14.7} onValueChange={value => updateData({ minMP: value })} />
             </div>
             <div className="sfe-field">
-              <label>最大进气压力 (inHg)</label>
+              <label>{tr('最大进气压力 (inHg)', 'Maximum Manifold Pressure (inHg)')}</label>
               <FloatInput value={d.maxMP ?? 29.92} onValueChange={value => updateData({ maxMP: value })} />
             </div>
           </>
@@ -77,11 +80,11 @@ export default function SubFileEditor() {
         {(d.engineType === 'turbine') && (
           <>
             <div className="sfe-field">
-              <label>怠速 RPM</label>
+              <label>{tr('怠速 RPM', 'Idle RPM')}</label>
               <FloatInput value={d.idleRPM ?? 0} onValueChange={value => updateData({ idleRPM: value })} />
             </div>
             <div className="sfe-field">
-              <label>最大 RPM</label>
+              <label>{tr('最大 RPM', 'Maximum RPM')}</label>
               <FloatInput value={d.maxRPM ?? 0} onValueChange={value => updateData({ maxRPM: value })} />
             </div>
           </>
@@ -95,25 +98,25 @@ export default function SubFileEditor() {
     return (
       <>
         <div className="sfe-field">
-          <label>推力器类型</label>
+          <label>{tr('推力器类型', 'Thruster Type')}</label>
           <select value={d.thrusterType} onChange={e => updateData({ thrusterType: e.target.value })}>
-            <option value="propeller">螺旋桨 Propeller</option>
-            <option value="direct">直接 Direct</option>
-            <option value="nozzle">喷管 Nozzle</option>
+            <option value="propeller">{tr('螺旋桨', 'Propeller')}</option>
+            <option value="direct">{tr('直接', 'Direct')}</option>
+            <option value="nozzle">{tr('喷管', 'Nozzle')}</option>
           </select>
         </div>
         {d.thrusterType === 'propeller' && (
           <>
             <div className="sfe-field">
-              <label>直径 (ft)</label>
+              <label>{tr('直径 (ft)', 'Diameter (ft)')}</label>
               <FloatInput value={d.diameter ?? 0} onValueChange={value => updateData({ diameter: value })} />
             </div>
             <div className="sfe-field">
-              <label>叶片数</label>
+              <label>{tr('叶片数', 'Blade Count')}</label>
               <input type="number" value={d.numBlades || 2} onChange={e => updateData({ numBlades: parseInt(e.target.value) || 2 })} />
             </div>
             <div className="sfe-field">
-              <label>齿轮比</label>
+              <label>{tr('齿轮比', 'Gear Ratio')}</label>
               <FloatInput value={d.gearRatio ?? 1} onValueChange={value => updateData({ gearRatio: value })} />
             </div>
           </>
@@ -141,17 +144,17 @@ export default function SubFileEditor() {
     return (
       <>
         <div className="sfe-field">
-          <label>属性列表 Properties</label>
+          <label>{tr('属性列表', 'Properties')}</label>
           <div className="sfe-props-list">
             {props.map((prop, idx) => (
               <div key={idx} className="sfe-prop-row">
                 <SignalPathInput
-                  placeholder="属性名 (如 /sim/model/pushback/kp)"
+                  placeholder={tr('例如 /sim/model/pushback/kp', 'e.g. /sim/model/pushback/kp')}
                   value={prop.name}
                   onChange={name => updateProp(idx, 'name', name)}
                 />
                 <FloatInput
-                  placeholder="默认值"
+                  placeholder={tr('默认值', 'Default Value')}
                   value={prop.value}
                   onValueChange={value => updateProp(idx, 'value', value)}
                   onClear={() => updateProp(idx, 'value', undefined)}
@@ -159,7 +162,7 @@ export default function SubFileEditor() {
                 <button className="sfe-prop-remove" onClick={() => removeProp(idx)}>✗</button>
               </div>
             ))}
-            <button className="sfe-prop-add" onClick={addProp}>+ 添加属性</button>
+            <button className="sfe-prop-add" onClick={addProp}>{tr('+ 添加属性', '+ Add Property')}</button>
           </div>
         </div>
       </>
@@ -169,14 +172,14 @@ export default function SubFileEditor() {
   return (
     <div className="subfile-editor">
       <div className="sfe-header">
-        <button className="sfe-back-btn" onClick={() => setEditingSubFile(null)}>← 返回</button>
+        <button className="sfe-back-btn" onClick={() => setEditingSubFile(null)}>{tr('← 返回', '← Back')}</button>
         <span className="sfe-title">
           {subFile.fileType === 'engine' ? '⚙️' : subFile.fileType === 'thruster' ? '🔄' : '🔗'}
           {' '}{subFile.fileName}
         </span>
       </div>
       <div className="sfe-field">
-        <label>文件名</label>
+        <label>{tr('文件名', 'File Name')}</label>
         <input type="text" value={subFile.fileName} onChange={e => updateSubFile(subFile.id, { fileName: e.target.value })} />
       </div>
       {subFile.fileType === 'engine' && renderEngineEditor()}

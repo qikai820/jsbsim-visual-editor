@@ -3,61 +3,51 @@ import {
 } from '@xyflow/react';
 import { useFlowStore } from '../../store/flowStore';
 import BendpointHandles from './BendpointHandles';
+import type { SignalRoute } from '../../utils/signalLayout';
 import {
   edgePoints, polylinePath, polylinePointAt, nearestSegment, type Bendpoint,
 } from './bendpoints';
 
-// Main-canvas edge with draggable waypoints (bendpoints). With no bendpoints it
-// renders the standard smoothstep path (unchanged look); double-click inserts a
-// waypoint on the nearest segment; selecting the edge shows draggable handles.
-// Waypoints persist via edge.data.bendpoints through the project JSON.
-export default function BendableEdge(props: EdgeProps) {
-  const {
-    id, sourceX, sourceY, targetX, targetY,
-    sourcePosition, targetPosition, data, selected, label, markerEnd,
-  } = props;
+// Manual waypoints belong to the project. Automatic paths are display data
+// computed from the current card positions and measured port coordinates.
+export default function BendableEdge({
+  id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition,
+  data, selected, label, markerEnd, markerStart, style,
+}: EdgeProps) {
   const updateEdgeData = useFlowStore(s => s.updateEdgeData);
   const { screenToFlowPosition } = useReactFlow();
-  const bps: Bendpoint[] = ((data?.bendpoints as Bendpoint[]) ?? []);
+  const bps = (data?.bendpoints as Bendpoint[] | undefined) ?? [];
   const setBps = (next: Bendpoint[]) => updateEdgeData(id, { bendpoints: next });
+  const start = { x: sourceX, y: sourceY };
+  const end = { x: targetX, y: targetY };
+  const route = (data?.aircraftRoute as SignalRoute | undefined)?.points;
+  const matches = (a: Bendpoint, b: Bendpoint) => Math.hypot(a.x - b.x, a.y - b.y) < .25;
+  const automatic = route && matches(route[0], start) && matches(route[route.length - 1], end);
+  const points = bps.length ? edgePoints(start, end, bps) : automatic ? route : undefined;
+  const middle = points && polylinePointAt(points, .5);
+  const [path, labelX, labelY] = points && middle
+    ? [polylinePath(points, bps.length ? 10 : 3), middle.x, middle.y]
+    : getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  const edgeStyle = selected ? { ...style, strokeWidth: 2.8, opacity: 1 } : style;
 
-  const addBp = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const p = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-    const pts = edgePoints({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }, bps);
-    const { segIndex } = nearestSegment(pts, p);
-    const next = bps.slice();
-    next.splice(Math.min(segIndex, bps.length), 0, p);
+  const addBp = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    const cursor = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    const { segIndex, point } = nearestSegment(points ?? [start, end], cursor);
+    const next = points?.slice(1, -1) ?? [];
+    next.splice(segIndex, 0, points ? point : cursor);
     setBps(next);
   };
-
-  if (bps.length === 0) {
-    // Spread automatic bends before a shared destination. Keep room for both
-    // horizontal pin stubs even when the source and target are close together.
-    const lane = data?.aircraftLane as { index: number; count: number } | undefined;
-    const gap = targetX - sourceX;
-    const centerX = lane && gap > 40
-      ? (sourceX + targetX) / 2 + lane.index * Math.min(11, (gap - 40) / lane.count) : undefined;
-    const [path, lx, ly] = getSmoothStepPath({
-      sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, centerX,
-    });
-    return (
-      <>
-        <BaseEdge id={id} style={props.style} path={path} labelX={lx} labelY={ly} label={label} markerEnd={markerEnd} />
-        <path d={path} className="bp-add-hit" fill="none" stroke="transparent" strokeWidth={14} onDoubleClick={addBp} />
-      </>
-    );
-  }
-
-  const pts = edgePoints({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }, bps);
-  const path = polylinePath(pts, 10);
-  const mid = polylinePointAt(pts, 0.5);
   return (
     <>
-      <BaseEdge id={id} style={props.style} path={path} labelX={mid.x} labelY={mid.y} label={label} markerEnd={markerEnd} />
-      <path d={path} className="bp-add-hit" fill="none" stroke="transparent" strokeWidth={14} onDoubleClick={addBp} />
-      {selected && <BendpointHandles bendpoints={bps} onChange={setBps} />}
+      <path d={path} className="aircraft-wire-halo" fill="none" stroke="var(--bg-primary, #f5f7fa)"
+        strokeWidth={Number(edgeStyle?.strokeWidth ?? 1.75) + 2.6} opacity={edgeStyle?.opacity}
+        pointerEvents="none" />
+      <BaseEdge id={id} style={edgeStyle} path={path} labelX={labelX} labelY={labelY} label={label}
+        markerEnd={markerEnd} markerStart={markerStart} interactionWidth={0} />
+      <path d={path} className="bp-add-hit" fill="none" stroke="transparent" strokeWidth={14}
+        onDoubleClick={data?.propertyPaths ? undefined : addBp} />
+      {selected && bps.length > 0 && <BendpointHandles bendpoints={bps} onChange={setBps} />}
     </>
   );
 }
-

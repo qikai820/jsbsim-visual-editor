@@ -4,6 +4,8 @@ import type { ComponentDef, ComponentType } from '../types';
 import AviationIcon from './AviationIcon';
 import { aircraftComponentName, componentSections as sections } from '../utils/componentPresentation';
 import { useLanguage } from '../i18n';
+import { useComponentHelpMenu } from './help/useComponentHelpMenu';
+import { PropulsionBatteryDialog } from './PropulsionBatteryPanel';
 
 interface PaletteProps {
   onDragStart: (type: ComponentType) => void;
@@ -36,8 +38,10 @@ function compactName(def: ComponentDef) {
 
 export default function Palette({ onDragStart, collapsed, onToggle, width, onResizeStart }: PaletteProps) {
   const { isZh } = useLanguage();
+  const { openHelpMenu, componentHelp } = useComponentHelpMenu();
   const [query, setQuery] = useState('');
   const [folded, setFolded] = useState<string[]>([]);
+  const [batteryOpen, setBatteryOpen] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const filter = query.trim().toLowerCase();
   const visibleGroups = groups.map(group => ({
@@ -107,8 +111,15 @@ export default function Palette({ onDragStart, collapsed, onToggle, width, onRes
                     {heading}<span className="palette-chevron" aria-hidden="true" />
                   </button>}
                 {open && <div className="palette-grid">
-                  {group.defs.map(def => (
-                    <div className="palette-item" key={def.type} draggable title={isZh ? `${def.label}\n${def.description}` : aircraftComponentName(def, false)}
+                  {group.defs.map(def => {
+                    const battery = def.type === 'battery';
+                    const Item = battery ? 'button' : 'div';
+                    const tooltip = battery ? (isZh ? '拖入画布或点击配置动力电池' : 'Drag onto the canvas or click to configure the battery')
+                      : isZh ? `${def.label}\n${def.description}` : aircraftComponentName(def, false);
+                    return <Item className={battery ? 'palette-item palette-battery' : 'palette-item'} key={def.type}
+                      type={battery ? 'button' : undefined} draggable title={tooltip}
+                      aria-haspopup={battery ? 'dialog' : undefined} onClick={battery ? () => setBatteryOpen(true) : undefined}
+                      onContextMenu={event => openHelpMenu(event, { family: 'aircraft', type: def.type })}
                       onDragStart={event => {
                         event.dataTransfer.setData('application/x-jsbsim-component', def.type);
                         event.dataTransfer.effectAllowed = 'move';
@@ -116,8 +127,8 @@ export default function Palette({ onDragStart, collapsed, onToggle, width, onRes
                       }}>
                       <span className="palette-icon"><AviationIcon type={def.type} size={18} /></span>
                       <span className="palette-label">{isZh ? compactName(def) : aircraftComponentName(def, false)}</span>
-                    </div>
-                  ))}
+                    </Item>;
+                  })}
                 </div>}
               </section>
             );
@@ -126,6 +137,8 @@ export default function Palette({ onDragStart, collapsed, onToggle, width, onRes
         </div>
         <div className="palette-resizer" onPointerDown={onResizeStart} />
       </>}
+      {componentHelp}
+      {batteryOpen && <PropulsionBatteryDialog onClose={() => setBatteryOpen(false)} />}
     </aside>
   );
 }

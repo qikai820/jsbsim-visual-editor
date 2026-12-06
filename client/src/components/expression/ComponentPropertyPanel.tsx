@@ -1,9 +1,12 @@
 import DisplayNumberInput from '../DisplayNumberInput';
 import FloatInput from '../FloatInput';
-import { useState, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import SignalPathInput from '../SignalPathInput';
+import PropertyPanelHeader from '../PropertyPanelHeader';
+import { useLanguage } from '../../i18n';
 import type { ExprNode } from '../../types';
-import { BLOCK_DEFS } from '../../utils/expressionConverter';
+import { expressionBlockName } from '../../utils/expressionConverter';
+import { signalComponentName } from '../../utils/signalGraph';
 import { functionConstants } from './InlineFunctionBlock';
 
 interface ComponentPropertyPanelProps {
@@ -21,34 +24,26 @@ const interchangeableOperations = ['product', 'sum', 'min', 'max', 'avg', 'and',
 const EXCLUDED = new Set(['input', 'output', 'properties', 'clipto']);
 
 // Friendly labels for common component params.
-const PARAM_LABELS: Record<string, string> = {
-  gain: '增益 gain',
-  lag: '滞后 lag',
-  bias: '偏置 bias',
-  clipto_min: '限幅下限 clipto_min',
-  clipto_max: '限幅上限 clipto_max',
-  deadband: '死区 deadband',
-  trigger: '触发 trigger',
-  width: '宽度 width',
-  center: '中心 center',
-  c1: '系数 c1', c2: '系数 c2', c3: '系数 c3',
-  c4: '系数 c4', c5: '系数 c5', c6: '系数 c6',
-  kp: '比例 Kp', ki: '积分 Ki', kd: '微分 Kd',
-  delay: '延迟 delay',
-  noise: '噪声 noise',
-  drift_rate: '漂移率 drift_rate',
-  constant: '常数 constant',
-  zero_centered: '零点居中 zero_centered',
+const PARAM_LABELS: Record<string, [string, string]> = {
+  gain: ['增益', 'Gain'], lag: ['滞后', 'Lag'], bias: ['偏置', 'Bias'],
+  clipto_min: ['限幅下限', 'Clip Minimum'], clipto_max: ['限幅上限', 'Clip Maximum'],
+  deadband: ['死区', 'Deadband'], trigger: ['触发', 'Trigger'],
+  width: ['宽度', 'Width'], center: ['中心', 'Center'], axis: ['轴向', 'Axis'],
+  c1: ['系数 c1', 'Coefficient c1'], c2: ['系数 c2', 'Coefficient c2'], c3: ['系数 c3', 'Coefficient c3'],
+  c4: ['系数 c4', 'Coefficient c4'], c5: ['系数 c5', 'Coefficient c5'], c6: ['系数 c6', 'Coefficient c6'],
+  kp: ['比例 Kp', 'Proportional Kp'], ki: ['积分 Ki', 'Integral Ki'], kd: ['微分 Kd', 'Derivative Kd'],
+  delay: ['延迟', 'Delay'], noise: ['噪声', 'Noise'],
+  drift_rate: ['漂移率', 'Drift Rate'], constant: ['常数', 'Constant'],
+  zero_centered: ['零点居中', 'Zero-Centered'],
 };
 
-function shortName(s: string): string {
-  if (!s) return '—';
-  return s.split('/').pop() || s;
-}
-
 export default function ComponentPropertyPanel({ data, onChange, onDelete, onEditExpression, onConstantChange }: ComponentPropertyPanelProps) {
-  const [collapsed, setCollapsed] = useState(false);
-  const meta = data.meta || { label: data.itemType, icon: '•', color: '#64748b' };
+  const { isZh } = useLanguage();
+  const tr = (zh: string, en: string) => isZh ? zh : en;
+  const meta = data.meta || { icon: '•', color: '#64748b' };
+  const componentTitle = signalComponentName(data.itemType, isZh);
+  const lowerLimit = tr('下限', 'Minimum');
+  const upperLimit = tr('上限', 'Maximum');
   const isFunction = data.itemType === 'function' || data.itemType === 'fcs_function';
   const expression = isFunction ? data.expression as ExprNode | undefined : undefined;
   const constants = functionConstants(expression);
@@ -141,29 +136,22 @@ export default function ComponentPropertyPanel({ data, onChange, onDelete, onEdi
   };
 
   return (
-    <div className="comp-prop-panel">
-      <div className="comp-prop-header">
-        <span className="comp-prop-badge" style={{ background: meta.color }}>
-          {meta.icon} {meta.label}
-        </span>
-        {onDelete && (
-          <button className="delete-btn" onClick={onDelete} title="删除组件">🗑️ 删除</button>
-        )}
-      </div>
+    <div className="comp-prop-panel property-inspector">
+      <PropertyPanelHeader title={componentTitle} icon={meta.icon} color={meta.color} onRemove={onDelete} />
 
       <div className="field-row">
-        <label>输出信号 name</label>
+        <label>{tr('输出信号', 'Output Signal')}</label>
         <SignalPathInput
           value={data.name || ''}
           onChange={setOutput}
-          inputLabel="输出信号"
-          placeholder="组件名 = 输出属性"
+          inputLabel={tr('输出信号', 'Output Signal')}
+          placeholder={tr('组件名 = 输出属性', 'Component name = output property')}
         />
       </div>
 
       {data.itemType === 'constant' && (
         <div className="field-row">
-          <label>常数值</label>
+          <label>{tr('常数值', 'Constant Value')}</label>
           <DisplayNumberInput commitOnBlur
             value={String(data.compProps?.constant?.value ?? '0')}
             onChange={event => setParam('constant', event.target.value)} />
@@ -173,17 +161,17 @@ export default function ComponentPropertyPanel({ data, onChange, onDelete, onEdi
       {!isConstant && (!isFunction || !!data.inputs?.length) && <>
         <div className="prop-divider" />
         <div className="comp-prop-subtitle">
-          输入信号（端口）
-          {!isFunction && <span className="expr-props-hint">改名即改变该端口接收的信号（重连）</span>}
+          {tr('输入信号', 'Input Signals')}
+          {!isFunction && <span className="expr-props-hint">{tr('改名即改变该端口接收的信号（重连）', 'Editing an input name reconnects the port to that signal.')}</span>}
         </div>
         {(data.inputs && data.inputs.length > 0 ? data.inputs : ['']).map((s: string, i: number) => (
           <div className="field-row" key={i}>
-            <label>输入 {i + 1}</label>
+            <label>{tr('输入', 'Input')} {i + 1}</label>
             <SignalPathInput
               value={s || ''}
               onChange={value => setInput(i, value)}
-              inputLabel={`输入 ${i + 1}`}
-              placeholder="信号名，如 fcs/cmd"
+              inputLabel={`${tr('输入', 'Input')} ${i + 1}`}
+              placeholder={tr('信号名，如 fcs/cmd', 'Signal name, e.g. fcs/cmd')}
             />
           </div>
         ))}
@@ -192,22 +180,22 @@ export default function ComponentPropertyPanel({ data, onChange, onDelete, onEdi
       {(isFunction || data.compProps?.clipto) && (
         <>
           <div className="prop-divider" />
-          <div className="comp-prop-subtitle">输出限幅 clipto</div>
-          <div className={isFunction ? 'inline-function-clip-fields' : undefined}>
+          <div className="comp-prop-subtitle">{tr('输出限幅', 'Output Limits')}</div>
+          <div className="inspector-paired-fields">
             <div className="field-row">
-              <label>下限 min</label>
-              <DisplayNumberInput commitOnBlur aria-label="下限 min"
+              <label>{lowerLimit}</label>
+              <DisplayNumberInput commitOnBlur aria-label={lowerLimit}
                 value={data.cliptoMin ?? nestedValue('clipto', 'min')}
                 onChange={e => setClip('cliptoMin', e.target.value)}
-                placeholder="如 0.0"
+                placeholder="0.0"
               />
             </div>
             <div className="field-row">
-              <label>上限 max</label>
-              <DisplayNumberInput commitOnBlur aria-label="上限 max"
+              <label>{upperLimit}</label>
+              <DisplayNumberInput commitOnBlur aria-label={upperLimit}
                 value={data.cliptoMax ?? nestedValue('clipto', 'max')}
                 onChange={e => setClip('cliptoMax', e.target.value)}
-                placeholder="如 0.9999"
+                placeholder="0.9999"
               />
             </div>
           </div>
@@ -217,40 +205,41 @@ export default function ComponentPropertyPanel({ data, onChange, onDelete, onEdi
       {data.itemType === 'aerosurface_scale' && (
         <>
           <div className="prop-divider" />
-          <div className="comp-prop-subtitle">输入范围 domain（省略时 −1 到 1）</div>
-          {(['min', 'max'] as const).map(bound => (
+          <div className="comp-prop-subtitle">{tr('输入范围（默认 −1 到 1）', 'Input Range (Default: −1 to 1)')}</div>
+          <div className="inspector-paired-fields">{(['min', 'max'] as const).map(bound => (
             <div className="field-row" key={`domain-${bound}`}>
-              <label>{bound === 'min' ? '下限 min' : '上限 max'}</label>
+              <label>{bound === 'min' ? lowerLimit : upperLimit}</label>
               <DisplayNumberInput commitOnBlur value={nestedValue('domain', bound)}
                 placeholder={bound === 'min' ? '-1' : '1'}
                 onChange={e => setNestedParam('domain', bound, e.target.value)} />
             </div>
-          ))}
+          ))}</div>
           <div className="prop-divider" />
-          <div className="comp-prop-subtitle">输出范围 range</div>
-          {(['min', 'max'] as const).map(bound => (
+          <div className="comp-prop-subtitle">{tr('输出范围', 'Output Range')}</div>
+          <div className="inspector-paired-fields">{(['min', 'max'] as const).map(bound => (
             <div className="field-row" key={`range-${bound}`}>
-              <label>{bound === 'min' ? '下限 min' : '上限 max'}</label>
+              <label>{bound === 'min' ? lowerLimit : upperLimit}</label>
               <DisplayNumberInput commitOnBlur value={nestedValue('range', bound)}
                 onChange={e => setNestedParam('range', bound, e.target.value)} />
             </div>
-          ))}
+          ))}</div>
         </>
       )}
 
       {expression && (
         <>
           <div className="prop-divider" />
-          <div className="comp-prop-subtitle">函数表达式</div>
+          <div className="comp-prop-subtitle">{tr('函数表达式', 'Function Expression')}</div>
           {expression.kind !== 'value' && <div className="field-row">
-            <label>运算</label>
-            {canChangeOperation ? <select aria-label="运算" value={expression.kind}
+            <label>{tr('运算', 'Operation')}</label>
+            {canChangeOperation ? <select aria-label={tr('运算', 'Operation')} value={expression.kind}
               onChange={event => onChange({ expression: { ...expression, kind: event.target.value } })}>
-              {interchangeableOperations.map(kind => <option key={kind} value={kind}>{BLOCK_DEFS[kind].label}</option>)}
-            </select> : <span>{BLOCK_DEFS[expression.kind]?.label || expression.kind}</span>}
+              {interchangeableOperations.map(kind => <option key={kind} value={kind}>{expressionBlockName(kind, isZh)}</option>)}
+            </select> : <span>{expressionBlockName(expression.kind, isZh)}</span>}
           </div>}
           {constants.map((constant, index) => {
-            const title = constants.length === 1 ? '常数' : `常数 ${index + 1}`;
+            const constantLabel = tr('常数', 'Constant');
+            const title = constants.length === 1 ? constantLabel : `${constantLabel} ${index + 1}`;
             return <div key={index} className="field-row">
               <label>{title}</label>
               <FloatInput aria-label={title} readOnly={!onConstantChange} value={constant.value}
@@ -264,36 +253,27 @@ export default function ComponentPropertyPanel({ data, onChange, onDelete, onEdi
         <>
           {!expression && <div className="prop-divider" />}
           <button className={expression ? 'diagram-auto-size' : 'ae-open-expr-btn'} style={{ width: '100%' }} onClick={onEditExpression}>
-            {data.itemType === 'aero_table' ? '▦ 3D 预览与编辑数据' : expression ? '高级表达式编辑' : '📐 编辑函数表达式'}
+            {data.itemType === 'aero_table' ? tr('3D 预览与编辑数据', '3D Preview and Edit Data')
+              : expression ? tr('高级表达式编辑', 'Advanced Expression Editing') : tr('编辑函数表达式', 'Edit Function Expression')}
           </button>
         </>
       )}
 
       {paramFields.length > 0 && (
-        <>
-          <div className="prop-divider" />
-          <div className="comp-prop-subtitle" style={{ cursor: 'pointer' }} onClick={() => setCollapsed(!collapsed)}>
-            参数 {collapsed ? '▶' : '▼'}
-          </div>
-          {!collapsed && paramFields.map(([field, v]: [string, any]) => (
-            v.children || v.repeated || v.attrs && 'value' in v.attrs ? structuredField(field,v,[],field) : <div className="field-row" key={field}>
-              <label>{PARAM_LABELS[field] || field}</label>
+        <details className="inspector-disclosure" open>
+          <summary>{tr('参数', 'Parameters')}</summary>
+          {paramFields.map(([field, v]: [string, any]) => (
+            v.children || v.repeated || v.attrs && 'value' in v.attrs ? structuredField(field,v,[],field) : <div className="field-row" key={field} data-parameter={field}>
+              <label>{PARAM_LABELS[field]?.[isZh ? 0 : 1] || field}</label>
               {field==='axis' ? <select value={String(v.value || 'X').toUpperCase()} onChange={event=>setParam(field,event.target.value)}>{['X','Y','Z'].map(axis=><option key={axis}>{axis}</option>)}</select>
-                : field==='zero_centered' ? <select value={String(['false','0'].includes(String(v.value).toLowerCase())?0:1)} onChange={event=>setParam(field,event.target.value)}><option value="1">启用</option><option value="0">关闭</option></select>
+                : field==='zero_centered' ? <select value={String(['false','0'].includes(String(v.value).toLowerCase())?0:1)} onChange={event=>setParam(field,event.target.value)}><option value="1">{tr('启用', 'Enabled')}</option><option value="0">{tr('关闭', 'Disabled')}</option></select>
                 : field === 'property' || field === 'properties' || field === 'input' || field === 'output' || field.startsWith('hil_')
                 ? <SignalPathInput value={String(v.value ?? '')} onChange={value => setParam(field, value)} multiple={field === 'properties'} />
                 : <DisplayNumberInput commitOnBlur value={String(v.value ?? '')} onChange={e => setParam(field, e.target.value)} />}
             </div>
           ))}
-        </>
+        </details>
       )}
-
-      {!isFunction && <div className="expr-props-empty" style={{ marginTop: 12 }}>
-        <p className="expr-props-hint">
-          输出：<code>{shortName(data.name || data.outputSignal)}</code><br />
-          类型：{data.itemType}
-        </p>
-      </div>}
     </div>
   );
 }

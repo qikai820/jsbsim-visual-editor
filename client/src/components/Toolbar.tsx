@@ -1,11 +1,14 @@
 import { modelStorage } from '../utils/modelStorage';
+import workspaceIcon from '../../../src-tauri/icons/128x128.png';
 import { windProfileError } from '../sim/windProfile';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { cachedEditBaseline, changedModelPaths, compactModelBaseline, mainXmlPath, readRemoteBaseline, remoteBaselineKey, restoreModelBaseline, type ModelProject } from '../utils/modelChanges';
 import { environmentFromProject, environmentFields } from '../sim/runtimeParameters';
 import { getComponentDef } from '../utils/componentDefs';
 import { ftpDownloadSimConfig, ftpUploadSimConfig } from '../utils/tauriApi';
 import { prepareModelXml, compareModelXml, type RemoteXmlChange } from '../utils/modelXmlSync';
+import { validatePropellerAero } from '../utils/propellerAero';
+import { batteryValidationError } from '../utils/propulsionBattery';
 import { useFlowStore } from '../store/flowStore';
 import { generateXml, generateSubfile, parseXml, saveProject, getProjectPath, loadProject as loadProjectApi, loadAircraft, simListModels, ftpDownloadXml, ftpUploadFile, ftpUploadModelAssets, checkModelAssets, listRemoteXmlParent, isRemoteUploadEnabled } from '../utils/tauriApi';
 import { parseSerialSensors, serializeSerialSensors } from '../utils/serialSensorXml';
@@ -37,12 +40,14 @@ import { editorLayoutPath, parseEditorLayout, serializeEditorLayout } from '../u
 import { useSignalMonitorStore } from '../store/signalMonitorStore';
 import { isTauri, selectModelImport, getSimulatorTransportMode, getPlotJugglerRate, setPlotJugglerRate, startPlotJuggler } from '../utils/tauriApi';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { useLanguage } from '../i18n';
+import { uiText, useLanguage } from '../i18n';
 import { validateXmlSource, showXmlDiagnostic } from '../utils/xmlDiagnostics';
 import { getToolbarAppearance, saveToolbarAppearance, toolbarBackground, type ToolbarAppearance } from '../utils/toolbarAppearance';
+import { useAppTheme } from '../utils/appTheme';
 
 interface ToolbarProps {
   sceneToolbarRef?: (element: HTMLDivElement | null) => void;
+  scenePx4StatusHost?: HTMLDivElement | null;
   onShow3D?: () => void;
   jsbsimLogs?: string[];
   onLog?: (message: string) => void;
@@ -247,14 +252,14 @@ function renameFdmConfig(xml: string, modelName: string): string {
     changed = true;
     return setXmlAttribute(tag, 'name', modelName);
   });
-  if (!changed) throw new Error('未找到 <fdm_config> 主模型标签。');
+  if (!changed) throw new Error(uiText("未找到 <fdm_config> 主模型标签。", "Could not find the main model’s <fdm_config> element."));
   return renamed;
 }
 
 function xmlRoot(xml: string, name: string): string {
   validateXmlSource(xml, name);
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
-  if (doc.querySelector('parsererror')) throw new Error(`${name} 不是有效的 XML，请检查文件内容。`);
+  if (doc.querySelector('parsererror')) throw new Error(uiText("{0} 不是有效的 XML，请检查文件内容。", "{0} is not valid XML. Check the file contents.", name));
   return doc.documentElement.localName.toLowerCase();
 }
 
@@ -288,7 +293,7 @@ function importCategoryLabel(category: ImportFileCategory | 'main', isZh: boolea
 }
 
 export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbsimLog, onToggleHud, hudVisible = true, onShowLogCenter, fleetControls, workspace = 'editor', onSelectWorkspace, activeInstance = '01', instanceSlots = {}, editorSwitchRequest,
-  onEditorSwitchHandled, onSelectInstance, onSelectMultiInstance, onAssignInstanceModel, initialOverrides, networkOverrides, onLoadFleetGroup, onModelContextChange, onUndo, onRedo, onCopy, onPaste, sceneToolbarRef }: ToolbarProps) {
+  onEditorSwitchHandled, onSelectInstance, onSelectMultiInstance, onAssignInstanceModel, initialOverrides, networkOverrides, onLoadFleetGroup, onModelContextChange, onUndo, onRedo, onCopy, onPaste, sceneToolbarRef, scenePx4StatusHost }: ToolbarProps) {
   const { isZh } = useLanguage();
   const { aircraft, setAircraft, nodes, edges, subFiles, xmlFiles, xmlEditBaseline, loadProject, clearAll } = useFlowStore();
   const hasLoadedModel = nodes.length > 0 || xmlFiles.length > 0;
@@ -312,6 +317,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   const [showWizard, setShowWizard] = useState(false);
   const [showLibrary, setShowLibrary] = useState(false);
   const [activeMenu, setActiveMenu] = useState<ToolbarMenuId | null>(null);
+  const workspaceClickTimer = useRef<number>();
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [instanceModels, setInstanceModels] = useState<string[]>([]);
   const [instanceModelsError, setInstanceModelsError] = useState('');
@@ -337,10 +343,17 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     return () => window.removeEventListener('jsbsim-voice-open', open);
   }, []);
   const [showJ23Guide, setShowJ23Guide] = useState(false);
-  const [toolbarAppearance, setToolbarAppearance] = useState<ToolbarAppearance>(getToolbarAppearance);
+  const theme = useAppTheme();
+  const [toolbarAppearances, setToolbarAppearances] = useState(() => ({
+    default: getToolbarAppearance('default'),
+    dark: getToolbarAppearance('dark'),
+    'soft-light': getToolbarAppearance('soft-light'),
+    outdoor: getToolbarAppearance('outdoor'),
+  }));
+  const toolbarAppearance = toolbarAppearances[theme];
   const updateToolbarAppearance = (appearance: ToolbarAppearance) => {
-    setToolbarAppearance(appearance);
-    saveToolbarAppearance(appearance);
+    setToolbarAppearances(previous => ({ ...previous, [theme]: appearance }));
+    saveToolbarAppearance(theme, appearance);
   };
   const [librarySimulationModel, setLibrarySimulationModel] = useState('');
   const [recentProjects, setRecentProjects] = useState<Array<{ filename: string; path: string; openedAt: string }>>(() => JSON.parse(modelStorage.getItem('jsbsim-recent-projects') || '[]'));
@@ -394,7 +407,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     const documents = await prepareModelXml(currentProject, editBaseline, syncModel, { generateXml, generateSubfile,
       originalMainSource: modelStorage.getItem('jsbsim-raw-xml') || '' });
     if (modelSyncFingerprint(useFlowStore.getState()) !== modelSyncFingerprint(currentProject)) {
-      throw new Error('核对期间模型已变化，请重新操作。');
+      throw new Error(uiText("核对期间模型已变化，请重新操作。", "The model changed during verification. Verify it again."));
     }
     return [...new Set([...documents.filter(file => file.dirty).map(file => file.path), ...environmentPending,
       ...(needsInitialUpload ? [mainXmlPath(currentProject, syncModel)] : [])])];
@@ -451,14 +464,16 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   };
 
   useEffect(() => {
-    if (!activeMenu) return;
     const bar = toolbarRef.current!;
     const outside = (event: Event) => {
-      const target = event.target;
-      if (!(target instanceof Element) || !bar.contains(target) || !target.closest('[data-toolbar-panel], [data-menu-trigger]')) setActiveMenu(null);
+      const target = event.target instanceof Element && bar.contains(event.target) ? event.target : null;
+      if (!target?.closest('.workspace-menu-trigger')) window.clearTimeout(workspaceClickTimer.current);
+      if (activeMenu && !target?.closest('[data-toolbar-panel], [data-menu-trigger]')) setActiveMenu(null);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      window.clearTimeout(workspaceClickTimer.current);
+      if (!activeMenu) return;
       event.preventDefault();
       visibleMenuTrigger(bar, activeMenu)?.focus();
       setActiveMenu(null);
@@ -472,16 +487,22 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       document.removeEventListener('keydown', escape);
     };
   }, [activeMenu]);
-  useEffect(() => setActiveMenu(null), [workspace]);
+  useEffect(() => {
+    setActiveMenu(null);
+    return () => window.clearTimeout(workspaceClickTimer.current);
+  }, [workspace]);
 
   const handleExportXml = async () => {
     setLoading(true);
     try {
+      validatePropellerAero({ aircraft, nodes, edges });
+      const batteryError = batteryValidationError(aircraft.battery);
+      if (batteryError) throw new Error(batteryError);
       const xml = await generateXml({ aircraft, nodes, edges });
       setXmlContent(xml);
       setShowXml(true);
     } catch (err: any) {
-      alert('导出失败: ' + err.message);
+      alert(uiText("导出失败: ", "Export failed: ") + err.message);
     }
     setLoading(false);
   };
@@ -489,7 +510,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   const commitModelImport = async (pending: PendingModelImport) => {
     const modelName = pending.modelName.trim();
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(modelName)) {
-      alert('模型目录名只能使用字母、数字、点、下划线或连字符，并且必须以字母或数字开头。');
+      alert(uiText("模型目录名只能使用字母、数字、点、下划线或连字符，并且必须以字母或数字开头。", "Start the model folder name with a letter or digit. Use only letters, digits, periods, underscores or hyphens."));
       return;
     }
     setLoading(true);
@@ -536,7 +557,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       }
       setPendingImport(null);
     } catch (err: any) {
-      showXmlDiagnostic(err, 'XML 导入失败');
+      showXmlDiagnostic(err, uiText("XML 导入失败", "XML Import Failed"));
     } finally {
       setLoading(false);
     }
@@ -549,8 +570,8 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       ? mainFiles.find(file => file.name === selectedMain)
       : mainFiles.find(file => file.name === `${folderName}.xml`) || (mainFiles.length === 1 ? mainFiles[0] : undefined);
     if (!mainFile) throw new Error(mainFiles.length > 1
-      ? '目录包含多个主模型，请使用「导入 XML」指定其中一个主模型文件。'
-      : '所选主模型必须以 <fdm_config> 为根标签。');
+      ? uiText("目录包含多个主模型，请使用「导入 XML」指定其中一个主模型文件。", "The folder contains multiple main model files. Use Import XML File to select one.")
+      : uiText("所选主模型必须以 <fdm_config> 为根标签。", "The main model XML must have an <fdm_config> root element."));
     const originalModelName = fdmConfigName(mainFile.xml);
     const suggestedName = suggestedImportModelName(mainFile.name);
     setPendingImport({
@@ -572,7 +593,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       const scanned = await selectModelImport(directory);
       if (scanned) prepareModelImport(scanned.files, true, scanned.directory, scanned.mainFile, scanned.assets);
     } catch (err: any) {
-      showXmlDiagnostic(err, 'XML 导入失败');
+      showXmlDiagnostic(err, uiText("XML 导入失败", "XML Import Failed"));
     } finally { setLoading(false); }
   };
 
@@ -604,7 +625,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
 
       prepareModelImport(normalizedFiles, e.target === directoryInputRef.current, commonRoot.replace(/\/$/, '') || undefined);
     } catch (err: any) {
-      showXmlDiagnostic(err, 'XML 导入失败');
+      showXmlDiagnostic(err, uiText("XML 导入失败", "XML Import Failed"));
     }
     // Reset the input that actually fired. A <input type="file"> only raises
     // `change` when its value differs from the previous selection, so leaving
@@ -622,8 +643,8 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     let changes: string[];
     try { changes = await resolvePendingModelPaths(); }
     catch (error: any) { setSyncError(error.message || String(error)); return; }
-    const fileList = changes.length ? changes.map(file => `  • ${file}`).join('\n') : '  • 无 XML 内容变更';
-    if (!confirm(`即将保存模型工程：${filename}\n\n保存路径：\n${targetPath}\n\n变更的 XML 文件：\n${fileList}\n\n工程将包含模型数据、XML 内容、布局和用户设置。确认继续吗？`)) return;
+    const fileList = changes.length ? changes.map(file => `  • ${file}`).join('\n') : uiText("  • 无 XML 内容变更", "  • No XML content changes");
+    if (!confirm(uiText("即将保存模型工程：{0}\n\n保存路径：\n{1}\n\n变更的 XML 文件：\n{2}\n\n工程将包含模型数据、XML 内容、布局和用户设置。确认继续吗？", "Save project {0}?\n\nSave location:\n{1}\n\nChanged XML files:\n{2}\n\nThe project includes model data, XML, layout and preferences.", filename, targetPath, fileList))) return;
     try {
       const project = {
         format: 'jsbsim-model-project', version: 3, model, savedAt: new Date().toISOString(),
@@ -649,9 +670,9 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       const saved = await saveProject(filename, project);
       const savedPath = saved.path || filename;
       rememberProject(filename, savedPath);
-      alert(`工程已保存：\n${savedPath}`);
+      alert(uiText("工程已保存：\n{0}", "Project saved:\n{0}", savedPath));
     } catch (err: any) {
-      alert('保存失败: ' + err.message);
+      alert(uiText("保存失败: ", "Save failed: ") + err.message);
     }
   };
 
@@ -660,7 +681,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       if (data.editorLayoutError) throw new Error(data.editorLayoutError);
       return typeof data.editorLayout === 'string' ? parseEditorLayout(data.editorLayout, model) : undefined;
     } catch (error) {
-      onLog?.(`[${new Date().toLocaleTimeString()}] ${model} 的画布布局读取失败，使用自动排列：${String(error)}`);
+      onLog?.(uiText("[{0}] {1} 的画布布局读取失败，使用自动排列：{2}", "[{0}] {1} image layout failed to read, using automatic ranking: {2}", new Date().toLocaleTimeString(), model, String(error)));
       return undefined;
     }
   };
@@ -673,7 +694,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     const directory = main?.path.match(/^aircraft\/([^/]+)\//)?.[1];
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(model) || directory && directory !== model ||
         !main && snapshot.aircraft.name !== model && modelStorage.getItem('jsbsim-remote-model') !== model) {
-      throw new Error(`当前模型与目标目录 ${model} 不匹配，请先加载对应模型。`);
+      throw new Error(uiText("当前模型与目标目录 {0} 不匹配，请先加载对应模型。", "The current model does not match folder {0}. Load the matching model first.", model));
     }
     const saved = readRemoteBaseline(model);
     const baseline = saved || state.xmlEditBaseline || snapshot;
@@ -685,11 +706,11 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     let assetSource = '';
     if (!saved) {
       const references: ImportFile[] = JSON.parse(modelStorage.getItem('jsbsim-reference-files') || '[]');
-      if (!Array.isArray(references)) throw new Error('关联文件清单格式无效');
+      if (!Array.isArray(references)) throw new Error(uiText("关联文件清单格式无效", "Invalid linked file list."));
       for (const reference of references) {
         const name = String(reference.name || '').replace(/\\/g, '/');
         if (!name.split('/').every(part => /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(part) && part !== '..') ||
-            !/\.xml$/i.test(name) || !reference.xml?.trim()) throw new Error(`关联 XML 无效：${name}`);
+            !/\.xml$/i.test(name) || !reference.xml?.trim()) throw new Error(uiText("关联 XML 无效：{0}", "Invalid linked XML: {0}", name));
         const path = name.startsWith(`aircraft/${model}/`) || name.startsWith('systems/') || name.startsWith('engine/')
           ? name : `aircraft/${model}/${name}`;
         const prepared = documents.find(file => file.path === path) || documents.find(file => file.path === name);
@@ -700,7 +721,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       if (!Array.isArray(assets) || assets.some(file => !file.name ||
           !file.name.split('/').every(part => /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(part) && part !== '..') ||
           !Number.isSafeInteger(file.size) || file.size < 0) || assets.length && !assetSource.startsWith('/')) {
-        throw new Error('模型资源清单或源目录无效，请重新导入');
+        throw new Error(uiText("模型资源清单或源目录无效，请重新导入", "The asset list or source folder is invalid. Import the model again."));
       }
       if (assets.length) await checkModelAssets(assetSource, assets.map(file => file.name));
     }
@@ -730,7 +751,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       const folded = path.toLowerCase();
       const previous = destinations.get(folded);
       if (previous && previous !== path) {
-        throw new Error(`本次有两个仅大小写不同的写入路径：${previous}、${path}。仿真机可能将它们识别为同一文件。`);
+        throw new Error(uiText("本次有两个仅大小写不同的写入路径：{0}、{1}。仿真机可能将它们识别为同一文件。", "Two paths differ only by case: {0} and {1}. The simulator may treat them as the same file.", previous, path));
       }
       destinations.set(folded, path);
     }
@@ -738,7 +759,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   };
 
   const runModelSync = async (model: string, force = false, includeLayout = false): Promise<boolean> => {
-    if (syncInFlight.current) throw new Error('模型 XML 对比或保存正在进行，请先完成当前操作。');
+    if (syncInFlight.current) throw new Error(uiText("模型 XML 对比或保存正在进行，请先完成当前操作。", "Model XML comparison or save is in progress. Please complete the current operation."));
     syncInFlight.current = true;
     setSyncError('');
     setLoading(true);
@@ -758,13 +779,13 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
           changes: plan.changes, assets: plan.assets, note: previousCommit?.note ?? '', resolve,
         }));
         setSyncReview(null);
-        if (note === null) throw Object.assign(new Error('已取消保存，本地修改尚未同步到仿真机。'), { name: 'ModelSyncCancelledError' });
+        if (note === null) throw Object.assign(new Error(uiText("已取消保存，本地修改尚未同步到仿真机。", "Save canceled. Local changes are still waiting to sync.")), { name: 'ModelSyncCancelledError' });
         setLoading(true);
-        if (!isRemoteUploadEnabled()) throw Object.assign(new Error('请在本地配置中开启“允许写入仿真机模型”。'), { name: 'ModelSyncRequiredError' });
+        if (!isRemoteUploadEnabled()) throw Object.assign(new Error(uiText("请在本地配置中开启“允许写入仿真机模型”。", "Enable simulator model writes in Local Settings.")), { name: 'ModelSyncRequiredError' });
         const current = useFlowStore.getState();
         if (modelSyncFingerprint(current) !== modelSyncFingerprint(plan.snapshot) ||
             plan.layout !== undefined && serializeEditorLayout(current, model) !== plan.layout) {
-          throw new Error('对比期间模型已变化，请重新对比后保存。');
+          throw new Error(uiText("对比期间模型已变化，请重新对比后保存。", "The model changed during comparison. Compare it again before saving."));
         }
         if (layoutOnly) {
           const paths = [...new Set([...(previousCommit?.paths ?? []), ...versionPaths])];
@@ -777,7 +798,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
           // Layout is checked at the end of a mixed batch, immediately before writing it.
           for (const file of plan.changes) {
             if (file !== layoutChange && await loadRemoteXmlForReview(file.path) !== file.remote) {
-              throw new Error(`${file.path} 在对比后已变化，请重新对比。`);
+              throw new Error(uiText("{0} 在对比后已变化，请重新对比。", "{0} changed after comparison. Compare it again.", file.path));
             }
           }
         }
@@ -791,7 +812,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
         // The layout transport already verifies the exact final bytes.
         if (file !== layoutChange) {
           const remote = file.path.endsWith('.json') ? await ftpDownloadSimConfig(file.path) : await ftpDownloadXml(file.path);
-          if (file.path.endsWith('.json') ? remote.content !== file.content : comparableXml(remote.content) !== comparableXml(file.content)) throw new Error(`${file.path} 回读不一致，仍保留待保存状态。`);
+          if (file.path.endsWith('.json') ? remote.content !== file.content : comparableXml(remote.content) !== comparableXml(file.content)) throw new Error(uiText("{0} 回读不一致，仍保留待保存状态。", "Readback verification failed for {0}. Its changes are still pending.", file.path));
         }
         verified.set(file.path, file.content);
         uploaded ||= result.uploaded;
@@ -804,13 +825,13 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       if (plan.assets.length) {
         const result = await ftpUploadModelAssets(plan.assetSource, model, plan.assets.map(file => file.name));
         const expected = plan.assets.map(file => `/mnt/sdcard/jsbsim/aircraft/${model}/${file.name}`);
-        if (JSON.stringify(result.files) !== JSON.stringify(expected)) throw new Error('模型资源上传结果与源目录不一致');
+        if (JSON.stringify(result.files) !== JSON.stringify(expected)) throw new Error(uiText("模型资源上传结果与源目录不一致", "The uploaded assets do not match the source folder."));
         uploaded = true;
       }
       if (mainChange) await upload(mainChange);
       if (layoutChange && !layoutOnly) {
         if (await readSimulatorEditorLayout(model) !== layoutChange.remote) {
-          throw new Error(`${layoutChange.path} 在保存期间已变化，请重新对比。`);
+          throw new Error(uiText("{0} 在保存期间已变化，请重新对比。", "{0} changed while saving. Compare it again.", layoutChange.path));
         }
         await upload(layoutChange);
       }
@@ -823,17 +844,17 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
         const split = path.lastIndexOf('/'), parent = path.slice(0, split), name = path.slice(split + 1);
         if (!directories.has(parent)) {
           const listing = await listRemoteXmlParent(parent);
-          if (!listing.exists) throw new Error(`仿真机目录不存在：${parent}`);
+          if (!listing.exists) throw new Error(uiText("仿真机目录不存在：{0}", "Simulator folder not found: {0}", parent));
           directories.set(parent, listing.files);
         }
-        if (!directories.get(parent)!.includes(name)) throw new Error(`回读成功但目录中找不到 ${path}，请检查 SD 文件系统。`);
+        if (!directories.get(parent)!.includes(name)) throw new Error(uiText("回读成功但目录中找不到 {0}，请检查 SD 文件系统。", "Readback succeeded, but {0} is missing from the folder. Check the SD card file system.", path));
       }
       if (pendingCommit?.paths && (!pendingCommit.layoutOnly || includeLayout)) {
         try {
           revision = await captureModelVersion(model, pendingCommit.paths, pendingCommit.note, 'saved');
           pendingVersion.current.delete(model);
         } catch (error) {
-          throw new Error(`模型文件已回读，版本提交失败。再次保存可重试，也可在“模型版本历史”中提交当前模型。\n${String(error)}`);
+          throw new Error(uiText("模型文件已回读，版本提交失败。再次保存可重试，也可在“模型版本历史”中提交当前模型。\n{0}", "The model files passed readback, but the version could not be committed. Save again or commit the current model from Model Version History.\n{0}", String(error)));
         }
       }
       // Only a fully verified batch advances the baseline. Edits made while
@@ -864,7 +885,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       onAssignInstanceModel?.(activeInstance, model);
       setRemoteBaseline(model, projectFingerprint(baseline));
       const verifiedCount = verified.size + plan.assets.length + Number(Boolean(layoutOnly));
-      onLog?.(`[${new Date().toLocaleTimeString()}] ${uploaded ? `已写入并回读确认 ${verifiedCount} 个文件` : '已核对的文件与仿真机一致'}：${model}${revision?.number ? ` · 已提交 v${revision.number}` : ''}`);
+      onLog?.(`[${new Date().toLocaleTimeString()}] ${uploaded ? uiText("已写入并回读确认 {0} 个文件", "Writed and read back to confirm {0} files", verifiedCount) : uiText("已核对的文件与仿真机一致", "Reconciled files are consistent with simulations")}：${model}${revision?.number ? uiText(" · 已提交 v{0}", " • Submitted v. {0}", revision.number) : ''}`);
       return uploaded;
     } catch (error: any) {
       setSyncError(error?.name === 'ModelSyncCancelledError' ? '' : error?.message || String(error));
@@ -877,11 +898,11 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
 
   const handleSaveToSimulator = async () => {
     try { await runModelSync(syncModel, false, true); }
-    catch (error: any) { if (error.name !== 'ModelSyncCancelledError') alert(`保存到仿真机失败：${error.message || error}`); }
+    catch (error: any) { if (error.name !== 'ModelSyncCancelledError') alert(uiText("保存到仿真机失败：{0}", "Save to Simulator Failed: {0}", error.message || error)); }
   };
 
   const handlePullModel = async (model: string) => {
-    if (syncInFlight.current) throw new Error('模型对比或保存正在进行，请先完成当前操作。');
+    if (syncInFlight.current) throw new Error(uiText("模型对比或保存正在进行，请先完成当前操作。", "The model comparison or preservation is in progress and please complete the current operation."));
     syncInFlight.current = true;
     setLoading(true);
     setSyncError('');
@@ -895,7 +916,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
         const current = useFlowStore.getState();
         if (pullContext.current !== context || modelSyncFingerprint(current) !== fingerprint ||
             (current.nodes.length ? serializeEditorLayout(current, syncModel) : null) !== currentLayout) {
-          throw new Error('拉取或对比期间上位机模型已变化，请重新拉取并对比。');
+          throw new Error(uiText("拉取或对比期间上位机模型已变化，请重新拉取并对比。", "The desktop model changed during the pull or comparison. Pull and compare it again."));
         }
       };
       // Prepare actual local edits, including graph-only changes, before any
@@ -909,7 +930,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       const layout = layoutForLoad(data, model);
       if (!Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.sourceXml ||
           !data.xmlFiles?.some((file: any) => file.category === 'main')) {
-        throw new Error('仿真机返回的模型不完整，无法覆盖上位机模型。');
+        throw new Error(uiText("仿真机返回的模型不完整，无法覆盖上位机模型。", "The simulator returned an incomplete model. The current desktop model was retained."));
       }
       const incoming = await prepareModelXml(data, data, model, { generateXml, generateSubfile });
       if (currentLayout !== null && !data.editorLayoutError) {
@@ -968,9 +989,9 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       setLibrarySimulationModel(model);
       onAssignInstanceModel?.(activeInstance, model);
       onModelContextChange?.();
-      onLog?.(`[${new Date().toLocaleTimeString()}] 已确认使用仿真机模型覆盖上位机：${model}`);
+      onLog?.(uiText("[{0}] 已确认使用仿真机模型覆盖上位机：{1}", "[{0}] It has been confirmed that a simulation model is used to overwhelm the upper jet: {1}", new Date().toLocaleTimeString(), model));
     } catch (error: any) {
-      setSyncError(`拉取模型失败：${error.message || error}`);
+      setSyncError(uiText("拉取模型失败：{0}", "Pulling the model failed: {0}", error.message || error));
       throw error;
     } finally {
       setLoading(false);
@@ -979,7 +1000,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   };
 
   const handleDiscardLocalChanges = (): string | null => {
-    if (loading || syncInFlight.current || !editBaseline) return '当前无法恢复模型，请先完成正在进行的操作。';
+    if (loading || syncInFlight.current || !editBaseline) return uiText("当前无法恢复模型，请先完成正在进行的操作。", "Complete the current operation before restoring the model.");
     try {
       const state = useFlowStore.getState();
       const restored = restoreModelBaseline(state, editBaseline);
@@ -991,7 +1012,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       if (main) modelStorage.setItem('jsbsim-raw-xml', main.originalXml);
       state.restoreModelContent(restored);
       setSyncError('');
-      onLog?.(`[${new Date().toLocaleTimeString()}] 已取消本地模型更改：${syncModel}`);
+      onLog?.(uiText("[{0}] 已取消本地模型更改：{1}", "[{0}] Local model changes cancelled: {1}", new Date().toLocaleTimeString(), syncModel));
       return null;
     } catch (error: any) {
       setSyncError(error.message || String(error));
@@ -1021,7 +1042,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     try { changes = await resolvePendingModelPaths(); }
     catch (error: any) { setSyncError(error.message || String(error)); return; }
     if (changes.length && !confirm(
-      `当前模型存在未保存的修改：\n\n${changes.map(file => `  • ${file}`).join('\n')}\n\n关闭后会丢失这些修改。确认关闭吗？`
+      uiText("当前模型存在未保存的修改：\n\n{0}\n\n关闭后会丢失这些修改。确认关闭吗？", "Close the model and discard these unsaved changes?\n\n{0}", changes.map(file => `  • ${file}`).join('\n'))
     )) return;
     const closedName = current.aircraft?.name || '';
     clearAll();
@@ -1037,7 +1058,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     Object.keys(localStorage)
       .filter(key => key.startsWith('jsbsim-remote-baseline:'))
       .forEach(key => modelStorage.removeItem(key));
-    onLog?.(`[${new Date().toLocaleTimeString()}] 已关闭模型: ${closedName || '未命名'}`);
+    onLog?.(uiText("[{0}] 已关闭模型: {1}", "[{0}] Closed model: {1}", new Date().toLocaleTimeString(), closedName || uiText("未命名", "Unnamed")));
   };
 
   const handleLoad = async (requestedFilename?: string) => {
@@ -1046,7 +1067,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       try {
         const data = await loadProjectApi(filename);
         if (data?.format !== 'jsbsim-model-project' || data?.version !== 3) {
-          throw new Error('工程格式过旧或无效，请重新从模型 XML 创建 v3 工程');
+          throw new Error(uiText("工程格式过旧或无效，请重新从模型 XML 创建 v3 工程", "Project format is old or invalid, please recreate the v3 project from the model XML"));
         }
         const content = data.project || data;
       loadProject({ ...content, preserveLayout: true });
@@ -1068,7 +1089,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       }
       const openedPath = data._projectPath || filename;
       rememberProject(filename, openedPath);
-      alert(`工程已打开：\n${openedPath}`);
+      alert(uiText("工程已打开：\n{0}", "Project opened:\n{0}", openedPath));
     } catch (err: any) {
       if (requestedFilename) {
         setRecentProjects(current => {
@@ -1077,7 +1098,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
           return next;
         });
       }
-      alert('加载失败: ' + err.message);
+      alert(uiText("加载失败: ", "Loading failed: ") + err.message);
     }
   };
 
@@ -1111,7 +1132,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     modelStorage.setItem('jsbsim-raw-xml', data.sourceXml || '');
     modelStorage.setItem('jsbsim-reference-files', JSON.stringify(data.referenceFiles || []));
     onAssignInstanceModel?.(bindInstance, model);
-    onLog?.(`[${new Date().toLocaleTimeString()}] 已从 NuttX 加载模型: ${model}`);
+    onLog?.(uiText("[{0}] 已从 NuttX 加载模型: {1}", "[{0}] Loaded model from NuttX: {1}", new Date().toLocaleTimeString(), model));
   };
 
   const handleSelectInstance = async (id: string, binding?: string) => {
@@ -1123,7 +1144,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       let changes: string[];
       try { changes = await resolvePendingModelPaths(); }
       catch (error: any) { setSyncError(error.message || String(error)); return; }
-      if (changes.length && !confirm(`当前模型有未保存的修改：\n${changes.join('\n')}\n切换实例会丢弃这些修改。继续吗？`)) return;
+      if (changes.length && !confirm(uiText("当前模型有未保存的修改：\n{0}\n切换实例会丢弃这些修改。继续吗？", "Switch instance and discard these unsaved changes?\n\n{0}", changes.join('\n')))) return;
       setLoading(true);
       try {
         if (model) {
@@ -1141,7 +1162,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
         }
         onModelContextChange?.();
           } catch (error) {
-        alert(`实例 ${id} 模型加载失败：${String(error)}`);
+        alert(uiText("实例 {0} 模型加载失败：{1}", "Could not load the model for instance {0}: {1}", id, String(error)));
         return;
       } finally {
         setLoading(false);
@@ -1171,6 +1192,11 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
 
   const handleSyncRemoteModel = (model: string) => runModelSync(model);
   const handleForceSyncRemoteModel = (model: string) => runModelSync(model, true);
+  const selectSimulationModel = async (model: string) => {
+    if (activeInstance === '01') await handleOpenRemoteModel(model);
+    // The scene can launch 01 while the editor holds another instance's model.
+    else onAssignInstanceModel?.('01', model);
+  };
 
   const handleDownloadXml = () => {
     const blob = new Blob([xmlContent], { type: 'application/xml' });
@@ -1188,8 +1214,26 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     {id:'view', label:tr('显示','View')}, {id:'tools', label:tr('工具','Tools')},
   ];
   const category = categories.find(item => item.id === activeMenu);
+  const compactMenuLabel = categories.length === 1 ? categories[0].label : tr('菜单','Menu');
   const closeMenu = () => setActiveMenu(null);
-  const toggleMenu = (id: ToolbarMenuId) => setActiveMenu(current => current === id ? null : id);
+  const toggleMenu = (id: ToolbarMenuId) => {
+    window.clearTimeout(workspaceClickTimer.current);
+    setActiveMenu(current => current === id ? null : id);
+  };
+  const workspaceShortcut = workspace === 'editor' ? 'scene' : 'editor';
+  const handleWorkspaceClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+    window.clearTimeout(workspaceClickTimer.current);
+    if (event.detail === 0) {
+      toggleMenu('workspace');
+    } else if (event.detail === 1) {
+      workspaceClickTimer.current = window.setTimeout(() => toggleMenu('workspace'), 300);
+    }
+  };
+  const handleWorkspaceDoubleClick = () => {
+    window.clearTimeout(workspaceClickTimer.current);
+    closeMenu();
+    onSelectWorkspace?.(workspaceShortcut);
+  };
   const openWithArrow = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== 'ArrowDown') return;
     event.preventDefault();
@@ -1282,22 +1326,36 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   return (
     <>
       <div className="toolbar-shell">
-      <div ref={toolbarRef} className={`toolbar editor-toolbar ${workspace === 'scene' ? 'toolbar-scene' : ''}`} style={{ backgroundColor: toolbarBackground(toolbarAppearance) }} data-tauri-drag-region onPointerDown={event => { void startWindowDrag(event); }}>
+      <div ref={toolbarRef} className={`toolbar editor-toolbar ${workspace === 'scene' ? 'toolbar-scene' : ''}`} style={{ '--toolbar-background': toolbarBackground(toolbarAppearance) } as CSSProperties} data-tauri-drag-region onPointerDown={event => { void startWindowDrag(event); }}>
         <div className="toolbar-content" data-tauri-drag-region>
         <div className="toolbar-center" data-tauri-drag-region>
-          <div className="file-menu-anchor">
-            <button type="button" className={`file-menu-trigger workspace-menu-trigger ${activeMenu === 'workspace' ? 'active' : ''}`}
-              title={isZh ? '工作区' : 'Workspace'} aria-label={isZh ? '工作区菜单' : 'Workspace menu'}
+          <div className="file-menu-anchor workspace-menu-anchor">
+            <button type="button" className="workspace-menu-trigger"
+              title={workspaceShortcut === 'scene'
+                ? tr('工作区 · 双击进入飞行视景', 'Workspace · Double-click to open Flight Scene')
+                : tr('工作区 · 双击返回主界面', 'Workspace · Double-click to return to Model Editor')}
+              aria-label={isZh ? '工作区菜单' : 'Workspace menu'}
               aria-haspopup="menu" data-menu-trigger="workspace" aria-expanded={activeMenu === 'workspace'} onKeyDown={openWithArrow}
-              onClick={() => toggleMenu('workspace')}>
-              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="2.5" width="6" height="6" rx="1"/><rect x="11.5" y="2.5" width="6" height="6" rx="1"/><rect x="2.5" y="11.5" width="6" height="6" rx="1"/><rect x="11.5" y="11.5" width="6" height="6" rx="1"/></svg>
+              onClick={handleWorkspaceClick} onDoubleClick={handleWorkspaceDoubleClick}>
+              <img src={workspaceIcon} alt="" draggable={false} />
+              <svg width="0" height="0" aria-hidden="true">
+                <defs>
+                  <filter id="workspace-icon-airframe" colorInterpolationFilters="sRGB">
+                    {/* Blue minus red isolates the plane from the neutral tile. */}
+                    <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -2 0 2 0 -.05" />
+                    <feComposite in2="SourceGraphic" operator="in" result="airframe" />
+                    <feFlood floodColor="currentColor" />
+                    <feComposite in2="airframe" operator="in" />
+                  </filter>
+                </defs>
+              </svg>
             </button>
             {activeMenu === 'workspace' && <ToolbarMenu id="workspace" label={tr('工作区','Workspace')} icon="grid" columns={[workspaceCommands]} onClose={closeMenu}/>}
           </div>
           {workspace === 'scene' && <div className="scene-toolbar-host" ref={sceneToolbarRef} onPointerDown={event => event.stopPropagation()} />}
           {workspace === 'editor' && <div className="file-menu-anchor">
             <button type="button" className={`file-menu-trigger editor-instance-trigger ${activeMenu === 'instance' ? 'active' : ''}`}
-              aria-label={`${instanceSlots[activeInstance] || (isZh ? '未绑定模型' : 'No model assigned')}，编辑实例 ${activeInstance}`} aria-haspopup="menu" data-menu-trigger="instance" aria-expanded={activeMenu === 'instance'} onKeyDown={openWithArrow}
+              aria-label={uiText("{0}，编辑实例 {1}", "{0}, editing instance {1}", instanceSlots[activeInstance] || (isZh ? '未绑定模型' : 'No model assigned'), activeInstance)} aria-haspopup="menu" data-menu-trigger="instance" aria-expanded={activeMenu === 'instance'} onKeyDown={openWithArrow}
               title={isZh ? '切换当前编辑的仿真实例' : 'Switch edited aircraft instance'}
               onClick={openInstanceMenu}>
               <span className="editor-instance-model">{instanceSlots[activeInstance] || (isZh ? '未绑定模型' : 'No model assigned')}</span>
@@ -1313,7 +1371,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
               <div className="file-menu-separator" />
               <label className="editor-instance-assign">
                 <span>{isZh ? `实例 ${activeInstance} 绑定模型` : `Assign model to ${activeInstance}`}</span>
-                <select aria-label={`实例 ${activeInstance} 绑定模型`} value={instanceSlots[activeInstance] || ''}
+                <select aria-label={uiText("实例 {0} 绑定模型", "Assign a model to instance {0}", activeInstance)} value={instanceSlots[activeInstance] || ''}
                   disabled={loading} onChange={event => { if (event.target.value) void handleSelectInstance(activeInstance, event.target.value); }}>
                   <option value="">{isZh ? '选择仿真机模型' : 'Select simulator model'}</option>
                   {instanceSlots[activeInstance] && !instanceModels.includes(instanceSlots[activeInstance]) &&
@@ -1328,36 +1386,41 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
             </div></ToolbarMenu>}
           </div>}
           <nav className="command-menus" aria-label={tr('主菜单','Main menu')}>
-            <div className="compact-menu-anchor">
-              <button type="button" className="file-menu-trigger" data-menu-trigger="compact" aria-haspopup="menu"
-                aria-expanded={!!category} aria-controls={category ? 'toolbar-menu-' + category.id : undefined}
-                disabled={categories.every(item => item.disabled)} onKeyDown={openWithArrow}
-                onClick={() => setActiveMenu(category ? null : categories.find(item => !item.disabled)!.id)}>
-                <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>{categories.length === 1 ? categories[0].label : tr('菜单','Menu')}
-              </button>
+            <div className="command-menu-triggers">
+              <div className="compact-menu-anchor">
+                <button type="button" className="file-menu-trigger" data-menu-trigger="compact" aria-haspopup="menu"
+                  aria-label={compactMenuLabel} title={compactMenuLabel}
+                  aria-expanded={!!category} aria-controls={category ? 'toolbar-menu-' + category.id : undefined}
+                  disabled={categories.every(item => item.disabled)} onKeyDown={openWithArrow}
+                  onClick={() => setActiveMenu(category ? null : categories.find(item => !item.disabled)!.id)}>
+                  <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg><span>{compactMenuLabel}</span>
+                </button>
+              </div>
+              {categories.map(item => <div key={item.id} className="file-menu-anchor">
+                <button type="button" className={'file-menu-trigger' + (category?.id === item.id ? ' active' : '')} data-menu-trigger={item.id}
+                  aria-haspopup="menu" aria-expanded={category?.id === item.id} aria-controls={category?.id === item.id ? 'toolbar-menu-' + item.id : undefined}
+                  aria-label={workspace === 'scene' ? item.label : undefined} title={workspace === 'scene' ? item.label : undefined}
+                  disabled={item.disabled} onKeyDown={openWithArrow} onClick={() => toggleMenu(item.id)}>
+                  {item.id === 'tools' && telemetryRecording && <i className="toolbar-recording"/>}
+                  {workspace === 'scene' ? <><MenuIcon name={item.id}/><span>{item.label}</span></> : item.label}
+                </button>
+              </div>)}
             </div>
-            {categories.map(item => <div key={item.id} className="file-menu-anchor">
-              <button type="button" className={'file-menu-trigger' + (category?.id === item.id ? ' active' : '')} data-menu-trigger={item.id}
-                aria-haspopup="menu" aria-expanded={category?.id === item.id} aria-controls={category?.id === item.id ? 'toolbar-menu-' + item.id : undefined}
-                aria-label={workspace === 'scene' ? item.label : undefined} title={workspace === 'scene' ? item.label : undefined}
-                disabled={item.disabled} onKeyDown={openWithArrow} onClick={() => toggleMenu(item.id)}>
-                {item.id === 'tools' && telemetryRecording && <i className="toolbar-recording"/>}
-                {workspace === 'scene' ? <><MenuIcon name={item.id}/><span>{item.label}</span></> : item.label}
-              </button>
-            </div>)}
             {category && <ToolbarMenu id={category.id} label={category.label} icon={category.id} columns={commands[category.id]}
               categories={categories.length > 1 ? categories : undefined} onCategory={setActiveMenu} onClose={closeMenu}/>}
           </nav>
-          {workspace === 'editor' && activeInstance === '01' ? <SimMenu loading={loading||voiceExecuting} onLog={onLog}
-            onOpenRemoteModel={handleOpenRemoteModel}
-            onSyncRemoteModel={handleSyncRemoteModel}
+          {workspace === 'scene' || (workspace === 'editor' && activeInstance === '01') ? <SimMenu key="primary"
+            inFlightScene={workspace === 'scene'} scenePx4StatusHost={scenePx4StatusHost} loading={loading||voiceExecuting} onLog={onLog}
+            onOpenRemoteModel={selectSimulationModel}
+            onSyncRemoteModel={activeInstance === '01' ? handleSyncRemoteModel : undefined}
             // aircraft.name is the XML's display name (for example
             // "OV10 Bronco"), while the simulator needs the model directory
             // ID ("OV10"). Keep the library selection as the authoritative
             // launch target when a model has been loaded.
-            selectedModelFromLibrary={librarySimulationModel || remoteModelDirectory || loadedModelDirectory || (hasLoadedModel ? aircraft.name : '')} />
-            : workspace === 'multi' ? <SimMenu statusOnly onLog={onLog} fleetControls={fleetControls} />
-            : workspace === 'scene' ? <SimMenu statusOnly onLog={onLog} /> : null}
+            selectedModelFromLibrary={activeInstance === '01'
+              ? librarySimulationModel || remoteModelDirectory || loadedModelDirectory || (hasLoadedModel ? aircraft.name : '')
+              : ''} />
+            : workspace === 'multi' ? <SimMenu key="fleet" statusOnly onLog={onLog} fleetControls={fleetControls} /> : null}
         </div>
         {showNshConsole && <NshConsoleDialog onClose={() => setShowNshConsole(false)} />}
         {showUsbFiles && <UsbFileManager onClose={() => setShowUsbFiles(false)} />}
@@ -1407,28 +1470,28 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
         <div className="model-sync-error" role="alert">{syncError || pendingPreparation.error}</div>}
       {pullReview && <XmlSourceBrowser documents={pullReview.documents} comparisonDirection="pull"
         initialPath={pullReview.documents.find(file => file.dirty)?.path}
-        title={`从仿真机拉取模型 · ${pullReview.model}`}
-        subtitle={`新增 ${pullReview.counts.added} · 修改 ${pullReview.counts.modified} · 移除 ${pullReview.counts.removed} · 文本变化 ${pullReview.counts.text} · 一致 ${pullReview.counts.same}；左侧上位机当前版本 → 右侧本次拉取版本`}
+        title={uiText("从仿真机拉取模型 · {0}", "Pull Model from Simulator · {0}", pullReview.model)}
+        subtitle={uiText("新增 {0} · 修改 {1} · 移除 {2} · 文本变化 {3} · 一致 {4}；左侧上位机当前版本 → 右侧本次拉取版本", "Added {0} · Modified {1} · Removed {2} · Text only {3} · Identical {4}. Desktop version on the left, incoming version on the right.", pullReview.counts.added, pullReview.counts.modified, pullReview.counts.removed, pullReview.counts.text, pullReview.counts.same)}
         remoteContents={pullReview.localContents} onClose={() => pullReview.resolve(false)}
         footer={<footer className="model-sync-review-footer model-pull-review-footer">
-          <div>确认后将用本次拉取的模型替换上位机当前模型及本地缓存，当前未保存的修改会被覆盖。已另存的工程文件需通过“保存”更新。</div>
-          <button onClick={() => pullReview.resolve(false)}>取消，保留上位机模型</button>
-          <button className="primary" onClick={() => pullReview.resolve(true)}>确认覆盖上位机模型</button>
+          <div>{uiText("确认后将用本次拉取的模型替换上位机当前模型及本地缓存，当前未保存的修改会被覆盖。已另存的工程文件需通过“保存”更新。", "Confirm to replace the current desktop model and its local cache. Unsaved changes will be lost. Save to update any separate project file.")}</div>
+          <button onClick={() => pullReview.resolve(false)}>{uiText("取消，保留上位机模型", "Cancel and Keep Current Model")}</button>
+          <button className="primary" onClick={() => pullReview.resolve(true)}>{uiText("确认覆盖上位机模型", "Replace Current Model")}</button>
         </footer>} />}
       {syncReview && <XmlSourceBrowser documents={syncReview.changes}
-        title="对比并保存到仿真机" subtitle={`${syncReview.changes.length} 个文件将写入；请逐项查看本机编辑结果与仿真机版本的差异`}
+        title={uiText("对比并保存到仿真机", "Review and Save to Simulator")} subtitle={uiText("{0} 个文件将写入；请逐项查看本机编辑结果与仿真机版本的差异", "Review all {0} changed files before writing them to the simulator.", syncReview.changes.length)}
         remoteContents={Object.fromEntries(syncReview.changes.map(file => [file.path, file.remote]))}
         onClose={() => syncReview.resolve(null)}
         footer={<footer className="model-sync-review-footer">
-          <div>{syncReview.assets.length > 0 && <span>另将上传 {syncReview.assets.length} 个资源：{syncReview.assets.map(file => file.name).join('、')}。 </span>}
-            <span>{isRemoteUploadEnabled() ? '模型源文件回读成功后会提交新版本。' : '写入已关闭，请先在本地配置中开启“允许写入仿真机模型”。'}</span></div>
+          <div>{syncReview.assets.length > 0 && <span>{uiText("另将上传 ", "Also uploading ")}{syncReview.assets.length}{uiText(" 个资源：", " assets: ")}{syncReview.assets.map(file => file.name).join('、')}。 </span>}
+            <span>{isRemoteUploadEnabled() ? uiText("模型源文件回读成功后会提交新版本。", "A new version is committed after the saved source files pass readback.") : uiText("写入已关闭，请先在本地配置中开启“允许写入仿真机模型”。", "Simulator model writes are off. Enable them in Local Settings.")}</span></div>
           {syncReview.changes.length > 0 && isRemoteUploadEnabled() && <label className="model-commit-note">
             <span>{tr('提交说明（选填）', 'Commit message (optional)')}</span>
             <input value={syncReview.note} maxLength={MODEL_COMMIT_NOTE_LIMIT} placeholder={tr('例如修正悬停推力', 'For example, adjust hover thrust')}
               onChange={event => { const note = event.target.value; setSyncReview(current => current && { ...current, note }); }} />
           </label>}
-          <button onClick={() => syncReview.resolve(null)}>取消</button>
-          <button className="primary" disabled={!isRemoteUploadEnabled()} onClick={() => syncReview.resolve(syncReview.note)}>确认保存到仿真机</button>
+          <button onClick={() => syncReview.resolve(null)}>{uiText("取消", "Cancel")}</button>
+          <button className="primary" disabled={!isRemoteUploadEnabled()} onClick={() => syncReview.resolve(syncReview.note)}>{uiText("确认保存到仿真机", "Save to Simulator")}</button>
         </footer>} />}
       {showXmlSourceBrowser && <XmlSourceBrowser documents={xmlSourceDocuments} loadRemoteContent={loadRemoteXmlForReview} onClose={() => setShowXmlSourceBrowser(false)} />}
 
@@ -1437,11 +1500,11 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
         <div className="xml-modal-overlay" onPointerDown={event => { if (event.target === event.currentTarget) setShowXml(false); }}>
           <div className="xml-modal" onClick={e => e.stopPropagation()}>
             <div className="xml-modal-header">
-              <h3>生成的 JSBSim XML</h3>
+              <h3>{uiText("生成的 JSBSim XML", "Generated JSBSim XML")}</h3>
               <div className="xml-modal-actions">
-                <button onClick={handleCopyXml}>📋 复制</button>
-                <button onClick={handleDownloadXml}>💾 下载</button>
-                <button onClick={() => setShowXml(false)}>✖ 关闭</button>
+                <button onClick={handleCopyXml}>{uiText("📋 复制", "Copy")}</button>
+                <button onClick={handleDownloadXml}>{uiText("💾 下载", "Download")}</button>
+                <button onClick={() => setShowXml(false)}>{uiText("✖ 关闭", "Close")}</button>
               </div>
             </div>
             <textarea className="xml-content" readOnly value={xmlContent} />
@@ -1460,7 +1523,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
               <button aria-label={isZh ? '取消导入' : 'Cancel import'} onClick={() => setPendingImport(null)}>×</button>
             </header>
             <div className="model-import-body">
-              {pendingImport.sourceDirectory && <p className="model-import-selection-note">已扫描目录：{pendingImport.sourceDirectory}（含子目录，仅 XML）</p>}
+              {pendingImport.sourceDirectory && <p className="model-import-selection-note">{uiText("已扫描目录：", "Scanned folder: ")}{pendingImport.sourceDirectory}{uiText("（含子目录，仅 XML）", " (XML files in this folder and its subfolders)")}</p>}
               <p>{isZh
                 ? '模型目录名将用于仿真机路径，并可同步写回主 XML 的 <fdm_config name>。'
                 : 'The model directory name is used for simulator paths and can be written back to <fdm_config name>.'}</p>
@@ -1488,8 +1551,8 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
                 <div>
                   <strong>{isZh ? `确认 ${pendingImport.referenceFiles.length + 1} 个 XML 的文件类型` : `Confirm types for ${pendingImport.referenceFiles.length + 1} XML file(s)`}</strong>
                   <small>{isZh ? '初始化文件会与模型一并保留；可在导入前逐项核对或调整关联文件类型。' : 'Initialization files are retained with the model; review or adjust every associated XML type before importing.'}</small>
-                  <small>检测到 {pendingImport.referenceFiles.filter(file => file.category === 'initialization').length} 个初始化/重置 XML，确认后与模型关联保存。</small>
-                  {pendingImport.assets.length > 0 && <small>另有 {pendingImport.assets.length} 个模型资源文件（例如 .ac、图片），保存到仿真机时会一并上传。</small>}
+                  <small>{uiText("检测到 ", "Found ")}{pendingImport.referenceFiles.filter(file => file.category === 'initialization').length}{uiText(" 个初始化/重置 XML，确认后与模型关联保存。", " initialization or reset XML files. Confirm to link them to the model.")}</small>
+                  {pendingImport.assets.length > 0 && <small>{uiText("另有 ", "Also found ")}{pendingImport.assets.length}{uiText(" 个模型资源文件（例如 .ac、图片），保存到仿真机时会一并上传。", " model assets, such as .ac files and images, to upload when saving to the simulator.")}</small>}
                 </div>
                 {!pendingImport.fromDirectory && <p className="model-import-selection-note">{isZh
                   ? '当前是文件选择：上位机只能读取你选中的 XML。若要同时导入同目录的 initfile.xml、reset.xml，请取消后选择「导入 XML 目录」。'
@@ -1499,7 +1562,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
                   {pendingImport.referenceFiles.map((file, index) => <li key={file.name}>
                     <span className="model-import-file-icon">{file.category === 'initialization' ? '🎯' : file.category === 'model-config' ? '⚙️' : file.category === 'system' ? '🔗' : file.category === 'engine' ? '⚙️' : '📄'}</span>
                     <span>{file.name}</span>
-                    <select aria-label={`${file.name} 文件类型`} value={file.category} onChange={event => setPendingImport(current => current ? {
+                    <select aria-label={uiText("{0} 文件类型", "{0} File Type", file.name)} value={file.category} onChange={event => setPendingImport(current => current ? {
                       ...current,
                       referenceFiles: current.referenceFiles.map((candidate, candidateIndex) => candidateIndex === index ? { ...candidate, category: event.target.value as ImportFileCategory } : candidate),
                     } : current)}>
@@ -1523,13 +1586,13 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       )}
 
       {importedSubFiles.length > 0 && (
-        <div className="xml-import-files-overlay" role="dialog" aria-label="影响的 XML 子文件" onClick={event => event.stopPropagation()}>
+        <div className="xml-import-files-overlay" role="dialog" aria-label={uiText("影响的 XML 子文件", "Linked XML Files")} onClick={event => event.stopPropagation()}>
           <div className="xml-import-files-dialog" onClick={event => event.stopPropagation()}>
-            <header><strong>📂 影响的 XML 子文件</strong><button onClick={event => { event.preventDefault(); event.stopPropagation(); clearImportedSubFiles(); }}>×</button></header>
-            <small>共 {importedSubFiles.length} 个关联/引用文件；已关联 {importedSubFiles.filter(file => file.category === 'initialization').length} 个初始化/重置 XML</small>
-            {!importedSubFiles.some(file => file.category === 'initialization') && <p className="model-import-selection-note">本次未关联任何初始化/重置 XML。请检查所选目录是否包含以 &lt;initialize&gt; 为根标签的文件。</p>}
-            <ul>{importedSubFiles.map(file => <li key={file.name}>{file.category === 'initialization' ? '🎯' : file.category === 'model-config' ? '⚙️' : file.category === 'system' ? '🔗' : file.category === 'engine' ? '⚙️' : '📄'} {file.name} <em>{file.category === 'initialization' ? '初始化/重置' : file.category === 'model-config' ? '模型配置' : file.category === 'system' ? '系统' : file.category === 'engine' ? '发动机/螺旋桨' : file.referenced ? '已引用' : '关联文件'}</em></li>)}</ul>
-            <footer><button onClick={event => { event.preventDefault(); event.stopPropagation(); clearImportedSubFiles(); }}>确认关闭</button></footer>
+            <header><strong>{uiText("📂 影响的 XML 子文件", "Linked XML Files")}</strong><button onClick={event => { event.preventDefault(); event.stopPropagation(); clearImportedSubFiles(); }}>×</button></header>
+            <small>{uiText("共 ", "Total ")}{importedSubFiles.length}{uiText(" 个关联/引用文件；已关联 ", " linked or referenced files, including ")}{importedSubFiles.filter(file => file.category === 'initialization').length}{uiText(" 个初始化/重置 XML", " initialization or reset XML files")}</small>
+            {!importedSubFiles.some(file => file.category === 'initialization') && <p className="model-import-selection-note">{uiText("本次未关联任何初始化/重置 XML。请检查所选目录是否包含以 <initialize> 为根标签的文件。", "No initialization or reset XML was linked. Check the selected folder for files with an <initialize> root element.")}</p>}
+            <ul>{importedSubFiles.map(file => <li key={file.name}>{file.category === 'initialization' ? '🎯' : file.category === 'model-config' ? '⚙️' : file.category === 'system' ? '🔗' : file.category === 'engine' ? '⚙️' : '📄'} {file.name} <em>{file.category === 'initialization' ? uiText("初始化/重置", "Initialization / Reset") : file.category === 'model-config' ? uiText("模型配置", "Model Configuration") : file.category === 'system' ? uiText("系统", "System") : file.category === 'engine' ? uiText("发动机/螺旋桨", "Engine / Propeller") : file.referenced ? uiText("已引用", "Referenced") : uiText("关联文件", "Linked Files")}</em></li>)}</ul>
+            <footer><button onClick={event => { event.preventDefault(); event.stopPropagation(); clearImportedSubFiles(); }}>{uiText("确认关闭", "Close")}</button></footer>
           </div>
         </div>
       )}
@@ -1543,7 +1606,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
               loadProject(data);
               setShowWizard(false);
             } catch (err: any) {
-              showXmlDiagnostic(err, 'XML 导入失败');
+              showXmlDiagnostic(err, uiText("XML 导入失败", "XML Import Failed"));
             }
           }}
         />
@@ -1560,7 +1623,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
           onLoadFleetGroup={(group) => {
             if (onLoadFleetGroup?.(group) === false) return false;
             onSelectWorkspace?.('multi');
-            onLog?.(`[${new Date().toLocaleTimeString()}] 已从模型库载入多机模型组：${Object.values(group.slots).filter(Boolean).length} 架`);
+            onLog?.(uiText("[{0}] 已从模型库载入多机模型组：{1} 架", "[{0}] Loaded from the model library: {1}", new Date().toLocaleTimeString(), Object.values(group.slots).filter(Boolean).length));
             return true;
           }}
           onLoad={async (loaded, signal) => {
@@ -1587,11 +1650,11 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
           }}
           onSelectForSimulation={(model) => {
             setLibrarySimulationModel(model);
-            onLog?.(`[${new Date().toLocaleTimeString()}] 已从模型库选择待运行模型: ${model}`);
+            onLog?.(uiText("[{0}] 已从模型库选择待运行模型: {1}", "[{0}] Models have been selected from the model library for operation: {1}", new Date().toLocaleTimeString(), model));
           }}
           onSelectScriptForSimulation={(script) => {
             window.dispatchEvent(new CustomEvent('jsbsim-library-script-selected', { detail: { path: script, openEditor: true } }));
-            onLog?.(`[${new Date().toLocaleTimeString()}] 已从脚本库选择待运行脚本: ${script}`);
+            onLog?.(uiText("[{0}] 已从脚本库选择待运行脚本: {1}", "[{0}] Script selected to run from Script Library: {1}", new Date().toLocaleTimeString(), script));
           }}
         />
       )}

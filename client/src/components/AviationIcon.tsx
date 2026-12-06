@@ -8,6 +8,7 @@ const paths: Record<ComponentType, string> = {
   vtail: 'M3 19h18l-4-3-1-12h-3L7 16z M13 15l1-6',
   engine: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z M12 9.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z M12 9.5Q11 6 8 5m6.5 7Q18 11 19 8m-7 6.5Q13 18 16 19m-6.5-7Q6 13 5 16',
   propeller: 'M13.5 10c3-6 6-8 7-6 1 2-2 5-6 8m-4 1c-3 6-6 8-7 6-1-2 2-5 6-8 M12 9.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z',
+  battery: 'M3 6h16v12H3z M22 10v4M7 12h4m-2-2v4m5-2h2',
   moving_platform: 'M2 17h20M5 17V9h14v8M8 9V4m8 5V4M6 4h4m4 0h4M9 13h6',
   landing_gear: 'M7 3h10v7h-4v5m-2-5v5M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6m12 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
   fuel_tank: 'M7 3h10v3l2 3v11H5V9l2-3z M9 8h6',

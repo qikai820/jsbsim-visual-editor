@@ -189,8 +189,8 @@ export default function SignalEdge(props: EdgeProps) {
       <>
         <path d={path} fill="none" stroke="var(--bg-primary, #f5f7fa)" strokeWidth={4.4} style={{ pointerEvents: 'none' }} />
         <BaseEdge id={id} path={path} interactionWidth={0} labelX={lx} labelY={ly} label={showLabel ? label : undefined}
-          labelStyle={{ fill: '#0f172a', fontSize: 11, fontWeight: 600 }}
-          labelBgStyle={{ fill: '#ffffff', fillOpacity: 0.94 }}
+          labelStyle={{ fill: 'var(--theme-text, #0f172a)', fontSize: 11, fontWeight: 600 }}
+          labelBgStyle={{ fill: 'var(--theme-surface, #ffffff)', fillOpacity: 0.94 }}
           labelBgPadding={[4, 3]} labelBgBorderRadius={3}
           markerEnd={markerEnd} style={edgeStyle} />
         <path d={path} {...hitPathProps} />
@@ -207,8 +207,8 @@ export default function SignalEdge(props: EdgeProps) {
     <>
       <path d={path} fill="none" stroke="var(--bg-primary, #f5f7fa)" strokeWidth={4.4} style={{ pointerEvents: 'none' }} />
       <BaseEdge id={id} path={path} interactionWidth={0} labelX={mid.x} labelY={mid.y} label={showLabel ? label : undefined}
-        labelStyle={{ fill: '#0f172a', fontSize: 11, fontWeight: 600 }}
-        labelBgStyle={{ fill: '#ffffff', fillOpacity: 0.94 }}
+        labelStyle={{ fill: 'var(--theme-text, #0f172a)', fontSize: 11, fontWeight: 600 }}
+        labelBgStyle={{ fill: 'var(--theme-surface, #ffffff)', fillOpacity: 0.94 }}
         labelBgPadding={[4, 3]} labelBgBorderRadius={3}
         markerEnd={markerEnd} style={edgeStyle} />
       <path d={path} {...hitPathProps} />

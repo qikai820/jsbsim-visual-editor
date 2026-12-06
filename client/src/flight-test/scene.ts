@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { AXIS_LABEL, CHANNELS, DEFS, flatten, type TestBlock, type TestDocument } from './model';
 import type { TestSnapshot } from './session';
 import type { RunProgressPlan } from './progress';
@@ -46,9 +47,9 @@ export function activeTestActions(snapshot: TestSnapshot | null, document: TestD
       label: [testActionLabel(block, snapshot), rounds.get(block.id)].filter(Boolean).join(' · '), block }));
   }
   const actions: Array<{ id: string; label: string; block?: TestBlock }> = [];
-  if (snapshot.values['test/heading/active'] === 1) actions.push({id:'heading',label:`航向步进 · 相对 ${signed(snapshot.values['test/heading/relative-target-deg'] ?? '—')}°`});
-  if (snapshot.values['test/attitude/active'] === 1) actions.push({ id: 'attitude', label: `姿态步进 · R ${signed(snapshot.values['test/attitude/roll-target-deg'] ?? '—')}° / P ${signed(snapshot.values['test/attitude/pitch-target-deg'] ?? '—')}°` });
-  if (snapshot.values['test/altitude/active'] === 1) actions.push({ id: 'altitude', label: `油门控高 · ${snapshot.values['test/altitude/target-m'] ?? '—'} m` });
-  if (!actions.length) actions.push(...snapshot.activeBlocks.map(id => ({ id, label: `执行节点 · ${id}` })));
+  if (snapshot.values['test/heading/active'] === 1) actions.push({id:'heading',label:uiText("航向步进 · 相对 {0}°", "Course of course, relative {0}°", signed(snapshot.values['test/heading/relative-target-deg'] ?? '—'))});
+  if (snapshot.values['test/attitude/active'] === 1) actions.push({ id: 'attitude', label: uiText("姿态步进 · R {0}° / P {1}°", "Posture step . R {0} ° / P {1} °", signed(snapshot.values['test/attitude/roll-target-deg'] ?? '—'), signed(snapshot.values['test/attitude/pitch-target-deg'] ?? '—')) });
+  if (snapshot.values['test/altitude/active'] === 1) actions.push({ id: 'altitude', label: uiText("油门控高 · {0} m", "It's high. {0} m", snapshot.values['test/altitude/target-m'] ?? '—') });
+  if (!actions.length) actions.push(...snapshot.activeBlocks.map(id => ({ id, label: uiText("执行节点 · {0}", "Executive Node {0}", id) })));
   return actions;
 }

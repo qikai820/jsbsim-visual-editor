@@ -23,6 +23,11 @@ const axes = {
 
 const axisOrder = Object.keys(axes);
 const momentAxes = new Set(['ROLL', 'PITCH', 'YAW']);
+const englishAxisNames: Record<keyof typeof axes, string> = {
+  LIFT: 'Lift', DRAG: 'Drag', SIDE: 'Side Force',
+  X: 'X Force', Y: 'Y Force', Z: 'Z Force', AXIAL: 'Axial Force', NORMAL: 'Normal Force',
+  ROLL: 'Roll Moment', PITCH: 'Pitch Moment', YAW: 'Yaw Moment',
+};
 export const aeroAxisKey = (axis?: string) => typeof axis === 'string' ? axis.trim().toUpperCase() : 'LIFT';
 export interface AeroGroup {
   axis: string;
@@ -34,17 +39,19 @@ export interface AeroGroup {
   count: number;
 }
 
-export function aeroAxisInfo(axis: string): Omit<AeroGroup, 'count'> {
-  const [label, symbol, color, tint] = axisOrder.includes(axis)
-    ? axes[axis as keyof typeof axes] : [axis || '公共函数', 'ƒ', '#516a8d', '#edf1fa'];
+export function aeroAxisInfo(axis: string, isZh = true): Omit<AeroGroup, 'count'> {
+  const key = axis as keyof typeof axes;
+  const known = axisOrder.includes(axis);
+  const [labelZh, symbol, color, tint] = known ? axes[key] : [axis || '公共函数', 'ƒ', '#516a8d', '#edf1fa'];
+  const label = isZh ? labelZh : known ? englishAxisNames[key] : axis || 'Shared Functions';
   return { axis, label, symbol, color, tint, kind: axis === '' ? 'shared' : momentAxes.has(axis) ? 'moment' : 'force' };
 }
 
-export function groupAeroChannels(channels: AeroChannel[]): AeroGroup[] {
+export function groupAeroChannels(channels: AeroChannel[], isZh = true): AeroGroup[] {
   const priority = (axis: string) => axis === '' ? axisOrder.length + 1
     : axisOrder.includes(axis) ? axisOrder.indexOf(axis) : axisOrder.length;
   return channels.filter(channel => channel.items.length).map(channel => ({
-    ...aeroAxisInfo(channel.name), count: channel.items.length,
+    ...aeroAxisInfo(channel.name, isZh), count: channel.items.length,
   })).sort((a, b) => priority(a.axis) - priority(b.axis));
 }
 

@@ -5,6 +5,7 @@ import type { SignalLayoutQuality } from './signalLayoutQuality';
 
 export interface SignalWorkerRequest {
   measure?: boolean;
+  aircraft?: boolean;
   wasmUrl: string;
   nodes: Node[];
   edges: Edge[];
@@ -17,7 +18,7 @@ export interface SignalWorkerResult { nodes: Node[]; edges: Edge[]; quality?: Si
 export function solveSignalGraph(
   nodes: Node[], edges: Edge[],
   getInternalNode: (id: string) => InternalNode | undefined,
-  options: { signal?: AbortSignal; measure?: boolean } = {},
+  options: { signal?: AbortSignal; measure?: boolean; aircraft?: boolean } = {},
 ): Promise<SignalWorkerResult> {
   return new Promise((resolve, reject) => {
     const aborted = () => new DOMException('Signal graph job cancelled', 'AbortError');
@@ -54,6 +55,7 @@ export function solveSignalGraph(
       // or functions, and copying entire expression trees is unnecessary.
       const request: SignalWorkerRequest = {
         measure: options.measure,
+        aircraft: options.aircraft,
         // The bundled worker's blob URL cannot resolve relative assets.
         wasmUrl: new URL(wasmUrl, window.location.href).href,
         nodes: nodes.map(({ id, type, position, hidden, width, height, measured }) =>

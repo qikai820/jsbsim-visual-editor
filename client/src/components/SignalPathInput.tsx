@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { useLanguage } from '../i18n';
 import { useSignalIndex } from '../hooks/useSignalIndex';
 import './signalPathInput.css';
 
@@ -13,9 +14,11 @@ interface Props {
   inputLabel?: string;
   multiple?: boolean;
   readOnly?: boolean;
+  preferTail?: boolean;
 }
 
-export default function SignalPathInput({ value, onChange, placeholder, style, className, title, inputLabel, multiple, readOnly }: Props) {
+export default function SignalPathInput({ value, onChange, placeholder, style, className, title, inputLabel, multiple, readOnly, preferTail }: Props) {
+  const { isZh } = useLanguage();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -74,12 +77,21 @@ export default function SignalPathInput({ value, onChange, placeholder, style, c
     input.current?.focus();
   };
 
+  const field = <input ref={input} type="text" value={value ?? ''} aria-label={inputLabel}
+    title={title ?? (preferTail && value ? value : undefined)} placeholder={placeholder}
+    className={preferTail && value ? 'signal-path-tail-value' : undefined}
+    readOnly={readOnly} onChange={event => onChange(event.target.value)}
+    onKeyDown={event => { if (event.key === 'Escape') setOpen(false); }} />;
+
   return <div className={`signal-path-input ${className || ''}`} ref={root} style={style}>
-    <input ref={input} type="text" value={value ?? ''} aria-label={inputLabel} title={title} placeholder={placeholder}
-      readOnly={readOnly} onChange={event => onChange(event.target.value)}
-      onKeyDown={event => { if (event.key === 'Escape') setOpen(false); }} />
-    {!readOnly && <button type="button" className="signal-path-trigger" title="从全局信号索引选择"
-      aria-label="选择信号" aria-expanded={open} onClick={() => { placeMenu(); setOpen(!open); }}>⌕</button>}
+    {preferTail ? <div className="signal-path-tail-field">
+      {field}
+      {value && <span className="signal-path-tail-preview" dir="rtl" aria-hidden="true"><bdi dir="ltr">{value}</bdi></span>}
+    </div> : field}
+    {!readOnly && <button type="button" className="signal-path-trigger"
+      title={isZh ? '从全局信号索引选择' : 'Choose from the Signal Index'}
+      aria-label={isZh ? '选择信号' : 'Choose Signal'} aria-expanded={open}
+      onClick={() => { placeMenu(); setOpen(!open); }}>⌕</button>}
     {open && createPortal(<SignalPathMenu menu={menu} position={menuPosition} onChoose={choose} />, document.body)}
   </div>;
 }
@@ -89,21 +101,32 @@ function SignalPathMenu({ menu, position, onChoose }: {
   position: { top: number; left: number; width: number };
   onChoose: (path: string) => void;
 }) {
+  const { isZh } = useLanguage();
+  const tr = (zh: string, en: string) => isZh ? zh : en;
+  const originKinds = {
+    'graph-input': tr('组件输入', 'Component Input'),
+    'graph-output': tr('组件输出', 'Component Output'),
+    'xml-definition': tr('XML 定义', 'XML Definition'),
+    'xml-reference': tr('XML 引用', 'XML Reference'),
+    runtime: tr('运行缓存', 'Runtime Cache'),
+  };
   const signals = useSignalIndex();
   const [query, setQuery] = useState('');
   const search = query.toLowerCase();
   const visible = useMemo(() => signals.filter(signal => signal.path.toLowerCase().includes(search)).slice(0, 100), [signals, search]);
-  return <div ref={menu} className="signal-path-menu" role="dialog" aria-label="全局信号索引" style={position}>
-    <input autoFocus type="search" value={query} placeholder="搜索当前工程和已发现信号"
+  return <div ref={menu} className="signal-path-menu" role="dialog" aria-label={tr('全局信号索引', 'Signal Index')} style={position}>
+    <input autoFocus type="search" value={query} placeholder={tr('搜索当前工程和已发现信号', 'Search project and discovered signals')}
       onChange={event => setQuery(event.target.value)} />
-    <div className="signal-path-count">{signals.length} 条信号 · 可继续手动填写</div>
+    <div className="signal-path-count">{tr(`${signals.length} 条信号 · 可继续手动填写`, `${signals.length} signals · Manual entry available`)}</div>
     <div className="signal-path-results">
-      {visible.map(signal => <button type="button" key={signal.path} title={signal.origins.map(origin => `${origin.source} · ${origin.kind}`).join('\n')}
+      {visible.map(signal => <button type="button" key={signal.path} title={signal.origins.map(origin => `${origin.source} · ${originKinds[origin.kind]}`).join('\n')}
         onClick={() => onChoose(signal.path)}>
         <code>{signal.path}</code>
-        <small>{signal.origins.some(origin => origin.kind === 'graph-output' || origin.kind === 'xml-definition') ? '工程定义' : signal.origins.some(origin => origin.kind === 'graph-input' || origin.kind === 'xml-reference') ? '工程引用' : '运行缓存'}</small>
+        <small>{signal.origins.some(origin => origin.kind === 'graph-output' || origin.kind === 'xml-definition')
+          ? tr('工程定义', 'Project Definition') : signal.origins.some(origin => origin.kind === 'graph-input' || origin.kind === 'xml-reference')
+            ? tr('工程引用', 'Project Reference') : tr('运行缓存', 'Runtime Cache')}</small>
       </button>)}
-      {!visible.length && <p>没有匹配信号；可手动输入新路径</p>}
+      {!visible.length && <p>{tr('没有匹配信号，可手动输入新路径', 'No matching signals. Enter a new path manually.')}</p>}
     </div>
   </div>;
 }

@@ -57,6 +57,7 @@ export function installDisplayScaling(): void {
       if (isTauri) {
         try {
           await getCurrentWebview().setZoom(next);
+          document.documentElement.style.setProperty('--display-zoom', String(next));
           document.documentElement.style.zoom = '';
           document.documentElement.style.removeProperty('--display-viewport-width');
           document.documentElement.style.removeProperty('--display-viewport-height');
@@ -64,6 +65,7 @@ export function installDisplayScaling(): void {
           return;
         } catch { /* Browser preview and older WebViews use CSS zoom. */ }
       }
+      document.documentElement.style.setProperty('--display-zoom', String(next));
       document.documentElement.style.zoom = String(next);
       document.documentElement.style.setProperty('--display-viewport-width', `${100 / next}vw`);
       document.documentElement.style.setProperty('--display-viewport-height', `${100 / next}vh`);

@@ -1,3 +1,4 @@
+import { uiText } from '../../i18n';
 import { useCallback, useLayoutEffect, type ReactNode } from 'react';
 import { Handle, Position, NodeResizer, NodeToolbar, useReactFlow, useStore, type NodeProps } from '@xyflow/react';
 import { useDiagramNodeInternals } from './useDiagramNodeInternals';
@@ -30,7 +31,14 @@ export default function OperatorBlock({ node, kind, value, table, inputs, output
       style: { ...n.style, width: size.width, height: size.height },
       data: { ...n.data, manualSize: { width: size.width, height: size.height } } }));
   }, [id, updateNode]);
-  const minWidth = diagram?.width ?? (value && value.length > 9 ? Math.min(184, Math.max(80, value.length * 6 + 24))
+  const isActuator = kind === 'actuator';
+  const isGain = !diagram && (kind === 'pure_gain' || kind === 'scheduled_gain');
+  const gainPath = isGain && value?.includes('/') ? value : undefined;
+  const gainLabel = gainPath?.replace(/^([+-]?).*\/([^/]+)$/, '$1$2') ?? value;
+  const minWidth = diagram?.width ?? (isActuator ? Math.min(184, Math.max(64, 42 + (caption?.length ?? 0) * 8))
+    : gainPath ? Math.min(112, Math.max(64, 18 + (gainLabel?.length ?? 0) * 6))
+    : isGain ? Math.min(184, Math.max(64, 14 + (value?.length ?? 0) * 8))
+    : value && value.length > 9 ? Math.min(184, Math.max(80, value.length * 6 + 24))
     : ['lead_lag_filter', 'lag_filter', 'washout_filter'].includes(kind) ? 88 : 64);
   const minHeight = Math.max(diagram?.height ?? 0, operatorPortHeight(inputs.length, outputs.length));
   const manual = data.manualSize as { width: number; height: number } | undefined;
@@ -44,18 +52,23 @@ export default function OperatorBlock({ node, kind, value, table, inputs, output
     }
   }, [id, manual, minWidth, minHeight, resizing, w, h, updateNode]);
   useDiagramNodeInternals(id, JSON.stringify([w, h, portKey]));
-  return <div className={`diagram-block ${diagram ? 'inline-function-block' : ''} ${selected ? 'selected' : ''} ${data.pendingSync ? 'pending-sync' : ''} ${moduleIsDisabled(data) ? 'module-commented' : ''}`} style={{ width: w, height: h }} title={moduleIsDisabled(data) ? `${title || '模块'}\n已注释；保存并重新加载后停用` : data.pendingSync ? `${title || '运算块'}\n尚未保存到仿真机模型文件` : title}>
-    {moduleIsDisabled(data) && <span className="module-commented-badge">已注释</span>}
-    {!!(data.disabledInputs as string[] | undefined)?.length && <span className="module-dependency-badge" title={`输入来自已注释模块：${(data.disabledInputs as string[]).join('、')}`}>⚠</span>}
+  return <div className={`diagram-block ${diagram ? 'inline-function-block' : ''} ${isGain ? 'diagram-gain-block' : ''} ${selected ? 'selected' : ''} ${data.pendingSync ? 'pending-sync' : ''} ${moduleIsDisabled(data) ? 'module-commented' : ''}`} style={{ width: w, height: h }} title={moduleIsDisabled(data) ? uiText("{0}\n已注释；保存并重新加载后停用", "{0} commented; disabled after saving and reloading", title || uiText("模块", "Module")) : data.pendingSync ? uiText("{0}\n尚未保存到仿真机模型文件", "{0} not yet saved to a simulation model file", title || uiText("运算块", "Operators")) : title}>
+    {moduleIsDisabled(data) && <span className="module-commented-badge">{uiText("已注释", "Commented")}</span>}
+    {!!(data.disabledInputs as string[] | undefined)?.length && <span className="module-dependency-badge" title={uiText("输入来自已注释模块：{0}", "Enter from an annotated module: {0}", (data.disabledInputs as string[]).join('、'))}>⚠</span>}
     <NodeResizer isVisible={selected} minWidth={minWidth} minHeight={minHeight} color="#2563eb"
       onResizeEnd={finishResize} />
     {selected && <NodeToolbar isVisible position={Position.Top} offset={12}>
-      <button className="diagram-auto-size nodrag" title="按端口数量恢复自动尺寸" onClick={() => updateNode(id, n => ({
+      <button className="diagram-auto-size nodrag" title={uiText("按端口数量恢复自动尺寸", "Restore automatic dimensions by port number")} onClick={() => updateNode(id, n => ({
         ...n, width: undefined, height: undefined,
         style: { ...n.style, width: undefined, height: undefined }, data: { ...n.data, manualSize: undefined },
-      }))}>自动尺寸</button>
+      }))}>{uiText("自动尺寸", "Automatic Dimensions")}</button>
     </NodeToolbar>}
-    {diagram ? diagram.render(w, h) : <div className="diagram-symbol-center">
+    {diagram ? diagram.render(w, h) : isGain ? <div className="diagram-symbol-center diagram-gain-symbol">
+      <svg className="diagram-gain-outline" aria-hidden="true">
+        <path d={`M 0 0 L ${w - 2} ${(h - 2) / 2} L 0 ${h - 2} Z`} />
+      </svg>
+      <span className="diagram-gain-value" dir={gainPath ? 'rtl' : undefined}><bdi dir="ltr">{gainLabel}</bdi></span>
+    </div> : <div className={`diagram-symbol-center${isActuator ? ' diagram-actuator-symbol' : ''}`}>
       <OperatorSymbol kind={kind} value={value} table={table} />
       {caption && <span className="diagram-caption">{caption}</span>}
       {children}

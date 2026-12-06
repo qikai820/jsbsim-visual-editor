@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import type { ExprNode, ExprTable } from '../types';
 import { multi, binary, unary, leaf, asNode } from './expressionKinds';
 
@@ -29,7 +30,7 @@ export function expressionToFormulaText(expr: ExprNode): string {
     case 'mod': return `mod(${show(expr.left)}, ${show(expr.right)})`;
     default:
       if (unary.has(expr.kind)) return `${expr.kind}(${show(n.child)})`;
-      throw new Error(`手写公式暂不支持 ${expr.kind}`);
+      throw new Error(uiText("手写公式暂不支持 {0}", "Handwritten formula not supported {0}", expr.kind));
   }
 }
 
@@ -41,7 +42,7 @@ function checkedTable(value: unknown): ExprTable {
       !Array.isArray(table.breakpoints1) || !table.breakpoints1.every(Number.isFinite) ||
       !Array.isArray(table.breakpoints2) || !table.breakpoints2.every(Number.isFinite) ||
       !Array.isArray(table.breakpoints3) || !table.breakpoints3.every(Number.isFinite)) {
-    throw new Error('查表数据格式无效');
+    throw new Error(uiText("查表数据格式无效", "Check Table Data Format Invalid"));
   }
   return table as ExprTable;
 }
@@ -52,22 +53,22 @@ class FormulaParser {
   private space() { while (/\s/.test(this.source[this.pos] || '')) this.pos++; }
   private at(value: string) { this.space(); return this.source.startsWith(value, this.pos); }
   private take(value: string) {
-    if (!this.at(value)) throw new Error(`第 ${this.pos + 1} 个字符附近需要 ${value}`);
+    if (!this.at(value)) throw new Error(uiText("第 {0} 个字符附近需要 {1}", "{0} nearby {1}", this.pos + 1, value));
     this.pos += value.length;
   }
   private name(): string {
     this.space();
     const found = /^[A-Za-z_][A-Za-z_0-9]*/.exec(this.source.slice(this.pos));
-    if (!found) throw new Error(`第 ${this.pos + 1} 个字符附近需要函数名或属性`);
+    if (!found) throw new Error(uiText("第 {0} 个字符附近需要函数名或属性", "A function name or attribute is required near {0} characters", this.pos + 1));
     this.pos += found[0].length;
     return found[0];
   }
   private property(): ExprNode {
     this.take('{');
     const end = this.source.indexOf('}', this.pos);
-    if (end < 0) throw new Error('属性路径缺少右花括号 }');
+    if (end < 0) throw new Error(uiText("属性路径缺少右花括号 }", "The property path is missing the right brackets}"));
     const name = this.source.slice(this.pos, end).trim();
-    if (!name) throw new Error('属性路径不能为空');
+    if (!name) throw new Error(uiText("属性路径不能为空", "Properties path cannot be empty"));
     this.pos = end + 1;
     return { kind: 'property', name };
   }
@@ -91,42 +92,42 @@ class FormulaParser {
     }
     let object: unknown;
     try { object = JSON.parse(this.source.slice(start, this.pos)); }
-    catch { throw new Error('table(...) 内需要完整的查表 JSON'); }
+    catch { throw new Error(uiText("table(...) 内需要完整的查表 JSON", "Table(...) requires a complete checklist")); }
     this.take(')');
     return checkedTable(object);
   }
   private call(kind: string, args: ExprNode[]): ExprNode {
     if (kind === 'ref') {
-      if (args.length !== 1 || args[0].kind !== 'property') throw new Error('ref() 需要一个 {属性路径}');
+      if (args.length !== 1 || args[0].kind !== 'property') throw new Error(uiText("ref() 需要一个 {属性路径}", "Ref() takes a { property path}"));
       return { kind: 'function_ref', name: args[0].name };
     }
     if (leaf.has(kind)) {
-      if (args.length) throw new Error(`${kind}() 不接受参数`);
+      if (args.length) throw new Error(uiText("{0}() 不接受参数", "{0} () Not accept parameters", kind));
       return asNode(kind);
     }
     if (unary.has(kind)) {
-      if (args.length !== 1) throw new Error(`${kind}() 需要一个参数`);
+      if (args.length !== 1) throw new Error(uiText("{0}() 需要一个参数", "{0}() takes one parameter", kind));
       return asNode(kind, { child: args[0] });
     }
     if (multi.has(kind)) {
-      if (!args.length) throw new Error(`${kind}() 至少需要一个参数`);
+      if (!args.length) throw new Error(uiText("{0}() 至少需要一个参数", "{0}() takes at least one parameter", kind));
       return asNode(kind, { children: args });
     }
     if (binary.has(kind)) {
-      if (args.length !== 2) throw new Error(`${kind}() 需要两个参数`);
+      if (args.length !== 2) throw new Error(uiText("{0}() 需要两个参数", "{0}() takes two parameters", kind));
       if (kind === 'pow') return { kind: 'pow', base: args[0], exponent: args[1] };
       if (kind === 'atan2') return { kind: 'atan2', y: args[0], x: args[1] };
       return asNode(kind, { left: args[0], right: args[1] });
     }
     if (kind === 'ifthen') {
-      if (args.length !== 3) throw new Error('ifthen() 需要条件、真值、假值');
+      if (args.length !== 3) throw new Error(uiText("ifthen() 需要条件、真值、假值", "Ifthen() requires conditions, real value, false value"));
       return { kind: 'ifthen', cond: args[0], then: args[1], else: args[2] };
     }
     if (kind === 'switch') {
-      if (args.length < 2) throw new Error('switch() 至少需要索引和默认值');
+      if (args.length < 2) throw new Error(uiText("switch() 至少需要索引和默认值", "Switch() needs at least index and default values"));
       return { kind: 'switch', index: args[0], cases: args.slice(1, -1), default: args[args.length - 1] };
     }
-    throw new Error(`未知函数 ${kind}()`);
+    throw new Error(uiText("未知函数 {0}()", "Unknown function {0}()", kind));
   }
   private primary(): ExprNode {
     this.space();
@@ -142,7 +143,7 @@ class FormulaParser {
     if (number) {
       this.pos += number[0].length;
       const value = Number(number[0]);
-      if (!Number.isFinite(value)) throw new Error('数值超出范围');
+      if (!Number.isFinite(value)) throw new Error(uiText("数值超出范围", "Value exceeded range"));
       return { kind: 'value', value };
     }
     const kind = this.name();
@@ -191,12 +192,12 @@ class FormulaParser {
   parse(): ExprNode {
     const result = this.expression(0);
     this.space();
-    if (this.pos !== this.source.length) throw new Error(`第 ${this.pos + 1} 个字符附近有未识别内容`);
+    if (this.pos !== this.source.length) throw new Error(uiText("第 {0} 个字符附近有未识别内容", "Unidentified in the vicinity of {0} characters", this.pos + 1));
     return result;
   }
 }
 
 export function parseFormulaText(source: string): ExprNode {
-  if (!source.trim()) throw new Error('公式不能为空');
+  if (!source.trim()) throw new Error(uiText("公式不能为空", "Formula cannot be empty"));
   return new FormulaParser(source).parse();
 }

@@ -1,3 +1,4 @@
+import { uiText } from '../../i18n';
 import { useEffect, useState } from 'react';
 import type { Object3D } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -14,7 +15,7 @@ export function preloadMovingPlatformAsset(): Promise<Object3D> {
   const controller = new AbortController();
   pendingModel = waitForSceneTask((async () => {
     const response = await fetch(`${import.meta.env.BASE_URL}scenery/moving-platform/vessel.glb`, { signal: controller.signal });
-    if (!response.ok) throw Error(`工作船模型读取失败（${response.status}）`);
+    if (!response.ok) throw Error(uiText("工作船模型读取失败（{0}）", "Workboat model reading failure ({0})", response.status));
     return (await new GLTFLoader().parseAsync(await response.arrayBuffer(), '')).scene;
   })(), controller.signal, '读取移动平台船模', disposeSceneAsset, 15_000).then(model => {
     cachedModel = model; return model;

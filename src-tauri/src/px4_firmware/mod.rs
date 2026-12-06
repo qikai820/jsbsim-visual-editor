@@ -1,4 +1,5 @@
 //! Flash the USB flight controller through the simulator-owned gateway.
+use crate::dialog_language::DialogLanguage;
 mod protocol;
 mod remote;
 mod library;
@@ -375,10 +376,11 @@ pub async fn px4_firmware_remote(path: String) -> Result<Selection, String> {
     crate::run_blocking(move || remote_file(path)).await
 }
 #[tauri::command]
-pub async fn px4_firmware_pick(window: tauri::WebviewWindow) -> Result<Option<Selection>, String> {
+pub async fn px4_firmware_pick(window: tauri::WebviewWindow, language: Option<DialogLanguage>) -> Result<Option<Selection>, String> {
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::*;
+        let language = language.unwrap_or_default();
         let (sender, receiver) =
             tokio::sync::oneshot::channel::<Result<Option<std::path::PathBuf>, String>>();
         let parent = window.clone();
@@ -388,15 +390,15 @@ pub async fn px4_firmware_pick(window: tauri::WebviewWindow) -> Result<Option<Se
                     let result = async {
                         let parent = parent.gtk_window().map_err(|e| e.to_string())?;
                         let dialog = gtk::FileChooserNative::new(
-                            Some("选择 PX4 固件"),
+                            Some(language.text("选择 PX4 固件", "Select PX4 firmware")),
                             Some(&parent),
                             gtk::FileChooserAction::Open,
-                            Some("选择"),
-                            Some("取消"),
+                            Some(language.text("选择", "Select")),
+                            Some(language.text("取消", "Cancel")),
                         );
                         dialog.set_modal(true);
                         let filter = gtk::FileFilter::new();
-                        filter.set_name(Some("PX4 固件包 (*.px4)"));
+                        filter.set_name(Some(language.text("PX4 固件包 (*.px4)", "PX4 firmware packages (*.px4)")));
                         for pattern in ["*.px4", "*.PX4", "*.Px4", "*.pX4"] {
                             filter.add_pattern(pattern);
                         }
