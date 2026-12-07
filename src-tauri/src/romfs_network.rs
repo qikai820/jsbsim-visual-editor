@@ -146,6 +146,7 @@ fn run(command: &str) -> Result<String, String> {
 pub(crate) struct NshSession<'a> {
     stream: &'a mut TcpStream,
     control: &'a ReadControl,
+    reboot_sent: bool,
 }
 
 impl NshSession<'_> {
@@ -167,6 +168,22 @@ impl NshSession<'_> {
             &self.exchange(command, Duration::from_secs(30), |_| {})?,
             command,
         )
+    }
+
+    pub(crate) fn reboot(&mut self) -> Result<(), String> {
+        self.control.check()?;
+        self.stream.write_all(b"reboot\n")
+            .map_err(|error| format!("无法发送重启指令: {error}"))?;
+        // A successful reset does not return to NSH. After sending, a lost
+        // reply is inconclusive and must not trigger a second reboot.
+        if let Ok(raw) = read_until_progress(
+            self.stream, PROMPT, Instant::now() + Duration::from_secs(5), self.control, |_| {},
+        ) {
+            let output = parse_response(&raw, "reboot").unwrap_or_default();
+            return Err(format!("仿真机未重启，NSH 已返回提示符。{}", output.trim()));
+        }
+        self.reboot_sent = true;
+        Ok(())
     }
 
     fn exchange(
@@ -245,20 +262,21 @@ fn with_host_session_control<T>(
     stream
         .set_nodelay(true)
         .map_err(|error| error.to_string())?;
+    let mut session = NshSession { stream: &mut stream, control, reboot_sent: false };
     let result = (|| {
         read_until_progress(
-            &mut stream,
+            session.stream,
             PROMPT,
             Instant::now() + Duration::from_secs(3),
             control,
             |_| {},
         )
         .map_err(|error| format!("NSH handshake: {error}"))?;
-        operation(&mut NshSession {
-            stream: &mut stream,
-            control,
-        })
+        operation(&mut session)
     })();
+    if session.reboot_sent {
+        return result;
+    }
     // Abruptly closing a Telnet session can stop this board's telnetd task.
     // Always send exit and wait for EOF, even when the command has failed.
     let cleanup = close_session(&mut stream);

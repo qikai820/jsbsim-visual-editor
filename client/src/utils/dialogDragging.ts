@@ -31,7 +31,7 @@ const floatingRootSelector = [
   '.model-import-overlay', '.xml-source-overlay', '.xml-diagnostic-overlay',
   '.nsh-console-overlay', '.serial-assistant-overlay', '.j23-guide-overlay',
   '.log-center-backdrop', '.usb-fm-backdrop', '.usb-fm-conflict-overlay',
-  '.sim-performance-popup', '.telemetry-record-panel', '.xml-import-files-toast',
+  '.sim-performance-popup', '.telemetry-record-panel', '.xml-import-files-toast', '.signal-path-menu',
 ].join(', ');
 
 export function installDialogDragging(): () => void {

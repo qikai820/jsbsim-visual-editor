@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { Px4Connection } from './connection';
 import type { NshResult } from '../flight-test/mcpNsh';
 export type TerminalChannel = { write: (data: string) => Promise<void>; subscribe: (fn: (bytes: Uint8Array) => void) => () => void };
@@ -25,7 +26,7 @@ export class Px4Shell implements TerminalChannel {
     const p = new Uint8Array(81); p[6] = 10; p[7] = flags; p[8] = bytes.length; p.set(bytes, 9); p[79] = this.link.target.system; p[80] = this.link.target.component; return p;
   }
   async open() {
-    if (!this.link.alive) throw Error('请先连接 PX4 并等待心跳'); if (this.active) return;
+    if (!this.link.alive) throw Error(uiText("请先连接 PX4 并等待心跳", "Please connect to PX4 and wait for the heartbeat.")); if (this.active) return;
     this.active = true;
     this.unsubscribe = this.link.subscribe(frame => { if (frame.id === 126 && frame.payload[6] === 10 && frame.payload[8] <= 70) this.receive(frame.payload.slice(9, 9+frame.payload[8])); });
     const disconnected = () => { void this.close(false); }; this.link.signal.addEventListener('abort', disconnected, { once: true });
@@ -37,20 +38,20 @@ export class Px4Shell implements TerminalChannel {
     } catch (e) { await this.close(false); throw e; }
   }
   write = (data: string): Promise<void> => {
-    if (!this.active) return Promise.reject(Error('终端会话未连接'));
+    if (!this.active) return Promise.reject(Error(uiText("终端会话未连接", "Terminal session not connected")));
     const bytes = new TextEncoder().encode(data);
     if(bytes.length)this.promptConfirmed=false;
-    const work = this.queue.then(async () => { for (let i = 0; i < bytes.length; i += 70) { if (!this.active) throw Error('终端会话已结束'); await this.link.send(126, this.packet(bytes.subarray(i, i+70))); } });
+    const work = this.queue.then(async () => { for (let i = 0; i < bytes.length; i += 70) { if (!this.active) throw Error(uiText("终端会话已结束", "Terminal session is closed")); await this.link.send(126, this.packet(bytes.subarray(i, i+70))); } });
     this.queue = work.catch(() => {}); return work;
   };
   async runCommand(command: string, timeoutMs: number, signal: AbortSignal, beforeSend?: () => void): Promise<Pick<NshResult,'command'|'output'|'succeeded'|'truncated'|'durationMs'>> {
-    if (!command.trim() || command.length>256 || /[\x00-\x1f\x7f]/.test(command)) throw Error('NSH 只接受一条不超过 256 字符的非交互命令');
-    if (!Number.isInteger(timeoutMs) || timeoutMs<1000 || timeoutMs>30000) throw Error('NSH 超时范围为 1000～30000 ms');
-    if (this.commandRunning) throw Error('已有 NSH 命令正在执行');
-    if (signal.aborted || this.link.signal.aborted || !this.link.alive) throw Error('飞控连接已断开或操作已取消');
+    if (!command.trim() || command.length>256 || /[\x00-\x1f\x7f]/.test(command)) throw Error(uiText("NSH 只接受一条不超过 256 字符的非交互命令", "NSH accepts only one non-interactive command not exceeding 256 characters"));
+    if (!Number.isInteger(timeoutMs) || timeoutMs<1000 || timeoutMs>30000) throw Error(uiText("NSH 超时范围为 1000～30000 ms", "NSH timeout range 1000-30000 ms"));
+    if (this.commandRunning) throw Error(uiText("已有 NSH 命令正在执行", "An NSH command is in progress"));
+    if (signal.aborted || this.link.signal.aborted || !this.link.alive) throw Error(uiText("飞控连接已断开或操作已取消", "Flying connection disconnected or operation canceled"));
     const clean=(text:string)=>text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'');
     const atPrompt=()=>this.promptConfirmed&&/(?:^|[\r\n])nsh>\s*$/.test(clean(new TextDecoder().decode(this.cache)));
-    if(this.active&&!atPrompt())throw Error('终端尚未回到空闲 nsh> 提示符，或有未提交输入；未发送命令');
+    if(this.active&&!atPrompt())throw Error(uiText("终端尚未回到空闲 nsh> 提示符，或有未提交输入；未发送命令", "Terminals have not returned to idle nsh> hints, or no input submitted; no command sent"));
     this.commandRunning=true;
     const started=performance.now(),deadline=started+timeoutMs;
     let sent=false;
@@ -58,15 +59,15 @@ export class Px4Shell implements TerminalChannel {
     const wait=<T,>(accept:(text:string,output:string,truncated:boolean)=>T|undefined)=>new Promise<T>((resolve,reject)=>{
       let tail='',output='',truncated=false,settled=false;
       const decoder=new TextDecoder();
-      const dispose:()=>void=()=>finish(Error('NSH 采集已结束'));
+      const dispose:()=>void=()=>finish(Error(uiText("NSH 采集已结束", "NSH collection is closed")));
       const finish=(error?:Error,result?:T):void=>{if(settled)return;settled=true;pending.delete(dispose);clearTimeout(timer);this.listeners.delete(receive);signal.removeEventListener('abort',cancel);this.link.signal.removeEventListener('abort',cancel);error?reject(error):resolve(result!);};
-      const cancel=()=>finish(Error('NSH 操作已取消或飞控连接已断开；命令不会重放'));
+      const cancel=()=>finish(Error(uiText("NSH 操作已取消或飞控连接已断开；命令不会重放", "NSH operation cancelled or flight connection disconnected; command not replay")));
       const receive=(bytes:Uint8Array)=>{
         const text=decoder.decode(bytes,{stream:true});tail=(tail+text).slice(-4096);
         if(output.length+text.length>65536)truncated=true;output=(output+text).slice(0,65536);
         const result=accept(clean(tail),clean(output),truncated);if(result!==undefined)finish(undefined,result);
       };
-      const timer=setTimeout(()=>finish(Error('NSH 超时，命令结果未确认；不会自动重试，也不会自动中断远端命令')),Math.max(1,deadline-performance.now()));
+      const timer=setTimeout(()=>finish(Error(uiText("NSH 超时，命令结果未确认；不会自动重试，也不会自动中断远端命令", "NSH timeout, command result not confirmed; no automatic retry and no automatic interruption of remote commands"))),Math.max(1,deadline-performance.now()));
       pending.add(dispose);signal.addEventListener('abort',cancel,{once:true});this.link.signal.addEventListener('abort',cancel,{once:true});this.listeners.add(receive);
       if(signal.aborted||this.link.signal.aborted)cancel();
     });
@@ -75,7 +76,7 @@ export class Px4Shell implements TerminalChannel {
         const before=this.receiveEpoch;await this.open();
         if(this.receiveEpoch===before||!atPrompt())await wait(text=>/(?:^|[\r\n])nsh>\s*$/.test(text)?true:undefined);
       }
-      if(!atPrompt())throw Error('终端未就绪，未发送命令');
+      if(!atPrompt())throw Error(uiText("终端未就绪，未发送命令", "Terminal not ready, command not sent"));
       beforeSend?.();
       const token='MCP'+crypto.randomUUID().replace(/-/g,'').slice(0,12);
       const result=wait((tail,output,truncated)=>{
@@ -96,7 +97,7 @@ export class Px4Shell implements TerminalChannel {
     } finally {for(const dispose of pending)dispose();this.commandRunning=false;}
   }
   async saveParameters(signal: AbortSignal) {
-    if (signal.aborted) throw Error('操作已取消');
+    if (signal.aborted) throw Error(uiText("操作已取消", "Operation cancelled"));
     await this.open();
     // PREFLIGHT_STORAGE is acknowledged before PX4's worker finishes saving.
     // Wait for the synchronous NSH command's exit status before requesting reboot.
@@ -105,14 +106,14 @@ export class Px4Shell implements TerminalChannel {
       let output = '', unsubscribe = () => {}, timer: ReturnType<typeof setTimeout>;
       const clean = () => { unsubscribe(); clearTimeout(timer); signal.removeEventListener('abort', cancel); this.link.signal.removeEventListener('abort', cancel); };
       const finish = (error?: Error) => { clean(); error ? reject(error) : resolve(); };
-      const cancel = () => finish(Error('参数保存已取消或飞控连接已断开'));
-      timer = setTimeout(() => finish(Error('参数保存结果未确认，未发送重启指令')), 10000);
+      const cancel = () => finish(Error(uiText("参数保存已取消或飞控连接已断开", "Parameter saving cancelled or flight connection disconnected")));
+      timer = setTimeout(() => finish(Error(uiText("参数保存结果未确认，未发送重启指令", "Parameter save result not confirmed, restart command not sent"))), 10000);
       signal.addEventListener('abort', cancel, { once: true }); this.link.signal.addEventListener('abort', cancel, { once: true });
       unsubscribe = this.subscribe(bytes => {
         output = (output + new TextDecoder().decode(bytes)).slice(-16384);
         const lines = output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\r/g, '\n').split('\n').map(s => s.trim());
         if (lines.includes(token + '0')) finish();
-        else if (lines.includes(token + '1')) finish(Error('飞控参数保存失败，未发送重启指令'));
+        else if (lines.includes(token + '1')) finish(Error(uiText("飞控参数保存失败，未发送重启指令", "Saved flight control parameters failed, no restart command sent")));
       });
       if (signal.aborted || this.link.signal.aborted) { cancel(); return; }
       // Clear any unfinished input line; leave a running console command alone.

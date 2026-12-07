@@ -1,20 +1,40 @@
 .diagram-block {
   position: relative; box-sizing: border-box; padding: 0;
-  border: 1px solid #bfccd7; border-radius: 7px; background: #fff;
-  color: #62519c; box-shadow: 0 2px 4px rgb(19 39 60 / 7%);
+  border: 1px solid var(--theme-line, #bfccd7); border-radius: 7px; background: var(--theme-surface, #fff);
+  color: var(--theme-violet, #62519c); box-shadow: 0 2px 4px rgb(19 39 60 / 7%);
 }
 .diagram-block.selected { border-color: #2563eb; box-shadow: 0 0 0 2px rgb(37 99 235 / 12%); }
-.diagram-block.pending-sync, .diagram-block.pending-sync.selected { border-color: #dc2626; color: #b91c1c; background: #fff5f5; box-shadow: 0 0 0 1px rgb(220 38 38 / 25%); }
+.diagram-block.pending-sync, .diagram-block.pending-sync.selected { border-color: #dc2626; color: var(--theme-error, #b91c1c); background: var(--theme-selected, #fff5f5); box-shadow: 0 0 0 1px rgb(220 38 38 / 25%); }
 .diagram-block.pending-sync .operator-symbol-table path[stroke="#2563eb"] { stroke: #dc2626; }
 .diagram-symbol-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 2px; pointer-events: none; }
-.diagram-caption { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; line-height: 14px; font-weight: 600; color: #263b4c; }
+.diagram-caption { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; line-height: 14px; font-weight: 600; color: var(--theme-text, #263b4c); }
 .operator-symbol { width: calc(100% - 12px); height: calc(100% - 8px); max-height: 62px; min-height: 0; overflow: visible; }
 .operator-symbol-table { width: calc(100% - 4px); height: calc(100% - 4px); max-height: none; }
 .operator-symbol text { fill: currentColor; stroke: none; text-anchor: middle; dominant-baseline: middle; font-family: 'DejaVu Sans', sans-serif; font-weight: 500; }
 .operator-symbol circle { fill: currentColor; }
-.diagram-auto-size { border: 1px solid #bfdbfe; border-radius: 4px; padding: 4px 9px; font-size: 11px; background: #fff; color: #1d4ed8; cursor: pointer; box-shadow: 0 2px 5px #dbeafe; }
-.diagram-block .fn-block-add-port { pointer-events: auto; position: absolute; bottom: 2px; right: 3px; top: auto; left: auto; opacity: 0; width: 15px; height: 15px; line-height: 15px; font-size: 12px; background: #eff6ff; color: #2563eb; border: 0; border-radius: 3px; }
-.diagram-block:hover .fn-block-add-port, .diagram-block.selected .fn-block-add-port { opacity: 1; }
+.diagram-actuator-symbol { flex-direction: row; gap: 4px; }
+.diagram-actuator-symbol .operator-symbol { flex: none; width: 30px; height: 22px; }
+.diagram-actuator-symbol .diagram-caption { flex: 0 1 auto; min-width: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.diagram-block.diagram-gain-block,
+.diagram-gain-block.pending-sync.selected,
+.diagram-gain-block.module-commented.module-commented {
+  border: 1px solid transparent !important; background: transparent !important; box-shadow: none;
+}
+.diagram-gain-block > .react-flow__resize-control.line { opacity: 0; }
+.diagram-gain-symbol { padding: 0 20% 0 6%; }
+.diagram-gain-outline {
+  position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible;
+  fill: var(--theme-surface, #fff); stroke: currentColor; stroke-width: 1.6px; stroke-linejoin: round;
+}
+.diagram-gain-block.selected .diagram-gain-outline { stroke: #2563eb; }
+.diagram-gain-block.pending-sync .diagram-gain-outline { fill: var(--theme-error-bg, #fff5f5); stroke: #dc2626; }
+.diagram-gain-block.module-commented .diagram-gain-outline { fill: var(--theme-raised, #f1f5f9); stroke: #64748b; stroke-dasharray: 4 3; }
+.diagram-gain-value {
+  position: relative; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.diagram-gain-value[dir="rtl"] { font-size: 10px; text-align: right; }
+.diagram-auto-size { border: 1px solid var(--theme-line, #bfdbfe); border-radius: 4px; padding: 4px 9px; font-size: 11px; background: var(--theme-surface, #fff); color: var(--theme-info, #1d4ed8); cursor: pointer; box-shadow: 0 2px 5px #dbeafe; }
 /* Leave the actual handle rectangle on the wire endpoint. The transparent
    pseudo-element enlarges the pointer target without changing route geometry. */
 .react-flow__handle.diagram-port {
@@ -24,11 +44,57 @@
 .react-flow__handle.diagram-port-in { left: -7px; }
 .react-flow__handle.diagram-port-out { right: -7px; }
 .diagram-port::before { content: ""; position: absolute; box-sizing: border-box; width: 8px; height: 8px; top: 2px; border: 1.5px solid var(--block-color, #62519c); }
-.diagram-port-in::before { left: 0; border-radius: 50%; background: white; }
+.diagram-port-in::before { left: 0; border-radius: 50%; background: var(--theme-surface, white); }
 .diagram-port-out::before { right: 0; border-radius: 1.5px; background: var(--block-color, #62519c); }
 .diagram-port::after { content: ''; position: absolute; inset: -3px; }
 .diagram-port:hover { box-shadow: 0 0 0 2px #2563eb44; }
-.diagram-clip { color: #52677a; font: 9px/11px ui-monospace, monospace; }
+.diagram-clip { color: var(--theme-muted, #52677a); font: 9px/11px ui-monospace, monospace; }
 
-.expr-palette-item .operator-symbol { width: 22px; height: 18px; flex: none; color: #62519c; }
-.expr-palette-item .aviation-icon { color: #16796d; flex: none; }
+.inline-function-block {
+  --block-color: var(--theme-violet, #7155a9);
+  color: var(--block-color);
+  border-color: var(--theme-line, #ccc3df); border-radius: 9px;
+  box-shadow: 0 1px 3px rgb(53 39 84 / 9%);
+}
+.inline-function-block,
+.diagram-block.inline-function-block.module-commented.module-commented {
+  background: transparent !important;
+}
+.inline-function-block > .react-flow__resize-control.line { opacity: 0; }
+.inline-function-caption {
+  position: absolute; top: 100%; left: 0; right: 0; margin-top: 3px;
+  padding: 0 4px; text-align: center; font-family: monospace;
+}
+.inline-function-wiring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.inline-function-wire { fill: none; stroke: currentColor; stroke-width: 1.25px; stroke-linecap: round; stroke-linejoin: round; }
+.inline-function-operator, .inline-function-constant {
+  position: absolute; box-sizing: border-box; border: 1px solid var(--theme-line, #d4c8e7); border-radius: 5px;
+  background: var(--theme-raised, #f4f0fa); color: var(--theme-violet, #573b83);
+}
+.inline-function-constant { border-color: var(--theme-line, #d9d2e7); background: var(--theme-surface, #fbfaff); }
+.inline-function-result { border-color: var(--theme-line, #aa95cf); background: var(--theme-raised, #ede6f8); }
+.inline-function-operator {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+button.inline-function-operator { padding: 0; cursor: pointer; }
+button.inline-function-operator:hover, button.inline-function-operator:focus-visible {
+  border-color: #6944ba; outline: 2px solid #6944ba; outline-offset: 1px;
+}
+button.inline-function-operator[aria-pressed="true"] {
+  border-color: #6944ba; background: var(--theme-violet-bg, #e8dcfb); box-shadow: 0 0 0 2px #6944ba66;
+}
+.inline-function-operator .operator-symbol { flex: none; width: 34px; height: 22px; }
+.inline-function-operator > span {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 10px; line-height: 12px; font-weight: 600;
+}
+.inline-function-table .operator-symbol { width: calc(100% - 10px); }
+.inline-function-constant input {
+  box-sizing: border-box; width: 100%; height: 100%; border: 0; border-radius: inherit; padding: 0 7px;
+  background: transparent; color: var(--theme-violet, #33244e); font: 11px ui-monospace, monospace; text-align: center;
+}
+.inline-function-constant input:focus-visible { outline: 2px solid #2563eb; }
+.inline-function-constant input[aria-invalid="true"] { outline: 1px solid #dc2626; }
+
+.inline-expression-editor { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+.inline-expression-editor > button { align-self: flex-start; }

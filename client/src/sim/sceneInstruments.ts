@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { canonicalMonitorProperty } from './monitorIdentity';
 import { propertyAgeMs, STALE_MS, type ScenePose } from './flightSceneState';
 import { rotorReading } from './sceneRotors';
@@ -10,17 +11,24 @@ export type ValueReading = { text: string; stale: boolean; status: string; sampl
 export const SCENE_DISPLAY_KEY = 'jsbsim-flight-scene-display-v1';
 export const MAX_VALUE_ROWS = 6, MAX_VALUE_COLUMNS = 8;
 export const SCENE_VALUE_SOURCES = [
-  { id: 'agl', label: '离地高', unit: 'm' }, { id: 'speed', label: '地速', unit: 'm/s' },
-  { id: 'time', label: '仿真时间', unit: '' }, { id: 'roll', label: '横滚', unit: '°' },
-  { id: 'tilt', label: '倾转角', unit: '°' }, { id: 'altitude', label: '海拔', unit: 'm' },
-  { id: 'verticalSpeed', label: '垂速', unit: 'm/s' }, { id: 'wind', label: '风速', unit: 'm/s' },
-  { id: 'pitch', label: '俯仰', unit: '°' }, { id: 'thrust', label: '推力', unit: 'N' },
-  { id: 'heading', label: '航向', unit: '°' }, { id: 'latitude', label: '纬度', unit: '°' },
-  { id: 'longitude', label: '经度', unit: '°' }, { id: 'windFrom', label: '风向', unit: '°' },
-  ...Array.from({ length: 8 }, (_, i) => ({ id: `rpm${i}`, label: `M${i + 1} 转速`, unit: 'RPM' })),
-  ...Array.from({ length: 8 }, (_, i) => ({ id: `motor${i}`, label: `M${i + 1} 输出`, unit: '%' })),
-  { id: 'custom', label: '自定义属性', unit: '' },
+  { id: 'agl', label: '离地高', en: 'AGL', unit: 'm' }, { id: 'speed', label: '地速', en: 'Ground Speed', unit: 'm/s' },
+  { id: 'time', label: '仿真时间', en: 'Sim Time', unit: '' }, { id: 'roll', label: '横滚', en: 'Roll', unit: '°' },
+  { id: 'tilt', label: '倾转角', en: 'Tilt', unit: '°' }, { id: 'altitude', label: '海拔', en: 'Altitude', unit: 'm' },
+  { id: 'verticalSpeed', label: '垂速', en: 'Vertical Speed', unit: 'm/s' }, { id: 'wind', label: '风速', en: 'Wind Speed', unit: 'm/s' },
+  { id: 'pitch', label: '俯仰', en: 'Pitch', unit: '°' }, { id: 'thrust', label: '推力', en: 'Thrust', unit: 'N' },
+  { id: 'heading', label: '航向', en: 'Heading', unit: '°' }, { id: 'latitude', label: '纬度', en: 'Latitude', unit: '°' },
+  { id: 'longitude', label: '经度', en: 'Longitude', unit: '°' }, { id: 'windFrom', label: '风向', en: 'Wind Direction', unit: '°' },
+  ...Array.from({ length: 8 }, (_, i) => ({ id: `rpm${i}`, label: `M${i + 1} 转速`, en: `M${i + 1} Speed`, unit: 'RPM' })),
+  ...Array.from({ length: 8 }, (_, i) => ({ id: `motor${i}`, label: `M${i + 1} 输出`, en: `M${i + 1} Output`, unit: '%' })),
+  { id: 'custom', label: '自定义属性', en: 'Custom Property', unit: '' },
 ];
+export function sceneValueLabel(cell: Pick<SceneValue, 'source' | 'label'>): string {
+  const source = SCENE_VALUE_SOURCES.find(item => item.id === cell.source);
+  if (source && cell.label === source.label) return uiText(source.label, source.en);
+  if (cell.source === 'time' && cell.label === '航时') return uiText('航时', 'Flight Time');
+  return cell.label;
+}
+
 export function newSceneValue(source: string): SceneValue {
   const definition = SCENE_VALUE_SOURCES.find(item => item.id === source) ?? SCENE_VALUE_SOURCES[0];
   return { source: definition.id, label: definition.label, unit: definition.unit, precision: source === 'time' || source.startsWith('rpm') ? 0 : 1, path: '', scale: 1, offset: 0 };
@@ -91,7 +99,7 @@ export function sceneValueReading(cell: SceneValue, pose: ScenePose | undefined,
     else if (source === 'wind' || source === 'windFrom') { const wind = windReading(pose, now); value = source === 'wind' ? wind.horizontal : wind.fromDegrees; sampleAt = pose.windSampleAt; }
     else if (source.startsWith('motor')) { const i = Number(source.slice(5)); value = pose.motors[i] == null ? null : pose.motors[i]! * 100; sampleAt = pose.motorSampleAt[i] ?? null; }
     else if (source.startsWith('rpm')) { const reading = rotorReading(pose, Number(source.slice(3)), now); value = reading.rpm; sampleAt = reading.sampleAt;
-      if (reading.source === 'bench') { prefix = '≈ '; note = '台架估算 · 非模型 RPM'; } }
+      if (reading.source === 'bench') { prefix = '≈ '; note = uiText('台架估算 · 非模型 RPM', 'Bench-estimated RPM'); } }
     else if (source === 'custom' && custom?.generation === `${pose.model}:${pose.generation}`) { value = custom.value == null ? null : custom.value * cell.scale + cell.offset; sampleAt = custom.seen; }
   }
   const age = propertyAgeMs(sampleAt, now), stale = age !== null && age >= STALE_MS;
@@ -100,7 +108,7 @@ export function sceneValueReading(cell: SceneValue, pose: ScenePose | undefined,
     if (source === 'time') { const t = Math.max(0, Math.floor(value)); text = `${Math.floor(t / 3600).toString().padStart(2, '0')}:${Math.floor(t / 60 % 60).toString().padStart(2, '0')}:${(t % 60).toString().padStart(2, '0')}`; }
     else { const base = SCENE_VALUE_SOURCES.find(item => item.id === source)?.unit ?? cell.unit; const v = source === 'custom' ? value : converted(value, base, cell.unit); text = prefix + (Math.abs(v) >= 1e9 ? v.toExponential(cell.precision) : v.toFixed(cell.precision)); }
   }
-  const status = text === '—' ? '尚未收到有效采样' : stale ? `数据过期 · ${((age ?? 0) / 1000).toFixed(1)} s 前` : pose?.state === 'paused' ? '仿真已暂停' : pose?.state === 'stopped' ? '仿真已停止' : '实时采样';
+  const status = text === '—' ? uiText('尚未收到有效采样', 'No valid sample received') : stale ? uiText("数据过期 · {0} s 前", "Stale sample · {0} s ago", ((age ?? 0) / 1000).toFixed(1)) : pose?.state === 'paused' ? uiText('仿真已暂停', 'Simulation paused') : pose?.state === 'stopped' ? uiText('仿真已停止', 'Simulation stopped') : uiText('实时采样', 'Live sample');
   return { text, stale, status: [note, status].filter(Boolean).join(' · '), sampleAt };
 }
 

@@ -8,10 +8,10 @@ import { spawn } from 'node:child_process';
 const baseUrl = process.argv[2] || 'http://127.0.0.1:5183/';
 const value = {
   name: 'test.xml', aircraft: 'ball', initialize: 'reset', start: '0', end: '10', dt: '0.01',
-  events: [{ name: '切换模式', condition: 'simulation/sim-time-sec > 5',
+  events: [{ name: '切换模式', condition: 'simulation/sim-time-sec gt 5',
     sets: [{ name: 'fcs/throttle-cmd-norm', value: '0.5' }], notifies: [] }],
 };
-const xml = '<runscript><use aircraft="ball" initialize="reset"/><run start="0" end="10" dt="0.01"><event name="切换模式"><condition>simulation/sim-time-sec &gt; 5</condition><set name="fcs/throttle-cmd-norm" value="0.5"/></event></run></runscript>';
+const xml = '<runscript><use aircraft="ball" initialize="reset"/><run start="0" end="10" dt="0.01"><event name="切换模式"><condition>simulation/sim-time-sec gt 5</condition><set name="fcs/throttle-cmd-norm" value="0.5"/></event></run></runscript>';
 const profile = await mkdtemp(path.join(tmpdir(), 'jsbsim-script-editor-'));
 const chrome = spawn('/usr/bin/google-chrome-stable', [
   '--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run',
@@ -97,7 +97,24 @@ try {
   const text = await evaluate('document.querySelector(".script-editor-modal").innerText');
   assert.match(text, /测试脚本逻辑/);
   assert.equal(await evaluate('document.querySelector(".script-flow-node-title input").value'), '切换模式');
+  assert.equal(await evaluate('document.querySelector(".script-flow-condition select").value'), '>');
   assert.match(text, /保存到仿真机/);
+  await evaluate('document.querySelector(".script-flow-condition .signal-path-trigger").click()');
+  await until(`(() => {
+    const search = document.querySelector('.signal-path-menu input');
+    if (!search) return false;
+    const rect = search.getBoundingClientRect();
+    return document.elementFromPoint(rect.x + 12, rect.y + 10) === search;
+  })()`);
+  await evaluate('document.querySelector(".script-flow-condition .signal-path-trigger").click()');
+  await until('!document.querySelector(".signal-path-menu")');
+
+  await evaluate('document.querySelector(".script-event-insert button").click()');
+  await until('document.activeElement.value === "事件 2"');
+  await send('Input.insertText', { text: 'Test' });
+  await send('Input.insertText', { text: ' run' });
+  assert.equal(await evaluate('document.activeElement.value'), 'Test run');
+  await evaluate(`document.querySelectorAll('.script-flow-event [aria-label="删除事件"]')[1].click()`);
   const metrics = JSON.parse(await evaluate(`JSON.stringify((() => {
     const overlay = document.querySelector('.script-editor-overlay');
     const dialog = document.querySelector('.script-editor-modal');
@@ -110,20 +127,21 @@ try {
   assert.ok(metrics.header.y >= 0 && metrics.header.bottom < 800, JSON.stringify(metrics));
   const shot = await send('Page.captureScreenshot', { format: 'png' });
   await writeFile('/tmp/jsbsim-script-editor-ui.png', Buffer.from(shot.data, 'base64'));
-  await send('Emulation.setDeviceMetricsOverride', { width: 1464, height: 466, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setDeviceMetricsOverride', { width: 456, height: 386, deviceScaleFactor: 1, mobile: false });
   const small = JSON.parse(await evaluate(`JSON.stringify((() => {
     const overlay = document.querySelector('.script-editor-overlay').getBoundingClientRect();
     const header = document.querySelector('.script-editor-head').getBoundingClientRect();
     return {height:overlay.height, headerTop:header.top, headerBottom:header.bottom};
   })())`));
-  assert.equal(small.height, 466);
-  assert.ok(small.headerTop >= 0 && small.headerBottom < 466, JSON.stringify(small));
+  assert.equal(small.height, 386);
+  assert.ok(small.headerTop >= 0 && small.headerBottom < 386, JSON.stringify(small));
   assert.ok(await evaluate(`(() => {
     const board = document.querySelector('.script-flow-board');
-    return board.scrollHeight > board.clientHeight;
-  })()`), 'small window keeps the event list scrollable');
+    return board.scrollHeight > board.clientHeight && board.scrollWidth === board.clientWidth;
+  })()`), 'small window scrolls vertically without clipping the fields');
   const smallShot = await send('Page.captureScreenshot', { format: 'png' });
   await writeFile('/tmp/jsbsim-script-editor-compact-ui.png', Buffer.from(smallShot.data, 'base64'));
+  await send('Emulation.setDeviceMetricsOverride', { width: 1464, height: 466, deviceScaleFactor: 1, mobile: false });
   await evaluate('document.querySelector(".script-editor-head button:last-child").click()');
   await until('!document.querySelector(".script-editor-overlay") && document.querySelector(".script-flow-mini")');
   const compactCard = JSON.parse(await evaluate(`JSON.stringify((() => {

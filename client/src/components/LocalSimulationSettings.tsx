@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLanguage } from '../i18n';
+import { uiText, useLanguage } from '../i18n';
 import { getLocalSimulator, saveLocalSimulator, type LocalSimulatorConfig, type LocalSimulatorStatus } from '../utils/tauriApi';
 
 export default function LocalSimulationSettings({ onActiveChange }: { onActiveChange: (active: boolean) => void }) {
@@ -46,10 +46,10 @@ export default function LocalSimulationSettings({ onActiveChange }: { onActiveCh
     {draft && <>
       <div className="local-simulation-preset">
         <div><b>{isZh ? '内置 F450 四旋翼仿真' : 'Built-in F450 quadrotor simulation'}</b><small>{isZh ? '自带模型和软件飞控，自动连接并加载模型。无需选择目录；不会自动解锁或起飞。' : 'Includes the model and flight controller; loads and connects automatically. Does not arm or take off.'}</small></div>
-        <button aria-label="启用内置仿真" disabled={busy || !status?.builtin?.available || presetEnabled} onClick={() => void save({ ...draft, bundled: true, enabled: true })}>{presetEnabled ? (isZh ? '内置仿真已启用' : 'Built-in simulation enabled') : (isZh ? '启用内置仿真' : 'Enable built-in simulation')}</button>
+        <button aria-label={uiText("启用内置仿真", "Enable built-in emulation")} disabled={busy || !status?.builtin?.available || presetEnabled} onClick={() => void save({ ...draft, bundled: true, enabled: true })}>{presetEnabled ? (isZh ? '内置仿真已启用' : 'Built-in simulation enabled') : (isZh ? '启用内置仿真' : 'Enable built-in simulation')}</button>
         {!status?.builtin?.available && <small>{status?.builtin?.error || (isZh ? '当前安装包未提供内置组件，可使用下方自定义运行程序。' : 'This installation has no bundled runtime; configure a custom runtime below.')}</small>}
       </div>
-      <label className="local-settings-path">{isZh ? '运行方式' : 'Runtime source'}<select aria-label="本机仿真运行方式" value={bundled ? 'bundled' : 'custom'} disabled={busy} onChange={e => setDraft({ ...draft, bundled: e.target.value === 'bundled' })}><option value="bundled">{isZh ? '内置预设 · 无需设置' : 'Built-in preset · no setup'}</option><option value="custom">{isZh ? '自定义 · 目录与连接参数' : 'Custom directories and connection'}</option></select></label>
+      <label className="local-settings-path">{isZh ? '运行方式' : 'Runtime source'}<select aria-label={uiText("本机仿真运行方式", "Modified how to run this machine")} value={bundled ? 'bundled' : 'custom'} disabled={busy} onChange={e => setDraft({ ...draft, bundled: e.target.value === 'bundled' })}><option value="bundled">{isZh ? '内置预设 · 无需设置' : 'Built-in preset · no setup'}</option><option value="custom">{isZh ? '自定义 · 目录与连接参数' : 'Custom directories and connection'}</option></select></label>
       {bundled && <p className="local-simulation-preset-note">{isZh ? '启用后重新打开上位机，自动启动 F450 模型和软件飞控。自定义设置会保留，可随时切换。' : 'Reopen the app after enabling to start the model and controller. Custom settings are retained.'}</p>}
       {!bundled && <details open={draft.enabled || status?.active}>
         <summary>{isZh ? '本机运行配置' : 'Local runtime settings'}</summary>

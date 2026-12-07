@@ -1,21 +1,24 @@
 import type { Edge, InternalNode, Node } from '@xyflow/react';
 import SignalGraphWorker from './signalGraph.worker?worker&inline';
 import wasmUrl from '../../../node_modules/libavoid-js/dist/libavoid.wasm?url';
+import type { SignalLayoutQuality } from './signalLayoutQuality';
 
 export interface SignalWorkerRequest {
+  measure?: boolean;
+  aircraft?: boolean;
   wasmUrl: string;
   nodes: Node[];
   edges: Edge[];
   geometry: { id: string; measured: InternalNode['measured']; handleBounds: InternalNode['internals']['handleBounds'] }[];
 }
-export interface SignalWorkerResult { nodes: Node[]; edges: Edge[] }
+export interface SignalWorkerResult { nodes: Node[]; edges: Edge[]; quality?: SignalLayoutQuality }
 
 /** Each job owns its worker: cancelling also stops synchronous WASM/ELK work,
  * rather than leaving obsolete jobs queued when a canvas is closed or edited. */
 export function solveSignalGraph(
   nodes: Node[], edges: Edge[],
   getInternalNode: (id: string) => InternalNode | undefined,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; measure?: boolean; aircraft?: boolean } = {},
 ): Promise<SignalWorkerResult> {
   return new Promise((resolve, reject) => {
     const aborted = () => new DOMException('Signal graph job cancelled', 'AbortError');
@@ -51,6 +54,8 @@ export function solveSignalGraph(
       // Send geometry only. Node data and edge labels may contain React values
       // or functions, and copying entire expression trees is unnecessary.
       const request: SignalWorkerRequest = {
+        measure: options.measure,
+        aircraft: options.aircraft,
         // The bundled worker's blob URL cannot resolve relative assets.
         wasmUrl: new URL(wasmUrl, window.location.href).href,
         nodes: nodes.map(({ id, type, position, hidden, width, height, measured }) =>

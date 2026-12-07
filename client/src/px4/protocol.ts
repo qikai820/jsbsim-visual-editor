@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { DIALECT } from './dialect';
 export type Frame = { id: number; system: number; component: number; payload: Uint8Array; signed: boolean };
 export function crc16(bytes: Uint8Array, extra: number): number {
@@ -12,7 +13,7 @@ export function crc32(bytes: Uint8Array): number {
   return value >>> 0;
 }
 export function encode(id: number, payload: Uint8Array, sequence = 0, system = 254, component = 190): Uint8Array {
-  const spec = DIALECT[id]; if (!spec || payload.length > spec.length) throw Error('未知 MAVLink 消息或长度无效');
+  const spec = DIALECT[id]; if (!spec || payload.length > spec.length) throw Error(uiText("未知 MAVLink 消息或长度无效", "Unknown MAVLink message or length invalid"));
   let length = payload.length; while (length > 1 && !payload[length - 1]) length--;
   const frame = new Uint8Array(length + 12);
   frame.set([253, length, 0, 0, sequence & 255, system, component, id & 255, (id >> 8) & 255, (id >> 16) & 255]);
@@ -55,21 +56,21 @@ export function command(target: { system: number; component: number }, cmd: numb
 export function parameterValue(payload: Uint8Array, bytewise = true): number {
   const d = view(payload), type = payload[24];
   if (!bytewise || type === 9) return d.getFloat32(0, true);
-  switch (type) { case 1: return d.getUint8(0); case 2: return d.getInt8(0); case 3: return d.getUint16(0, true); case 4: return d.getInt16(0, true); case 5: return d.getUint32(0, true); case 6: return d.getInt32(0, true); default: throw Error('不支持的参数类型：' + type); }
+  switch (type) { case 1: return d.getUint8(0); case 2: return d.getInt8(0); case 3: return d.getUint16(0, true); case 4: return d.getInt16(0, true); case 5: return d.getUint32(0, true); case 6: return d.getInt32(0, true); default: throw Error(uiText("不支持的参数类型：", "Unsupported parameter type:") + type); }
 }
 export function normalizeParameterValue(value: number, type: number, bytewise = true): number {
-  if (!Number.isFinite(value)) throw Error('请输入有效数值');
+  if (!Number.isFinite(value)) throw Error(uiText("请输入有效数值", "Please enter a valid value"));
   if (type === 9) {
     const rounded = Math.fround(value);
-    if (!Number.isFinite(rounded) || (value !== 0 && rounded === 0)) throw Error('数值超出 FLOAT 可表示范围');
+    if (!Number.isFinite(rounded) || (value !== 0 && rounded === 0)) throw Error(uiText("数值超出 FLOAT 可表示范围", "Values exceeding FLOAT range"));
     return rounded;
   }
   const limits: Record<number, [number, number]> = { 1:[0,255],2:[-128,127],3:[0,65535],4:[-32768,32767],5:[0,4294967295],6:[-2147483648,2147483647] };
   const range = limits[type];
-  if (!range) throw Error('暂不支持修改此参数类型');
-  if (!Number.isInteger(value)) throw Error('此参数必须为整数');
-  if (value < range[0] || value > range[1]) throw Error(`数值超出参数类型范围 ${range[0]} ～ ${range[1]}`);
-  if (!bytewise && Math.fround(value) !== value) throw Error('当前飞控的数值编码无法精确表示此整数');
+  if (!range) throw Error(uiText("暂不支持修改此参数类型", "Modified parameter type not supported for the time being"));
+  if (!Number.isInteger(value)) throw Error(uiText("此参数必须为整数", "This parameter must be integer"));
+  if (value < range[0] || value > range[1]) throw Error(uiText("数值超出参数类型范围 {0} ～ {1}", "Values exceeding parameter type range {0} ~ {1}", range[0], range[1]));
+  if (!bytewise && Math.fround(value) !== value) throw Error(uiText("当前飞控的数值编码无法精确表示此整数", "The current flight code cannot accurately indicate this integer"));
   return value;
 }
 export function formatParameterValue(value: number, type: number) {
@@ -80,7 +81,7 @@ export function formatParameterValue(value: number, type: number) {
   return String(value);
 }
 export function parameterSetPayload(target: { system: number; component: number }, name: string, type: number, value: number, bytewise = true): Uint8Array {
-  if (!/^[A-Za-z0-9_]{1,16}$/.test(name)) throw Error('无效的 PX4 参数名称');
+  if (!/^[A-Za-z0-9_]{1,16}$/.test(name)) throw Error(uiText("无效的 PX4 参数名称", "Invalid PX4 parameter name"));
   value = normalizeParameterValue(value, type, bytewise);
   const p = new Uint8Array(23), d = view(p);
   if (!bytewise || type === 9) d.setFloat32(0, value, true);

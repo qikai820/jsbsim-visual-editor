@@ -3,6 +3,7 @@ import type { ExprNode, ExprTable } from '../types';
 export type TableAxis = 0 | 1 | 2;
 export type TablePoint = [number, number, number]; // row, column, layer
 export const AXIS_NAMES = ['行', '列', '层'] as const;
+const ENGLISH_AXIS_NAMES = ['Row', 'Column', 'Layer'] as const;
 const BP_KEYS = ['breakpoints1', 'breakpoints2', 'breakpoints3'] as const;
 const VAR_KEYS = ['var1', 'var2', 'var3'] as const;
 
@@ -13,8 +14,9 @@ export const formatTableNumber = (value: number) => Number.isFinite(value) ? Str
 export const axisCount = (table: ExprTable) => table.tableType === '1D' ? 1 : table.tableType === '2D' ? 2 : 3;
 export const axisBreakpoints = (table: ExprTable, axis: TableAxis) => table[BP_KEYS[axis]];
 export const axisVariable = (table: ExprTable, axis: TableAxis) => table[VAR_KEYS[axis]];
-export const axisLabel = (table: ExprTable, axis: TableAxis) =>
-  axisVariable(table, axis).split('/').filter(Boolean).pop() || AXIS_NAMES[axis];
+export const axisName = (axis: TableAxis, isZh: boolean) => (isZh ? AXIS_NAMES : ENGLISH_AXIS_NAMES)[axis];
+export const axisLabel = (table: ExprTable, axis: TableAxis, isZh = true) =>
+  axisVariable(table, axis).split('/').filter(Boolean).pop() || axisName(axis, isZh);
 
 export function tableValue(table: ExprTable, [row, column, layer]: TablePoint): number | undefined {
   return table.data[(table.tableType === '3D' ? layer * table.breakpoints1.length : 0) + row]?.[column];
@@ -95,20 +97,23 @@ export function convertTableDimension(table: ExprTable, type: ExprTable['tableTy
   return next;
 }
 
-export function validateTable(table: ExprTable): string[] {
+export function validateTable(table: ExprTable, isZh = true): string[] {
   const errors: string[] = [];
   for (let i = 0; i < axisCount(table); i++) {
     const axis = i as TableAxis, bp = axisBreakpoints(table, axis);
-    if (!axisVariable(table, axis).trim()) errors.push(`${AXIS_NAMES[axis]}自变量不能为空`);
-    if (!bp.length) errors.push(`${AXIS_NAMES[axis]}轴至少需要一个断点`);
+    const name = axisName(axis, isZh);
+    if (!axisVariable(table, axis).trim()) errors.push(isZh ? `${name}自变量不能为空` : `${name} variable is required`);
+    if (!bp.length) errors.push(isZh ? `${name}轴至少需要一个断点` : `${name} axis needs at least one breakpoint`);
     if (bp.some((value, index) => !Number.isFinite(value) || (index > 0 && value <= bp[index - 1]))) {
-      errors.push(`${AXIS_NAMES[axis]}断点必须是有限数值，且严格递增（不能重复）`);
+      errors.push(isZh ? `${name}断点必须是有限数值，且严格递增（不能重复）`
+        : `${name} breakpoints must be finite and strictly increasing`);
     }
   }
   const expectedRows = table.breakpoints1.length * (table.tableType === '3D' ? table.breakpoints3.length : 1);
   const expectedColumns = table.tableType === '1D' ? 1 : table.breakpoints2.length;
   if (table.data.length !== expectedRows || table.data.some(row => row.length !== expectedColumns || !row.every(Number.isFinite))) {
-    errors.push('数据数量与断点不一致，或包含无效数值；请检查数据网格');
+    errors.push(isZh ? '数据数量与断点不一致，或包含无效数值，请检查数据网格'
+      : 'Check the data grid for invalid values or a size that does not match the breakpoints');
   }
   return errors;
 }
@@ -131,21 +136,21 @@ export function valueColor(value: number, min: number, max: number, alpha = 1) {
 }
 
 export function pasteTableValues(table: ExprTable, fixedAxis: TableAxis, slice: number,
-  startRow: number, startColumn: number, text: string): ExprTable {
+  startRow: number, startColumn: number, text: string, isZh = true): ExprTable {
   const lines = text.replace(/\r?\n$/, '').split(/\r?\n/);
-  if (!text.trim()) throw new Error('粘贴内容为空');
+  if (!text.trim()) throw new Error(isZh ? '粘贴内容为空' : 'Pasted data is empty');
   const values = lines.map(line => (line.includes('\t') ? line.split('\t')
     : /[,;]/.test(line) ? line.split(/[,;]/) : line.trim().split(/\s+/)).map(value => {
     const trimmed = value.trim();
     if (!trimmed || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed) || !Number.isFinite(Number(trimmed))) {
-      throw new Error('粘贴失败：只能包含有限数值，不能有空单元格');
+      throw new Error(isZh ? '粘贴失败：只能包含有限数值，不能有空单元格' : 'Paste requires a finite number in each cell');
     }
     return Number(trimmed);
   }));
-  if (values.some(row => row.length !== values[0].length)) throw new Error('粘贴失败：每一行的列数必须相同');
+  if (values.some(row => row.length !== values[0].length)) throw new Error(isZh ? '粘贴失败：每一行的列数必须相同' : 'Paste requires the same number of columns in each row');
   const view = tableSlice(table, fixedAxis, slice);
   if (startRow + values.length > view.rows.length || startColumn + values[0].length > view.columns.length) {
-    throw new Error('粘贴范围超出当前切片，请先添加行或列；原数据未修改');
+    throw new Error(isZh ? '粘贴范围超出当前切片，请先添加行或列' : 'Paste exceeds the current slice. Add rows or columns first.');
   }
   const data = table.data.map(row => [...row]);
   for (const [r, row] of values.entries()) for (const [c, value] of row.entries()) {

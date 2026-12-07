@@ -17,10 +17,10 @@
   min-width: min(520px, calc(100vw - 16px));
   min-height: 0;
   overflow: hidden;
-  border: 1px solid #cbd7e2;
+  border: 1px solid var(--theme-line, #cbd7e2);
   border-radius: 12px;
-  background: #f4f7fa;
-  color: #233247;
+  background: var(--theme-surface, #f4f7fa);
+  color: var(--theme-text, #233247);
   font-family: Inter, "Microsoft YaHei", sans-serif;
   box-shadow: 0 24px 64px #17283d70;
 }
@@ -33,17 +33,17 @@
   align-items: center;
   justify-content: space-between;
   padding: 12px 18px;
-  border-bottom: 1px solid #d5dee7;
-  background: #fff;
+  border-bottom: 1px solid var(--theme-line-soft, #d5dee7);
+  background: var(--theme-surface, #fff);
   cursor: move;
   user-select: none;
   touch-action: none;
 }
 .usb-fm-header div { display: flex; min-width: 0; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .usb-fm-header strong { font-size: 17px; }
-.usb-fm-header small { color: #718398; }
-.usb-fm-header button { border: 0; background: none; color: #6f8195; font-size: 24px; }
-.usb-fm-volumes { display: flex; flex-shrink: 0; gap: 10px; padding: 12px 18px 0; background: #fff; }
+.usb-fm-header small { color: var(--theme-muted, #718398); }
+.usb-fm-header button { border: 0; background: none; color: var(--theme-muted, #6f8195); font-size: 24px; }
+.usb-fm-volumes { display: flex; flex-shrink: 0; gap: 10px; padding: 12px 18px 0; background: var(--theme-surface, #fff); }
 .usb-fm-volumes button {
   display: flex;
   flex: 1;
@@ -51,23 +51,23 @@
   gap: 6px;
   min-width: 0;
   padding: 10px 14px;
-  border: 1px solid #d5dee7;
+  border: 1px solid var(--theme-line-soft, #d5dee7);
   border-radius: 8px 8px 0 0;
-  background: #f5f8fa;
-  color: #52677d;
+  background: var(--theme-surface, #f5f8fa);
+  color: var(--theme-muted, #52677d);
   font-weight: 600;
   text-align: left;
 }
-.usb-fm-volumes button.active { border-bottom-color: #fff; background: #fff; color: #087f7b; }
+.usb-fm-volumes button.active { border-bottom-color: var(--theme-line-soft, #fff); background: var(--theme-selected, #fff); color: var(--theme-info, #087f7b); }
 .usb-fm-volumes button:hover:not(:disabled) { border-color: #0ea5a4; }
 .usb-fm-volume-title { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
 .usb-fm-volume-title strong { font-size: 14px; }
 .usb-fm-volume-title small { font-size: 11px; font-weight: 500; }
-.usb-fm-volume-capacity { color: #40546b; font-size: 12px; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
-.usb-fm-volume-meter { display: block; height: 5px; overflow: hidden; border-radius: 4px; background: #dce5ed; }
+.usb-fm-volume-capacity { color: var(--theme-muted, #40546b); font-size: 12px; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+.usb-fm-volume-meter { display: block; height: 5px; overflow: hidden; border-radius: 4px; background: var(--theme-raised, #dce5ed); }
 .usb-fm-volume-meter i { display: block; height: 100%; border-radius: inherit; background: #7e93a8; transition: width .2s; }
 .usb-fm-volumes button.active .usb-fm-volume-meter i { background: #0a8984; }
-.usb-fm-volume-free { color: #718398; font-size: 11px; font-weight: 400; }
+.usb-fm-volume-free { color: var(--theme-muted, #718398); font-size: 11px; font-weight: 400; }
 .usb-fm-breadcrumb {
   display: flex;
   align-items: center;
@@ -75,34 +75,34 @@
   gap: 4px;
   min-height: 45px;
   padding: 5px 18px;
-  border-block: 1px solid #d5dee7;
-  background: #fff;
+  border-block: 1px solid var(--theme-line-soft, #d5dee7);
+  background: var(--theme-surface, #fff);
 }
 .usb-fm-breadcrumb span { display: flex; gap: 4px; align-items: center; }
 .usb-fm-breadcrumb b { color: #9dabb8; }
-.usb-fm-breadcrumb button { padding: 4px 7px; border: 0; border-radius: 5px; background: none; color: #39677d; }
-.usb-fm-breadcrumb button:hover { background: #e8f7f6; }
-.usb-fm-toolbar { display: flex; flex-wrap: wrap; gap: 8px; max-height: 28vh; overflow-y: auto; padding: 12px 18px; border-bottom: 1px solid #d5dee7; }
+.usb-fm-breadcrumb button { padding: 4px 7px; border: 0; border-radius: 5px; background: none; color: var(--theme-info, #39677d); }
+.usb-fm-breadcrumb button:hover { background: var(--theme-selected, #e8f7f6); }
+.usb-fm-toolbar { display: flex; flex-wrap: wrap; gap: 8px; max-height: 28vh; overflow-y: auto; padding: 12px 18px; border-bottom: 1px solid var(--theme-line-soft, #d5dee7); }
 .usb-fm-toolbar button, .usb-fm-footer button {
   padding: 8px 12px;
-  border: 1px solid #cbd7e2;
+  border: 1px solid var(--theme-line, #cbd7e2);
   border-radius: 6px;
-  background: #fff;
-  color: #40546b;
+  background: var(--theme-surface, #fff);
+  color: var(--theme-muted, #40546b);
 }
-.usb-fm-toolbar button:hover:not(:disabled), .usb-fm-footer button:hover:not(:disabled) { border-color: #0ea5a4; color: #087f7b; }
-.usb-fm-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 18px; border-bottom: 1px solid #d5dee7; background: #eef8f7; font-size: 12px; }
-.usb-fm-action > span { max-width: 100%; overflow-wrap: anywhere; color: #456b75; }
+.usb-fm-toolbar button:hover:not(:disabled), .usb-fm-footer button:hover:not(:disabled) { border-color: #0ea5a4; color: var(--theme-info, #087f7b); }
+.usb-fm-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 18px; border-bottom: 1px solid var(--theme-line-soft, #d5dee7); background: var(--theme-raised, #eef8f7); font-size: 12px; }
+.usb-fm-action > span { max-width: 100%; overflow-wrap: anywhere; color: var(--theme-info, #456b75); }
 .usb-fm-action label { display: flex; align-items: center; gap: 6px; }
-.usb-fm-action input { width: 180px; padding: 7px; border: 1px solid #bfd0d5; border-radius: 6px; background: #fff; }
-.usb-fm-action button { padding: 7px 11px; border: 1px solid #bfd0d5; border-radius: 6px; background: #fff; color: #276c69; }
+.usb-fm-action input { width: 180px; padding: 7px; border: 1px solid var(--theme-line, #bfd0d5); border-radius: 6px; background: var(--theme-surface, #fff); }
+.usb-fm-action button { padding: 7px 11px; border: 1px solid var(--theme-line, #bfd0d5); border-radius: 6px; background: var(--theme-surface, #fff); color: var(--theme-info, #276c69); }
 .usb-fm-action button:disabled { opacity: .5; }
-.usb-fm-edit-sessions { display: flex; flex-direction: column; gap: 5px; max-height: 180px; overflow: auto; padding: 8px 18px; border-bottom: 1px solid #d5dee7; background: #eef8f7; }
+.usb-fm-edit-sessions { display: flex; flex-direction: column; gap: 5px; max-height: 180px; overflow: auto; padding: 8px 18px; border-bottom: 1px solid var(--theme-line-soft, #d5dee7); background: var(--theme-raised, #eef8f7); }
 .usb-fm-edit-session { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .usb-fm-edit-session > div { display: flex; flex: 1; min-width: 180px; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .usb-fm-edit-session strong { font-size: 12px; }
-.usb-fm-edit-session small, .usb-fm-edit-sessions > small { color: #60778d; font-size: 11px; }
-.usb-fm-edit-session button { padding: 6px 9px; border: 1px solid #bfd0d5; border-radius: 6px; background: #fff; color: #276c69; }
+.usb-fm-edit-session small, .usb-fm-edit-sessions > small { color: var(--theme-muted, #60778d); font-size: 11px; }
+.usb-fm-edit-session button { padding: 6px 9px; border: 1px solid var(--theme-line, #bfd0d5); border-radius: 6px; background: var(--theme-surface, #fff); color: var(--theme-info, #276c69); }
 .usb-fm-builtin {
   position: absolute;
   inset: 0;
@@ -110,38 +110,38 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: #fff;
+  background: var(--theme-surface, #fff);
 }
 .usb-fm-builtin-header, .usb-fm-builtin-footer {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 10px 18px;
-  border-bottom: 1px solid #d5dee7;
-  background: #f4f7fa;
+  border-bottom: 1px solid var(--theme-line-soft, #d5dee7);
+  background: var(--theme-surface, #f4f7fa);
 }
 .usb-fm-builtin-header { cursor: move; user-select: none; touch-action: none; }
 .usb-fm-builtin-header > div { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
 .usb-fm-builtin-header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.usb-fm-builtin-header small { color: #718398; }
-.usb-fm-builtin-header button { border: 0; background: none; color: #6f8195; font-size: 24px; }
+.usb-fm-builtin-header small { color: var(--theme-muted, #718398); }
+.usb-fm-builtin-header button { border: 0; background: none; color: var(--theme-muted, #6f8195); font-size: 24px; }
 .usb-fm-code-editor { flex: 1; min-height: 0; overflow: auto; font-size: 13px; }
 .usb-fm-signal-insert { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--border, #cbd5e1); font-size: 12px; }
 .usb-fm-signal-insert .signal-path-input { max-width: 440px; }
 .usb-fm-signal-insert button { cursor: pointer; }
 .usb-fm-code-editor .cm-editor { height: 100%; }
 .usb-fm-code-editor .cm-scroller { font-family: "JetBrains Mono", "Noto Sans Mono", monospace; }
-.usb-fm-builtin-footer { flex-wrap: wrap; border-top: 1px solid #d5dee7; border-bottom: 0; }
-.usb-fm-builtin-footer [role="status"] { flex: 1; min-width: 100px; color: #52677d; font-size: 12px; }
-.usb-fm-builtin-footer button { padding: 8px 12px; border: 1px solid #cbd7e2; border-radius: 6px; background: #fff; color: #276c69; }
+.usb-fm-builtin-footer { flex-wrap: wrap; border-top: 1px solid var(--theme-line-soft, #d5dee7); border-bottom: 0; }
+.usb-fm-builtin-footer [role="status"] { flex: 1; min-width: 100px; color: var(--theme-muted, #52677d); font-size: 12px; }
+.usb-fm-builtin-footer button { padding: 8px 12px; border: 1px solid var(--theme-line, #cbd7e2); border-radius: 6px; background: var(--theme-surface, #fff); color: var(--theme-info, #276c69); }
 .usb-fm-conflict-overlay { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; padding: 18px; background: #17283d99; }
-.usb-fm-conflict-dialog { width: min(480px, 100%); padding: 20px; border-radius: 10px; background: #fff; box-shadow: 0 12px 36px #17283d70; }
+.usb-fm-conflict-dialog { width: min(480px, 100%); padding: 20px; border-radius: 10px; background: var(--theme-surface, #fff); box-shadow: 0 12px 36px #17283d70; }
 .usb-fm-conflict-dialog strong { font-size: 16px; }
-.usb-fm-conflict-dialog p { overflow-wrap: anywhere; color: #52677d; font-size: 13px; }
+.usb-fm-conflict-dialog p { overflow-wrap: anywhere; color: var(--theme-muted, #52677d); font-size: 13px; }
 .usb-fm-conflict-dialog > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
-.usb-fm-conflict-dialog button { padding: 8px 10px; border: 1px solid #cbd7e2; border-radius: 6px; background: #fff; color: #276c69; }
+.usb-fm-conflict-dialog button { padding: 8px 10px; border: 1px solid var(--theme-line, #cbd7e2); border-radius: 6px; background: var(--theme-surface, #fff); color: var(--theme-info, #276c69); }
 .usb-fm-conflict-dialog button:first-child { border-color: #0a8984; background: #0a8984; color: #fff; }
-.usb-fm-list { min-height: 0; flex: 1; overflow: auto; background: #fff; }
+.usb-fm-list { min-height: 0; flex: 1; overflow: auto; background: var(--theme-surface, #fff); }
 .usb-fm-row, .usb-fm-columns {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) 100px 175px 24px;
@@ -149,22 +149,22 @@
   align-items: center;
   padding: 0 18px;
 }
-.usb-fm-columns { min-height: 34px; border-bottom: 1px solid #dce5ed; color: #718398; font-size: 11px; }
+.usb-fm-columns { min-height: 34px; border-bottom: 1px solid var(--theme-line-soft, #dce5ed); color: var(--theme-muted, #718398); font-size: 11px; }
 .usb-fm-columns span:nth-child(n+3) { text-align: right; }
 .usb-fm-row {
   min-height: 43px;
   border: 0;
-  border-bottom: 1px solid #edf1f4;
-  background: #fff;
-  color: #34475c;
+  border-bottom: 1px solid var(--theme-line-soft, #edf1f4);
+  background: var(--theme-surface, #fff);
+  color: var(--theme-text, #34475c);
   text-align: left;
 }
-.usb-fm-row:hover, .usb-fm-row.selected { background: #e8f7f6; }
+.usb-fm-row:hover, .usb-fm-row.selected { background: var(--theme-selected, #e8f7f6); }
 .usb-fm-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
-.usb-fm-row small { color: #8191a1; text-align: right; }
-.usb-fm-row time { color: #718398; font-size: 12px; text-align: right; white-space: nowrap; }
-.usb-fm-open { color: #0a8984; font-size: 22px; text-align: center; }
-.usb-fm-empty { padding: 26px; color: #7f8fa0; }
+.usb-fm-row small { color: var(--theme-muted, #8191a1); text-align: right; }
+.usb-fm-row time { color: var(--theme-muted, #718398); font-size: 12px; text-align: right; white-space: nowrap; }
+.usb-fm-open { color: var(--theme-info, #0a8984); font-size: 22px; text-align: center; }
+.usb-fm-empty { padding: 26px; color: var(--theme-muted, #7f8fa0); }
 .usb-fm-footer {
   display: flex;
   align-items: center;
@@ -172,12 +172,12 @@
   gap: 8px;
   min-height: 66px;
   padding: 10px 18px;
-  border-top: 1px solid #d5dee7;
-  background: #fff;
+  border-top: 1px solid var(--theme-line-soft, #d5dee7);
+  background: var(--theme-surface, #fff);
 }
-.usb-fm-footer label { display: flex; align-items: center; gap: 8px; color: #61758a; font-size: 12px; }
-.usb-fm-footer input { width: 170px; padding: 8px; border: 1px solid #cbd7e2; border-radius: 6px; }
-.usb-fm-footer > span { margin-left: auto; color: #60778d; font-size: 12px; overflow-wrap: anywhere; }
+.usb-fm-footer label { display: flex; align-items: center; gap: 8px; color: var(--theme-muted, #61758a); font-size: 12px; }
+.usb-fm-footer input { width: 170px; padding: 8px; border: 1px solid var(--theme-line, #cbd7e2); border-radius: 6px; }
+.usb-fm-footer > span { margin-left: auto; color: var(--theme-muted, #60778d); font-size: 12px; overflow-wrap: anywhere; }
 .usb-fm-context-overlay { position: fixed; inset: 0; z-index: 1700; }
 .usb-fm-context {
   position: fixed;
@@ -187,15 +187,15 @@
   max-height: calc(100vh - 16px);
   overflow: auto;
   padding: 5px;
-  border: 1px solid #cbd7e2;
+  border: 1px solid var(--theme-line, #cbd7e2);
   border-radius: 8px;
-  background: #fff;
+  background: var(--theme-surface, #fff);
   box-shadow: 0 8px 24px #253b5160;
 }
-.usb-fm-context button { border: 0; border-radius: 5px; padding: 8px 11px; background: transparent; color: #34475c; text-align: left; font-size: 13px; }
-.usb-fm-context button:hover:not(:disabled), .usb-fm-context button:focus-visible { background: #e8f7f6; color: #087f7b; outline: none; }
+.usb-fm-context button { border: 0; border-radius: 5px; padding: 8px 11px; background: transparent; color: var(--theme-text, #34475c); text-align: left; font-size: 13px; }
+.usb-fm-context button:hover:not(:disabled), .usb-fm-context button:focus-visible { background: var(--theme-selected, #e8f7f6); color: var(--theme-info, #087f7b); outline: none; }
 .usb-fm-context button:disabled { opacity: .45; }
-.usb-fm-context-separator { height: 1px; margin: 4px 6px; background: #e5ebf0; }
+.usb-fm-context-separator { height: 1px; margin: 4px 6px; background: var(--theme-raised, #e5ebf0); }
 .usb-fm-resize-handle {
   position: absolute;
   right: 0;
@@ -213,8 +213,8 @@
   bottom: 5px;
   width: 11px;
   height: 11px;
-  border-right: 2px solid #8ba0b2;
-  border-bottom: 2px solid #8ba0b2;
+  border-right: 2px solid var(--theme-line, #8ba0b2);
+  border-bottom: 2px solid var(--theme-line, #8ba0b2);
   border-radius: 0 0 3px 0;
   pointer-events: none;
 }

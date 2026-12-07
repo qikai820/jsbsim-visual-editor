@@ -1,18 +1,20 @@
 import { displayNumber } from '../utils/displayNumber';
 import FloatInput from './FloatInput';
 import { useState, useCallback, useMemo, Component, type ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useFlowStore } from '../store/flowStore';
+import { useLanguage } from '../i18n';
 import type { ExprNode, AeroCoefficient } from '../types';
 import { migrateOldCoefficient } from '../utils/expressionConverter';
 import { exprToSegments } from '../utils/exprToFormula';
 import ExpressionEditor from './expression/ExpressionEditor';
-import ModuleExpressionCanvas, { type ModuleExpression } from './expression/ModuleExpressionCanvas';
+import { aeroAxisInfo, aeroAxisKey } from '../utils/aeroCanvas';
 import TableChart from './expression/TableChart';
 import SignalPathInput from './SignalPathInput';
 
 // Error boundary
-class AeroErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; error: string }> {
-  constructor(props: { children: ReactNode }) {
+class AeroErrorBoundary extends Component<{ children: ReactNode; isZh: boolean }, { hasError: boolean; error: string }> {
+  constructor(props: { children: ReactNode; isZh: boolean }) {
     super(props);
     this.state = { hasError: false, error: '' };
   }
@@ -23,11 +25,11 @@ class AeroErrorBoundary extends Component<{ children: ReactNode }, { hasError: b
     if (this.state.hasError) {
       return (
         <div style={{ padding: 16, color: '#ef4444', fontSize: 12 }}>
-          <p>⚠️ 渲染错误: {this.state.error}</p>
+          <p>{this.props.isZh ? '渲染错误' : 'Rendering error'} · {this.state.error}</p>
           <button onClick={() => this.setState({ hasError: false, error: '' })}
             style={{ marginTop: 8, padding: '4px 12px', fontSize: 11, cursor: 'pointer',
               background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 4, color: '#ef4444' }}>
-            重试
+            {this.props.isZh ? '重试' : 'Retry'}
           </button>
         </div>
       );
@@ -38,16 +40,20 @@ class AeroErrorBoundary extends Component<{ children: ReactNode }, { hasError: b
 
 // ── Axis definitions with colors and icons ────────────────────────────────
 
-const AXIS_DEFS: Record<string, { label: string; icon: string; color: string; desc: string }> = {
-  LIFT:  { label: '升力', icon: '⬆️', color: '#3b82f6', desc: 'Lift (Z body)' },
-  DRAG:  { label: '阻力', icon: '⬅️', color: '#ef4444', desc: 'Drag (X body)' },
-  SIDE:  { label: '侧力', icon: '↔️', color: '#f59e0b', desc: 'Side (Y body)' },
-  ROLL:  { label: '滚转', icon: '🔄', color: '#8b5cf6', desc: 'Roll moment' },
-  PITCH: { label: '俯仰', icon: '🔃', color: '#10b981', desc: 'Pitch moment' },
-  YAW:   { label: '偏航', icon: '↩️', color: '#ec4899', desc: 'Yaw moment' },
+const AXIS_DEFS: Record<string, { icon: string; color: string }> = {
+  LIFT:  { icon: '⬆️', color: '#3b82f6' },
+  DRAG:  { icon: '⬅️', color: '#ef4444' },
+  SIDE:  { icon: '↔️', color: '#f59e0b' },
+  ROLL:  { icon: '🔄', color: '#8b5cf6' },
+  PITCH: { icon: '🔃', color: '#10b981' },
+  YAW:   { icon: '↩️', color: '#ec4899' },
 };
 
-const AXIS_ORDER = ['LIFT', 'DRAG', 'SIDE', 'ROLL', 'PITCH', 'YAW'];
+const AXIS_ORDER = Object.keys(AXIS_DEFS);
+const axisDefinition = (axis: string, isZh: boolean) => {
+  const info = aeroAxisInfo(axis, isZh);
+  return { ...info, icon: info.symbol, ...(AXIS_ORDER.includes(axis) ? AXIS_DEFS[axis] : undefined) };
+};
 
 function parseCoefficients(json: string): AeroCoefficient[] {
   try {
@@ -58,7 +64,7 @@ function parseCoefficients(json: string): AeroCoefficient[] {
       return {
         name: item.name || '',
         description: item.description || '',
-        axis: item.axis || 'LIFT',
+        axis: aeroAxisKey(item.axis),
         expression: migrateOldCoefficient(item),
       };
     });
@@ -96,26 +102,28 @@ function getExprSummary(expr: ExprNode | undefined | null): string {
 // ── Main Component ────────────────────────────────────────────────────────
 
 export default function AeroEditor() {
-  const { nodes, selectedNodeId, updateNodeParams } = useFlowStore();
-  const node = nodes.find(n => n.id === selectedNodeId);
-  const rawCoeffs = node?.data?.params?.coefficients || '[]';
-  const [coeffs, setCoeffs] = useState<AeroCoefficient[]>(() => parseCoefficients(rawCoeffs));
+  const { isZh } = useLanguage();
+  const tr = (zh: string, en: string) => isZh ? zh : en;
+  const { nodeId, rawCoeffs, updateNodeParams } = useFlowStore(useShallow(state => {
+    const node = state.nodes.find(candidate => candidate.id === state.selectedNodeId);
+    return { nodeId: node?.id, rawCoeffs: node?.data.params.coefficients || '[]',
+      updateNodeParams: state.updateNodeParams };
+  }));
+  const coeffs = useMemo(() => parseCoefficients(rawCoeffs), [rawCoeffs]);
   const [editIdx, setEditIdx] = useState<number | null>(null);
   const [showExprEditor, setShowExprEditor] = useState(false);
-  const [showCanvas, setShowCanvas] = useState(false);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
 
   const save = useCallback((updated: AeroCoefficient[]) => {
-    setCoeffs(updated);
-    if (node) {
+    if (nodeId) {
       try {
-        updateNodeParams(node.id, { coefficients: JSON.stringify(updated) });
+        updateNodeParams(nodeId, { coefficients: JSON.stringify(updated) });
       } catch (e) {
         console.warn('[AeroEditor] save error:', e);
       }
     }
-  }, [node, updateNodeParams]);
+  }, [nodeId, updateNodeParams]);
 
   const addCoeff = (axis?: string) => {
     const c = emptyCoeff(axis);
@@ -158,10 +166,10 @@ export default function AeroEditor() {
 
   // Group coefficients by axis
   const grouped = useMemo(() => {
-    const groups: Record<string, { coeff: AeroCoefficient; origIdx: number }[]> = {};
+    const groups: Record<string, { coeff: AeroCoefficient; origIdx: number }[]> = Object.create(null);
     for (const axis of AXIS_ORDER) groups[axis] = [];
     coeffs.forEach((c, i) => {
-      const axis = c.axis || 'LIFT';
+      const axis = aeroAxisKey(c.axis);
       if (!groups[axis]) groups[axis] = [];
       groups[axis].push({ coeff: c, origIdx: i });
     });
@@ -169,6 +177,8 @@ export default function AeroEditor() {
   }, [coeffs]);
 
   const current = editIdx !== null ? coeffs[editIdx] : null;
+  const currentAxis = current ? axisDefinition(aeroAxisKey(current.axis), isZh) : undefined;
+  const groupAxes = Object.keys(grouped);
 
   // Show expression editor
   if (showExprEditor && editIdx !== null && current) {
@@ -182,34 +192,17 @@ export default function AeroEditor() {
     );
   }
 
-  // Show module-level block canvas (all coefficients on one Simulink-style graph)
-  if (showCanvas) {
-    return (
-      <ModuleExpressionCanvas
-        expressions={coeffs.map((c, i) => ({ id: String(i), name: c.name, expression: c.expression }))}
-        onChange={(id, expr) => updateExpression(parseInt(id, 10), expr)}
-        onBack={() => setShowCanvas(false)}
-        title="气动系数"
-      />
-    );
-  }
-
   return (
-    <AeroErrorBoundary>
+    <AeroErrorBoundary isZh={isZh}>
     <div className="aero-editor">
-      <div className="ae-header">
-        <span className="ae-title">🌊 气动系数</span>
-        <span className="ae-count">{coeffs.length} 项</span>
-        <button className="ae-open-expr-btn" style={{ marginLeft: 'auto' }} onClick={() => setShowCanvas(true)}>
-          📐 模块画布
-        </button>
-      </div>
+      <h4 className="ae-header">{tr(`${coeffs.length} 个系数`, `${coeffs.length} ${coeffs.length === 1 ? 'coefficient' : 'coefficients'}`)}</h4>
 
       {/* Grouped coefficient list */}
       <div className="ae-groups">
-        {AXIS_ORDER.map(axis => {
+        {groupAxes.map(axis => {
           const items = grouped[axis] || [];
-          const def = AXIS_DEFS[axis];
+          const def = axisDefinition(axis, isZh);
+          const addLabel = tr(`向${def.label}分组添加系数`, `Add coefficient to ${def.label}`);
           const isCollapsed = collapsedGroups.has(axis);
           if (items.length === 0 && !isCollapsed) {
             // Show empty group header with add button
@@ -219,7 +212,7 @@ export default function AeroEditor() {
                   <span className="ae-group-icon">{def.icon}</span>
                   <span className="ae-group-label">{def.label}</span>
                   <span className="ae-group-count">0</span>
-                  <button className="ae-group-add" onClick={() => addCoeff(axis)} title={`添加${def.label}系数`}>+</button>
+                  <button className="ae-group-add" onClick={() => addCoeff(axis)} title={addLabel}>+</button>
                 </div>
               </div>
             );
@@ -233,7 +226,7 @@ export default function AeroEditor() {
                 <span className="ae-group-label">{def.label}</span>
                 <span className="ae-group-count">{items.length}</span>
                 <span className="ae-group-toggle">{isCollapsed ? '▶' : '▼'}</span>
-                <button className="ae-group-add" onClick={e => { e.stopPropagation(); addCoeff(axis); }} title={`添加${def.label}系数`}>+</button>
+                <button className="ae-group-add" onClick={e => { e.stopPropagation(); addCoeff(axis); }} title={addLabel}>+</button>
               </div>
               {!isCollapsed && (
                 <div className="ae-group-items">
@@ -245,18 +238,19 @@ export default function AeroEditor() {
                         onDoubleClick={() => { setEditIdx(i); setShowExprEditor(true); }}
                       >
                         <div className="ae-item-info">
-                          <span className="ae-item-name">{c.name.split('/').pop() || '(未命名)'}</span>
+                          <span className="ae-item-name">{c.name.split('/').pop() || tr('（未命名）', '(Unnamed)')}</span>
                           <span className="ae-item-type">{getExprSummary(c.expression)}</span>
                         </div>
                         <div className="ae-item-actions">
                           <button
                             className={`ae-preview-btn ${previewIdx === i ? 'active' : ''}`}
                             onClick={e => { e.stopPropagation(); setPreviewIdx(previewIdx === i ? null : i); }}
-                            title="预览公式"
+                            title={tr('预览公式', 'Preview Formula')}
                           >
                             {previewIdx === i ? '▲' : '▼'}
                           </button>
-                          <button className="ae-item-del" onClick={e => { e.stopPropagation(); removeCoeff(i); }}>✕</button>
+                          <button className="ae-item-del" aria-label={tr('删除系数', 'Delete Coefficient')}
+                            onClick={e => { e.stopPropagation(); removeCoeff(i); }}>✕</button>
                         </div>
                       </div>
                       {previewIdx === i && (
@@ -274,8 +268,7 @@ export default function AeroEditor() {
 
         {coeffs.length === 0 && (
           <div className="ae-empty">
-            点击上方 <strong>+</strong> 按力/力矩轴分组添加系数<br />
-            <small style={{ color: 'var(--text-muted)' }}>双击系数打开表达式编辑器</small>
+            {tr('点击分组旁的 + 添加系数。', 'Use + beside a group to add a coefficient.')}
           </div>
         )}
       </div>
@@ -284,28 +277,34 @@ export default function AeroEditor() {
       {current && editIdx !== null && (
         <div className="ae-editor-panel">
           {/* Group indicator */}
-          <div className="ae-panel-group-tag" style={{ background: AXIS_DEFS[current.axis]?.color || '#666' }}>
-            {AXIS_DEFS[current.axis]?.icon} {AXIS_DEFS[current.axis]?.label}
+          <div className="ae-panel-group-tag" style={{ background: currentAxis?.color }}>
+            {currentAxis?.icon} {currentAxis?.label}
           </div>
 
           <div className="ae-field">
-            <label>名称</label>
-            <SignalPathInput value={current.name} onChange={name => updateCoeff(editIdx, { name })} placeholder="aero/coefficient/CLalpha" />
+            <label>{tr('名称', 'Name')}</label>
+            <SignalPathInput value={current.name} inputLabel={tr('系数名称', 'Coefficient Name')}
+              onChange={name => updateCoeff(editIdx, { name })} placeholder="aero/coefficient/CLalpha" />
           </div>
           <div className="ae-field">
-            <label>描述</label>
-            <input value={current.description} onChange={e => updateCoeff(editIdx, { description: e.target.value })} placeholder="Lift due to alpha" />
+            <label>{tr('描述', 'Description')}</label>
+            <input aria-label={tr('描述', 'Description')} value={current.description}
+              onChange={e => updateCoeff(editIdx, { description: e.target.value })}
+              placeholder={tr('例如：迎角产生的升力', 'e.g. lift due to angle of attack')} />
           </div>
           <div className="ae-field">
-            <label>力/力矩轴</label>
-            <select value={current.axis} onChange={e => updateCoeff(editIdx, { axis: e.target.value })}>
-              {AXIS_ORDER.map(a => <option key={a} value={a}>{AXIS_DEFS[a].icon} {a} — {AXIS_DEFS[a].label}</option>)}
+            <label>{tr('力或力矩轴', 'Force or Moment Axis')}</label>
+            <select aria-label={tr('力或力矩轴', 'Force or Moment Axis')}
+              value={aeroAxisKey(current.axis)} onChange={e => updateCoeff(editIdx, { axis: e.target.value })}>
+              {groupAxes.map(a => {
+                return <option key={a} value={a}>{axisDefinition(a, isZh).label}</option>;
+              })}
             </select>
           </div>
 
           {/* Expression formula preview */}
           <div className="ae-expr-summary">
-            <div className="ae-expr-label">公式预览</div>
+            <div className="ae-expr-label">{tr('公式预览', 'Formula Preview')}</div>
             <div className="ae-expr-formula">
               <FormulaDisplay expr={current?.expression} />
             </div>
@@ -313,14 +312,15 @@ export default function AeroEditor() {
 
           {/* Open expression editor button */}
           <button className="ae-open-expr-btn" onClick={() => setShowExprEditor(true)}>
-            📐 打开表达式编辑器
+            {tr('打开表达式编辑器', 'Open Expression Editor')}
           </button>
 
           {/* Quick edit for simple expressions */}
           {current.expression?.kind === 'value' && (
             <div className="ae-quick-edit">
-              <label>常数值</label>
+              <label>{tr('常数值', 'Constant Value')}</label>
               <FloatInput
+                aria-label={tr('常数值', 'Constant Value')}
                 value={current.expression.value}
                 onValueChange={value => updateExpression(editIdx, { kind: 'value', value })}
               />
@@ -330,7 +330,7 @@ export default function AeroEditor() {
           {/* Chart preview for table expressions */}
           {current.expression?.kind === 'table' && (
             <div className="ae-chart-preview">
-              <label>📊 数据预览</label>
+              <label>{tr('数据预览', 'Data Preview')}</label>
               <TableChart expr={current.expression} width={270} height={current.expression.tableType === '3D' ? 260 : 170} />
             </div>
           )}
@@ -342,7 +342,7 @@ export default function AeroEditor() {
               if (!tableChild) return null;
               return (
                 <div className="ae-chart-preview">
-                  <label>📊 数据预览</label>
+                  <label>{tr('数据预览', 'Data Preview')}</label>
                   <TableChart expr={tableChild} width={270} height={tableChild.tableType === '3D' ? 260 : 170} />
                 </div>
               );
@@ -358,10 +358,11 @@ export default function AeroEditor() {
 // ── Formula Display Component ──────────────────────────────────────────────
 
 function FormulaDisplay({ expr }: { expr: ExprNode | undefined }) {
-  if (!expr || !expr.kind) return <span className="formula-empty">未定义</span>;
+  const { isZh } = useLanguage();
+  if (!expr || !expr.kind) return <span className="formula-empty">{isZh ? '未定义' : 'Undefined'}</span>;
   try {
     const segments = exprToSegments(expr);
-    if (segments.length === 0) return <span className="formula-empty">空表达式</span>;
+    if (segments.length === 0) return <span className="formula-empty">{isZh ? '空表达式' : 'Empty Expression'}</span>;
     return (
       <span className="formula-root">
         {segments.map((seg, i) => (
@@ -370,6 +371,6 @@ function FormulaDisplay({ expr }: { expr: ExprNode | undefined }) {
       </span>
     );
   } catch {
-    return <span className="formula-empty">渲染错误</span>;
+    return <span className="formula-empty">{isZh ? '渲染错误' : 'Rendering Error'}</span>;
   }
 }

@@ -13,7 +13,11 @@ window.__TAURI_INTERNALS__={metadata:{currentWindow:{label},currentWebview:{labe
  if(command==='plugin:event|emit_to'){const master=window.parent!==window?window.parent:window;const target=args.target.label==='main'?master:master.document.querySelector('iframe')?.contentWindow;queueMicrotask(()=>target?.__emit(args.event,structuredClone(args.payload)));return Promise.resolve();}
  return (window.parent!==window?window.parent:window).native(command,args,window.label);
 }};
-if(label==='main'){localStorage.clear();localStorage.setItem('jsbsim-language','zh-CN');localStorage.setItem('px4-toolbox-native-bounds-v1',JSON.stringify({x:2100,y:100,width:1000,height:750,maximized:false}));}
+if(label==='main'){
+ localStorage.clear();localStorage.setItem('jsbsim-language','zh-CN');
+ const boundsVersion=location.search.includes('legacy-bounds')?'v1':'v2';
+ if(!location.search.includes('fresh-bounds'))localStorage.setItem('px4-toolbox-native-bounds-'+boundsVersion,JSON.stringify({x:2100,y:100,width:1000,height:750,maximized:false}));
+}
 `;
 const permissions={main:JSON.parse(await readFile('src-tauri/capabilities/default.json','utf8')).permissions,'px4-toolbox':JSON.parse(await readFile('src-tauri/capabilities/px4-toolbox.json','utf8')).permissions};
 const source=`import React,{useState}from'react';import{createRoot}from'react-dom/client';
@@ -37,20 +41,20 @@ if(window.label==='main'){
  window.nshReply=text=>{const bytes=new TextEncoder().encode(text);for(let i=0;i<bytes.length;i+=70){const p=new Uint8Array(81);p[6]=10;p[8]=Math.min(70,bytes.length-i);p.set(bytes.subarray(i,i+70),9);channel.onmessage({kind:'data',sessionId:99,direction:'rx',peer:'127.0.0.1:40000',datagram:true,bytes:Array.from(encode(126,p,seq++,7,1))});}};
  window.native=async(command,args,label)=>{
   window.calls.push({command,args,label});
-  const restricted={'plugin:window|minimize':'core:window:allow-minimize','plugin:window|toggle_maximize':'core:window:allow-toggle-maximize','plugin:window|close':'core:window:allow-close'};
+  const restricted={'plugin:window|minimize':'core:window:allow-minimize','plugin:window|toggle_maximize':'core:window:allow-toggle-maximize','plugin:window|close':'core:window:allow-close','plugin:window|set_title':'core:window:allow-set-title','plugin:window|start_dragging':'core:window:allow-start-dragging','plugin:window|start_resize_dragging':'core:window:allow-start-resize-dragging'};
   if(restricted[command]&&!${JSON.stringify(permissions)}[label].includes(restricted[command]))throw Error('window permission denied');
   if(command==='plugin:window|get_all_windows')return window.opens?['main','px4-toolbox']:['main'];
   if(command==='plugin:window|available_monitors')return[monitor(0),monitor(1920)];
   if(command==='plugin:window|current_monitor')return monitor(0);
-  if(command==='plugin:webview|create_webview_window'){window.opens++;window.options=args.options;const frame=document.createElement('iframe');frame.id='toolbox-frame';frame.style.cssText='position:fixed;left:320px;top:20px;width:1020px;height:880px;border:1px solid #999';frame.src=location.pathname+'?mock-toolbox=1';document.body.append(frame);return;}
+  if(command==='plugin:webview|create_webview_window'){window.opens++;window.options=args.options;const frame=document.createElement('iframe');frame.id='toolbox-frame';frame.style.cssText='position:fixed;left:320px;top:20px;width:1020px;height:880px;border:1px solid #999';const url=new URL(args.options.url,location.href);url.pathname=location.pathname;url.searchParams.set('mock-toolbox','1');frame.src=url.href;document.body.append(frame);return;}
   if(command==='plugin:window|hide'){document.querySelector('iframe').hidden=true;return;}
   if(command==='plugin:window|show'){document.querySelector('iframe').hidden=false;return;}
   if(command==='plugin:window|is_maximized')return !!window.maximized;
   if(command==='plugin:window|toggle_maximize'){window.maximized=!window.maximized;return;}
   if(command==='plugin:window|is_minimized')return false;
   if(command==='plugin:window|outer_position')return{x:window.geometry.x,y:window.geometry.y};
-  if(command==='plugin:window|inner_size')return{width:window.geometry.width,height:window.geometry.height};
-  if(command==='plugin:window|scale_factor')return 1;
+  if(command==='plugin:window|inner_size')return label==='main'?{width:2100,height:1350}:{width:window.geometry.width,height:window.geometry.height};
+  if(command==='plugin:window|scale_factor')return label==='main'?1.5:1;
   if(command.startsWith('plugin:window|'))return;
   if(command==='voice_config_get')return{config:{enabled:true,speakReplies:false},capabilities:{recorders:['pw-record']}};
   if(command==='voice_record_start')return{id:++window.voiceId,maxSeconds:30};
@@ -109,6 +113,14 @@ try{
  await until(`window.store.getState().rcSource?.mode===3`);
  assert.equal(await child(`document.body.innerText.includes('仿真机转发会话、来源或固定回传目标已失效')`),false);
  assert.equal(await ev('window.store.getState().rcSourceStatusError'),'');
+ await ev("localStorage.setItem('jsbsim-language', 'en-US')");
+ await until(`document.querySelector('iframe').contentDocument.documentElement.lang === 'en-US'
+   && document.querySelector('iframe').contentDocument.querySelector('#px4-tab-testing')?.textContent.includes('Simulation Tests')`);
+ await until(`window.calls.some(call=>call.command==='plugin:window|set_title' && call.label==='px4-toolbox' && call.args.value==='PX4 Toolbox')`);
+ assert.equal(await count('tool_transport_open'),1,'language changes keep the existing PX4 link');
+ await ev("localStorage.setItem('jsbsim-language', 'zh-CN')");
+ await until(`document.querySelector('iframe').contentDocument.documentElement.lang === 'zh-CN'
+   && document.querySelector('iframe').contentDocument.querySelector('#px4-tab-testing')?.textContent.includes('测试')`);
  const nsh=await ev(`window.mcp({name:'upper_nsh_command',arguments:{command:'param show SYS_HITL'}})`);
  assert.match(nsh.output,/SYS_HITL: 1/);assert.deepEqual(nsh.target,{system:7,component:1});assert.equal(nsh.sessionId,99);
  assert.equal(await ev('window.nshCommands.length'),1);assert.equal(await count('tool_transport_open'),1,'NSH reuses owner connection');
@@ -189,7 +201,12 @@ try{
  assert.equal(await count('tool_transport_open'),1);
  assert.equal(await ev(`window.calls.find(c=>c.command==='tool_transport_open').label`),'px4-toolbox');
  assert.equal(await ev('window.options.decorations'),false);assert.equal(await ev('window.options.resizable'),true);
- assert.equal(await ev('window.options.url'),'index.html?window=px4-toolbox');
+ assert.equal(await ev('window.options.url'),'index.html?window=px4-toolbox&boundsVersion=2');
+ assert.deepEqual(await ev('[window.options.width,window.options.height]'),[1000,750],'saved window size restored');
+ await child(`document.querySelector('.px4-toolbox-head h2').dispatchEvent(new PointerEvent('pointerdown',{button:0,bubbles:true}))`);
+ await child(`document.querySelector('.px4-resize-SouthEast').dispatchEvent(new PointerEvent('pointerdown',{button:0,bubbles:true}))`);
+ assert(await ev(`window.calls.some(c=>c.command==='plugin:window|start_dragging'&&c.args.label==='px4-toolbox')`));
+ assert(await ev(`window.calls.some(c=>c.command==='plugin:window|start_resize_dragging'&&c.args.label==='px4-toolbox'&&c.args.value==='SouthEast')`));
  const focusBefore=await count('plugin:window|set_focus');await ev('window.openTesting()');
  await until(`window.calls.filter(c=>c.command==='plugin:window|set_focus').length>${focusBefore}`);
  assert.equal(await ev('window.opens'),1,'opening an already visible window brings it to the front');
@@ -243,15 +260,26 @@ try{
   assert(await child(`(()=>{const b=document.querySelector('.ft-stop'),r=b.getBoundingClientRect();return r.right<=innerWidth&&r.bottom<=innerHeight&&b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()`),'stop reachable '+width);
  }
  await ev(`window.geometry={x:2300,y:150,width:800,height:700}`);await child(`window.__emit('tauri://move',{x:2300,y:150});window.__emit('tauri://resize',{width:800,height:700})`);
- await until(`JSON.parse(localStorage.getItem('px4-toolbox-native-bounds-v1')).width===800`);
- assert.equal(await ev(`JSON.parse(localStorage.getItem('px4-toolbox-native-bounds-v1')).x`),2300);
+ await until(`JSON.parse(localStorage.getItem('px4-toolbox-native-bounds-v2')).width===800`);
+ assert.equal(await ev(`JSON.parse(localStorage.getItem('px4-toolbox-native-bounds-v2')).x`),2300);
  await click(`document.querySelector('#root [data-window-action="minimize"]')`);
  await click(`document.querySelector('#root [data-window-action="maximize"]')`);await until('window.maximized===true');
  await click(`document.querySelector('#root [data-window-action="maximize"]')`);await until('window.maximized===false');
  await click(`document.querySelector('#root [data-window-action="close"]')`);
  assert.equal(await ev(`window.calls.filter(c=>c.command==='plugin:window|close'&&c.label==='main').length`),1,'main close targets the main window');
  await ev(`document.querySelector('iframe').style.width='1020px'`);await new Promise(r=>setTimeout(r,100));
- await writeFile('/home/qikai820/tmp/px4-toolbox-native-window-ui.png',Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+ await writeFile('/tmp/px4-toolbox-native-window-ui.png',Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
  assert.equal(await count('tool_transport_open'),1);assert.equal(await count('tool_transport_close'),0);assert.deepEqual(ui.errors,[]);
+ await send('Page.navigate',{url:await ev(`location.origin+location.pathname+'?fresh-bounds'`)});
+ await until('location.search.includes("fresh-bounds") && window.openTesting');
+ await ev('window.openTesting()');
+ await until('window.options');
+ assert.deepEqual(await ev('[window.options.width,window.options.height]'),[700,936],'default width is half the logical main window width and height still uses the monitor work area');
+ await send('Page.navigate',{url:await ev(`location.origin+location.pathname+'?legacy-bounds'`)});
+ await until('location.search.includes("legacy-bounds") && window.openTesting');
+ await ev('window.openTesting()');
+ await until(`window.calls.some(c=>c.command==='plugin:window|set_position')`);
+ assert.deepEqual(await ev('[window.options.width,window.options.height]'),[700,750],'legacy window uses the half-width default with its saved height');
+ assert(await ev(`window.calls.some(c=>c.command==='plugin:window|set_position'&&JSON.stringify(c.args).includes('2100'))`),'legacy position restored');
  console.log('PASS native-window UI: independent windows, single link, voice query, preview and spoken confirmation, stale/armed rejection, single write with readback, test/NSH routing and responsive editor.');
 }catch(error){console.error(await ev(`({calls:window.calls?.map(c=>c.command),href:document.querySelector('iframe')?.contentWindow.location.href,frame:document.querySelector('iframe')?.contentDocument?.body?.innerText,childLabel:document.querySelector('iframe')?.contentWindow.label,error:document.querySelector('iframe')?.contentWindow.store?.getState().statusError})`));throw error;}finally{await ui.close();}

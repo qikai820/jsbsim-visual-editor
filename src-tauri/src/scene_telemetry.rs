@@ -10,6 +10,7 @@ const FIELDS: &[&str] = &[
     "roll_deg", "pitch_deg", "yaw_deg", "groundspeed_mps", "vertical_speed_mps",
     "airspeed_mps", "pos", "att", "vel", "latitude_kind",
 ];
+const HIL_TIMING_MAX_AGE: Duration = Duration::from_millis(1500);
 
 #[derive(Default)]
 pub struct SceneTelemetry { entries: HashMap<u8, Entry> }
@@ -22,9 +23,12 @@ struct Entry {
     monitor_sequence: Option<u64>,
     epoch: u64,
     restart_candidate: Option<RestartCandidate>,
+    first_pose_capture_us: Option<u64>,
+    hil_probe: Option<HilProbeSample>,
 }
 struct RestartCandidate { identity: (Value, Value), capture: f64, time: f64, received: Instant }
 struct PropertySample { value: Value, seen: Instant, sample_time: f64, source: &'static str }
+struct HilProbeSample { capture_us: u64, enabled: bool, values: Value, received: Instant }
 
 fn numeric(value: Option<&Value>) -> bool {
     value.and_then(Value::as_f64).is_some_and(f64::is_finite)
@@ -105,6 +109,10 @@ fn ingest_monitor(entry: &mut Entry, packet: &Value, id: u8, now: Instant) {
 
 impl SceneTelemetry {
     pub fn ingest(&mut self, packet: &Value) {
+        if packet["kind"].as_str() == Some("hil_timing") {
+            self.ingest_hil_timing(packet);
+            return;
+        }
         let id = match packet.get("instance_id") {
             None => 1,
             Some(value) => match value.as_str().and_then(|v| v.parse::<u8>().ok())
@@ -162,6 +170,7 @@ impl SceneTelemetry {
         let entry = self.entries.entry(id).or_insert_with(|| Entry {
             frame: json!({}), received: now, properties: HashMap::new(), retired: VecDeque::new(), sequence: 0, monitor_sequence: None,
             epoch: 0, restart_candidate: None,
+            first_pose_capture_us: None, hil_probe: None,
         });
         if restarted {
             entry.epoch = entry.epoch.saturating_add(1);
@@ -171,7 +180,15 @@ impl SceneTelemetry {
             entry.retired.push_back(identity(&entry.frame));
             if entry.retired.len() > 8 { entry.retired.pop_front(); }
         }
-        if changed || rewound || restarted { entry.properties.clear(); entry.monitor_sequence = None; }
+        if changed || rewound || restarted {
+            entry.properties.clear();
+            entry.monitor_sequence = None;
+            entry.first_pose_capture_us = None;
+            entry.hil_probe = None;
+        }
+        if entry.first_pose_capture_us.is_none() {
+            entry.first_pose_capture_us = packet["capture_monotonic_us"].as_u64();
+        }
         let mut fields = Map::new();
         for key in FIELDS {
             if let Some(value) = packet.get(*key) { fields.insert((*key).into(), value.clone()); }
@@ -189,12 +206,47 @@ impl SceneTelemetry {
         }
         ingest_monitor(entry, packet, id, now);
     }
+
+    fn ingest_hil_timing(&mut self, packet: &Value) {
+        // Firmware sends HIL timing for the primary instance's selected link.
+        let Some(entry) = self.entries.get_mut(&1) else { return; };
+        let Some((transport, timing)) = ["udp", "usb"].into_iter().find_map(|transport| {
+            packet.get(&format!("/01/jsbsim/hil/{transport}")).map(|timing| (transport, timing))
+        }) else { return; };
+        let Some(probe_enabled @ (0 | 1)) = timing["closed_loop_enabled"].as_u64() else { return; };
+        let Some(capture_us) = timing["capture_monotonic_us"].as_u64() else { return; };
+        if entry.first_pose_capture_us.is_some_and(|first| capture_us < first)
+            || entry.hil_probe.as_ref().is_some_and(|old| capture_us <= old.capture_us)
+        {
+            return;
+        }
+        let mut values = Map::from_iter([("transport".into(), json!(transport))]);
+        for key in ["closed_loop_attempts", "closed_loop_samples", "closed_loop_timeouts",
+            "closed_loop_send_errors", "closed_loop_valid", "closed_loop_ms", "closed_loop_state",
+            "closed_loop_peak_delta", "rtt_ms", "rx_gap_ms", "rx_jitter_ms"] {
+            if let Some(value) = timing.get(key).filter(|v| v.is_number()) {
+                values.insert(key.into(), value.clone());
+            }
+        }
+        entry.hil_probe = Some(HilProbeSample { capture_us, enabled: probe_enabled == 1,
+            values: Value::Object(values), received: Instant::now() });
+    }
+
     pub fn snapshots(&self) -> Vec<Value> {
         let mut result: Vec<_> = self.entries.iter().map(|(id, entry)| {
             let mut frame = entry.frame.clone();
             frame["age_ms"] = json!(entry.received.elapsed().as_millis().min(u128::from(u32::MAX)));
             frame["scene_sequence"] = json!(entry.sequence);
             frame["scene_epoch"] = json!(entry.epoch);
+            if let Some(probe) = &entry.hil_probe {
+                let same_clock = frame["capture_monotonic_us"].as_u64().is_none_or(|pose_capture| {
+                    u128::from(probe.capture_us.abs_diff(pose_capture)) <= HIL_TIMING_MAX_AGE.as_micros()
+                });
+                if same_clock && probe.received.elapsed() <= HIL_TIMING_MAX_AGE {
+                    frame["hil_closed_loop_probe_enabled"] = json!(probe.enabled);
+                    frame["hil_closed_loop_timing"] = probe.values.clone();
+                }
+            }
             let mut properties = Map::new();
             let mut ages = Map::new();
             let mut sources = Map::new();
@@ -247,6 +299,48 @@ mod tests {
         json!({"instance_id":"01", "model":"voliro_t", "state":"running", "timestamp":t,
             "capture_monotonic_us":t*1e6, "tree_generation":generation, "latitude_deg":34.0,
             "longitude_deg":109.0, "altitude_m":600.0, "roll_deg":1.0, "pitch_deg":2.0, "yaw_deg":90.0})
+    }
+    #[test]
+    fn hil_probe_status_tracks_selected_link_without_refreshing_pose() {
+        let mut cache = SceneTelemetry::default();
+        let mut pose = frame(2.0, 1);
+        pose["capture_monotonic_us"] = json!(2_000_000);
+        cache.ingest(&pose);
+        pose["instance_id"] = json!("02");
+        cache.ingest(&pose);
+        let pose_received = cache.entries[&1].received;
+        let udp = json!({"kind":"hil_timing", "/01/jsbsim/hil/udp":{
+            "capture_monotonic_us":2_010_000, "closed_loop_enabled":1,
+            "closed_loop_attempts":6, "closed_loop_samples":2, "closed_loop_ms":14.7}});
+        let usb = json!({"kind":"hil_timing", "/01/jsbsim/hil/usb":{
+            "capture_monotonic_us":2_020_000, "closed_loop_enabled":0,
+            "rtt_ms":null, "rx_gap_ms":5.0, "rx_jitter_ms":0.3}});
+        cache.ingest(&udp);
+        let snapshots = cache.snapshots();
+        assert_eq!(snapshots[0]["hil_closed_loop_probe_enabled"], true);
+        assert_eq!(snapshots[0]["hil_closed_loop_timing"]["transport"], "udp");
+        assert_eq!(snapshots[0]["hil_closed_loop_timing"]["closed_loop_ms"], 14.7);
+        assert!(snapshots[1]["hil_closed_loop_probe_enabled"].is_null());
+        assert_eq!(cache.entries[&1].received, pose_received);
+        cache.ingest(&usb);
+        cache.ingest(&udp);
+        let snapshots = cache.snapshots();
+        assert_eq!(snapshots[0]["hil_closed_loop_probe_enabled"], false);
+        assert_eq!(snapshots[0]["hil_closed_loop_timing"]["rx_gap_ms"], 5.0);
+        assert_eq!(snapshots[0]["hil_closed_loop_timing"]["rx_jitter_ms"], 0.3);
+        assert!(snapshots[0]["hil_closed_loop_timing"].get("rtt_ms").is_none());
+
+        let probe = cache.entries.get_mut(&1).unwrap().hil_probe.as_mut().unwrap();
+        probe.received = Instant::now() - Duration::from_secs(2);
+        let snapshots = cache.snapshots();
+        assert!(snapshots[0]["hil_closed_loop_probe_enabled"].is_null());
+        assert!(snapshots[0]["hil_closed_loop_timing"].is_null());
+
+        let mut restarted = frame(0.0, 2);
+        restarted["capture_monotonic_us"] = json!(2_100_000);
+        cache.ingest(&restarted);
+        cache.ingest(&udp);
+        assert!(cache.snapshots()[0]["hil_closed_loop_probe_enabled"].is_null());
     }
     #[test]
     fn snapshots_keep_coherent_pose_and_only_selected_properties() {

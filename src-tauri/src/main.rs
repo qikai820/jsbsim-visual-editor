@@ -43,6 +43,8 @@ mod firmware_picker;
 mod firmware_update;
 mod px4_firmware;
 mod usb_file_picker;
+mod dialog_language;
+use dialog_language::DialogLanguage;
 mod usb_file_editor;
 mod serial_assistant;
 mod tool_transport;
@@ -65,8 +67,8 @@ use std::time::Duration;
 use tauri::{Emitter, Manager};
 
 #[tauri::command]
-async fn scene_import_directory(window: tauri::WebviewWindow) -> Result<Option<Vec<scene_files::SceneSourceFile>>, String> {
-    scene_files::pick_directory(window).await
+async fn scene_import_directory(window: tauri::WebviewWindow, language: Option<DialogLanguage>) -> Result<Option<Vec<scene_files::SceneSourceFile>>, String> {
+    scene_files::pick_directory(window, language.unwrap_or_default()).await
 }
 
 // ── Shared application state ────────────────────────────────────────────────
@@ -168,9 +170,9 @@ where
 // ── Tauri Commands ──────────────────────────────────────────────────────────
 
 #[tauri::command]
-async fn select_model_import(window: tauri::WebviewWindow, directory: bool, initial_directory: Option<String>) -> Result<Option<model_import::ModelImport>, String> {
+async fn select_model_import(window: tauri::WebviewWindow, directory: bool, initial_directory: Option<String>, language: Option<DialogLanguage>) -> Result<Option<model_import::ModelImport>, String> {
     #[cfg(target_os = "linux")]
-    { model_import::pick_model(window, directory, initial_directory).await }
+    { model_import::pick_model(window, directory, initial_directory, language.unwrap_or_default()).await }
     #[cfg(not(target_os = "linux"))]
     { let _ = (window, directory, initial_directory); Err("此平台暂不支持原生目录扫描，请使用文件多选导入。".into()) }
 }
@@ -409,6 +411,11 @@ async fn load_aircraft(
             }).collect()), Some(format!("aircraft/{0}/{0}.xml", aircraft_id)))?;
             request.control.check()?;
             remote_model::attach_sources(&mut result, &aircraft_id, &xml, &refs);
+            match ftp_sync::read_editor_layout(&ftp_sync::editor_layout_path(&aircraft_id)) {
+                Ok(content) => result["editorLayout"] = serde_json::json!(content),
+                Err(error) => result["editorLayoutError"] = serde_json::json!(error),
+            }
+            request.control.check()?;
             Ok(result)
         }).await;
     }
@@ -1084,9 +1091,9 @@ async fn plotjuggler_open_log(app: tauri::AppHandle, path: String) -> Result<Str
 }
 
 #[tauri::command]
-async fn plotjuggler_pick_log(window: tauri::WebviewWindow) -> Result<Option<log_picker::LogSelection>, String> {
+async fn plotjuggler_pick_log(window: tauri::WebviewWindow, language: Option<DialogLanguage>) -> Result<Option<log_picker::LogSelection>, String> {
     #[cfg(target_os = "linux")]
-    { log_picker::pick_log(window).await }
+    { log_picker::pick_log(window, language.unwrap_or_default()).await }
     #[cfg(not(target_os = "linux"))]
     { let _ = window; Err("当前仅支持 Linux 桌面版".into()) }
 }
@@ -1246,6 +1253,16 @@ async fn ftp_upload_sim_config(path: String, content: String, model_batch: Optio
 }
 
 #[tauri::command]
+async fn model_editor_layout_read(model: String) -> Result<Option<String>, String> {
+    run_blocking(move || ftp_sync::read_editor_layout(&ftp_sync::editor_layout_path(&model))).await
+}
+
+#[tauri::command]
+async fn model_editor_layout_save(model: String, paths: Vec<String>, content: String, expected: Option<String>, note: String) -> Result<model_versions::Revision, String> {
+    run_blocking(move || model_versions::save_editor_layout(&model, paths, &content, expected.as_deref(), &note)).await
+}
+
+#[tauri::command]
 async fn usb_file_status() -> Result<usb_file::UsbStatus, String> {
     run_blocking(|| Ok(usb_file::status())).await
 }
@@ -1386,9 +1403,9 @@ async fn usb_file_download(path: String, directory: String) -> Result<serde_json
 }
 
 #[tauri::command]
-async fn usb_file_open_editor(window: tauri::WebviewWindow, path: String, directory: String)
+async fn usb_file_open_editor(window: tauri::WebviewWindow, path: String, directory: String, language: Option<DialogLanguage>)
     -> Result<Option<usb_file_editor::EditorSessionInfo>, String> {
-    usb_file_editor::open(window, path, directory).await
+    usb_file_editor::open(window, path, directory, language.unwrap_or_default()).await
 }
 
 #[tauri::command]
@@ -1422,8 +1439,9 @@ async fn usb_file_upload_local(
     window: tauri::WebviewWindow,
     directory: String,
     previous_path: Option<String>,
+    language: Option<DialogLanguage>,
 ) -> Result<Option<usb_file_picker::UsbUploadSelection>, String> {
-    usb_file_picker::pick_and_upload(window, directory, previous_path).await
+    usb_file_picker::pick_and_upload(window, directory, previous_path, language.unwrap_or_default()).await
 }
 
 #[tauri::command]
@@ -1431,17 +1449,18 @@ async fn usb_file_upload_folder(
     window: tauri::WebviewWindow,
     directory: String,
     previous_path: Option<String>,
+    language: Option<DialogLanguage>,
 ) -> Result<Option<usb_file_picker::UsbFolderUploadSelection>, String> {
-    usb_file_picker::pick_and_upload_folder(window, directory, previous_path).await
+    usb_file_picker::pick_and_upload_folder(window, directory, previous_path, language.unwrap_or_default()).await
 }
 
 const FIRMWARE_MIN_SIZE: usize = 64 * 1024;
 const FIRMWARE_MAX_SIZE: usize = 64 * 1024 * 1024;
 
 #[tauri::command]
-async fn select_firmware_file(window: tauri::WebviewWindow, previous_path: Option<String>) -> Result<Option<firmware_picker::FirmwareSelection>, String> {
+async fn select_firmware_file(window: tauri::WebviewWindow, previous_path: Option<String>, language: Option<DialogLanguage>) -> Result<Option<firmware_picker::FirmwareSelection>, String> {
     #[cfg(target_os = "linux")]
-    { firmware_picker::pick_firmware(window, previous_path).await }
+    { firmware_picker::pick_firmware(window, previous_path, language.unwrap_or_default()).await }
     #[cfg(not(target_os = "linux"))]
     { let _ = (window, previous_path); Err("此平台暂不支持原生固件选择框".into()) }
 }
@@ -1481,6 +1500,11 @@ async fn firmware_info() -> Result<serde_json::Value, String> {
 #[tauri::command]
 async fn firmware_rollback() -> Result<serde_json::Value,String> {
     run_blocking(firmware_update::rollback).await
+}
+
+#[tauri::command]
+async fn firmware_reboot(token: u32) -> Result<(), String> {
+    run_blocking(move || firmware_update::reboot(token)).await
 }
 
 #[tauri::command]
@@ -1592,9 +1616,9 @@ async fn serial_assistant_set_rts(session_id: u64, value: bool) -> Result<(), St
 }
 
 #[tauri::command]
-async fn serial_assistant_pick_capture(window: tauri::WebviewWindow, save: bool) -> Result<Option<String>, String> {
+async fn serial_assistant_pick_capture(window: tauri::WebviewWindow, save: bool, language: Option<DialogLanguage>) -> Result<Option<String>, String> {
     #[cfg(target_os = "linux")]
-    { serial_assistant::pick_path(window, save).await }
+    { serial_assistant::pick_path(window, save, language.unwrap_or_default()).await }
     #[cfg(not(target_os = "linux"))]
     { let _ = (window, save); Err("此平台暂不支持记录文件选择".into()) }
 }
@@ -1605,9 +1629,9 @@ async fn serial_assistant_replay(path: String, on_event: tauri::ipc::Channel<ser
 }
 
 #[tauri::command]
-async fn serial_assistant_export(window: tauri::WebviewWindow, kind: String, bytes: Vec<u8>) -> Result<Option<String>, String> {
+async fn serial_assistant_export(window: tauri::WebviewWindow, kind: String, bytes: Vec<u8>, language: Option<DialogLanguage>) -> Result<Option<String>, String> {
     #[cfg(target_os = "linux")]
-    { serial_assistant::export(window, kind, bytes).await }
+    { serial_assistant::export(window, kind, bytes, language.unwrap_or_default()).await }
     #[cfg(not(target_os = "linux"))]
     { let _ = (window, kind, bytes); Err("此平台暂不支持原生导出文件选择".into()) }
 }
@@ -1802,6 +1826,8 @@ fn main() {
             ftp_upload_model,
             ftp_download_sim_config,
             ftp_upload_sim_config,
+            model_editor_layout_read,
+            model_editor_layout_save,
             usb_file_status,
             usb_file_ping,
             usb_file_storage,
@@ -1829,6 +1855,7 @@ fn main() {
             firmware_apply,
             firmware_info,
             firmware_rollback,
+            firmware_reboot,
             px4_firmware::px4_firmware_ports,
             px4_firmware::px4_firmware_status,
             px4_firmware::px4_firmware_reserve_for_test,

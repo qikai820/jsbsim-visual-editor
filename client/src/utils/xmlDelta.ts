@@ -1,10 +1,11 @@
+import { uiText } from '../i18n';
 import { scanXmlSpans, patchNumericTableText, type XmlSpan } from './sourcePreservingXml';
 import { xmlContentEqual, xmlElementsEqual } from './xmlContentEqual';
 import { DISABLED_ATTRIBUTE, commentOutXml, expandDisabledComments, serializeDisabledElements } from './disabledXml';
 
 export function parseXmlDocument(xml: string): XMLDocument {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
-  if (doc.querySelector('parsererror')) throw new Error('无法准备 XML 变更：源码格式错误');
+  if (doc.querySelector('parsererror')) throw new Error(uiText("无法准备 XML 变更：源码格式错误", "Could not prepare XML change: source format error"));
   return doc;
 }
 
@@ -13,6 +14,7 @@ const equal = xmlElementsEqual;
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 function key(element: Element): string {
   if(element.tagName==='property' && !element.hasAttribute('name')) return 'property|path='+element.textContent?.trim();
+  if (element.tagName === 'coaxial-pair') return `coaxial-pair|${element.getAttribute('first')}|${element.getAttribute('second')}`;
   return element.tagName + ['name', 'file', 'number', 'axis', 'type'].map(attr => `|${attr}=${element.getAttribute(attr) || ''}`).join('');
 }
 
@@ -25,7 +27,7 @@ function match(element: Element, candidates: Element[], used: Set<Element>): Ele
  * so they never overwrite comments, vendor fields or file references.
  */
 export function applyXmlDelta(sourceXml: string, beforeXml: string, afterXml: string,
-  onReference?: (source: Element, before: Element, after: Element) => void): string {
+  onReference?: (source: Element, before: Element, after: Element) => void | [Element, Element]): string {
   if (xmlContentEqual(beforeXml, afterXml)) return sourceXml;
   const sourceDoc = expandDisabledComments(parseXmlDocument(sourceXml));
   const before = expandDisabledComments(parseXmlDocument(beforeXml)).documentElement;
@@ -46,8 +48,9 @@ export function applyXmlDelta(sourceXml: string, beforeXml: string, afterXml: st
       return;
     }
     if (depth === 1 && source.hasAttribute('file') && !old.hasAttribute('file') && !next.hasAttribute('file') && onReference) {
-      onReference(source, old, next);
-      return;
+      const inline = onReference(source, old, next);
+      if (!inline || equal(...inline)) return;
+      [old, next] = inline;
     }
     if (old.tagName !== next.tagName) {
       edits.push({ start: span.start, end: span.end, text: markup(next) });
@@ -72,7 +75,7 @@ export function applyXmlDelta(sourceXml: string, beforeXml: string, afterXml: st
           edits.push({ start: span.start, end: span.end, text: opening.replace(/\/>$/, '>') + escape(value) + `</${source.tagName}>` });
           return;
         }
-        if (sourceChildren.length) throw new Error(`无法安全修改 ${source.tagName}：原始节点包含未建模的子元素`);
+        if (sourceChildren.length) throw new Error(uiText("无法安全修改 {0}：原始节点包含未建模的子元素", "Could not securely modify {0}: original node contains unmodeled sub-elements", source.tagName));
         const original = sourceXml.slice(span.openEnd, span.closeStart);
         if (source.hasAttribute('value')) opening = opening.replace(/(\svalue\s*=\s*)(["'])(.*?)\2/, (_all, prefix) => `${prefix}"${escape(value)}"`);
         else edits.push({ start: span.openEnd, end: span.closeStart,
@@ -119,7 +122,7 @@ export function applyXmlDelta(sourceXml: string, beforeXml: string, afterXml: st
               : opening.replace(attribute, '');
           }
         } else if (nextChild && !equal(child, nextChild)) additions.push(nextChild);
-        else if (!nextChild) throw new Error(`无法定位待删除的 XML 节点 ${child.tagName}`);
+        else if (!nextChild) throw new Error(uiText("无法定位待删除的 XML 节点 {0}", "Unable to locate XML node {0}", child.tagName));
       }
       additions.push(...nextChildren.filter(child => !usedNext.has(child)));
       const retained = pairs.filter(pair => pair.target && pair.nextChild);
@@ -184,7 +187,7 @@ export function applyXmlDelta(sourceXml: string, beforeXml: string, afterXml: st
   visit(sourceDoc.documentElement, before, after, scanXmlSpans(sourceXml, true), 0);
   let result = sourceXml, end = sourceXml.length;
   for (const edit of edits.sort((a, b) => b.start - a.start || b.end - a.end)) {
-    if (edit.end > end) throw new Error('XML 变更范围重叠，无法安全保存');
+    if (edit.end > end) throw new Error(uiText("XML 变更范围重叠，无法安全保存", "XML Changes Overlay, Unable to Secure"));
     result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
     end = edit.start;
   }

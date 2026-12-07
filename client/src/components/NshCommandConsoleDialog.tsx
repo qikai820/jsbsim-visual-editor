@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 // Original USB/auto one-shot console retained for firmware without a streaming shell.
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { getSimulatorTransportMode, nshExecute } from '../utils/tauriApi';
@@ -23,7 +24,7 @@ const loadHistory = (): string[] => {
 
 export default function NshCommandConsoleDialog({ onClose }: { onClose: () => void }) {
   const transportMode = getSimulatorTransportMode();
-  const transportLabel = transportMode === 'usb' ? '仅 USB' : transportMode === 'network' ? '仅 TCP' : 'USB / TCP 自动选择';
+  const transportLabel = transportMode === 'usb' ? uiText("仅 USB", "USB only") : transportMode === 'network' ? uiText("仅 TCP", "TCP only") : uiText("USB / TCP 自动选择", "USB / TCP AutoSelect");
   const [command, setCommand] = useState('');
   const [output, setOutput] = useState(`NuttX NSH console · ${transportLabel}\n`);
   const [history, setHistory] = useState<string[]>(loadHistory);
@@ -119,9 +120,9 @@ export default function NshCommandConsoleDialog({ onClose }: { onClose: () => vo
     event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
-  return <div className="nsh-console-overlay" role="dialog" aria-label="NuttX NSH 控制台" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+  return <div className="nsh-console-overlay" role="dialog" aria-label={uiText("NuttX NSH 控制台", "NuttX NSH Console")} onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="nsh-console" style={position ? { position: 'fixed', left: position.left, top: position.top, margin: 0 } : undefined} onMouseDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()} onPointerMove={event => event.stopPropagation()}>
-      <header onPointerDown={beginDrag} onPointerMove={drag} onPointerUp={endDrag} onPointerCancel={endDrag}><div><b>⌨ NuttX NSH 控制台</b><small>{transportLabel} · 兼容命令模式 · 回车执行 · ↑↓ 历史命令（本机保存） · 标题栏拖动 · 右下角缩放</small></div><div className="nsh-console-actions"><button onClick={() => setOutput('')}>清屏</button><button onClick={onClose}>×</button></div></header>
+      <header onPointerDown={beginDrag} onPointerMove={drag} onPointerUp={endDrag} onPointerCancel={endDrag}><div><b>{uiText("⌨ NuttX NSH 控制台", "NuttX NSH Console")}</b><small>{transportLabel}{uiText(" · 兼容命令模式 · 回车执行 · ↑↓ 历史命令（本机保存） · 标题栏拖动 · 右下角缩放", " • Compatible command mode;")}</small></div><div className="nsh-console-actions"><button onClick={() => setOutput('')}>{uiText("清屏", "Clear")}</button><button onClick={onClose}>×</button></div></header>
       <div className="nsh-terminal" ref={terminalRef} onClick={() => {
         if (window.getSelection()?.isCollapsed !== false) inputRef.current?.focus();
       }}>
@@ -133,7 +134,7 @@ export default function NshCommandConsoleDialog({ onClose }: { onClose: () => vo
           if (event.key === 'ArrowUp') { event.preventDefault(); navigateHistory(-1); }
           if (event.key === 'ArrowDown') { event.preventDefault(); navigateHistory(1); }
           if (event.ctrlKey && event.key.toLowerCase() === 'l') { event.preventDefault(); setOutput(''); }
-        }} autoComplete="off" aria-label="NSH command" />{running && <span className="nsh-running">执行中…{queued > 0 ? ` 待执行 ${queued}` : ''}</span>}</div>
+        }} autoComplete="off" aria-label="NSH command" />{running && <span className="nsh-running">{uiText("执行中…", "Executing... ")}{queued > 0 ? uiText(" 待执行 {0}", " Pending {0}", queued) : ''}</span>}</div>
       </div>
       <span className="nsh-resize-corner" aria-hidden="true" />
     </section>

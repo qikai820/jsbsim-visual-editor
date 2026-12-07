@@ -2,7 +2,7 @@ import type { Node, Edge } from '@xyflow/react';
 
 export type ComponentType =
   | 'moving_platform' | 'scope' | 'fuselage' | 'wing' | 'htail' | 'vtail'
-  | 'engine' | 'propeller'
+  | 'engine' | 'propeller' | 'battery'
   | 'landing_gear' | 'fuel_tank' | 'point_mass'
   | 'inertia' | 'aero_coefficients' | 'environment'
   | 'system' | 'flight_control' | 'input' | 'output' | 'uavcan' | 'serial_hil' | 'serial_sensor' | 'pwm_capture' | 'mid360' | 'network_camera';
@@ -140,6 +140,46 @@ export interface ExprTable {
   breakpoints1: number[];
   breakpoints2: number[];
   breakpoints3: number[];
+}
+
+export interface AeroFactorTable {
+  name: string;
+  expression: ExprTable;
+}
+
+export interface PropellerAero {
+  diskDragCoefficient?: number;
+  groundEffect?: { maxCrossflowRatio?: number; tables: AeroFactorTable[] };
+}
+
+export interface CoaxialPair {
+  firstEngineId: string;
+  secondEngineId: string;
+  strength?: number;
+  maxFlowRatio?: number;
+  tables: AeroFactorTable[];
+  inline?: boolean;
+}
+
+export interface PropulsionBattery {
+  name?: string;
+  file?: string;
+  inline?: boolean;
+  capacityAh?: number;
+  emptyVoltageV?: number;
+  fullVoltageV?: number;
+  initialSoc?: number;
+  internalResistanceOhm?: number;
+  dischargeCRate?: number;
+}
+
+export interface AircraftProjectInfo {
+  name: string;
+  version: string;
+  release: string;
+  type?: 'fixed_wing' | 'helicopter' | 'multirotor';
+  coaxialPairs?: CoaxialPair[];
+  battery?: PropulsionBattery;
 }
 
 export interface ExprProduct {

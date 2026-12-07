@@ -1,4 +1,5 @@
 import { expressionShape } from '../../sim/runtimeParameters';
+import { useLanguage } from '../../i18n';
 import { useState, useCallback, useRef, useMemo, useEffect, Component, type ReactNode } from 'react';
 import {
   ReactFlow, Background, Controls, MiniMap,
@@ -23,14 +24,16 @@ import { BlockPropertyPanel } from './BlockPropertyPanel';
 import { layoutExpressionNodes } from '../../utils/expressionLayout';
 import ExpressionTextPanel from './ExpressionTextPanel';
 import { useExpressionModes } from './useExpressionModes';
+import { helpTopicForNode } from '../help/helpTopics';
+import { useComponentHelpMenu } from '../help/useComponentHelpMenu';
 import './expressionModes.css';
 
 const nodeTypes = { functionBlock: FunctionBlockNode, ...monitorNodeTypes };
 const edgeTypes = { smoothstep: withSignalMonitor(PlainSignalEdge), signal: withSignalMonitor(PlainSignalEdge), monitorBranch: MonitorBranch };
 
 // Error boundary
-class ExprErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; error: string }> {
-  constructor(props: { children: ReactNode }) {
+class ExprErrorBoundary extends Component<{ children: ReactNode; isZh: boolean }, { hasError: boolean; error: string }> {
+  constructor(props: { children: ReactNode; isZh: boolean }) {
     super(props);
     this.state = { hasError: false, error: '' };
   }
@@ -42,12 +45,12 @@ class ExprErrorBoundary extends Component<{ children: ReactNode }, { hasError: b
       return (
         <div className="expr-editor" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div style={{ textAlign: 'center', padding: 32 }}>
-            <p style={{ color: '#ef4444', fontSize: 14, marginBottom: 12 }}>⚠️ 表达式编辑器错误</p>
+            <p style={{ color: '#ef4444', fontSize: 14, marginBottom: 12 }}>{this.props.isZh ? '表达式编辑器错误' : 'Expression Editor Error'}</p>
             <p style={{ color: '#666', fontSize: 12, marginBottom: 16 }}>{this.state.error}</p>
             <button onClick={() => this.setState({ hasError: false, error: '' })}
               style={{ padding: '8px 20px', background: '#3b82f6', color: '#fff', border: 'none',
                 borderRadius: 6, cursor: 'pointer', fontSize: 13 }}>
-              重试
+              {this.props.isZh ? '重试' : 'Retry'}
             </button>
           </div>
         </div>
@@ -69,6 +72,9 @@ interface ExpressionEditorProps {
 }
 
 export default function ExpressionEditor({ expression, baselineExpression, monitorOwner, onChange, onLiveChange, onBack, propertySource, onOpenPropertySource }: ExpressionEditorProps) {
+  const { isZh } = useLanguage();
+  const tr = (zh: string, en: string) => isZh ? zh : en;
+  const { openHelpMenu, componentHelp } = useComponentHelpMenu();
   // Convert expression tree to graph (only once on mount)
   const initial = useMemo(() => {
     resetBlockIdCounter();
@@ -93,9 +99,9 @@ export default function ExpressionEditor({ expression, baselineExpression, monit
 
   const currentGraphExpression = useCallback((): ExprNode => {
     const tree = graphToTree(nodesRef.current, edgesRef.current, rootId);
-    if (!tree?.kind) throw new Error('画布没有连接到输出模块的有效表达式');
+    if (!tree?.kind) throw new Error(isZh ? '请将有效表达式连接到输出模块' : 'Connect a valid expression to the output block');
     return tree;
-  }, [rootId]);
+  }, [rootId, isZh]);
 
   const replaceCanvas = useCallback((tree: ExprNode) => {
     const graph = treeToGraph(tree, monitorOwner);
@@ -258,23 +264,24 @@ export default function ExpressionEditor({ expression, baselineExpression, monit
   const selectedExpr = selectedNode?.data?.exprNode as ExprNode | undefined;
 
   return (
-    <ExprErrorBoundary>
+    <ExprErrorBoundary isZh={isZh}>
     <ReactFlowProvider>
     <div className="expr-modal-overlay" onPointerDown={event => { if (event.target === event.currentTarget) handleBack(); }}>
     <div className="expr-editor" onClick={e => e.stopPropagation()}>
       {/* Top bar */}
       <div className="expr-editor-topbar">
-        <button className="expr-back-btn" onClick={handleBack}>← 返回</button>
-        <span className="expr-editor-title">📐 表达式编辑器</span>
+        <button className="expr-back-btn" onClick={handleBack}>{tr('← 返回', '← Back')}</button>
+        <span className="expr-editor-title">{tr('表达式编辑器', 'Expression Editor')}</span>
         <div style={{ display: 'flex', gap: 8 }}>
-          {mode === 'canvas' && <button className="expr-layout-btn" onClick={handleAutoLayout} title="按现有连线重新排列模块">⤢ 自动布局</button>}
-          {mode === 'canvas' && <button className="expr-fit-btn" onClick={handleFitView} title="适应视图">⊞ 居中</button>}
-          <button className="expr-apply-btn" onClick={handleApply}>✓ 应用</button>
+          {mode === 'canvas' && <button className="expr-layout-btn" onClick={handleAutoLayout}
+            title={tr('按现有连线重新排列模块', 'Arrange blocks by their connections')}>{tr('自动布局', 'Auto Layout')}</button>}
+          {mode === 'canvas' && <button className="expr-fit-btn" onClick={handleFitView}>{tr('适应视图', 'Fit View')}</button>}
+          <button className="expr-apply-btn" onClick={handleApply}>{tr('应用', 'Apply')}</button>
         </div>
       </div>
 
-      <div className="expr-mode-tabs" role="tablist" aria-label="表达式编辑方式">
-        {([['formula', '✎ 手写公式'], ['source', '⌘ XML 源码'], ['canvas', '▦ 画布']] as const).map(([value, label]) =>
+      <div className="expr-mode-tabs" role="tablist" aria-label={tr('表达式编辑方式', 'Expression Editing Mode')}>
+        {([['formula', tr('手写公式', 'Formula')], ['source', tr('XML 源码', 'XML Source')], ['canvas', tr('画布', 'Diagram')]] as const).map(([value, label]) =>
           <button key={value} type="button" role="tab" aria-selected={mode === value}
             className={mode === value ? 'active' : ''} onClick={() => switchMode(value)}>{label}</button>)}
       </div>
@@ -282,9 +289,10 @@ export default function ExpressionEditor({ expression, baselineExpression, monit
 
       {propertySource && onOpenPropertySource && (
         <div role="note" style={{ padding: '10px 16px', borderBottom: '1px solid #dbe3ef', fontSize: 12, color: '#475569' }}>
-          当前函数直接引用 <code>{propertySource.signal}</code>，计算公式位于「{propertySource.label}」。
+          {tr('当前函数引用', 'This function references')} <code>{propertySource.signal}</code>
+          {' · '}{tr('来源', 'Source')}: {propertySource.label}
           <button type="button" style={{ marginLeft: 12 }} onClick={() => onOpenPropertySource(propertySource.signal)}>
-            打开计算来源 →
+            {tr('打开计算来源 →', 'Open Source →')}
           </button>
         </div>
       )}
@@ -343,6 +351,10 @@ export default function ExpressionEditor({ expression, baselineExpression, monit
             edgeTypes={edgeTypes}
             onInit={(instance) => { rfInstance.current = instance; }}
             onNodeClick={onNodeClick}
+            onNodeContextMenu={(event, node) => {
+              const topic = helpTopicForNode(node);
+              if (topic) openHelpMenu(event, topic);
+            }}
             onPaneClick={onPaneClick}
             fitView
             deleteKeyCode={null}
@@ -370,15 +382,16 @@ export default function ExpressionEditor({ expression, baselineExpression, monit
             />
           ) : (
             <div className="expr-props-empty">
-              <p>选择一个模块查看属性</p>
+              <p>{tr('选择一个模块查看属性', 'Select a block to view its properties')}</p>
               <p className="expr-props-hint">
-                从左侧面板点击添加模块，<br />连接模块构建表达式树
+                {tr('从左侧添加模块并连线来构建表达式。', 'Add blocks from the left panel and connect them to build an expression.')}
               </p>
             </div>
           )}
         </div>
       </div> : <ExpressionTextPanel mode={mode} text={text} onChange={editText}
         fallbackExpression={expression} onSyncToCanvas={() => switchMode('canvas')} />}
+    {componentHelp}
     </div>
     </div>
     </ReactFlowProvider>

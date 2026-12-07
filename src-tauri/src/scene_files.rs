@@ -1,5 +1,6 @@
 //! Linux WebKit does not implement HTML directory upload. Use the native
 //! folder chooser and return a bounded, self-contained set of relative files.
+use crate::dialog_language::DialogLanguage;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use std::path::Path;
@@ -45,7 +46,7 @@ pub fn read_directory(root: &Path) -> Result<Vec<SceneSourceFile>, String> {
 }
 
 #[cfg(target_os = "linux")]
-pub async fn pick_directory(window: tauri::WebviewWindow) -> Result<Option<Vec<SceneSourceFile>>, String> {
+pub async fn pick_directory(window: tauri::WebviewWindow, language: DialogLanguage) -> Result<Option<Vec<SceneSourceFile>>, String> {
     use gtk::prelude::*;
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let parent = window.clone();
@@ -53,8 +54,8 @@ pub async fn pick_directory(window: tauri::WebviewWindow) -> Result<Option<Vec<S
         gtk::glib::MainContext::default().spawn_local(async move {
             let result = async {
                 let parent = parent.gtk_window().map_err(|e| e.to_string())?;
-                let dialog = gtk::FileChooserNative::new(Some("导入场景目录"), Some(&parent),
-                    gtk::FileChooserAction::SelectFolder, Some("导入目录"), Some("取消"));
+                let dialog = gtk::FileChooserNative::new(Some(language.text("导入场景目录", "Import scene folder")), Some(&parent),
+                    gtk::FileChooserAction::SelectFolder, Some(language.text("导入目录", "Import Folder")), Some(language.text("取消", "Cancel")));
                 dialog.set_modal(true);
                 let response = dialog.run_future().await;
                 let path = if response == gtk::ResponseType::Accept { dialog.filename() } else { None };
@@ -71,7 +72,7 @@ pub async fn pick_directory(window: tauri::WebviewWindow) -> Result<Option<Vec<S
 }
 
 #[cfg(not(target_os = "linux"))]
-pub async fn pick_directory(_window: tauri::WebviewWindow) -> Result<Option<Vec<SceneSourceFile>>, String> {
+pub async fn pick_directory(_window: tauri::WebviewWindow, language: DialogLanguage) -> Result<Option<Vec<SceneSourceFile>>, String> {
     Err("此平台请使用文件选择器导入场景".into())
 }
 

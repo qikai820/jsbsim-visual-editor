@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { invoke } from '@tauri-apps/api/core';
 import { aborted, delay, type Px4Connection } from '../px4/connection';
 import { view } from '../px4/protocol';
@@ -34,14 +35,14 @@ function assertTargetLink(owner: Owner, target: Target, link: Px4Connection, sig
   aborted(signal, link.signal);
   if (owner.getLink() !== link || link.expectedHost !== target.host || link.uid !== target.uid
     || link.target.system !== target.system || link.target.component !== target.component) {
-    throw Error('仿真机转发或飞控身份已变化');
+    throw Error(uiText("仿真机转发或飞控身份已变化", "Simulator forwarding or flight control identity changed."));
   }
 }
 
 function assertGroundLink(owner: Owner, target: Target, link: Px4Connection, signal: AbortSignal) {
   assertTargetLink(owner, target, link, signal);
   if (!link.alive || Date.now() - link.lastHeartbeat > 2000 || link.hilEnabled !== true || link.armed !== false) {
-    throw Error('需要新鲜的 HIL 心跳和上锁确认');
+    throw Error(uiText("需要新鲜的 HIL 心跳和上锁确认", "Need fresh HIL heartbeat and lock confirmation."));
   }
 }
 
@@ -81,7 +82,7 @@ async function waitForGround(owner: Owner, target: Target, signal: AbortSignal, 
         }) ?? (() => {});
       }
       if (link?.alive && Date.now() - link.lastHeartbeat < 2000) {
-        if (!waitingForLanding && link.armed === true) throw Error('飞控已解锁，停止 A/B 流程');
+        if (!waitingForLanding && link.armed === true) throw Error(uiText("飞控已解锁，停止 A/B 流程", "Flight unlocked, stop A/B process"));
         if (link.uid && link.uid !== '0') {
           if (waitingForLanding && link.armed !== false) {
             // LAND already took effect. Keep this recovery read-only while the FC is still armed.
@@ -110,21 +111,21 @@ async function waitForGround(owner: Owner, target: Target, signal: AbortSignal, 
       }
       await delay(300, signal);
     }
-    throw Error(pose ? '等待着陆、姿态或本地位置遥测恢复超时' : '等待飞控着陆上锁确认超时');
+    throw Error(pose ? uiText("等待着陆、姿态或本地位置遥测恢复超时", "Waiting for landing, attitude or local position telemetry recovery timeout") : uiText("等待飞控着陆上锁确认超时", "Waiting for flight landing lock to confirm timeout."));
   } finally { unsubscribe(); }
 }
 
 async function checkSimulator(target: Target, running: boolean) {
-  if (await invoke<string | null>('simulator_network_target_get') !== target.host) throw Error('仿真机网络目标已切换');
+  if (await invoke<string | null>('simulator_network_target_get') !== target.host) throw Error(uiText("仿真机网络目标已切换", "Simulator network target switched."));
   const status = await simGetStatus();
   if (!status.external || status.local || !status.connected || status.healthAgeMs == null || status.healthAgeMs >= 3000
     || status.state !== (running ? 'running' : 'stopped') || status.model?.toLowerCase() !== MODEL.toLowerCase()) {
-    throw Error(`请确认主实例 ${INSTANCE} 的 ${MODEL} 已${running ? '运行' : '停止'}`);
+    throw Error(uiText("请确认主实例 {0} 的 {1} 已{2}", "Please confirm the main example of {0} {1} already {2}", INSTANCE, MODEL, running ? '运行' : '停止'));
   }
   if (running) {
     const scene = await simInstanceSnapshot(INSTANCE);
     if (!scene || scene.state !== 'running' || (scene.age_ms ?? Infinity) >= 3000
-      || scene.model?.toLowerCase() !== MODEL.toLowerCase()) throw Error('主实例模型或视景状态未确认');
+      || scene.model?.toLowerCase() !== MODEL.toLowerCase()) throw Error(uiText("主实例模型或视景状态未确认", "Main instance model or view state not confirmed"));
   }
   return status;
 }
@@ -137,14 +138,14 @@ async function stopSimulatorAndSave(owner: Owner, target: Target, link: Px4Conne
   while (performance.now() < deadline) {
     await delay(500, signal);
     const status = await simGetStatus();
-    if (status.mcap?.writeFailed) throw Error('仿真记录写入失败');
+    if (status.mcap?.writeFailed) throw Error(uiText("仿真记录写入失败", "Simulation record writing failed"));
     if (status.state === 'stopped' && !status.mcap?.recording && !status.mcap?.stopping && !status.mcap?.writing
       && (!before.mcap || status.mcap)) {
       await checkSimulator(target, false);
       return;
     }
   }
-  throw Error('仿真停止或记录写完未确认');
+  throw Error(uiText("仿真停止或记录写完未确认", "Simulation stopped or records not confirmed"));
 }
 
 async function waitForReport(runId: number, seconds: number, target: Target, signal: AbortSignal) {
@@ -158,19 +159,19 @@ async function waitForReport(runId: number, seconds: number, target: Target, sig
         && snapshot.logs.some(item => item.level === 'info' && item.message === LAND_CONFIRMED);
       if (!confirmed && !waitingForLock) {
         const error = [...snapshot.logs].reverse().find(item => item.level === 'error');
-        throw Error(error?.message || snapshot.exitResult || '当前轮未确认降落完成');
+        throw Error(error?.message || snapshot.exitResult || uiText("当前轮未确认降落完成", "Current wheel does not confirm landing."));
       }
-      if (snapshot.binding?.hardwareUid !== target.uid || snapshot.binding.instance !== 1) throw Error('报告对应的飞控或实例已变化');
+      if (snapshot.binding?.hardwareUid !== target.uid || snapshot.binding.instance !== 1) throw Error(uiText("报告对应的飞控或实例已变化", "Report that the corresponding flight control or case has changed"));
       if (snapshot.archive?.state === 'ready') {
         const executionError = snapshot.outcome?.executionStatus === 'passed' || confirmed ? ''
           : snapshot.outcome?.reason || '本轮脚本未通过';
         return { reportId: snapshot.archive.id, waitingForLock, executionError };
       }
-      if (snapshot.archive?.state === 'failed' || !snapshot.archive) throw Error(snapshot.archive?.error || '测试报告未保存');
+      if (snapshot.archive?.state === 'failed' || !snapshot.archive) throw Error(snapshot.archive?.error || uiText("测试报告未保存", "Test report not saved"));
     }
     await delay(500, signal);
   }
-  throw Error('等待本轮结束及报告归档超时');
+  throw Error(uiText("等待本轮结束及报告归档超时", "Waiting for the end of the round and the filing of the report timed out"));
 }
 
 const logKey = (log: LogEntry) => `${log.id}:${log.time}`;
@@ -181,13 +182,13 @@ async function newFlightLog(owner: Owner, target: Target, previous: ReadonlySet<
     const link = await waitForGround(owner, target, signal, false, 10000);
     const additions = (await readLogs(link, () => {}, signal)).filter(log => !previous.has(logKey(log)));
     assertGroundLink(owner, target, link, signal);
-    if (additions.length > 1) throw Error('发现多份新增机载日志，无法唯一关联本轮测试');
+    if (additions.length > 1) throw Error(uiText("发现多份新增机载日志，无法唯一关联本轮测试", "Multiple new aircraft logs found, not only associated with current round tests"));
     const log = additions[0];
     if (candidate && log && log.size > 0 && candidate.size === log.size && logKey(candidate) === logKey(log)) return { link, log };
     candidate = log;
     await delay(700, signal);
   }
-  throw Error('未确认本轮机载日志已写完');
+  throw Error(uiText("未确认本轮机载日志已写完", "Unrecognised log of aircraft loaded"));
 }
 
 export function startAllocatorAb(height: number, owner: Owner) {
@@ -216,7 +217,7 @@ export function startAllocatorAb(height: number, owner: Owner) {
       await sideFlag(link, original, commandSignal);
       assertGroundLink(owner, target, link, commandSignal);
       const shell = owner.getShell();
-      if (!shell) throw Error('未取得飞控参数保存通道');
+      if (!shell) throw Error(uiText("未取得飞控参数保存通道", "Save channel without obtaining flight control parameters"));
       try { await shell.saveParameters(commandSignal); }
       finally { await shell.close(); }
       changed = false;
@@ -227,25 +228,25 @@ export function startAllocatorAb(height: number, owner: Owner) {
       const context = useFlightTestStore.getState().context;
       if (!initial?.alive || !initial.expectedHost || initial.armed !== false || initial.hilEnabled !== true
         || context?.instance !== 1 || !context.bidirectional || context.link !== initial) {
-        throw Error('分配器 A/B 需要主实例 01 和双向、上锁的 HIL 飞控连接');
+        throw Error(uiText("分配器 A/B 需要主实例 01 和双向、上锁的 HIL 飞控连接", "Distributor A/ B requires main example 01 and a two-way, locked HIL flight connection"));
       }
       await invoke('px4_firmware_reserve_for_test', { reserved: true });
       reserved = true;
       const uid = await readFlightControllerUid(initial, signal);
-      if (uid !== initial.uid || !initial.uid || initial.uid === '0') throw Error('未确认机载日志使用的飞控 UID');
+      if (uid !== initial.uid || !initial.uid || initial.uid === '0') throw Error(uiText("未确认机载日志使用的飞控 UID", "UID for not confirming aircraft logs"));
       target = { uid, host: initial.expectedHost, ...initial.target };
       await checkSimulator(target, true);
       let link = await waitForGround(owner, target, signal, true);
-      if ((await readParameter(link, 'SYS_HITL', signal)).value !== 1) throw Error('自动 A/B 测试需要 SYS_HITL=1');
-      if ((await readParameter(link, 'SDLOG_MODE', signal)).value !== 0) throw Error('独立的每轮 ULog 需要 SDLOG_MODE=0（解锁开始，上锁结束）');
+      if ((await readParameter(link, 'SYS_HITL', signal)).value !== 1) throw Error(uiText("自动 A/B 测试需要 SYS_HITL=1", "Automatic A/B test requires SYS_HITL=1"));
+      if ((await readParameter(link, 'SDLOG_MODE', signal)).value !== 0) throw Error(uiText("独立的每轮 ULog 需要 SDLOG_MODE=0（解锁开始，上锁结束）", "Each independent ULog round requires SDLOG_MODE=0 (lock unlocking starts, lock ends)"));
       original = (await readParameter(link, SIDE, signal)).value;
-      if (original !== 0 && original !== 1) throw Error(`${SIDE} 回读无效`);
+      if (original !== 0 && original !== 1) throw Error(uiText("{0} 回读无效", "{0}. Reread invalid.", SIDE));
 
       for (const side of [0, 1] as const) {
-        const label = side === 0 ? 'A 组 · 分配器关闭' : 'B 组 · 分配器开启';
+        const label = side === 0 ? uiText("A 组 · 分配器关闭", "Group A. Distributors off") : uiText("B 组 · 分配器开启", "Group B, the dispenser is on.");
         updateStatus(`${label}，正在准备起飞…`);
         await checkSimulator(target, true);
-        if ((await readParameter(link, 'COM_RC_IN_MODE', signal)).value !== 0) throw Error('矢量速率测试需要 RC 来源（COM_RC_IN_MODE=0）');
+        if ((await readParameter(link, 'COM_RC_IN_MODE', signal)).value !== 0) throw Error(uiText("矢量速率测试需要 RC 来源（COM_RC_IN_MODE=0）", "The vector rate test requires the RC source (COM_RC_IN_MODE=0)"));
         const baseline = new Set((await readLogs(link, () => {}, signal)).map(logKey));
         await sideFlag(link, side, signal);
         assertGroundLink(owner, target, link, signal);
@@ -263,7 +264,7 @@ export function startAllocatorAb(height: number, owner: Owner) {
         } else {
           link = await waitForGround(owner, target, signal, false);
         }
-        if (executionError) throw Error(`${executionError}。已确认同一飞控着陆上锁`);
+        if (executionError) throw Error(uiText("{0}。已确认同一飞控着陆上锁", "{0}. The same flight is confirmed to be locked.", executionError));
         updateStatus(`${label}，已着陆上锁，正在关闭仿真记录…`);
         await stopSimulatorAndSave(owner, target, link, signal);
 
@@ -292,7 +293,7 @@ export function startAllocatorAb(height: number, owner: Owner) {
         }
         assertGroundLink(owner, target, link, signal);
         if (!saved || saved.size !== log.size || saved.truncated || saved.parameters[SIDE] !== side) {
-          throw Error(`ULog #${log.id} 不完整或轮次参数不符，未进入重启阶段`);
+          throw Error(uiText("ULog #{0} 不完整或轮次参数不符，未进入重启阶段", "ULog #{0} incomplete or non-conformity of rotation parameters, not at restart stage", log.id));
         }
         owner.logSaved(saved, log);
         updateStatus(`${label}，报告和 ULog 已保存，正在确认重启条件…`,
@@ -306,12 +307,12 @@ export function startAllocatorAb(height: number, owner: Owner) {
         await rebootFlightController({ getLink: owner.getLink, signal, requireBootReset: true,
           progress: message => updateStatus(`${label}，${message}`) });
         const current = owner.getLink();
-        if (!current) throw Error('重启后飞控连接已变化');
+        if (!current) throw Error(uiText("重启后飞控连接已变化", "The flight connection changed after restarting"));
         assertGroundLink(owner, target, current, signal);
-        if ((await readParameter(current, 'SYS_HITL', signal)).value !== 1) throw Error('重启后的 SYS_HITL 不匹配');
+        if ((await readParameter(current, 'SYS_HITL', signal)).value !== 1) throw Error(uiText("重启后的 SYS_HITL 不匹配", "SYS_HITL after restart does not match"));
         rebootPending = false;
         if (side === 1) {
-          if ((await readParameter(current, SIDE, signal)).value !== original) throw Error(`最终重启后 ${SIDE} 回读与原值不一致`);
+          if ((await readParameter(current, SIDE, signal)).value !== original) throw Error(uiText("最终重启后 {0} 回读与原值不一致", "After final restart {0}, rereading does not match the original value.", SIDE));
           updateStatus('A/B 两轮报告和 ULog 已保存，飞控已重启并恢复原分配器配置。');
           break;
         }
@@ -322,7 +323,7 @@ export function startAllocatorAb(height: number, owner: Owner) {
         link = await waitForGround(owner, target, signal, true);
       }
     } catch (error) {
-      let message = signal.aborted ? '分配器 A/B 已终止' : describe(error);
+      let message = signal.aborted ? uiText("分配器 A/B 已终止", "Distributor A/B terminated") : describe(error);
       if (runId !== undefined) {
         try { await stopAllocatorAbRound(runId); }
         catch (stopError) { message += `。当前轮退出未确认：${describe(stopError)}`; }

@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -8,7 +9,7 @@ import {
 
 const downloadDirectory = () => localStorage.getItem('jsbsim-log-download-directory') || '~/Downloads/JSBSim-Logs';
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
-const formatSize = (size?: number | null) => size == null ? '大小未知' : size >= 1024 ** 2
+const formatSize = (size?: number | null) => size == null ? uiText('大小未知', 'Unknown Size') : size >= 1024 ** 2
   ? `${(size / 1024 ** 2).toFixed(1)} MiB` : size >= 1024 ? `${(size / 1024).toFixed(1)} KiB` : `${size} B`;
 const parseLogDate = (value?: string | number | null): Date | null => {
   if (value == null) return null;
@@ -17,7 +18,7 @@ const parseLogDate = (value?: string | number | null): Date | null => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 const formatDate = (value?: string | number | null) => {
-  if (value == null) return '日期未知';
+  if (value == null) return uiText('日期未知', 'Unknown Date');
   const date = parseLogDate(value);
   return date ? date.toLocaleString() : String(value);
 };
@@ -30,7 +31,7 @@ const formatDuration = (start: number, end: number) => {
   const minutes = Math.floor(seconds % 3600 / 60);
   return `${hours ? `${hours} 小时 ` : ''}${minutes} 分 ${seconds % 60} 秒`;
 };
-const formatCount = (count: number | null) => count == null ? '未提供' : count.toLocaleString();
+const formatCount = (count: number | null) => count == null ? uiText('未提供', 'Unavailable') : count.toLocaleString();
 const formatAverageFrequency = (count: number | null, startNs: number, endNs: number) => {
   const durationNs = endNs - startNs;
   if (count == null || !Number.isFinite(count) || !Number.isFinite(durationNs) || durationNs <= 0) return '—';
@@ -59,8 +60,8 @@ export default function LogCenter({ onClose }: { onClose: () => void }) {
   }, [downloadedLogs, pickedLogs]);
   const [selected, setSelected] = useState('');
   const [channelInstance, setChannelInstance] = useState('all');
-  const [remoteStatus, setRemoteStatus] = useState('正在读取仿真机日志…');
-  const [localStatus, setLocalStatus] = useState('正在读取本地日志…');
+  const [remoteStatus, setRemoteStatus] = useState<() => string>(() => () => uiText("正在读取仿真机日志…", "Reading simulator logs..."));
+  const [localStatus, setLocalStatus] = useState<() => string>(() => () => uiText("正在读取本地日志…", "Reading local logs..."));
   const [busy, setBusy] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<{ name: string; bytes: number; retries: number } | null>(null);
   const [expandedDays, setExpandedDays] = useState<Set<string>>(() => new Set());
@@ -122,20 +123,20 @@ export default function LogCenter({ onClose }: { onClose: () => void }) {
   }, []);
 
   const refreshRemote = async () => {
-    setRemoteStatus('正在读取仿真机日志…');
+    setRemoteStatus(() => () => uiText("正在读取仿真机日志…", "Reading Simulator Logs…"));
     try {
       const files = await ftpListLogs();
       infoCache.current.clear();
       setRemoteLogs(files);
-      setRemoteStatus(files.length ? `仿真机上有 ${files.length} 个 MCAP 日志` : '仿真机上没有 MCAP 日志');
-    } catch (error) { setRemoteStatus(`读取失败：${errorText(error)}`); }
+      setRemoteStatus(() => () => files.length ? uiText("仿真机上有 {0} 个 MCAP 日志", "MCAP logs on the simulator: {0}", files.length) : uiText("仿真机上没有 MCAP 日志", "No MCAP logs on the simulator"));
+    } catch (error) { setRemoteStatus(() => () => uiText("读取失败：{0}", "Read failed: {0}", errorText(error))); }
   };
   const refreshLocal = async () => {
     try {
       const logs = await listDownloadedMcapLogs(downloadDirectory());
       setDownloadedLogs(logs);
-      setLocalStatus(logs.length ? `下载目录中有 ${logs.length} 个 MCAP 日志` : '下载目录中没有 MCAP 日志');
-    } catch (error) { setLocalStatus(`读取本地失败：${errorText(error)}`); }
+      setLocalStatus(() => () => logs.length ? uiText("下载目录中有 {0} 个 MCAP 日志", "MCAP logs in the download folder: {0}", logs.length) : uiText("下载目录中没有 MCAP 日志", "No MCAP logs in the download folder"));
+    } catch (error) { setLocalStatus(() => () => uiText("读取本地失败：{0}", "Could not read local logs: {0}", errorText(error))); }
   };
   useEffect(() => { void refreshRemote(); void refreshLocal(); }, []);
   useEffect(() => {
@@ -187,37 +188,37 @@ export default function LogCenter({ onClose }: { onClose: () => void }) {
       const log = await pickPlotJugglerLog();
       if (!log) return;
       rememberLocal(log);
-      setLocalStatus(`正在用 PlotJuggler 打开 ${log.name}…`);
+      setLocalStatus(() => () => uiText("正在用 PlotJuggler 打开 {0}…", "Opening {0} in PlotJuggler\u2026", log.name));
       await openPlotJugglerLog(log.path);
-      setLocalStatus(`已启动 PlotJuggler 加载 ${log.name}`);
-    } catch (error) { setLocalStatus(`打开失败：${errorText(error)}`); }
+      setLocalStatus(() => () => uiText("已启动 PlotJuggler 加载 {0}", "Started PlotJuggler to load {0}", log.name));
+    } catch (error) { setLocalStatus(() => () => uiText("打开失败：{0}", "Could not open the log: {0}", errorText(error))); }
     finally { setBusy(false); }
   };
   const downloadRemote = async (name: string, open: boolean) => {
     if (busy) return;
     setBusy(true); setSelected(name);
     setDownloadProgress({ name, bytes: 0, retries: 0 });
-    setRemoteStatus(`正在下载 ${name}…`);
+    setRemoteStatus(() => () => uiText("正在下载 {0}…", "Downloading {0}\u2026", name));
     try {
       const result = await ftpDownloadLog(name, downloadDirectory(), remoteLogs.find(log => log.name === name)?.size, open);
       const log: LocalMcapLog = { path: result.path, name: result.path.split('/').pop() || name,
         size: result.size, modified: Date.now() };
       setDownloadedLogs(current => [log, ...current.filter(item => item.path !== log.path)]);
       if (open) {
-        setRemoteStatus(`正在用 PlotJuggler 打开 ${log.name}…`);
+        setRemoteStatus(() => () => uiText("正在用 PlotJuggler 打开 {0}…", "Opening {0} in PlotJuggler\u2026", log.name));
         await openPlotJugglerLog(result.path);
-        setRemoteStatus(`已启动 PlotJuggler 加载 ${log.name}`);
-      } else setRemoteStatus(result.hasMcapMarkers ? `已下载到 ${result.path}` : `已下载原始文件到 ${result.path}；MCAP 文件头或文件尾无效，无法用 PlotJuggler 查看`);
-    } catch (error) { setRemoteStatus(`${open ? '打开失败' : '下载失败'}：${errorText(error)}`); }
+        setRemoteStatus(() => () => uiText("已启动 PlotJuggler 加载 {0}", "Started PlotJuggler to load {0}", log.name));
+      } else setRemoteStatus(() => () => result.hasMcapMarkers ? uiText("已下载到 {0}", "Downloaded to {0}", result.path) : uiText("已下载原始文件到 {0}；MCAP 文件头或文件尾无效，无法用 PlotJuggler 查看", "Downloaded to {0}. PlotJuggler cannot open it because its MCAP header or footer is invalid.", result.path));
+    } catch (error) { setRemoteStatus(() => () => open ? uiText("打开失败：{0}", "Could not open the log: {0}", errorText(error)) : uiText("下载失败：{0}", "Download failed: {0}", errorText(error))); }
     finally { setDownloadProgress(null); setBusy(false); }
   };
   const viewLocal = async (path: string) => {
     if (busy) return;
     const log = localLogs.find(item => item.path === path);
     if (!log) return;
-    setBusy(true); setLocalStatus(`正在用 PlotJuggler 打开 ${log.name}…`);
-    try { await openPlotJugglerLog(log.path); setLocalStatus(`已启动 PlotJuggler 加载 ${log.name}`); }
-    catch (error) { setLocalStatus(`打开失败：${errorText(error)}`); }
+    setBusy(true); setLocalStatus(() => () => uiText("正在用 PlotJuggler 打开 {0}…", "Opening {0} in PlotJuggler\u2026", log.name));
+    try { await openPlotJugglerLog(log.path); setLocalStatus(() => () => uiText("已启动 PlotJuggler 加载 {0}", "Started PlotJuggler to load {0}", log.name)); }
+    catch (error) { setLocalStatus(() => () => uiText("打开失败：{0}", "Could not open the log: {0}", errorText(error))); }
     finally { setBusy(false); }
   };
   const viewSelected = async () => {
@@ -226,15 +227,15 @@ export default function LogCenter({ onClose }: { onClose: () => void }) {
     else await viewLocal(selected);
   };
   const deleteRemote = async () => {
-    if (!selected || tab !== 'remote' || busy || !window.confirm(`确定删除仿真机日志 ${selected}？此操作不可恢复。`)) return;
+    if (!selected || tab !== 'remote' || busy || !window.confirm(uiText("确定删除仿真机日志 {0}？此操作不可恢复。", "Determines that delete simulation log {0}? This operation cannot be restored.", selected))) return;
     setBusy(true);
     try {
       const removed = selected;
       await ftpDeleteLog(removed);
       setSelected('');
       await refreshRemote();
-      setRemoteStatus(`已删除 ${removed}`);
-    } catch (error) { setRemoteStatus(`删除失败：${errorText(error)}`); }
+      setRemoteStatus(() => () => uiText("已删除 {0}", "Deleted {0}", removed));
+    } catch (error) { setRemoteStatus(() => () => uiText("删除失败：{0}", "Could not delete the log: {0}", errorText(error))); }
     finally { setBusy(false); }
   };
 
@@ -247,7 +248,7 @@ export default function LogCenter({ onClose }: { onClose: () => void }) {
       const parsedDate = parseLogDate(item.modified);
       const day = tab === 'remote' && /^\d{4}-\d{2}-\d{2}\//.test(item.name)
         ? item.name.slice(0, 10) : parsedDate
-          ? parsedDate.toLocaleDateString('en-CA') : '日期未知';
+          ? parsedDate.toLocaleDateString('en-CA') : uiText('日期未知', 'Unknown Date');
       if (!byDay.has(day)) byDay.set(day, []);
       byDay.get(day)!.push(item);
     }
@@ -270,7 +271,7 @@ export default function LogCenter({ onClose }: { onClose: () => void }) {
     ? Math.min(100, Math.floor(downloadProgress.bytes / totalBytes * 100)) : null;
   const displayedStatus = downloadProgress
     ? `${downloadProgress.retries ? `重新下载（第 ${downloadProgress.retries + 1} 次）` : '正在下载'} ${downloadProgress.name.split('/').pop()}：${formatSize(downloadProgress.bytes)}${totalBytes ? ` / ${formatSize(totalBytes)}（${progressPercent}%）` : ''}`
-    : tab === 'remote' ? remoteStatus : localStatus;
+    : tab === 'remote' ? remoteStatus() : localStatus();
   const errorStatus = /^(打开失败|下载失败|下载或打开失败|读取失败|读取本地失败|删除失败)：/.test(displayedStatus) || displayedStatus.includes('MCAP 文件头或文件尾无效') ? displayedStatus : null;
   const toggleDay = (day: string) => setExpandedDays(currentDays => {
     const next = new Set(currentDays);
@@ -282,87 +283,86 @@ export default function LogCenter({ onClose }: { onClose: () => void }) {
 
   return createPortal(<div className="log-center-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) closeCenter(); }}>
     <div className="log-center" ref={windowRef} style={windowRect ? { position: 'fixed', ...windowRect } : undefined}
-      role="dialog" aria-label="日志中心">
+      role="dialog" aria-label={uiText("日志中心", "Log Center")}>
     <header className="log-center-head" onPointerDown={event => beginWindowGesture(event, 'drag')}
       onPointerMove={updateWindowGesture} onPointerUp={endWindowGesture} onPointerCancel={endWindowGesture}>
-      <div><span className="log-center-mark">▥</span><strong>日志中心</strong><small>MCAP 日志管理与 PlotJuggler 查看 · 拖动标题栏移动，右下角缩放</small></div>
-      <button className="log-center-close" onClick={closeCenter} disabled={busy} aria-label="关闭">×</button>
+      <div><span className="log-center-mark">▥</span><strong>{uiText("日志中心", "Log Center")}</strong><small>{uiText("MCAP 日志管理与 PlotJuggler 查看 · 拖动标题栏移动，右下角缩放", "Browse MCAP logs and open them in PlotJuggler. Drag the title bar to move or the bottom-right corner to resize.")}</small></div>
+      <button className="log-center-close" onClick={closeCenter} disabled={busy} aria-label={uiText("关闭", "Close")}>×</button>
     </header>
     <div className="log-center-actions">
-        <button onClick={() => void openLocal()} disabled={busy}>＋ 打开本地 MCAP</button>
-        <button onClick={() => void (tab === 'remote' ? refreshRemote() : refreshLocal())} disabled={busy}>↻ 刷新{tab === 'remote' ? '仿真机' : '本地'}</button>
-        {current && <button onClick={() => void viewSelected()} disabled={busy}>📈 PlotJuggler 查看</button>}
-        {tab === 'remote' && current && <button onClick={() => void downloadRemote(selected, false)} disabled={busy}>↓ 下载</button>}
-        {tab === 'remote' && current && <button className="danger" onClick={() => void deleteRemote()} disabled={busy}>删除</button>}
+        <button onClick={() => void openLocal()} disabled={busy}>{uiText("＋ 打开本地 MCAP", "+ Open Local MMAP")}</button>
+        <button onClick={() => void (tab === 'remote' ? refreshRemote() : refreshLocal())} disabled={busy}>{uiText("↻ 刷新", "Refresh ")}{tab === 'remote' ? uiText("仿真机", "Simulator") : uiText("本地", "Local")}</button>
+        {current && <button onClick={() => void viewSelected()} disabled={busy}>{uiText("📈 PlotJuggler 查看", "Plot Juggler View")}</button>}
+        {tab === 'remote' && current && <button onClick={() => void downloadRemote(selected, false)} disabled={busy}>{uiText("↓ 下载", "Download")}</button>}
+        {tab === 'remote' && current && <button className="danger" onClick={() => void deleteRemote()} disabled={busy}>{uiText("删除", "Delete")}</button>}
     </div>
     <div className="log-center-tabs">
-      <button className={tab === 'remote' ? 'active' : ''} onClick={() => { setTab('remote'); setSelected(''); }}>🛰 仿真机日志 <b>{remoteLogs.length}</b></button>
-      <button className={tab === 'local' ? 'active' : ''} onClick={() => { setTab('local'); setSelected(''); void refreshLocal(); }}>💻 本地日志 <b>{localLogs.length}</b></button>
+      <button className={tab === 'remote' ? 'active' : ''} onClick={() => { setTab('remote'); setSelected(''); }}>{uiText("🛰 仿真机日志 ", "Simulator Logs ")}<b>{remoteLogs.length}</b></button>
+      <button className={tab === 'local' ? 'active' : ''} onClick={() => { setTab('local'); setSelected(''); void refreshLocal(); }}>{uiText("💻 本地日志 ", "Local Log ")}<b>{localLogs.length}</b></button>
       <span>{displayedStatus}</span>
     </div>
     <main className="log-center-body">
       <aside className="log-file-panel">
-        <div className="log-panel-title">日志文件</div>
-        {items.length === 0 ? <div className="log-empty">暂无日志</div> : groups.map(([day, files]) => <div className="log-day-group" key={day}>
+        <div className="log-panel-title">{uiText("日志文件", "Log File")}</div>
+        {items.length === 0 ? <div className="log-empty">{uiText("暂无日志", "No log for now.")}</div> : groups.map(([day, files]) => <div className="log-day-group" key={day}>
           <button className="log-day-title" onClick={() => toggleDay(day)} aria-expanded={expandedDays.has(day)}><span className="log-day-arrow">{expandedDays.has(day) ? '▼' : '▶'}</span><span>{expandedDays.has(day) ? '📂' : '📁'}</span><strong>{day}</strong><small>{files.length}</small></button>
           {expandedDays.has(day) && files.map(file => <button key={file.key} className={selected === file.key ? 'selected' : ''}
             onClick={() => setSelected(file.key)} onDoubleClick={() => { if (tab === 'remote') void downloadRemote(file.key, true); else void viewLocal(file.key); }}
-            title="双击用 PlotJuggler 查看"><span>◫</span><div><strong>{file.name.split('/').pop()}</strong><small>{formatDate(file.modified)} · {formatSize(file.size)}</small></div></button>)}
+            title={uiText("双击用 PlotJuggler 查看", "Double-click to view with Plot Juggler")}><span>◫</span><div><strong>{file.name.split('/').pop()}</strong><small>{formatDate(file.modified)} · {formatSize(file.size)}</small></div></button>)}
         </div>)}
       </aside>
       <section className="log-plot-panel">
-        <div className="log-plot-toolbar"><strong>{tab === 'remote' && current ? 'MCAP 信息' : '日志查看'}</strong></div>
+        <div className="log-plot-toolbar"><strong>{tab === 'remote' && current ? uiText("MCAP 信息", "CMAP Information") : uiText("日志查看", "Log View")}</strong></div>
         {tab === 'remote' && current && !downloadProgress && (mcapInfo || infoLoading || infoError) ?
           <div className="log-mcap-info">
             <strong className="log-mcap-name">{current.name.split('/').pop()}</strong>
-            {infoLoading ? <p>正在从仿真机读取 MCAP 信息…</p> : infoError ?
-              <div className="log-open-error" role="alert">信息读取失败：{infoError}</div> : mcapInfo && <>
-                <div className="log-mcap-range">仿真时间 {formatMcapTime(mcapInfo.startNs)} — {formatMcapTime(mcapInfo.endNs)}</div>
+            {infoLoading ? <p>{uiText("正在从仿真机读取 MCAP 信息…", "Reading MMAP information from a simulator...")}</p> : infoError ?
+              <div className="log-open-error" role="alert">{uiText("信息读取失败：", "Can not open message ")}{infoError}</div> : mcapInfo && <>
+                <div className="log-mcap-range">{uiText("仿真时间 ", "Simulate Time ")}{formatMcapTime(mcapInfo.startNs)} — {formatMcapTime(mcapInfo.endNs)}</div>
                 <div className="log-mcap-metrics">
-                  <div><small>记录时长</small><strong>{formatDuration(mcapInfo.startNs, mcapInfo.endNs)}</strong></div>
-                  <div><small>消息总数</small><strong>{formatCount(mcapInfo.messageCount)}</strong></div>
-                  <div><small>通道</small><strong>{mcapInfo.channels.length}</strong></div>
+                  <div><small>{uiText("记录时长", "Record duration")}</small><strong>{formatDuration(mcapInfo.startNs, mcapInfo.endNs)}</strong></div>
+                  <div><small>{uiText("消息总数", "Total number of messages")}</small><strong>{formatCount(mcapInfo.messageCount)}</strong></div>
+                  <div><small>{uiText("通道", "Channels")}</small><strong>{mcapInfo.channels.length}</strong></div>
                 </div>
-                <div className="log-mcap-channels-head"><h3>通道详情</h3><label>实例
-                  <select value={visibleChannelInstance} onChange={event => setChannelInstance(event.target.value)}>
-                    <option value="all">全部</option>
+                <div className="log-mcap-channels-head"><h3>{uiText("通道详情", "Channel Details")}</h3><label>{uiText("实例", "Instance ")}<select value={visibleChannelInstance} onChange={event => setChannelInstance(event.target.value)}>
+                    <option value="all">{uiText("全部", "All")}</option>
                     {channelInstanceIds.map(id => <option key={id} value={id}>{id}</option>)}
                   </select>
                 </label></div>
-                <div className="log-mcap-table"><table><thead><tr><th>实例</th><th>Topic</th><th>编码</th><th>消息数</th><th>平均频率</th></tr></thead>
+                <div className="log-mcap-table"><table><thead><tr><th>{uiText("实例", "Instance")}</th><th>Topic</th><th>{uiText("编码", "Encoded")}</th><th>{uiText("消息数", "Messages")}</th><th>{uiText("平均频率", "Average frequency")}</th></tr></thead>
                   <tbody>{visibleChannels.map(channel => {
                     const id = channel.topic.match(/^\/(0[1-8])\/jsbsim(?:\/|$)/)?.[1];
-                    return <tr key={channel.topic}><td>{id || '共享/旧版'}</td><td>{channel.topic}</td><td>{channel.encoding}</td><td>{formatCount(channel.messageCount)}</td><td>{formatAverageFrequency(channel.messageCount, mcapInfo.startNs, mcapInfo.endNs)}</td></tr>;
+                    return <tr key={channel.topic}><td>{id || uiText("共享/旧版", "Shared/old version")}</td><td>{channel.topic}</td><td>{channel.encoding}</td><td>{formatCount(channel.messageCount)}</td><td>{formatAverageFrequency(channel.messageCount, mcapInfo.startNs, mcapInfo.endNs)}</td></tr>;
                   })}</tbody>
                 </table></div>
-                <p>平均频率 = 通道消息数 ÷ 整段日志的仿真时长；间歇通道包含未发送的时间。</p>
-                {mcapInfo.statisticsSource === 'chunk-scan' && <p>此旧日志没有 Statistics；准确消息数需扫描并解压全部 Chunk。</p>}
+                <p>{uiText("平均频率 = 通道消息数 ÷ 整段日志的仿真时长；间歇通道包含未发送的时间。", "Average rate is the channel message count divided by the full simulation duration. Inactive periods count for intermittent channels.")}</p>
+                {mcapInfo.statisticsSource === 'chunk-scan' && <p>{uiText("此旧日志没有 Statistics；准确消息数需扫描并解压全部 Chunk。", "This old log does not have Statistics; accurate messages need to be scanned and depressed all Chink.")}</p>}
               </>}
-            <button className="log-open-plotjuggler" onClick={() => void viewSelected()} disabled={busy}>📈 用 PlotJuggler 查看</button>
-          </div> : <div className="log-plot-empty"><div className="log-wave">⌁⌁⌁</div><strong>{current?.name.split('/').pop() || '选择一个 MCAP 日志'}</strong>
-          <span>{downloadProgress ? `下载中：${formatSize(downloadProgress.bytes)}${totalBytes ? ` / ${formatSize(totalBytes)}` : ''}` : tab === 'remote' ? '选择仿真机日志后，在 PlotJuggler 中查看曲线' : '选择本地日志后，在 PlotJuggler 中查看曲线'}</span>
+            <button className="log-open-plotjuggler" onClick={() => void viewSelected()} disabled={busy}>{uiText("📈 用 PlotJuggler 查看", "Open in PlotJuggler")}</button>
+          </div> : <div className="log-plot-empty"><div className="log-wave">⌁⌁⌁</div><strong>{current?.name.split('/').pop() || uiText("选择一个 MCAP 日志", "Select a MMAP log")}</strong>
+          <span>{downloadProgress ? uiText("下载中：{0}{1}", "Downloading: {0} {1}", formatSize(downloadProgress.bytes), totalBytes ? ` / ${formatSize(totalBytes)}` : '') : tab === 'remote' ? uiText("选择仿真机日志后，在 PlotJuggler 中查看曲线", "View curves in PlotJugler after selecting a simulation log") : uiText("选择本地日志后，在 PlotJuggler 中查看曲线", "View curves in PlotJugler after selecting a local log")}</span>
           {downloadProgress && progressPercent !== null && <div className="log-download-progress"><i style={{ width: `${progressPercent}%` }} /></div>}
           {!downloadProgress && errorStatus && <div className="log-open-error" role="alert">{errorStatus}</div>}
-          {current && <button className="log-open-plotjuggler" onClick={() => void viewSelected()} disabled={busy}>📈 用 PlotJuggler 查看</button>}
+          {current && <button className="log-open-plotjuggler" onClick={() => void viewSelected()} disabled={busy}>{uiText("📈 用 PlotJuggler 查看", "Open in PlotJuggler")}</button>}
         </div>}
       </section>
       <aside className="log-detail-panel">
-        <div className="log-panel-title">日志信息</div>
-        <dl><dt>来源</dt><dd>{current ? tab === 'remote' ? 'NuttX 仿真机' : '本地文件' : '—'}</dd>
-          <dt>格式</dt><dd>{current ? 'MCAP' : '—'}</dd>
-          <dt>文件</dt><dd>{current?.name || '—'}</dd>
-          {current && <><dt>日期</dt><dd>{formatDate(current.modified)}</dd><dt>大小</dt><dd>{formatSize(current.size)}</dd></>}
+        <div className="log-panel-title">{uiText("日志信息", "Log Information")}</div>
+        <dl><dt>{uiText("来源", "Source")}</dt><dd>{current ? tab === 'remote' ? uiText("NuttX 仿真机", "NuttX simulator") : uiText("本地文件", "Local File") : '—'}</dd>
+          <dt>{uiText("格式", "Format")}</dt><dd>{current ? 'MCAP' : '—'}</dd>
+          <dt>{uiText("文件", "File")}</dt><dd>{current?.name || '—'}</dd>
+          {current && <><dt>{uiText("日期", "Date")}</dt><dd>{formatDate(current.modified)}</dd><dt>{uiText("大小", "Size")}</dt><dd>{formatSize(current.size)}</dd></>}
           {tab === 'remote' && current && mcapInfo && <>
             <dt>Profile</dt><dd>{mcapInfo.profile || '—'}</dd>
             <dt>Library</dt><dd>{mcapInfo.library || '—'}</dd>
-            <dt>压缩</dt><dd>{mcapInfo.compression || '无'}</dd>
+            <dt>{uiText("压缩", "Compression")}</dt><dd>{mcapInfo.compression || uiText("无", "None")}</dd>
             <dt>Chunk</dt><dd>{mcapInfo.chunkCount}</dd>
-            <dt>统计来源</dt><dd>{mcapInfo.statisticsSource === 'summary' ? 'MCAP Summary' : '板端轻量扫描'}</dd>
+            <dt>{uiText("统计来源", "Statistical sources")}</dt><dd>{mcapInfo.statisticsSource === 'summary' ? 'MCAP Summary' : uiText("板端轻量扫描", "Light Scan of Board End")}</dd>
           </>}
         </dl>
       </aside>
     </main>
-    <div className="log-center-resize-handle" role="separator" aria-label="调整日志中心窗口大小"
+    <div className="log-center-resize-handle" role="separator" aria-label={uiText("调整日志中心窗口大小", "Resize Log Center")}
       onPointerDown={event => beginWindowGesture(event, 'resize')} onPointerMove={updateWindowGesture}
       onPointerUp={endWindowGesture} onPointerCancel={endWindowGesture} />
     </div>

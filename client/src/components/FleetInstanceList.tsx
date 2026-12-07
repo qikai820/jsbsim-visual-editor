@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { SimInstanceSummary } from '../utils/tauriApi';
@@ -52,8 +53,8 @@ function MiniHud({ id, item, fresh }: { id: string; item: SimInstanceSummary | n
   const heading = attitudeValid && typeof yaw === 'number' && Number.isFinite(yaw)
     ? `${String(Math.round(((yaw % 360) + 360) % 360)).padStart(3, '0')}°` : '---';
   const label = attitudeValid
-    ? `实例 ${id} 姿态：Roll ${roll!.toFixed(1)}°，Pitch ${pitch!.toFixed(1)}°，航向 ${heading}`
-    : `实例 ${id} 暂无新鲜姿态数据`;
+    ? uiText("实例 {0} 姿态：Roll {1}°，Pitch {2}°，航向 {3}", "Instance {0} Posture: Roll {1}°, Pitch {2}°, heading {3}", id, roll!.toFixed(1), pitch!.toFixed(1), heading)
+    : uiText("实例 {0} 暂无新鲜姿态数据", "Instance {0} No fresh attitude data available", id);
   return <svg className={`fleet-mini-hud${attitudeValid ? '' : ' offline'}`} viewBox="0 0 56 56"
       role="img" aria-label={label}>
     <defs><clipPath id={clipId}><rect x="1" y="1" width="54" height="54" rx="7" /></clipPath></defs>
@@ -75,14 +76,14 @@ function MiniHud({ id, item, fresh }: { id: string; item: SimInstanceSummary | n
 
 function instanceState(item: SimInstanceSummary | null, connected: boolean) {
   const age = item?.age_ms ?? Infinity;
-  if (!item) return { name: '待接入', dot: 'offline', fresh: false };
-  if (!connected || age >= DISCONNECTED_MS) return { name: '未连接', dot: 'offline', fresh: false };
-  if (age >= FRESH_MS) return { name: '遥测延迟', dot: 'delayed', fresh: false };
-  if (item.state === 'fault') return { name: '故障', dot: 'fault', fresh: true };
-  if (item.state === 'paused') return { name: '已暂停', dot: 'paused', fresh: true };
-  if (item.state === 'stopped') return { name: '已停止', dot: 'offline', fresh: true };
-  if (item.state === 'running') return { name: '运行中', dot: 'running', fresh: true };
-  return { name: item.state || '待更新', dot: 'offline', fresh: true };
+  if (!item) return { name: uiText('待接入', 'Awaiting Connection'), dot: 'offline', fresh: false };
+  if (!connected || age >= DISCONNECTED_MS) return { name: uiText('未连接', 'Disconnected'), dot: 'offline', fresh: false };
+  if (age >= FRESH_MS) return { name: uiText('遥测延迟', 'Telemetry Delayed'), dot: 'delayed', fresh: false };
+  if (item.state === 'fault') return { name: uiText('故障', 'Fault'), dot: 'fault', fresh: true };
+  if (item.state === 'paused') return { name: uiText('已暂停', 'Paused'), dot: 'paused', fresh: true };
+  if (item.state === 'stopped') return { name: uiText('已停止', 'Stopped'), dot: 'offline', fresh: true };
+  if (item.state === 'running') return { name: uiText('运行中', 'Running'), dot: 'running', fresh: true };
+  return { name: item.state || uiText('待更新', "Awaiting update"), dot: 'offline', fresh: true };
 }
 
 function Metric({ field, item, values, fresh }: {
@@ -93,7 +94,7 @@ function Metric({ field, item, values, fresh }: {
   const label = fleetFieldLabel(field);
   const value = fleetFieldValue(field, fresh ? item : null, values);
   const title = field.kind === 'property' ? field.path : field.key === 'realtime_factor'
-    ? `实时倍率（板端仿真时间 ÷ 单调时间，近 1–3 秒）：${value}` : `${label} ${value}`;
+    ? uiText("实时倍率（板端仿真时间 ÷ 单调时间，近 1–3 秒）：{0}", "Real-time factor (simulator time divided by monotonic time over the last 1–3 s): {0}", value) : `${label} ${value}`;
   return <span className="fleet-list-metric" title={title}>
     {icon && <FleetIcon name={icon as IconName} />}
     <small>{label}</small><b>{value}</b>
@@ -190,19 +191,19 @@ export default function FleetInstanceList({ slots, summaries, fallback, connecte
     const slots = Math.min(3 - draftFields.length % 3, MAX_FLEET_LIST_FIELDS - draftFields.length);
     const available = BUILTIN_FLEET_FIELDS.filter(option => !draftFields.some(field =>
       field.kind === 'builtin' && field.key === option.key)).slice(0, slots);
-    if (!available.length) { setError('可添加自定义数值属性。'); return; }
+    if (!available.length) { setError(uiText("可添加自定义数值属性。", "You can add a custom numerical attribute.")); return; }
     setDraftFields(current => [...current, ...available.slice(0, MAX_FLEET_LIST_FIELDS - current.length)
       .map(option => ({ kind: 'builtin' as const, key: option.key }))]);
     setError('');
   };
   const addCustom = () => {
     const path = canonicalFleetPropertyPath(customPath);
-    if (!path) { setError('请输入 /jsbsim/ 开头的数值属性路径。'); return; }
+    if (!path) { setError(uiText("请输入 /jsbsim/ 开头的数值属性路径。", "Please enter a numerical attribute path for the beginning of /jsbsim/.")); return; }
     if (draftFields.some(field => field.kind === 'property' && field.path === path)) {
-      setError('这个属性已在列表中。'); return;
+      setError(uiText("这个属性已在列表中。", "This attribute is already in the list.")); return;
     }
-    if (draftFields.length >= MAX_FLEET_LIST_FIELDS) { setError(`最多显示 ${MAX_FLEET_LIST_FIELDS} 项。`); return; }
-    const label = customLabel.trim() || path.split('/').pop() || '属性';
+    if (draftFields.length >= MAX_FLEET_LIST_FIELDS) { setError(uiText("最多显示 {0} 项。", "A maximum of {0} items is shown.", MAX_FLEET_LIST_FIELDS)); return; }
+    const label = customLabel.trim() || path.split('/').pop() || uiText("属性", "Properties");
     setDraftFields(current => [...current, { kind: 'property', path,
       label: label.slice(0, 24), unit: customUnit.trim().slice(0, 12), digits: customDigits }]);
     setCustomPath(''); setCustomLabel(''); setCustomUnit(''); setError('');
@@ -233,7 +234,7 @@ export default function FleetInstanceList({ slots, summaries, fallback, connecte
     const next = normalizeFleetListFields(draftFields);
     const display = { fields: next, columnGap: normalizeFleetColumnGap(draftColumnGap) };
     try { localStorage.setItem(FLEET_LIST_DISPLAY_KEY, JSON.stringify(display)); }
-    catch { setError('本机无法保存显示设置，请检查本地存储权限。'); return; }
+    catch { setError(uiText("本机无法保存显示设置，请检查本地存储权限。", "This machine cannot save the display settings. Please check local storage privileges.")); return; }
     setSavedDisplay(display);
     closeEditor();
   };
@@ -268,19 +269,19 @@ export default function FleetInstanceList({ slots, summaries, fallback, connecte
 
   return <>
     <div className="multi-sim-section-title fleet-list-title">
-      <div><h2>实例</h2><small>{ids.length}/{MAX_FLEET_SLOTS} 槽位</small></div>
-      <div className="fleet-list-actions" role="group" aria-label="槽位操作">
+      <div><h2>{uiText("实例", "Instance")}</h2><small>{ids.length}/{MAX_FLEET_SLOTS}{uiText(" 槽位", " Slot")}</small></div>
+      <div className="fleet-list-actions" role="group" aria-label={uiText("槽位操作", "Slot Operations")}>
         <button type="button" className="fleet-list-action add" onClick={onAddSlot}
-          disabled={ids.length >= MAX_FLEET_SLOTS} aria-label="添加槽位" title={ids.length >= MAX_FLEET_SLOTS ? '最多 32 个槽位' : '添加槽位'}><SlotActionIcon name="add" /></button>
+          disabled={ids.length >= MAX_FLEET_SLOTS} aria-label={uiText("添加槽位", "Add Slot")} title={ids.length >= MAX_FLEET_SLOTS ? uiText("最多 32 个槽位", "Maximum 32 slots") : uiText("添加槽位", "Add Slot")}><SlotActionIcon name="add" /></button>
         <button type="button" className="fleet-list-action remove" onClick={onRemoveSlot}
-          disabled={!canRemove} aria-label={`删除所选槽位 ${selected}`} title={canRemove ? `删除所选槽位 ${selected}` : '至少保留一个槽位，运行中的实例请先停止'}><SlotActionIcon name="remove" /></button>
+          disabled={!canRemove} aria-label={uiText("删除所选槽位 {0}", "Delete the selected slot {0}", selected)} title={canRemove ? uiText("删除所选槽位 {0}", "Delete the selected slot {0}", selected) : uiText("至少保留一个槽位，运行中的实例请先停止", "Keep at least one slot, please stop the running instance first")}><SlotActionIcon name="remove" /></button>
         <button type="button" className="fleet-list-action" onClick={onCopySlot}
-          aria-label={`复制槽位 ${selected}`} title={`复制槽位 ${selected}`}><SlotActionIcon name="copy" /></button>
+          aria-label={uiText("复制槽位 {0}", "Copy slot {0}", selected)} title={uiText("复制槽位 {0}", "Copy slot {0}", selected)}><SlotActionIcon name="copy" /></button>
         <button type="button" className="fleet-list-action" onClick={onPasteSlot}
-          disabled={!canPaste} aria-label={`粘贴到槽位 ${selected}`}
-          title={!copiedFrom ? '请先复制槽位' : copiedFrom === selected ? '请选择其他目标槽位' : `将槽位 ${copiedFrom} 的配置粘贴到 ${selected}`}><SlotActionIcon name="paste" /></button>
+          disabled={!canPaste} aria-label={uiText("粘贴到槽位 {0}", "Paste to slot {0}", selected)}
+          title={!copiedFrom ? uiText("请先复制槽位", "Please copy the slot first.") : copiedFrom === selected ? uiText("请选择其他目标槽位", "Please select another target slot") : uiText("将槽位 {0} 的配置粘贴到 {1}", "Paste the configuration of slot {0} to {1}", copiedFrom, selected)}><SlotActionIcon name="paste" /></button>
         <button type="button" className="fleet-list-edit-trigger" onClick={openEditor}
-          aria-haspopup="dialog" aria-label="编辑显示项" title="编辑显示项"><FleetIcon name="unlock" /></button>
+          aria-haspopup="dialog" aria-label={uiText("编辑显示项", "Edit Display")} title={uiText("编辑显示项", "Edit Display")}><FleetIcon name="unlock" /></button>
       </div>
     </div>
     {actionMessage && <p className="fleet-list-action-message" role="status">{actionMessage}</p>}
@@ -290,32 +291,32 @@ export default function FleetInstanceList({ slots, summaries, fallback, connecte
       return <button key={id} type="button"
         className={`fleet-list-card${selected === id ? ' selected' : ''}`}
         onClick={() => onSelect(id)} aria-pressed={selected === id}
-        aria-label={`实例 ${id}，${state.name}`} title={`实例 ${id} · ${state.name}`}>
+        aria-label={uiText("实例 {0}，{1}", "Instance {0}, {1}", id, state.name)} title={uiText("实例 {0} · {1}", "Instance {0} {1}", id, state.name)}>
         {renderCardContents(id, item)}
       </button>;
     })}</div>
     <dialog ref={dialogRef} className="fleet-list-dialog" aria-labelledby="fleet-list-dialog-title"
       onClose={() => { setEditing(false); setDraftFields(savedFields); setDraftColumnGap(savedDisplay.columnGap); setError(''); }}>
       <div className="fleet-list-dialog-head">
-        <div><h2 id="fleet-list-dialog-title">自定义实例信息带</h2>
-          <p>拖动字段交换位置；左、中、右三列与实例卡片一致，也可用方向键调整。</p></div>
-        <button type="button" onClick={closeEditor} aria-label="关闭显示设置">×</button>
+        <div><h2 id="fleet-list-dialog-title">{uiText("自定义实例信息带", "Custom instance message tape")}</h2>
+          <p>{uiText("拖动字段交换位置；左、中、右三列与实例卡片一致，也可用方向键调整。", "Drags the field exchange position; the three left, middle and right columns are consistent with the instance card and can also be adjusted by direction keys.")}</p></div>
+        <button type="button" onClick={closeEditor} aria-label={uiText("关闭显示设置", "Close Display Settings")}>×</button>
       </div>
       <div className="fleet-list-dialog-body">
-        <h3>实例 {selected} 预览</h3>
+        <h3>{uiText("实例 ", "Instance ")}{selected}{uiText(" 预览", " Preview")}</h3>
         <div className="fleet-list-card fleet-list-preview">{renderCardContents(selected, selectedItem, true)}</div>
         <label className="fleet-list-spacing">
-          <span>列间距 <strong>{draftColumnGap} px</strong></span>
+          <span>{uiText("列间距 ", "Column Space ")}<strong>{draftColumnGap} px</strong></span>
           <input type="range" min={0} max={MAX_FLEET_COLUMN_GAP} step={1} value={draftColumnGap}
             onChange={event => setDraftColumnGap(normalizeFleetColumnGap(Number(event.target.value)))} />
         </label>
-        <div className="fleet-list-edit-head"><h3>当前显示</h3><small>{draftFields.length} / {MAX_FLEET_LIST_FIELDS} 项</small></div>
+        <div className="fleet-list-edit-head"><h3>{uiText("当前显示", "Current Display")}</h3><small>{draftFields.length} / {MAX_FLEET_LIST_FIELDS}{uiText(" 项", " Item")}</small></div>
         <div className="fleet-list-edit-fields" style={{ columnGap: `${draftColumnGap}px`, gridTemplateColumns: previewColumns ?? undefined }}
-          role="list" aria-label="实例卡片字段位置">{draftFields.map((field, index) =>
+          role="list" aria-label={uiText("实例卡片字段位置", "Instance Card Field Location")}>{draftFields.map((field, index) =>
           <div className={`fleet-list-edit-field${draggingIndex === index ? ' dragging' : ''}${dropIndex === index && draggingIndex !== index ? ' drop-target' : ''}`}
             key={field.kind === 'builtin' ? field.key : field.path} role="listitem" tabIndex={0} draggable
             title={field.kind === 'property' ? `${fleetFieldLabel(field)} · ${field.path}` : fleetFieldLabel(field)}
-            aria-label={`${fleetFieldLabel(field)}，第 ${Math.floor(index / 3) + 1} 行${['左', '中', '右'][index % 3]}列；拖动或用方向键交换位置`}
+            aria-label={uiText("{0}，第 {1} 行{2}列；拖动或用方向键交换位置", "{0}, row {1}, column {2}; drag or switch position with direction keys", fleetFieldLabel(field), Math.floor(index / 3) + 1, [uiText("左", "Left"), uiText("中", "Medium"), uiText("右", "Right")][index % 3])}
             onKeyDown={event => handleFieldKey(event, index)}
             onDragStart={event => { if ((event.target as HTMLElement).closest('button')) { event.preventDefault(); return; }
               draggedFieldRef.current = index; setDraggingIndex(index);
@@ -330,37 +331,37 @@ export default function FleetInstanceList({ slots, summaries, fallback, connecte
             <span className="fleet-list-drag-handle" aria-hidden="true">⠿</span>
             <span>{fleetFieldLabel(field)}{field.kind === 'property' && <small>{field.path}</small>}</span>
             <button type="button" onClick={() => setDraftFields(current => current.filter((_, position) => position !== index))}
-              disabled={draftFields.length === 1} aria-label={`移除${fleetFieldLabel(field)}`}>−</button>
+              disabled={draftFields.length === 1} aria-label={uiText("移除{0}", "Remove {0}", fleetFieldLabel(field))}>−</button>
           </div>)}</div>
         <div className="fleet-list-row-actions">
-          <button type="button" onClick={addRow} disabled={draftFields.length >= MAX_FLEET_LIST_FIELDS}>＋ 添加一行</button>
+          <button type="button" onClick={addRow} disabled={draftFields.length >= MAX_FLEET_LIST_FIELDS}>{uiText("＋ 添加一行", "+ Add a line")}</button>
           <button type="button" onClick={() => setDraftFields(current =>
             current.slice(0, Math.max(1, Math.floor((current.length - 1) / 3) * 3)))}
-            disabled={draftFields.length <= 1}>− 移除末行</button>
+            disabled={draftFields.length <= 1}>{uiText("− 移除末行", "- Remove the last line")}</button>
         </div>
-        <h3>添加现有字段</h3>
+        <h3>{uiText("添加现有字段", "Add an existing field")}</h3>
         <div className="fleet-list-options">{BUILTIN_FLEET_FIELDS.map(option => {
           const added = draftFields.some(field => field.kind === 'builtin' && field.key === option.key);
           return <button type="button" key={option.key} onClick={() => addBuiltin(option.key)}
             disabled={added || draftFields.length >= MAX_FLEET_LIST_FIELDS}>{added ? '✓' : '＋'} {option.label}</button>;
         })}</div>
-        <h3>添加自定义数值属性</h3>
+        <h3>{uiText("添加自定义数值属性", "Add Custom Numeric Properties")}</h3>
         <div className="fleet-list-custom-fields">
-          <label>属性路径<input value={customPath} onChange={event => setCustomPath(event.target.value)}
+          <label>{uiText("属性路径", "Properties Path")}<input value={customPath} onChange={event => setCustomPath(event.target.value)}
             placeholder="/jsbsim/velocities/vc-kts" /></label>
-          <label>显示名称<input value={customLabel} onChange={event => setCustomLabel(event.target.value)} placeholder="表显速度" /></label>
-          <label>单位<input value={customUnit} onChange={event => setCustomUnit(event.target.value)} placeholder="kt" /></label>
-          <label>小数位<select value={customDigits} onChange={event => setCustomDigits(Number(event.target.value))}>
+          <label>{uiText("显示名称", "Display Name")}<input value={customLabel} onChange={event => setCustomLabel(event.target.value)} placeholder={uiText("表显速度", "Show speed")} /></label>
+          <label>{uiText("单位", "Unit")}<input value={customUnit} onChange={event => setCustomUnit(event.target.value)} placeholder="kt" /></label>
+          <label>{uiText("小数位", "Decimal places ")}<select value={customDigits} onChange={event => setCustomDigits(Number(event.target.value))}>
             {[0, 1, 2, 3, 4, 5, 6].map(value => <option key={value} value={value}>{value}</option>)}
           </select></label>
-          <button type="button" onClick={addCustom}>添加</button>
+          <button type="button" onClick={addCustom}>{uiText("添加", "Add")}</button>
         </div>
-        <p className="fleet-list-hint">可从实例详情的“属性变量”复制路径。设置用于全部 {ids.length} 个实例；无新鲜数据时显示 —。</p>
+        <p className="fleet-list-hint">{uiText("可从实例详情的“属性变量”复制路径。设置用于全部 ", "The path can be copied from the Properties Variable for instance details. Settings are used for all ")}{ids.length}{uiText(" 个实例；无新鲜数据时显示 —。", " An instance; showing when no new data are available.")}</p>
         {error && <p className="fleet-list-error" role="alert">{error}</p>}
       </div>
       <div className="fleet-list-dialog-foot">
-        <button type="button" onClick={() => { setDraftFields([...DEFAULT_FLEET_LIST_FIELDS]); setDraftColumnGap(DEFAULT_FLEET_COLUMN_GAP); setError(''); }}>恢复默认</button>
-        <div><button type="button" onClick={closeEditor}>取消</button><button type="button" className="primary" onClick={saveEditor}>保存设置</button></div>
+        <button type="button" onClick={() => { setDraftFields([...DEFAULT_FLEET_LIST_FIELDS]); setDraftColumnGap(DEFAULT_FLEET_COLUMN_GAP); setError(''); }}>{uiText("恢复默认", "Reset to Defaults")}</button>
+        <div><button type="button" onClick={closeEditor}>{uiText("取消", "Cancel")}</button><button type="button" className="primary" onClick={saveEditor}>{uiText("保存设置", "Save Settings")}</button></div>
       </div>
     </dialog>
   </>;

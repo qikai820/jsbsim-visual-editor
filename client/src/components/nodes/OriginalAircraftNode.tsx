@@ -1,8 +1,9 @@
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { uiText, useLanguage } from '../../i18n';
 import { AircraftNodeData } from '../../types';
-import { getComponentDef } from '../../utils/componentDefs';
-import { aircraftInputs, hilInterface, systemModuleName } from '../../utils/componentPresentation';
+import { AIRCRAFT_PROPERTY_INPUT, getComponentDef } from '../../utils/componentDefs';
+import { aircraftInputs, hilInterface, systemComponentTitle } from '../../utils/componentPresentation';
 import AviationIcon from '../AviationIcon';
 import { getPwmCaptureChannels } from '../../utils/pwmCaptureConfig';
 
@@ -20,31 +21,29 @@ function displayUnit(p: any, fallback?: string): string | undefined {
 }
 
 function OriginalAircraftNode({ data, selected, isConnectable }: NodeProps) {
+  const { isZh } = useLanguage();
   const nodeData = data as unknown as AircraftNodeData;
   const def = getComponentDef(nodeData.componentType);
   if (!def) return null;
 
-  const isModule = nodeData.componentType === 'system' || nodeData.componentType === 'flight_control';
+  const isSystem = nodeData.componentType === 'system';
+  const isModule = isSystem || nodeData.componentType === 'flight_control';
   const hasContent = isModule && nodeData.params?.channels && nodeData.params.channels !== '[]';
   const nodeInputs = aircraftInputs(def, nodeData.params.type);
   const hil = hilInterface(nodeData);
   const hilInput = hil?.input, hilOutput = hil?.output;
   const hilIo = !!hil;
   const transport = hil?.transport || 'UDP';
-  const transportLabel = hil?.label || '网口 UDP';
-  let title = nodeData.label;
-  if (nodeData.componentType === 'system') title = systemModuleName(nodeData, def) || title || def.label;
-  else if (hil) title = hil.title;
-  else if (nodeData.componentType === 'input' || nodeData.componentType === 'output') {
-    title = `${nodeData.componentType === 'input' ? 'Input' : 'Output'}: ${String(nodeData.params?.name || '')}`;
-  }
+  const transportLabel = hil?.label || uiText("网口 UDP", "Ethernet UDP");
+  const hilTitle = hil?.title;
+  const systemTitle = isSystem ? systemComponentTitle(nodeData, def, isZh) : undefined;
   const paramEntries = hilInput || hilOutput
     ? ['name',
         ...(hilOutput && nodeData.params?.transport !== 'SERIAL' ? ['host'] : []),
         ...(nodeData.params?.transport === 'AUTO' ? ['device', 'port']
           : [nodeData.params?.transport === 'SERIAL' ? 'device' : 'port'])]
         .map(key => [key, def.params[key]] as const)
-    : Object.entries(def.params).slice(0, 4);
+    : Object.entries(def.params).filter(([key]) => !isSystem || key !== 'name').slice(0, 4);
   let pwmChannels = [] as ReturnType<typeof getPwmCaptureChannels>;
   if (nodeData.componentType === 'pwm_capture') {
     try { pwmChannels = getPwmCaptureChannels(nodeData.params); } catch { /* invalid data is shown in the editor */ }
@@ -54,12 +53,12 @@ function OriginalAircraftNode({ data, selected, isConnectable }: NodeProps) {
     <div
       className={`aircraft-node ${selected ? 'selected' : ''} ${isModule ? 'aircraft-node-module' : ''} ${nodeData.params?.disabled ? 'module-commented' : ''}`}
       style={{ borderColor: def.color }}
-      title={isModule ? '双击进入模块信号流画布' : undefined}
+      title={isModule ? uiText("双击进入模块信号流画布", "Double-click into modular stream canvas") : undefined}
     >
       {/* Input handles */}
       {nodeInputs.map((input, i) => (
         <Handle
-          isConnectable={isConnectable}
+          isConnectable={isConnectable && input.id !== AIRCRAFT_PROPERTY_INPUT.id}
           key={`in-${input.id}`}
           type="target"
           position={Position.Left}
@@ -70,12 +69,14 @@ function OriginalAircraftNode({ data, selected, isConnectable }: NodeProps) {
       ))}
 
       {/* Header */}
-      {nodeData.params?.disabled && <span className="module-commented-badge">已注释</span>}
+      {nodeData.params?.disabled && <span className="module-commented-badge">{uiText("已注释", "Commented")}</span>}
       <div className="node-header" style={{ background: def.color }}>
         <span className="node-icon"><AviationIcon original type={nodeData.componentType} size={14} /></span>
-        <span className="node-label" title={hilIo ? String(nodeData.params?.name || '') : nodeData.componentType === 'system' ? title : undefined}>{title}</span>
+        <span className="node-label" title={systemTitle ?? (hilIo ? String(nodeData.params?.name || '') : undefined)}>{hilIo ? hilTitle : nodeData.componentType === 'input' || nodeData.componentType === 'output'
+          ? `${nodeData.componentType === 'input' ? 'Input' : 'Output'}: ${String(nodeData.params?.name || '')}`
+          : systemTitle ?? nodeData.label}</span>
         {isModule && (
-          <span className={`node-drill-badge ${hasContent ? '' : 'node-drill-badge-empty'}`} title="双击进入">
+          <span className={`node-drill-badge ${hasContent ? '' : 'node-drill-badge-empty'}`} title={uiText("双击进入", "Double-click in.")}>
             ⤢
           </span>
         )}
@@ -85,8 +86,8 @@ function OriginalAircraftNode({ data, selected, isConnectable }: NodeProps) {
       <div className="node-body">
         {hilIo && <div className="node-hil-transport" data-transport={transport}>{transportLabel}</div>}
         {nodeData.componentType === 'pwm_capture' ? <>
-          <div className="node-param"><span className="param-label">捕获通道:</span><span className="param-value">{pwmChannels.length}/10</span></div>
-          <div className="node-param"><span className="param-label">设备:</span><span className="param-value">{pwmChannels.map(channel => channel.device.replace('/dev/', '')).join(', ')}</span></div>
+          <div className="node-param"><span className="param-label">{uiText("捕获通道:", "Capture channel:")}</span><span className="param-value">{pwmChannels.length}/10</span></div>
+          <div className="node-param"><span className="param-label">{uiText("设备:", "Equipment:")}</span><span className="param-value">{pwmChannels.map(channel => channel.device.replace('/dev/', '')).join(', ')}</span></div>
         </> : paramEntries.map(([key, paramDef]) => {
           const raw = nodeData.params[key];
           const val = key === 'transport'
@@ -98,11 +99,11 @@ function OriginalAircraftNode({ data, selected, isConnectable }: NodeProps) {
           if (val.length > 20 || val.startsWith('[')) return null;
           return (
             <div key={key} className="node-param">
-              <span className="param-label">{hilIo && key === 'device' && transport === 'AUTO' ? 'USB 设备'
-                : hilIo && key === 'baud' && transport === 'AUTO' ? 'USB 波特率'
-                : hilIo && key === 'host' ? 'UDP 目标 IP'
-                : hilIo && key === 'port' ? 'UDP 端口'
-                : key === 'name' && hilInput && transport !== 'SERIAL' ? '监听 IP' : paramDef.label}:</span>
+              <span className="param-label">{hilIo && key === 'device' && transport === 'AUTO' ? uiText("USB 设备", "USB Devices")
+                : hilIo && key === 'baud' && transport === 'AUTO' ? uiText("USB 波特率", "USB Porter Rate")
+                : hilIo && key === 'host' ? uiText("UDP 目标 IP", "UDP Objective IP")
+                : hilIo && key === 'port' ? uiText("UDP 端口", "UDP Port")
+                : key === 'name' && hilInput && transport !== 'SERIAL' ? uiText("监听 IP", "Listening IP") : paramDef.label}:</span>
               <span className="param-value" title={val}>
                 {val}{unit ? ` ${unit}` : ''}
               </span>

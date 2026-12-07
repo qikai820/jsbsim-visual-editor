@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
@@ -47,15 +48,15 @@ export default function MovingPlatformPreview({ params, large = false }: { param
         <gridHelper args={[60, 60, '#355c6b', '#244451']} position={[0, -g.deckZ - 1.2, 0]} />
         <OrbitControls makeDefault target={[0, .2, -.7]} minDistance={.5} maxDistance={300} />
       </Canvas>
-      {!model && <div role={error ? 'alert' : 'status'} style={{ position: 'absolute', top: '45%', width: '100%', textAlign: 'center', color: '#cfe1ec' }}>{error || '正在读取船模…'}</div>}
+      {!model && <div role={error ? 'alert' : 'status'} style={{ position: 'absolute', top: '45%', width: '100%', textAlign: 'center', color: '#cfe1ec' }}>{error || uiText("正在读取船模…", "Reading ship models...")}</div>}
     </div>
     <div style={{ padding: '8px 10px', fontSize: 12, color: '#cbdde4', display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-      <strong>工作船 · {g.length} × {g.width} m 甲板</strong>
-      <button type="button" onClick={() => setAnimate(value => !value)} aria-pressed={animate}>{animate ? '停止摇摆预览' : '摇摆预览'}</button>
-      <button type="button" onClick={() => setCollision(value => !value)} aria-pressed={collision}>碰撞网格</button>
-      <span>拖动旋转 · 滚轮缩放</span>
-      <span>Kenney · CC0 · 离线模型</span>
+      <strong>{uiText("工作船 · ", "Workboats... ")}{g.length} × {g.width}{uiText(" m 甲板", " M Deck")}</strong>
+      <button type="button" onClick={() => setAnimate(value => !value)} aria-pressed={animate}>{animate ? uiText("停止摇摆预览", "Stop Swing Preview") : uiText("摇摆预览", "Swing Preview")}</button>
+      <button type="button" onClick={() => setCollision(value => !value)} aria-pressed={collision}>{uiText("碰撞网格", "Collision Grid")}</button>
+      <span>{uiText("拖动旋转 · 滚轮缩放", "Drag rotation. Roller scaling")}</span>
+      <span>{uiText("Kenney · CC0 · 离线模型", "Kenny CC0 & Offline Model")}</span>
     </div>
-    <p style={{ margin: '0 10px 10px', fontSize: 11, color: '#a8c1cb' }}>预览始终显示固定倾角，摇摆预览叠加所选场景运动。青色线框为船体与实体甲板碰撞范围，运行端需启用“船体网格与甲板降落”。</p>
+    <p style={{ margin: '0 10px 10px', fontSize: 11, color: '#a8c1cb' }}>{uiText("预览始终显示固定倾角，摇摆预览叠加所选场景运动。青色线框为船体与实体甲板碰撞范围，运行端需启用“船体网格与甲板降落”。", "The preview always displays a fixed tip, swinging the preview and supermuting the selected scene motion. The Cyan Line frame is the range of collisions between the hull and the physical deck, with the operational end enabling \"the hull grid and deck landing\".")}</p>
   </section>;
 }

@@ -2,6 +2,9 @@ import { movingPlatformDefinition } from './movingPlatformConfig';
 import { ComponentDef } from '../types';
 import { SERIAL_SENSOR_DEVICES } from './serialDevices';
 
+export const AIRCRAFT_PROPERTY_INPUT = { id: 'property-in', label: 'JSBSim 属性' };
+export const AIRCRAFT_PROPERTY_OUTPUT = { id: 'property-out', label: 'JSBSim 属性' };
+
 export const componentDefs: ComponentDef[] = [
   movingPlatformDefinition,
   {
@@ -143,6 +146,17 @@ export const componentDefs: ComponentDef[] = [
     outputs: [{ id: 'propulsion', label: '推力输出' }],
   },
   {
+    type: 'battery',
+    label: '动力电池 Propulsion Battery',
+    category: '动力',
+    color: '#A55220',
+    icon: '🔋',
+    description: '为全机无刷电机供电的共享电池。',
+    params: {},
+    inputs: [],
+    outputs: [],
+  },
+  {
     type: 'propeller',
     label: '螺旋桨 Propeller',
     category: '动力',
@@ -240,7 +254,7 @@ export const componentDefs: ComponentDef[] = [
     params: {
       coefficients: { label: '系数列表', type: 'string', default: '[]' },
     },
-    inputs: [],
+    inputs: [AIRCRAFT_PROPERTY_INPUT],
     outputs: [{ id: 'aero', label: '气动力' }],
   },
   {
@@ -285,7 +299,7 @@ export const componentDefs: ComponentDef[] = [
       file: { label: '系统文件', type: 'string', default: '' },
       properties: { label: '属性列表', type: 'string', default: '' },
     },
-    inputs: [],
+    inputs: [AIRCRAFT_PROPERTY_INPUT],
     outputs: [{ id: 'system', label: '系统' }],
   },
   {
@@ -299,7 +313,7 @@ export const componentDefs: ComponentDef[] = [
       file: { label: '飞控文件', type: 'string', default: '' },
       properties: { label: '属性列表', type: 'string', default: '' },
     },
-    inputs: [],
+    inputs: [AIRCRAFT_PROPERTY_INPUT],
     outputs: [{ id: 'fcs', label: '飞控' }],
   },
   {
@@ -341,6 +355,7 @@ export const componentDefs: ComponentDef[] = [
       system_id: { label: '仿真系统 ID', type: 'integer', default: 1 },
       component_id: { label: '仿真组件 ID', type: 'integer', default: 200 },
       sensor_rate: { label: 'HIL_SENSOR 频率 (Hz)', type: 'number', default: 250 },
+      imu_rotation: { label: 'IMU 旋转', type: 'string', default: '' },
       gps_rate: { label: 'HIL_GPS 频率 (Hz)', type: 'number', default: 10 },
       sensor_properties: { label: 'HIL_SENSOR 属性映射', type: 'string', default: 'sensor/imu/accelX_mps2,sensor/imu/accelY_mps2,sensor/imu/accelZ_mps2,sensor/imu/gyroX_rps,sensor/imu/gyroY_rps,sensor/imu/gyroZ_rps,sensor/imu/magX_nT,sensor/imu/magY_nT,sensor/imu/magZ_nT,sensor/baro/pressure_hpa,sensor/baro/diff_pressure_hpa,sensor/baro/alt_m,sensor/imu/temp_C' },
       gps_properties: { label: 'HIL_GPS 属性映射', type: 'string', default: 'sensor/gps/lat_rad,sensor/gps/long_rad,sensor/gps/alt_m,sensor/gps/vel_mps,sensor/gps/cog_rad,sensor/gps/vNorth_mps,sensor/gps/vEast_mps,sensor/gps/vDown_mps' },
@@ -364,7 +379,7 @@ export const componentDefs: ComponentDef[] = [
       channels: { label: '捕获通道', type: 'string', default: [] },
     },
     inputs: [],
-    outputs: [],
+    outputs: [AIRCRAFT_PROPERTY_OUTPUT],
   },
   {
     type: 'serial_sensor',
@@ -424,6 +439,7 @@ export const componentDefs: ComponentDef[] = [
     params: {
       name: { label: '名称', type: 'string', default: 'localhost' },
       type: { label: '类型', type: 'select', default: 'SOCKET', options: ['SOCKET', 'FILE', 'HIL_SENSOR', 'HIL_GPS', 'VIZTRA_UDP_JSON', 'VIZTRA_UDP_QGC', 'QTJSBSIM', 'NONE'] },
+      imu_rotation: { label: 'IMU 旋转', type: 'string', default: '' },
       transport: { label: '连接方式', type: 'select', default: 'UDP', options: ['AUTO', 'UDP', 'SERIAL'] },
       port: { label: '端口', type: 'integer', default: 1138 },
       host: { label: '目标 IP（留空使用板端默认值）', type: 'string', default: '' },

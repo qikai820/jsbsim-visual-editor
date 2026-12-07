@@ -247,8 +247,35 @@ threading.Event().wait()
     )
     .is_err());
     assert!(list("../escape").is_err());
+    let layout = ftp_sync::editor_layout_path(model);
+    let content = r#"{"version":1,"model":"Plane","nodes":[],"edges":[]}"#;
+    assert_eq!(ftp_sync::read_editor_layout(&layout).unwrap(), None);
+    let layout_version = model_versions::save_editor_layout(model, vec![], content, None, "保存画布").unwrap();
+    assert_eq!(ftp_sync::read_editor_layout(&layout).unwrap().as_deref(), Some(content));
+    let changed = r#"{"version":1,"model":"Plane","nodes":[{"key":"node","position":{"x":1,"y":2}}],"edges":[]}"#;
+    assert!(model_versions::save_editor_layout(model, vec![], changed, None, "过期的修改").is_err());
+    assert_eq!(ftp_sync::read_editor_layout(&layout).unwrap().as_deref(), Some(content));
+    assert_eq!(model_versions::save_editor_layout(model, vec![], content, None, "保存画布").unwrap(), layout_version);
+    let older = token(&configured.id);
+    assert_eq!(older["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(older["changes"][0]["path"], layout);
+    restore(model, &configured.id, older["token"].as_str().unwrap()).unwrap();
+    assert!(!library.join(&layout).exists());
+    let desired = token(&layout_version.id);
+    restore(model, &layout_version.id, desired["token"].as_str().unwrap()).unwrap();
+    assert_eq!(fs::read_to_string(library.join(layout)).unwrap(), content);
     let archive = library.join(format!("versions/{model}/{}.gz", first.id));
     let bytes = fs::read(&archive).unwrap();
     fs::write(archive, &bytes[..bytes.len() / 2]).unwrap();
     assert!(preview(model, &first.id).is_err());
+}
+
+#[test]
+fn editor_layout_upload_validates_model_and_format_before_transfer() {
+    let path = ftp_sync::editor_layout_path("Plane");
+    let valid = r#"{"version":1,"model":"Plane","nodes":[],"edges":[]}"#;
+    assert!(ftp_sync::validate_editor_layout(&path, valid).is_ok());
+    assert!(ftp_sync::upload_config(&path, &valid.replace("Plane", "Other")).is_err());
+    assert!(ftp_sync::validate_editor_layout("aircraft/Plane/../Other/editor.layout.json", valid).is_err());
+    assert!(ftp_sync::validate_editor_layout(&path, &" ".repeat(2 * 1024 * 1024 + 1)).is_err());
 }

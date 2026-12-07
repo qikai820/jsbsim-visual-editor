@@ -428,11 +428,32 @@ pub fn status() -> UsbStatus {
     }
 }
 
-pub fn ping() -> Result<String, String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UsbDeviceAddress(u8, u8);
+
+impl UsbDeviceAddress {
+    fn of(handle: &DeviceHandle<Context>) -> Self {
+        let device = handle.device();
+        Self(device.bus_number(), device.address())
+    }
+
+    fn check(self, handle: &DeviceHandle<Context>) -> Result<(), String> {
+        if self != Self::of(handle) {
+            return Err("USB 仿真机已更换或重新连接，请刷新设备状态".into());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn ping_device() -> Result<(UsbDeviceAddress, String), String> {
     with_device(|handle| {
         let response = transaction_locked(handle, PING, 0, 0, &[])?;
-        Ok(String::from_utf8_lossy(&response.payload).into_owned())
+        Ok((UsbDeviceAddress::of(handle), String::from_utf8_lossy(&response.payload).into_owned()))
     })
+}
+
+pub fn ping() -> Result<String, String> {
+    ping_device().map(|(_, identity)| identity)
 }
 
 /// Execute one non-interactive NSH command through EP3.  The board runs it
@@ -443,24 +464,26 @@ pub fn nsh_execute(command: &str) -> Result<String, String> {
         return Err("NSH command must be one non-empty line of at most 512 bytes".into());
     }
     let _file_guard = ReadControl::default().lock(&FILE_ACCESS, CHANNEL_WAIT, "USB file")?;
-    let request_id = next_request_id();
-    {
-        let _guard = USB_ACCESS.acquire(TIMEOUT)?;
-        let handle = open()?;
-        write_file_request(
-            &handle,
-            NSH_EXEC,
-            0,
-            0,
-            command.as_bytes(),
-            request_id,
-            TIMEOUT,
-        )?;
-    }
+    let request_id = send_nsh_command(command, None)?;
     let timeout = match command.split_whitespace().next() {
         Some("ifup" | "ifdown" | "ifconfig") => NSH_NETWORK_TIMEOUT,
         _ => NSH_EXEC_TIMEOUT,
     };
+    nsh_output(wait_nsh_response(request_id, timeout, None)?)
+}
+
+fn send_nsh_command(command: &str, device: Option<UsbDeviceAddress>) -> Result<u32, String> {
+    let request_id = next_request_id();
+    let _guard = USB_ACCESS.acquire(TIMEOUT)?;
+    let handle = open()?;
+    if let Some(device) = device {
+        device.check(&handle)?;
+    }
+    write_file_request(&handle, NSH_EXEC, 0, 0, command.as_bytes(), request_id, TIMEOUT)?;
+    Ok(request_id)
+}
+
+fn wait_nsh_response(request_id: u32, timeout: Duration, device: Option<UsbDeviceAddress>) -> Result<Response, String> {
     let deadline = std::time::Instant::now() + timeout;
     loop {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
@@ -472,6 +495,9 @@ pub fn nsh_execute(command: &str) -> Result<String, String> {
         let response = {
             let _guard = USB_ACCESS.acquire(TIMEOUT)?;
             let handle = open()?;
+            if let Some(device) = device {
+                device.check(&handle)?;
+            }
             poll_file_response(
                 &handle,
                 NSH_EXEC,
@@ -480,19 +506,34 @@ pub fn nsh_execute(command: &str) -> Result<String, String> {
             )?
         };
         if let Some(response) = response {
-            if response.status < 0 {
-                if response.status == -libc::EBUSY {
-                    return Err("上一条 NSH 命令仍在板端执行；本次命令未执行。请稍后重试，可在「JSBSim 信息 → NSH 打印」查看驱动日志。".into());
-                }
-                return Err(format!(
-                    "board file operation failed: errno {}",
-                    -response.status
-                ));
-            }
-            return Ok(String::from_utf8_lossy(&response.payload).into_owned());
+            return Ok(response);
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+fn nsh_output(response: Response) -> Result<String, String> {
+    if response.status == -libc::EBUSY {
+        return Err("上一条 NSH 命令仍在板端执行；本次命令未执行。请稍后重试，可在「JSBSim 信息 → NSH 打印」查看驱动日志。".into());
+    }
+    if response.status < 0 {
+        return Err(format!("board file operation failed: errno {}", -response.status));
+    }
+    Ok(String::from_utf8_lossy(&response.payload).into_owned())
+}
+
+pub(crate) fn reboot(device: UsbDeviceAddress) -> Result<(), String> {
+    let _file_guard = ReadControl::default().lock(&FILE_ACCESS, CHANNEL_WAIT, "USB file")?;
+    let request_id = send_nsh_command("reboot", Some(device))?;
+    // A reset can disconnect EP3 before it can return a reply. A completed
+    // shell command means the reset failed. A still-running one may yet reset.
+    if let Ok(response) = wait_nsh_response(request_id, NSH_EXEC_TIMEOUT, Some(device)) {
+        let output = nsh_output(response)?;
+        if !output.contains("[USB command still running after ") {
+            return Err(format!("仿真机未重启，NSH 指令已返回。{}", output.trim()));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -1122,11 +1163,13 @@ pub fn transfer(source: &str, destination: &str, move_source: bool) -> Result<()
 
 /// Ask the board to install a staged firmware file and report eMMC write and
 /// readback verification progress frames sent by the board.
-pub fn apply_firmware_with_progress(
+pub(crate) fn apply_firmware_with_progress(
+    device: UsbDeviceAddress,
     path: &str,
     mut progress: impl FnMut(FirmwareUpdateProgress),
 ) -> Result<String, String> {
     with_device(|handle| {
+        device.check(handle)?;
         let request_id = next_request_id();
         let mut header = [0u8; HEADER_SIZE];
         header[0..4].copy_from_slice(&MAGIC.to_le_bytes());

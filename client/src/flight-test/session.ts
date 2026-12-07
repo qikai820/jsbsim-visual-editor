@@ -1,9 +1,10 @@
+import { uiText } from '../i18n';
 import { useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import type { Px4Connection } from '../px4/connection';
 import { copy, defaultDocument, validateDocument, type TestDocument } from './model';
-import { compileTest, documentFromXml } from './xml';
+import { compileTest, documentFromXml, hilClosedLoopMode } from './xml';
 import { planTestProgress, readTestTimingHistory, rememberTestTiming, TEST_TIMING_STORAGE, testTimingKey, testStepLabel,
   type FlowProgress, type RunProgressPlan, type TimingHistory } from './progress';
 
@@ -11,6 +12,18 @@ export const FLIGHT_TEST_STORAGE = 'px4-flight-test-workspace-v1';
 const DISPLAY_STORAGE = 'jsbsim-scene-flight-test-display-v1';
 export type TestDisplay = 'compact' | 'details' | 'hidden';
 export type TestReportArchive = { id: string; state: 'saving' | 'ready' | 'failed' | 'recorded'; error?: string | null };
+export type HoverAxis = 'roll' | 'pitch' | 'yaw';
+export type HoverResult = {
+  bandwidthHz?: number | null; phaseDelayMs?: number | null; coherence?: number | null; sampleHz?: number;
+  coherentBandHz?: [number, number]; reason?: string;
+  maxGapMs?: number; missingPct?: number;
+  step?: { unit: 'deg' | 'deg/s'; final: number | null; peak: number; riseMs: number | null;
+    settleMs: number | null; overshootPct: number | null; curve: [number, number][]; reason?: string } | null;
+};
+export type HoverAssessment = {
+  instance: number; axis: HoverAxis | null; stage: string; progress: number; samples: number;
+  results: Partial<Record<HoverAxis, HoverResult>>;
+};
 export type TestSnapshot = {
   id: number; status: string; name: string; dryRun: boolean; elapsed: number; realElapsed: number;
   startedAtUnixMs?: number; runElapsed?: number; progress?: FlowProgress | null; archive?: TestReportArchive;
@@ -18,6 +31,7 @@ export type TestSnapshot = {
   outcome?: { executionStatus: string; exitState: string; policy: string | null; reason?: string };
   rc: number[]; activeBlocks: string[]; values: Record<string, number>;
   logs: Array<{ time: number; level: string; message: string }>; exitResult: string;
+  hoverAssessment?: HoverAssessment;
 };
 export type TestWorkspace = { document: TestDocument; source: string; raw: boolean; pendingDraft: boolean; error: string };
 export type TestContext = {
@@ -32,7 +46,13 @@ export type AllocatorAbStatus = {
   rounds: Array<{ side: 0 | 1; reportId: string; logId: number; lockConfirmedAfterWait?: boolean }>;
 };
 export const testStatusLabels: Record<string, string> = {
-  idle: '就绪', preflight: '运行前检查', running: '执行中', exiting: '确认退出状态', passed: '完成', failed: '失败', stopped: '已停止',
+  get idle() { return uiText('就绪', 'Ready'); },
+  get preflight() { return uiText('运行前检查', 'Preflight Checks'); },
+  get running() { return uiText('执行中', 'Running'); },
+  get exiting() { return uiText('确认退出状态', 'Confirming Exit'); },
+  get passed() { return uiText('完成', 'Completed'); },
+  get failed() { return uiText('失败', 'Failed'); },
+  get stopped() { return uiText('已停止', 'Stopped'); },
 };
 export const testIsActive = (snapshot: TestSnapshot | null) => !!snapshot && ['preflight', 'running', 'exiting'].includes(snapshot.status);
 export function latestTestSnapshot(current: TestSnapshot | null, incoming: TestSnapshot | null) {
@@ -89,7 +109,7 @@ export const hideTestToolbox = () => useFlightTestStore.setState({ toolboxVisibl
 // The native toolbox is the sole connection owner. The main scene and MCP
 // delegate commands to it; a mirrored context is only used for UI availability.
 export type RemoteTestController = {
-  start: (dryRun: boolean, source?: string) => Promise<TestSnapshot>;
+  start: (dryRun: boolean, source?: string, origin?: 'ui' | 'mcp') => Promise<TestSnapshot>;
   stop: () => Promise<void>;
 };
 let remoteController: RemoteTestController | null = null;
@@ -139,24 +159,33 @@ export function useFlightTestSession() {
 }
 export function testStartReason(state = useFlightTestStore.getState(), dryRun = false): string {
   if (sessionIsActive(state)) return '已有仿真测试正在运行';
-  if (state.rcSourceSwitching) return '遥控器来源切换中，请等待飞控确认';
+  if (state.rcSourceSwitching) return uiText("遥控器来源切换中，请等待飞控确认", "Waiting for PX4 to confirm the RC input change.");
   if (state.workspace.pendingDraft) return '请先在工具箱应用或放弃 XML 草稿';
-  if (state.workspace.error || !state.workspace.source) return state.workspace.error || '请先载入测试脚本';
-  if (state.context?.disabled) return '其他飞控操作进行中';
-  if (!dryRun && (!state.context?.link?.alive || !state.context.link.hilEnabled || !state.context.bidirectional)) return '请先在工具箱连接双向 HIL 飞控';
+  if (state.workspace.error || !state.workspace.source) return state.workspace.error || uiText("请先载入测试脚本", "Load a test script first.");
+  if (state.context?.disabled) return uiText("其他飞控操作进行中", "Another PX4 operation is in progress.");
+  if (!dryRun && (!state.context?.link?.alive || !state.context.link.hilEnabled || !state.context.bidirectional)) return uiText("请先在工具箱连接双向 HIL 飞控", "Connect the bidirectional HIL link in PX4 Toolbox first.");
   if (!dryRun) return rcSourceStartReason(state);
   return '';
 }
 function usesMappedVectorRates(source: string): boolean {
   return /(?:['"]|>)test\/channel\/(?:vector-roll-rate|vector-pitch-rate|level-switch)\/enabled(?:['"]|<)/.test(source);
 }
+function isHoverAssessment(source: string): boolean {
+  return />\s*test\/requirements\/hover-handling-qualities\s*</.test(source);
+}
 export function rcSourceStartReason(state = useFlightTestStore.getState(), source = state.workspace.source): string {
-  if (state.rcSourceSwitching) return '遥控器来源切换中，请等待飞控确认';
-  if (!state.rcSource?.supported) return state.rcSource?.reason || '等待 COM_RC_IN_MODE 回读';
+  if (state.rcSourceSwitching) return uiText("遥控器来源切换中，请等待飞控确认", "Waiting for PX4 to confirm the RC input change.");
+  const closedLoop = hilClosedLoopMode(source);
+  if (closedLoop && state.context?.instance !== 1) return uiText("请选择主实例 01 采集 HIL 闭环延迟", "Select primary instance 01 to measure HIL closed-loop latency.");
+  if (closedLoop === 1) return '';
+  if (!state.rcSource?.supported) return state.rcSource?.reason || uiText("等待 COM_RC_IN_MODE 回读", "Waiting for COM_RC_IN_MODE readback");
   if (usesMappedVectorRates(source)) {
-    return state.rcSource.selected === 0 ? '' : '此模板使用完整 RC 通道，请切换至 RC 来源（COM_RC_IN_MODE=0）';
+    return state.rcSource.selected === 0 ? '' : uiText("此模板使用完整 RC 通道，请切换至 RC 来源（COM_RC_IN_MODE=0）", "This template uses full RC channels. Select the physical RC input (COM_RC_IN_MODE=0).");
   }
-  if (state.rcSource.selected !== 1) return '请先切换至工具箱模拟遥控器';
+  if (state.rcSource.selected !== 1) return uiText("请先切换至工具箱模拟遥控器", "Select the toolbox RC input first.");
+  // The airborne assessment verifies the same source again while taking over
+  // the neutral signal. Disarmed-only toolbox standby cannot run in hover.
+  if (isHoverAssessment(source)) return '';
   if (!state.rcSource.ready) return state.rcSource.reason;
   return '';
 }
@@ -167,16 +196,16 @@ export function rcSourceOptions(context: TestContext) {
 }
 export async function selectRcSource() {
   const state=useFlightTestStore.getState(),context=state.context;
-  if(state.rcSourceSwitching||sessionIsActive(state))throw Error('测试或来源切换进行中');
-  if(!context?.link?.alive||!context.link.hilEnabled||context.link.armed!==false||!context.bidirectional||context.disabled)throw Error('需要双向 HIL 连接且飞控已上锁');
-  if(!state.rcSource?.supported)throw Error('等待 COM_RC_IN_MODE 回读');
+  if(state.rcSourceSwitching||sessionIsActive(state))throw Error(uiText("测试或来源切换进行中", "Test or source transition in progress"));
+  if(!context?.link?.alive||!context.link.hilEnabled||context.link.armed!==false||!context.bidirectional||context.disabled)throw Error(uiText("需要双向 HIL 连接且飞控已上锁", "Require two-way HIL connection and flight is locked"));
+  if(!state.rcSource?.supported)throw Error(uiText("等待 COM_RC_IN_MODE 回读", "Waiting for COM_RC_IN_MODE to read back"));
   const source=state.rcSource.selected!==1||(!state.rcSource.ready&&!state.rcSource.idleSending)?1:0;
   useFlightTestStore.setState({rcSourceSwitching:true,rcSourceError:'',rcSourceStatusError:'',runInstance:context.instance});
   try{
     await context.beforeRun();
     await context.link.ready;
     const current=useFlightTestStore.getState().context;
-    if(current?.link!==context.link||current.instance!==context.instance||current.disabled)throw Error('飞控连接或实例发生变化，未切换来源');
+    if(current?.link!==context.link||current.instance!==context.instance||current.disabled)throw Error(uiText("飞控连接或实例发生变化，未切换来源", "Flying connection or example changed, source not switched"));
     const rcSource=await invoke<RcSourceStatus>('flight_test_rc_source_select',{options:rcSourceOptions(context),source});
     if(useFlightTestStore.getState().context?.link===context.link)useFlightTestStore.setState({rcSource,rcSourceError:''});
   }catch(e){useFlightTestStore.setState({rcSourceError:String(e),rcSource:null});throw e;}
@@ -194,7 +223,7 @@ let allocatorAbAbort: AbortController | null = null;
 export async function runAllocatorAbSession(run: (signal: AbortSignal) => Promise<void>) {
   const state = useFlightTestStore.getState(), context = state.context;
   if (remoteController || sessionIsActive(state) || state.rcSourceSwitching || !context || context.disabled) {
-    throw Error('工具箱正在执行其他操作，未开始分配器 A/B 测试');
+    throw Error(uiText("工具箱正在执行其他操作，未开始分配器 A/B 测试", "The toolbox is in the process of performing other operations and has not started the partitioner A/B test"));
   }
   const abort = new AbortController();
   allocatorAbAbort = abort;
@@ -210,51 +239,55 @@ export async function runAllocatorAbSession(run: (signal: AbortSignal) => Promis
 export function startAllocatorAbRound(document: TestDocument, link: Px4Connection, signal: AbortSignal) {
   const state = useFlightTestStore.getState();
   if (allocatorAbAbort?.signal !== signal || signal.aborted || state.starting || state.stopping || testIsActive(state.snapshot)
-    || state.context?.link !== link || state.context.instance !== state.runInstance) throw Error('分配器 A/B 轮次已取消，或飞控连接和实例已变化');
+    || state.context?.link !== link || state.context.instance !== state.runInstance) throw Error(uiText("分配器 A/B 轮次已取消，或飞控连接和实例已变化", "Distributor A/B wheel has been cancelled or flight connections and examples have changed"));
   return startSource(compileTest(document), false, document, 'ui', document, signal);
 }
 
 export async function readAllocatorAbRound(id: number) {
   const snapshot = await invoke<TestSnapshot>('flight_test_status');
-  if (snapshot.id !== id) throw Error('当前测试已切换到其他轮次');
+  if (snapshot.id !== id) throw Error(uiText("当前测试已切换到其他轮次", "Current test has been switched to another round"));
   acceptSnapshot(snapshot);
   return snapshot;
 }
 // MCP enters through the same UI reservation and beforeRun handover as a click.
 // The editor's workspace/draft is never overwritten by an external script.
 export async function startMcpFlightTest(source: string, dryRun: boolean) {
+  return startSuppliedTest(source, dryRun, 'mcp');
+}
+export async function startSuppliedTest(source: string, dryRun: boolean, origin: 'ui' | 'mcp') {
   const state = useFlightTestStore.getState();
-  if (sessionIsActive(state)) throw Error('已有仿真测试正在运行');
-  if (state.rcSourceSwitching) throw Error('遥控器来源切换中，请等待飞控确认');
-  if (state.context?.disabled) throw Error('其他飞控操作进行中');
-  if (!dryRun && (!state.context?.link?.alive || !state.context.link.hilEnabled || !state.context.bidirectional)) throw Error('请先在工具箱连接双向 HIL 飞控');
+  if (sessionIsActive(state)) throw Error(uiText("已有仿真测试正在运行", "A simulation test is already running"));
+  if (state.rcSourceSwitching) throw Error(uiText("遥控器来源切换中，请等待飞控确认", "Remote control source is switching. Please wait for flight confirmation."));
+  if (state.context?.disabled) throw Error(uiText("其他飞控操作进行中", "Other flying operations are in progress"));
+  if (!dryRun && (!state.context?.link?.alive || !state.context.link.hilEnabled || !state.context.bidirectional)) throw Error(uiText("请先在工具箱连接双向 HIL 飞控", "Connect the two-way HIL flight first in the toolbox"));
   if (!dryRun) { const reason=rcSourceStartReason(state,source);if(reason)throw Error(reason); }
-  if (!source) throw Error('测试脚本为空');
-  if (remoteController) return remoteCommand('starting', () => remoteController!.start(dryRun, source));
+  if (!source) throw Error(uiText("测试脚本为空", "Test script is empty"));
+  if (remoteController) return remoteCommand('starting', () => remoteController!.start(dryRun, source, origin));
   const metadata=documentFromXml(source);
-  return startSource(source, dryRun, metadata, 'mcp',metadata);
+  return startSource(source, dryRun, metadata, origin, metadata);
 }
 async function startSource(source: string, dryRun: boolean, document: TestDocument | null, origin: 'ui' | 'mcp', runDocument = document, signal?: AbortSignal) {
   const previous = useFlightTestStore.getState();
   const context = previous.context;
-  if (!context) throw Error('请先打开 PX4 工具箱选择测试实例');
+  if (!context) throw Error(uiText("请先打开 PX4 工具箱选择测试实例", "Please open the PX4 toolbox first to select the test instance"));
   commandEpoch++;
   useFlightTestStore.setState({ starting: true, error: '', runInstance: context.instance,
     runDocument, runOrigin: origin, allocatorAb: signal ? previous.allocatorAb : null });
   try {
     await context.beforeRun();
     const current = useFlightTestStore.getState().context;
-    if (current?.link !== context.link || current?.instance !== context.instance || current?.disabled) throw Error('飞控连接或实例在启动前发生变化，请重新查询');
+    if (current?.link !== context.link || current?.instance !== context.instance || current?.disabled) throw Error(uiText("飞控连接或实例在启动前发生变化，请重新查询", "The flight connection or instance changes before startup. Please re-examine"));
     const progress = runDocument ? planTestProgress(runDocument, testTimingKey(runDocument, dryRun, current)) : null;
     const reportMetadata = {
       aircraftLabel: document?.aircraft,
       stageLabels: runDocument?.blocks.map(testStepLabel) ?? [],
     };
-    if (signal?.aborted) throw Error('分配器 A/B 轮次已取消');
+    if (signal?.aborted) throw Error(uiText("分配器 A/B 轮次已取消", "Distributor A/B Wheel Canceled"));
+    const defaultExit = origin === 'ui' && isHoverAssessment(source) ? 'hold' : 'land';
     const snapshot = await invoke<TestSnapshot>('flight_test_start', { source, progressRoots: progress?.roots, reportMetadata, options: {
       dryRun, rcEmulation: usesMappedVectorRates(source), sessionId: context.link?.transport.sessionId ?? null, system: context.link?.target.system ?? 0,
       component: context.link?.target.component ?? 1, instance: context.instance, rateHz: document?.rateHz ?? 50,
-      clock: document?.clock ?? 'realtime', onFinish: document?.onFinish ?? 'land', onAbort: document?.onAbort ?? 'land',
+      clock: document?.clock ?? 'realtime', onFinish: document?.onFinish ?? defaultExit, onAbort: document?.onAbort ?? defaultExit,
     } });
     commandEpoch++;
     acceptSnapshot(snapshot, progress ? { ...progress.plan, runId: snapshot.id } : null);

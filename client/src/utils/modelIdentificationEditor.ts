@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useFlowStore } from '../store/flowStore';
 import { useSignalMonitorStore } from '../store/signalMonitorStore';
 import { cachedEditBaseline, readRemoteBaseline } from './modelChanges';
@@ -26,14 +27,14 @@ function checkRevision(snapshot: FlowState) {
   if (live.xmlFiles !== snapshot.xmlFiles || live.xmlEditBaseline !== snapshot.xmlEditBaseline ||
       live.nodes !== snapshot.nodes || live.edges !== snapshot.edges || live.aircraft !== snapshot.aircraft ||
       live.subFiles !== snapshot.subFiles) {
-    throw Error('预览后模型或模型内容已变更，请重新预览。');
+    throw Error(uiText("预览后模型或模型内容已变更，请重新预览。", "A preview of the model or model content has been changed."));
   }
 }
 
 export async function editIdentificationModel(request: IdentificationEditRequest): Promise<IdentificationEditResponse> {
   if (request.action === 'apply') {
     const plan = prepared;
-    if (!plan || request.token !== plan.token) throw Error('变更预览已失效，请重新预览。');
+    if (!plan || request.token !== plan.token) throw Error(uiText("变更预览已失效，请重新预览。", "The change preview is invalid. Please re-prepare."));
     prepared = null;
     checkRevision(plan.snapshot);
     const xmlFiles = plan.snapshot.xmlFiles.map(file => file.path === plan.path
@@ -50,7 +51,7 @@ export async function editIdentificationModel(request: IdentificationEditRequest
   prepared = null;
   const snapshot = useFlowStore.getState();
   const main = snapshot.xmlFiles.find(file => file.category === 'main');
-  if (!main) throw Error('请先在主窗口加载完整的 MorphQuad2 模型。');
+  if (!main) throw Error(uiText("请先在主窗口加载完整的 MorphQuad2 模型。", "Please load the complete MorphQuad2 model first in the main window."));
   const model = main.path.match(/^aircraft\/([^/]+)\//)?.[1] || snapshot.aircraft.name;
   const baseline = readRemoteBaseline(model) || snapshot.xmlEditBaseline || snapshot;
   const files = await prepareModelXml(snapshot, baseline, model, { generateXml, generateSubfile });
@@ -59,7 +60,7 @@ export async function editIdentificationModel(request: IdentificationEditRequest
   const source = snapshot.xmlFiles.find(file => file.path === overview.path);
   const effective = files.find(file => file.path === overview.path)!;
   if (!source || !xmlContentEqual(source.currentXml || source.originalXml, effective.content)) {
-    throw Error('BoardActuators.xml 有尚未保存的图形编辑。请先保存模型修改，再重新预览。');
+    throw Error(uiText("BoardActuators.xml 有尚未保存的图形编辑。请先保存模型修改，再重新预览。", "BoardActuators.xml has an unsaved graphic editor. Save the model changes and then preview."));
   }
   const token = crypto.randomUUID();
   if (overview.changed) prepared = { snapshot, token, path: overview.path, content, model: overview.model };

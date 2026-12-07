@@ -1,5 +1,5 @@
 use super::{ExitState, StageState};
-use crate::flight_test::{Options, Snapshot, Trace};
+use crate::flight_test::{Options, Snapshot, Trace, HIL_LINK_METRICS};
 use std::fmt::Write;
 
 const CSS: &str = include_str!("report.css");
@@ -228,6 +228,21 @@ pub(super) fn html(
     } else if outcome.is_some_and(|value| value.exit_state == ExitState::Unconfirmed) {
         out.push_str("<div class=\"section\"><h2>失败定位</h2><p class=\"finding\">退出状态未确认，详情见关键事件。</p></div>");
     }
+    let hil_latency = result.values.contains_key("test/hil/attempts");
+    if hil_latency {
+        out.push_str("<div class=\"section\"><h2>闭环延迟测量</h2><p>从仿真机注入陀螺仪扰动，到仿真机应用符合方向和幅度要求的执行器响应。</p><dl class=\"setup\">");
+        for (key, label) in [("attempts", "本轮探测"), ("samples", "有效样本"), ("timeouts", "响应超时"),
+            ("send-errors", "探测发送失败"), ("missing-samples", "缺失延迟值")] {
+            let value = result.values.get(&format!("test/hil/{key}")).copied().unwrap_or_default();
+            info(&mut out, label, &format!("{value:.0} 次"));
+        }
+        for (key, label) in [("min-ms", "最小"), ("median-ms", "中位数"), ("max-ms", "最大")] {
+            let value = result.values.get(&format!("test/hil/{key}"))
+                .map_or_else(|| "—".into(), |ms| format!("{ms:.3} ms"));
+            info(&mut out, label, &value);
+        }
+        out.push_str("</dl></div>");
+    }
     out.push_str("</section><section class=\"sheet\"><div class=\"section\"><h2>阶段结果</h2>");
     if result.report_stages.is_empty() {
         let execution = outcome.map_or(result.status.as_str(), |value| {
@@ -253,6 +268,9 @@ pub(super) fn html(
     out.push_str("</div><div class=\"section\"><h2>遥测曲线</h2>");
     if trace.is_empty() {
         out.push_str("<p class=\"muted\">本次运行未采集到轨迹。</p>");
+    } else if hil_latency {
+        chart(&mut out, trace, 0, "最近一次有效闭环延迟", "ms",
+            &[("闭环延迟", |p| at(p, "test/hil/last-ms"))], None);
     } else {
         let horizontal: &[Sample] = &[("水平速度", |p| at(p, "test/fc/groundspeed-mps"))];
         let altitude: &[Sample] = &[
@@ -280,6 +298,18 @@ pub(super) fn html(
         chart(&mut out, trace, 2, "姿态", "°", attitude, marker);
         chart(&mut out, trace, 3, "上位机杆量", "%", sticks, marker);
         out.push_str("</details>");
+        if trace.iter().any(|point| {
+            HIL_LINK_METRICS.iter().any(|(_, path)| at(point, path).is_some())
+        }) {
+            out.push_str("<details><summary>HIL 通信时序</summary>");
+            chart(&mut out, trace, 4, "MAVLink PING 往返时间", "ms",
+                &[("RTT", |point| at(point, "test/hil/rtt-ms"))], marker);
+            chart(&mut out, trace, 5, "执行器报文间隔与抖动", "ms", &[
+                ("报文间隔", |point| at(point, "test/hil/rx-gap-ms")),
+                ("抖动", |point| at(point, "test/hil/rx-jitter-ms")),
+            ], marker);
+            out.push_str("</details>");
+        }
         let _ = write!(out, "<p class=\"muted\">{} 个采样点 · 脚本时钟 · 记录间隔 {:.3} s · 缺失遥测以断线显示{}</p>",
             trace.len(), interval, if result.dry_run { " · 预演使用模拟反馈" } else { "" });
     }
@@ -359,4 +389,31 @@ pub(super) fn html(
     let _ = write!(out, "</dl><p><a href=\"{}\" download>保存原始运行记录（JSON）</a></p></details></section></main>\
         <script>{JS}</script></body></html>", escape(json_file));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_report_renders_hil_link_metrics_when_available() {
+        let result = Snapshot::default();
+        let point = |values| Trace { time: 0., rc: [0.; 4], values };
+        let report = html(&result, None, &[point(Default::default())], 0.1, "report.json");
+        assert!(!report.contains("HIL 通信时序"));
+
+        let trace = [
+            point([
+                ("test/hil/rtt-ms".into(), 1.8),
+                ("test/hil/rx-gap-ms".into(), 5.0),
+                ("test/hil/rx-jitter-ms".into(), 0.3),
+            ].into()),
+            Trace { time: 0.1, ..point(Default::default()) },
+        ];
+        let report = html(&result, None, &trace, 0.1, "report.json");
+        assert!(report.contains("MAVLink PING 往返时间"));
+        assert!(report.contains("执行器报文间隔与抖动"));
+        assert!(report.contains("[[0.0,1.8],[0.1,null]]"));
+        assert!(!report.contains("闭环延迟测量"));
+    }
 }

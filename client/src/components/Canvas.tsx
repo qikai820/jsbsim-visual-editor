@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useMemo, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, useMemo, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ReactFlow, Background, Controls, ControlButton, Panel, MiniMap, SelectionMode,
@@ -11,6 +11,8 @@ import AircraftNode from './nodes/AircraftNode';
 import ComponentGallery from './nodes/ComponentGallery';
 import AircraftOutline from './nodes/AircraftOutline';
 import AircraftCardDetails from './nodes/AircraftCardDetails';
+import { useAircraftRoutes } from '../utils/useAircraftRoutes';
+import { aircraftPropertyEdges } from '../utils/aircraftPropertyEdges';
 import { getComponentDef } from '../utils/componentDefs';
 import { componentSection, componentSections } from '../utils/componentPresentation';
 import { CanvasDensityContext, RepeatedAircraftTypesContext, densityLabels, englishDensityLabels, useCanvasDensity, type CanvasDensity } from './nodes/canvasDensity';
@@ -21,6 +23,8 @@ import BendableEdge from './edges/BendableEdge';
 import type { ComponentType } from '../types';
 import { useLanguage } from '../i18n';
 import NodeContextMenu from './NodeContextMenu';
+import ComponentHelpDialog from './help/ComponentHelpDialog';
+import { helpTopicForNode, type HelpTopic } from './help/helpTopics';
 
 const nodeTypes = { aircraftComponent: AircraftNode, ...monitorNodeTypes };
 // Map the built-in 'smoothstep' edge type (used by onConnect) to the bendable
@@ -43,67 +47,67 @@ function minimapColor(node: Node) {
   return color ? color + '80' : '#bdc8d1';
 }
 
-export default function Canvas({ dragType, statusHost }: CanvasProps) {
+export default memo(function Canvas({ dragType, statusHost }: CanvasProps) {
   const { isZh } = useLanguage();
   const tr = (zh: string, en: string) => isZh ? zh : en;
-  const { nodes, edges, selectedNodeId, onNodesChange, onEdgesChange, onConnect, addNode, removeNode, setSelectedNode, updateNodeParams, setFocusedNodeId, restoreLayout } = useFlowStore();
+  const { nodes, edges, selectedNodeId, onNodesChange, onEdgesChange, onConnect, addNode, removeNode, setSelectedNode, updateNodeParams, setFocusedNodeId, restoreLayout } = useFlowStore(useShallow(state => ({
+    nodes: state.nodes, edges: state.edges, selectedNodeId: state.selectedNodeId,
+    onNodesChange: state.onNodesChange, onEdgesChange: state.onEdgesChange, onConnect: state.onConnect,
+    addNode: state.addNode, removeNode: state.removeNode, setSelectedNode: state.setSelectedNode,
+    updateNodeParams: state.updateNodeParams, setFocusedNodeId: state.setFocusedNodeId, restoreLayout: state.restoreLayout,
+  })));
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const { density, changeDensity } = useCanvasDensity();
-  const repeatedTypes = useFlowStore(useShallow(state => {
+  const repeatedTypes = useMemo(() => {
     const seen = new Set<ComponentType>(), repeated = new Set<ComponentType>();
-    for (const { data, hidden } of state.nodes) {
+    for (const { data, hidden } of nodes) {
       if (hidden) continue;
       if (seen.has(data.componentType)) repeated.add(data.componentType);
       seen.add(data.componentType);
     }
     return repeated;
-  }));
+  }, [nodes]);
   // Imported aircraft (including saved projects) call the landing-gear output
   // "gear". The editable port is "ground". Project data keeps its original IDs.
-  const canvasEdges = useMemo(() => edges.map(edge => edge.sourceHandle === 'gear' && edge.targetHandle === 'structure'
-    ? { ...edge, sourceHandle: 'ground' } : edge), [edges]);
+  const canvasEdges = useMemo(() => [
+    ...edges.map(edge => edge.sourceHandle === 'gear' && edge.targetHandle === 'structure'
+      ? { ...edge, sourceHandle: 'ground' } : edge),
+    ...aircraftPropertyEdges(nodes, edges),
+  ], [edges, nodes]);
+  const routedWires = useAircraftRoutes(canvasEdges);
   const monitor = useMonitorGraph('main', nodes, canvasEdges);
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; id: string; topic?: HelpTopic } | null>(null);
+  const [helpTopic, setHelpTopic] = useState<HelpTopic | null>(null);
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
+  const menuTopic = contextMenu?.topic;
   const contextNode = nodes.find(node => node.id === contextMenu?.id);
+  const contextScope = monitor.scopes.find(scope => scope.id === contextMenu?.id);
   const selectedNode = nodes.find(node => node.id === selectedNodeId);
   const selectedDef = selectedNode && getComponentDef(selectedNode.data.componentType);
   const selectedScope = monitor.scopes.find(scope => scope.id === selectedNodeId);
-  const activeDef = selectedDef || (selectedScope && getComponentDef('scope'));
-  const activeColor = density === 'standard' && activeDef ? componentSection(activeDef)?.color : undefined;
+  const wireColors = useMemo(() => new Map(nodes.map(node => {
+    const definition = getComponentDef(node.data.componentType);
+    return [node.id, definition && componentSection(definition)?.color];
+  })), [nodes]);
   const disabledNodeIds = useMemo(() => new Set(nodes.filter(node => node.data.params?.disabled).map(node => node.id)), [nodes]);
   const displayedNodes = useMemo(() => monitor.nodes.map(node =>
     disabledNodeIds.has(node.id) ? { ...node, connectable: false } : node), [monitor.nodes, disabledNodeIds]);
-  const wireLanes = useMemo(() => {
-    const lanes = new Map<string, { index: number; count: number }>();
-    if (density !== 'standard') return lanes;
-    const incoming = new Map<string, string[]>();
-    for (const e of canvasEdges) {
-      if (e.hidden || (e.type && !['smoothstep', 'bendable', 'default'].includes(e.type))) continue;
-      if (Array.isArray(e.data?.bendpoints) && e.data.bendpoints.length) continue;
-      const ids = incoming.get(e.target);
-      if (ids) ids.push(e.id);
-      else incoming.set(e.target, [e.id]);
-    }
-    for (const ids of incoming.values()) {
-      if (ids.length > 1) ids.forEach((id, i) => lanes.set(id, { index: i - (ids.length - 1) / 2, count: ids.length }));
-    }
-    return lanes;
-  }, [canvasEdges, density]);
   const displayedEdges = useMemo(() => monitor.edges.map(edge => {
-    const disabled = disabledNodeIds.has(edge.source) || disabledNodeIds.has(edge.target);
-    // Imported automatic wires use the same rounded route as newly connected parts.
-    const type = density === 'standard' && (!edge.type || edge.type === 'default') ? 'smoothstep' : edge.type;
-    const lane = wireLanes.get(edge.id);
-    if (!disabled && !activeColor && !lane && type === edge.type) return edge;
+    const type = !edge.type || edge.type === 'default' ? 'smoothstep' : edge.type;
+    if (type !== 'smoothstep' && type !== 'bendable') return edge;
     const direct = edge.source === selectedNodeId || edge.target === selectedNodeId;
-    const style = { ...edge.style };
-    if (activeColor && direct) { style.stroke = activeColor; style.strokeWidth = 2.4; }
-    if (activeColor && !direct) style.opacity = .48;
-    if (disabled) { style.stroke = '#94a3b8'; style.strokeDasharray = '5 4'; }
-    return { ...edge, type, style, data: lane ? { ...edge.data, aircraftLane: lane } : edge.data };
-  }), [monitor.edges, disabledNodeIds, density, activeColor, selectedNodeId, wireLanes]);
+    const disabled = disabledNodeIds.has(edge.source) || disabledNodeIds.has(edge.target);
+    const style = { ...edge.style,
+      stroke: disabled ? '#87959f' : wireColors.get(edge.source) ?? '#64798a',
+      strokeWidth: direct ? 2.5 : 1.75,
+      opacity: selectedNodeId && !direct && !edge.selected ? 'var(--aircraft-muted-wire-opacity, .32)' : 1,
+      ...(disabled ? { strokeDasharray: '5 4' } : {}),
+    };
+    return { ...edge, type, style,
+      data: { ...edge.data, aircraftRoute: routedWires.get(edge.id) },
+    };
+  }), [monitor.edges, disabledNodeIds, selectedNodeId, routedWires, wireColors]);
   const counts = useMemo(() => {
     const visible = monitor.nodes.filter(n => !n.hidden && (n.type === 'monitorScope' || n.type === 'monitorTap' || getComponentDef(String(n.data.componentType))));
     const ids = new Set(visible.map(n => n.id));
@@ -229,9 +233,12 @@ export default function Canvas({ dragType, statusHost }: CanvasProps) {
           onClick={() => void rfInstance.current?.zoomTo(level)}>{level * 100}%</button>)}
       </div>
       <div className="aircraft-family-legend" aria-label={tr('部件类别', 'Component Categories')}>
-        {componentSections.map(s => <span key={s.name} style={{ '--component-color': s.color } as CSSProperties}>
-          <i><AircraftOutline type={s.symbol} /></i>{tr(s.name, s.englishName)}
-        </span>)}
+        {componentSections.map(section => {
+          const label = tr(section.name, section.englishName);
+          return <span key={section.name} title={label} style={{ '--component-color': section.color } as CSSProperties}>
+            <i><AircraftOutline type={section.symbol} /></i><span className="aircraft-family-name">{label}</span>
+          </span>;
+        })}
       </div>
       <span className="aircraft-canvas-count">{tr(`${counts.parts} 个部件 · ${counts.wires} 条连线`,
         `${counts.parts} ${counts.parts === 1 ? 'component' : 'components'} · ${counts.wires} ${counts.wires === 1 ? 'connection' : 'connections'}`)}</span>
@@ -275,11 +282,13 @@ export default function Canvas({ dragType, statusHost }: CanvasProps) {
         onNodeContextMenu={(event, node) => {
           event.preventDefault(); event.stopPropagation();
           setSelectedNode(node.id);
-          setContextMenu({ x: event.clientX, y: event.clientY, id: node.id });
+          setContextMenu({ x: event.clientX, y: event.clientY, id: node.id, topic: helpTopicForNode(node) });
         }}
         onNodeDoubleClick={onNodeDoubleClick}
         onPaneClick={onPaneClick}
-        onEdgeClick={onPaneClick}
+        onEdgeClick={(_, edge) => {
+          if (!edge.data?.propertyPaths) onPaneClick();
+        }}
         onMoveEnd={onMoveEnd}
         fitView
         minZoom={0.05}
@@ -292,7 +301,7 @@ export default function Canvas({ dragType, statusHost }: CanvasProps) {
         selectionMode={SelectionMode.Partial}
         onPaneContextMenu={(e) => e.preventDefault()}
       >
-        <Background gap={16} size={1} color="#cbd5df" />
+        <Background gap={16} size={1} color="var(--canvas-grid, #cbd5df)" />
         <Panel position="top-left" className="canvas-node-density nodrag nopan" role="group" aria-label={tr('节点显示方式', 'Node Display')}>
           {(Object.keys(densityLabels) as CanvasDensity[]).map(mode =>
             <button key={mode} type="button" aria-pressed={mode === density} onClick={() => changeDensity(mode)}>{isZh ? densityLabels[mode] : englishDensityLabels[mode]}</button>)}
@@ -308,7 +317,9 @@ export default function Canvas({ dragType, statusHost }: CanvasProps) {
         ? createPortal(canvasStatus, statusHost)
         : statusHost === undefined && <footer className="app-status-bar">{canvasStatus}</footer>)}
       {galleryOpen && <ComponentGallery onClose={() => setGalleryOpen(false)} />}
-      {contextMenu && contextNode && <NodeContextMenu {...contextMenu} title={contextNode.data.label} onClose={closeContextMenu} actions={[
+      {contextMenu && (contextNode || contextScope) && <NodeContextMenu {...contextMenu}
+        title={contextNode?.data.label ?? contextScope?.title ?? tr('示波器', 'Scope')} onClose={closeContextMenu}
+        onHelp={menuTopic && (() => setHelpTopic(menuTopic))} actions={contextNode ? [
         { label: tr('查看属性', 'View Properties'), run: () => setSelectedNode(contextNode.id) },
         { label: contextNode.data.params?.disabled ? tr('取消注释（启用）', 'Uncomment (Enable)') : tr('注释模块（停用）', 'Comment Out Module'),
           disabled: !['system', 'flight_control'].includes(contextNode.data.componentType),
@@ -316,7 +327,8 @@ export default function Canvas({ dragType, statusHost }: CanvasProps) {
             ? tr('支持系统和飞控模块；内部算子请注释所属函数', 'Available for system and flight control modules. Comment out the containing function for internal operators.') : undefined,
           run: () => updateNodeParams(contextNode.id, { disabled: !contextNode.data.params?.disabled }) },
         { label: tr('删除模块', 'Delete Component'), danger: true, run: () => removeNode(contextNode.id) },
-      ]} />}
+      ] : []} />}
+      {helpTopic && <ComponentHelpDialog initialTopic={helpTopic} onClose={() => setHelpTopic(null)} />}
     </div>
   );
-}
+});

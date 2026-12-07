@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import LocalSimulationSettings from './LocalSimulationSettings';
-import { type Language, useLanguage } from '../i18n';
+import { uiText, type Language, useLanguage } from '../i18n';
 import type { ToolbarAppearance } from '../utils/toolbarAppearance';
+import { APP_THEMES, setAppTheme, useAppTheme, type AppTheme } from '../utils/appTheme';
 import { MAX_PERFORMANCE_PERIOD_SECONDS, MIN_PERFORMANCE_PERIOD_SECONDS, readPerformancePeriod, savePerformancePeriod } from '../utils/performanceSettings';
 import { readDisplayScale, saveDisplayScale, type DisplayScaleSetting } from '../utils/displayScale';
 import {
@@ -19,8 +20,16 @@ interface LocalSettingsDialogProps {
   onToolbarAppearanceChange: (appearance: ToolbarAppearance) => void;
 }
 
+const THEME_LABELS: Record<AppTheme, [zh: string, en: string]> = {
+  default: ['默认', 'Default'],
+  dark: ['深色', 'Dark'],
+  'soft-light': ['室内柔光', 'Soft Light'],
+  outdoor: ['户外高对比', 'Outdoor High Contrast'],
+};
+
 export default function LocalSettingsDialog({ onClose, toolbarAppearance, onToolbarAppearanceChange }: LocalSettingsDialogProps) {
   const { language, setLanguage, isZh } = useLanguage();
+  const theme = useAppTheme();
   const [displayScale, setDisplayScale] = useState<DisplayScaleSetting>(readDisplayScale);
   const [remoteUpload, setRemoteUpload] = useState(() => isRemoteUploadEnabled());
   const [transportMode, setTransportMode] = useState<SimulatorTransportMode>(() => getSimulatorTransportMode());
@@ -84,7 +93,7 @@ export default function LocalSettingsDialog({ onClose, toolbarAppearance, onTool
         <div className="local-settings-row">
           <div><b>{isZh ? '界面语言' : 'Interface Language'}</b><small>{isZh ? '切换后立即生效，重启后保持' : 'Applies immediately and persists after restart'}</small></div>
           <select value={language} onChange={event => setLanguage(event.target.value as Language)}>
-            <option value="zh-CN">中文</option>
+            <option value="zh-CN">{uiText("中文", "Simplified Chinese")}</option>
             <option value="en-US">English</option>
           </select>
         </div>
@@ -97,6 +106,12 @@ export default function LocalSettingsDialog({ onClose, toolbarAppearance, onTool
             <option value="auto">{isZh ? '自动适应' : 'Auto'}</option>
             {[75, 80, 90, 100, 110, 125, 150, 175, 200].map(percent =>
               <option key={percent} value={percent / 100}>{percent}%</option>)}
+          </select>
+        </div>
+        <div className="local-settings-row">
+          <div><b><label htmlFor="app-theme">{isZh ? '界面主题' : 'Interface Theme'}</label></b><small>{isZh ? '切换后立即生效，重启后保持' : 'Applies immediately and persists after restart'}</small></div>
+          <select id="app-theme" value={theme} onChange={event => setAppTheme(event.target.value as AppTheme)}>
+            {APP_THEMES.map(option => <option key={option} value={option}>{uiText(...THEME_LABELS[option])}</option>)}
           </select>
         </div>
         <div className="local-settings-row">

@@ -3,49 +3,63 @@ import WindProfileEditor from './WindProfileEditor';
 import { profileFromEnvironment, windProfileEdits } from '../sim/windProfile';
 import { environmentFromProject, environmentEdits } from '../sim/runtimeParameters';
 import { withoutAutomaticRuntimeTuning } from '../sim/runtimeTuningOrigin';
-import { useRuntimeTuningStore, refreshRuntimeSnapshot, submitRuntimeEdits } from '../store/runtimeTuningStore';
+import { useRuntimeTuningStore, refreshRuntimeSnapshot, runtimeTuningNotice, submitRuntimeEdits } from '../store/runtimeTuningStore';
 import { displayNumber } from '../utils/displayNumber';
-import { memo, useEffect, useState } from 'react';
+import { Fragment, memo, useEffect, useId, useState, type CSSProperties } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useFlowStore } from '../store/flowStore';
 import { getComponentDef } from '../utils/componentDefs';
+import { aircraftComponentName, aircraftPropertyName, systemComponentTitle } from '../utils/componentPresentation';
+import { useLanguage } from '../i18n';
 import { getUnitOptions, convertUnit } from '../utils/unitConverter';
 import type { ParamDef, ExprNode } from '../types';
 import SubFileEditor from './SubFileEditor';
 import FloatInput from './FloatInput';
+import PropertyPanelHeader from './PropertyPanelHeader';
 import AeroEditor from './AeroEditor';
 import TableChart from './expression/TableChart';
 import ExpressionEditor from './expression/ExpressionEditor';
 import ModuleExpressionCanvas, { type ModuleExpression } from './expression/ModuleExpressionCanvas';
 import SignalPathInput from './SignalPathInput';
+import HilImuRotationField from './HilImuRotationField';
 import PwmCaptureChannels from './PwmCaptureChannels';
+import HilLatencyProbeFields from './HilLatencyProbeFields';
+import { CoaxialPairPanel, PropellerAerodynamicsPanel } from './PropellerAerodynamicsPanel';
+import PropulsionBatteryPanel from './PropulsionBatteryPanel';
 import { SERIAL_DEVICE_LABELS } from '../utils/serialDevices';
+import { hilActuatorMappings } from '../utils/hilLatencyProbe';
+import { supportsPropellerAero } from '../utils/propellerAero';
 
 const isSignalField = (key: string) =>
   key === 'property' || key === 'properties' || key === 'input' || key === 'output' ||
   key.endsWith('_properties') ||
   (key.startsWith('hil_') && !['hil_fields_updated', 'hil_sensor_id', 'hil_gps_id'].includes(key));
-import { ftpListSystems, ftpListEngineCatalog, ftpListDsdl, ftpDownloadDsdl } from '../utils/tauriApi';
+import { ftpListSystems, ftpListEngineCatalog, ftpListDsdl, ftpDownloadDsdl, isTauri } from '../utils/tauriApi';
 
-const UAVCAN_SENSOR_MAPPINGS: Record<string, { labels: string[]; properties: string[] }> = {
+const UAVCAN_SENSOR_MAPPINGS: Record<string, { labels: string[]; englishLabels: string[]; properties: string[] }> = {
   IMU: {
     labels: ['UAVCAN 加速度 X', 'UAVCAN 加速度 Y', 'UAVCAN 加速度 Z'],
+    englishLabels: ['UAVCAN Acceleration X', 'UAVCAN Acceleration Y', 'UAVCAN Acceleration Z'],
     properties: ['sensor/imu/accelX_mps2', 'sensor/imu/accelY_mps2', 'sensor/imu/accelZ_mps2'],
   },
   MAG: {
     labels: ['UAVCAN 磁场 X', 'UAVCAN 磁场 Y', 'UAVCAN 磁场 Z'],
+    englishLabels: ['UAVCAN Magnetic Field X', 'UAVCAN Magnetic Field Y', 'UAVCAN Magnetic Field Z'],
     properties: ['sensor/imu/magX_nT', 'sensor/imu/magY_nT', 'sensor/imu/magZ_nT'],
   },
   BAROMETER: {
     labels: ['UAVCAN 绝对气压'],
+    englishLabels: ['UAVCAN Absolute Pressure'],
     properties: ['sensor/baro/pressure_hpa'],
   },
   GPS: {
     labels: ['UAVCAN GPS 纬度', 'UAVCAN GPS 经度', 'UAVCAN GPS 高度', 'UAVCAN GPS 北向速度', 'UAVCAN GPS 东向速度', 'UAVCAN GPS 地向速度'],
+    englishLabels: ['UAVCAN GPS Latitude', 'UAVCAN GPS Longitude', 'UAVCAN GPS Altitude', 'UAVCAN GPS North Velocity', 'UAVCAN GPS East Velocity', 'UAVCAN GPS Down Velocity'],
     properties: ['sensor/gps/lat_rad', 'sensor/gps/long_rad', 'sensor/gps/alt_m', 'sensor/gps/vNorth_mps', 'sensor/gps/vEast_mps', 'sensor/gps/vDown_mps'],
   },
   AIRSPEED: {
     labels: ['UAVCAN 空速'],
+    englishLabels: ['UAVCAN Airspeed'],
     properties: ['velocities/vc-kts'],
   },
 };
@@ -88,12 +102,36 @@ function getUnitStr(p: any, fallback: string): string {
   return fallback;
 }
 
+function PropertyUnit({ unit, label, onChange }: {
+  unit: string;
+  label: string;
+  onChange: (unit: string) => void;
+}) {
+  const { isZh } = useLanguage();
+  if (!unit) return null;
+  const options = getUnitOptions(unit);
+  const displayUnit = !isZh && unit === '帧/秒' ? 'fps' : !isZh && unit === '点/秒' ? 'pts/s' : unit;
+  return options.length > 1 ? (
+    <select className="unit-select" value={unit} aria-label={isZh ? `${label}单位` : `${label} Unit`}
+      title={isZh ? '切换单位' : 'Change Unit'} onChange={event => onChange(event.target.value)}>
+      {options.map(option => <option key={option.value} value={option.value}
+        title={isZh ? option.label : undefined}>{option.value}</option>)}
+    </select>
+  ) : <span className="unit-label" title={displayUnit}>{displayUnit}</span>;
+}
+
 export default memo(function PropertyPanel() {
-  const { node, nodes, edges, onConnect, updateNodeParams, removeNode, setSelectedNode, setFocusedNodeId, editingSubFileId } = useFlowStore(useShallow(state => {
+  const fieldId = useId();
+  const { isZh } = useLanguage();
+  const tr = (zh: string, en: string) => isZh ? zh : en;
+  const { nodeId, nodeData, aircraftName, hasBattery, nodes, edges, onConnect, updateNodeParams, removeNode, setSelectedNode, setFocusedNodeId, editingSubFileId } = useFlowStore(useShallow(state => {
     const node = state.nodes.find(candidate => candidate.id === state.selectedNodeId);
     const type = node?.data.componentType;
     return {
-      node,
+      nodeId: node?.id,
+      nodeData: node?.data,
+      aircraftName: state.aircraft.name,
+      hasBattery: !!state.aircraft.battery,
       nodes: type === 'pwm_capture' || type === 'serial_sensor' ? state.nodes : undefined,
       edges: type === 'serial_sensor' ? state.edges : undefined,
       onConnect: state.onConnect,
@@ -104,8 +142,9 @@ export default memo(function PropertyPanel() {
       editingSubFileId: state.editingSubFileId,
     };
   }));
-  const windTuning = useRuntimeTuningStore(useShallow(({ busy, message, error }) =>
-    node?.data.componentType === 'environment' ? { busy, message, error } : undefined));
+  const node = nodeId && nodeData ? { id: nodeId, data: nodeData } : undefined;
+  const windTuning = useRuntimeTuningStore(useShallow(({ busy, message, messageEn, error }) =>
+    node?.data.componentType === 'environment' ? { busy, message: isZh ? message : messageEn, error } : undefined));
   const [sysEditingExpr, setSysEditingExpr] = useState<{ chIdx: number; itemIdx: number } | null>(null);
   const [editingCompProp, setEditingCompProp] = useState<{ chIdx: number; itemIdx: number; field: string } | null>(null);
   const [canvasView, setCanvasView] = useState<
@@ -134,7 +173,7 @@ export default memo(function PropertyPanel() {
       .catch(() => setSystemFiles([]));
   }, [selectedType]);
   useEffect(() => {
-    if (selectedType !== 'uavcan') {
+    if (selectedType !== 'uavcan' || !isTauri) {
       setDsdlFiles([]);
       setDsdlError('');
       setDsdlLoading(false);
@@ -170,7 +209,7 @@ export default memo(function PropertyPanel() {
   if (canvasView) {
     return (
       <div className="property-panel">
-        <h3>属性 Properties</h3>
+        <h3>{tr('属性', 'Properties')}</h3>
         {'expressions' in canvasView ? (
           <ModuleExpressionCanvas
             expressions={canvasView.expressions}
@@ -192,13 +231,14 @@ export default memo(function PropertyPanel() {
     );
   }
 
-  if (node?.data.params?.disabled) return <div className="property-panel">
-    <h3>模块属性</h3><span className="module-status-badge">已注释 · 不参与计算</span>
+  if (node?.data.params?.disabled) return <div className="property-panel property-inspector">
+    <PropertyPanelHeader title={tr('模块属性', 'Module Properties')} />
+    <span className="module-status-badge">{tr('已注释 · 不参与计算', 'Commented Out')}</span>
     <p className="module-disabled-summary">{node.data.label}</p>
     <p className="module-disabled-summary">{String(node.data.params.name || node.data.params.file || '')}</p>
-    <p className="module-disabled-summary">位置、参数与连线已保留。保存并重新加载模型后生效。</p>
-    <button className="module-enable-button" onClick={() => updateNodeParams(node.id, { disabled: false })}>取消注释（启用）</button>
-    <button className="module-enable-button" onClick={() => useFlowStore.getState().setFocusedNodeId(node.id)}>查看模块内部</button>
+    <p className="module-disabled-summary">{tr('位置、参数与连线已保留。保存并重新加载模型后生效。', 'Position, parameters and connections are retained. Save and reload the model to apply changes.')}</p>
+    <button className="module-enable-button" onClick={() => updateNodeParams(node.id, { disabled: false })}>{tr('取消注释（启用）', 'Uncomment')}</button>
+    <button className="module-enable-button" onClick={() => useFlowStore.getState().setFocusedNodeId(node.id)}>{tr('查看模块内部', 'Open Module')}</button>
   </div>;
 
   // System expression editor overlay
@@ -210,7 +250,7 @@ export default memo(function PropertyPanel() {
       if (item?.expression) {
         return (
           <div className="property-panel">
-            <h3>属性 Properties</h3>
+            <h3>{tr('属性', 'Properties')}</h3>
             <div style={{ padding: '4px 0', fontSize: 11, color: 'var(--text-muted)' }}>
               {item.type}: {item.name}
             </div>
@@ -252,7 +292,7 @@ export default memo(function PropertyPanel() {
         const attrEntries = Object.entries(fieldData.attrs || {});
         return (
           <div className="property-panel">
-            <h3>属性 Properties</h3>
+            <h3>{tr('属性', 'Properties')}</h3>
             <div style={{ padding: '4px 0', fontSize: 11, color: 'var(--text-muted)' }}>
               {item.type}: {item.name} → {editingCompProp.field}
               {attrEntries.length > 0 && (
@@ -293,49 +333,47 @@ export default memo(function PropertyPanel() {
     } catch { /* ignore */ }
   }
 
-  if (!node) {
-    return (
-      <div className="property-panel">
-        <h3>属性 Properties</h3>
-        <p className="no-selection">选择一个节点查看属性</p>
-      </div>
-    );
-  }
+  if (!node) return null;
 
   if (node.data.componentType === 'moving_platform') return <MovingPlatformEditor node={node} onChange={params => updateNodeParams(node.id, params)} onRemove={() => { removeNode(node.id); setSelectedNode(null); }} />;
 
   const def = getComponentDef(node.data.componentType);
   if (!def) return null;
+  const componentTitle = aircraftComponentName(def, isZh);
+  if (def.type === 'battery') return <div className="property-panel property-inspector">
+    <PropertyPanelHeader title={tr('共享动力电池', 'Shared Propulsion Battery')} icon={def.icon} color={def.color}
+      onRemove={() => removeNode(node.id)} />
+    <PropulsionBatteryPanel standalone />
+  </div>;
+  const labelFor = (key: string) => aircraftPropertyName(def, key, isZh);
+  const hilMappings = hilActuatorMappings(node.data);
+  const hilProbeAfter = node.data.componentType === 'serial_hil' ? 'name' : 'type';
+  const identityFields = <>
+    <PropertyPanelHeader title={componentTitle} icon={def.icon} color={def.color}
+      onRemove={() => { removeNode(node.id); setSelectedNode(null); }} />
+    {def.type !== 'system' && <>
+      <div className="field-row inspector-inline-field">
+        <label htmlFor={`${fieldId}-label`}>{tr('名称', 'Name')}</label>
+        <input id={`${fieldId}-label`} type="text"
+          value={node.data.label === def.label ? componentTitle : node.data.label} onChange={event => {
+          const label = event.target.value;
+          useFlowStore.setState(state => ({
+            nodes: state.nodes.map(candidate => candidate.id === node.id
+              ? { ...candidate, data: { ...candidate.data, label } }
+              : candidate),
+          }));
+        }} />
+      </div>
+      <div className="prop-divider" />
+    </>}
+  </>;
 
   if (node.data.componentType === 'aero_coefficients') {
     return (
-      <div className="property-panel">
-        <h3>属性 Properties</h3>
-        <div className="prop-header">
-          <span className="prop-type-badge" style={{ background: def.color }}>
-            {def.icon} {def.label}
-          </span>
-          <button className="delete-btn" onClick={() => { removeNode(node.id); setSelectedNode(null); }}>
-            🗑️ 删除
-          </button>
-        </div>
-        <div className="field-row">
-          <label>名称</label>
-          <input
-            type="text"
-            value={node.data.label}
-            onChange={e => {
-              useFlowStore.setState({
-                nodes: useFlowStore.getState().nodes.map(n =>
-                  n.id === node.id ? { ...n, data: { ...n.data, label: e.target.value } } : n
-                ),
-              });
-            }}
-          />
-        </div>
-        <div className="prop-divider" />
+      <div className="property-panel property-inspector">
+        {identityFields}
         <button className="ae-open-expr-btn" onClick={() => setFocusedNodeId(node.id)}>
-          📈 打开气动系数数据流
+          {tr('打开气动系数数据流', 'Open Aerodynamic Coefficient Diagram')}
         </button>
         <AeroEditor />
       </div>
@@ -431,20 +469,22 @@ export default memo(function PropertyPanel() {
 
   const renderField = (key: string, paramDef: ParamDef) => {
     const raw = node.data.params[key] ?? paramDef.default;
+    const id = `${fieldId}-param-${key}`;
+    const label = labelFor(key);
 
     switch (paramDef.type) {
       case 'number':
       case 'integer': {
         const numVal = getNumVal(raw);
         const currentUnit = getUnitStr(raw, paramDef.unit || '');
-        const unitOptions = currentUnit ? getUnitOptions(currentUnit) : [];
         const isInteger = paramDef.type === 'integer';
         return (
-          <div key={key} className="field-row">
-            <label>{paramDef.label}</label>
-            <div className="field-input-row">
+          <div key={key} className="field-row inspector-inline-field">
+            <label htmlFor={id}>{label}</label>
+            <div className="inspector-quantity">
               {isInteger ? (
                 <input
+                  id={id}
                   type="number"
                   value={String(Math.round(numVal))}
                   step={1}
@@ -454,108 +494,113 @@ export default memo(function PropertyPanel() {
               ) : (
                 <FloatInput
                   key={`${node.id}:${key}:${currentUnit}`}
-                  aria-label={paramDef.label}
+                  id={id}
+                  aria-label={label}
                   value={numVal}
                   onValueChange={value => handleNumChange(key, value, currentUnit)}
                 />
               )}
-              {unitOptions.length > 1 ? (
-                <select
-                  className="unit-select"
-                  value={currentUnit}
-                  onChange={e => handleUnitChange(key, e.target.value, currentUnit)}
-                  title="切换单位"
-                >
-                  {unitOptions.map(u => (
-                    <option key={u.value} value={u.value}>{u.value}</option>
-                  ))}
-                </select>
-              ) : currentUnit ? (
-                <span className="unit-label" title={unitOptions[0]?.label}>{currentUnit}</span>
-              ) : null}
+              <PropertyUnit unit={currentUnit} label={label}
+                onChange={unit => handleUnitChange(key, unit, currentUnit)} />
             </div>
           </div>
         );
       }
-      case 'string':
+      case 'string': {
+        const signal = isSignalField(key);
         return (
-          <div key={key} className="field-row">
-            <label>{paramDef.label}</label>
-            {isSignalField(key)
-              ? <SignalPathInput value={String(raw ?? '')} onChange={value => handleChange(key, value)}
+          <div key={key} className={signal ? 'field-row' : 'field-row inspector-inline-field'}>
+            <label htmlFor={signal ? undefined : id}>{label}</label>
+            {signal
+              ? <SignalPathInput value={String(raw ?? '')} inputLabel={label}
+                  onChange={value => handleChange(key, value)}
                   multiple={key === 'properties' || key.endsWith('_properties')} />
-              : <input type="text" value={raw} onChange={e => handleChange(key, e.target.value)} />}
+              : <input id={id} type="text" value={raw}
+                  placeholder={def.type === 'system' && key === 'name' ? systemComponentTitle(node.data, def, isZh) : undefined}
+                  onChange={e => handleChange(key, e.target.value)} />}
           </div>
         );
+      }
       case 'select': {
         const selectLabels: Record<string, string> = {
-          piston: '🔧 活塞 Piston',
-          turbine: '🔥 涡轮 Turbine',
-          turboprop: '🔥 涡桨 Turboprop',
-          rocket: '🚀 火箭 Rocket',
-          electric: '⚡ 电动 Electric',
-          brushless_dc: '⚡ 无刷直流 BLDC',
-          VIZTRA_UDP_JSON: 'Viztra 目标相对位置 UDP JSON',
-          VIZTRA_UDP_QGC: 'Viztra QGC 64字节目标帧',
+          piston: tr('活塞', 'Piston'),
+          turbine: tr('涡轮', 'Turbine'),
+          turboprop: tr('涡桨', 'Turboprop'),
+          rocket: tr('火箭', 'Rocket'),
+          electric: tr('电动', 'Electric'),
+          brushless_dc: tr('无刷直流', 'Brushless DC'),
+          VIZTRA_UDP_JSON: tr('Viztra 目标相对位置（UDP JSON）', 'Viztra Relative Target Position (UDP JSON)'),
+          VIZTRA_UDP_QGC: tr('Viztra QGC 64 字节目标帧', 'Viztra QGC 64-Byte Target Frame'),
+          ON: tr('开启', 'On'),
+          OFF: tr('关闭', 'Off'),
+          NONE: tr('无', 'None'),
+        };
+        const transportLabels: Record<string, string> = {
+          AUTO: tr('自动（USB / 网口）', 'Automatic (USB / Ethernet)'),
+          SERIAL: tr('串口', 'Serial'),
+          UDP: tr('网口（UDP）', 'Ethernet (UDP)'),
+        };
+        const turbulenceLabels = [
+          tr('关闭', 'Off'), tr('标准', 'Standard'), 'Culp', 'MIL', 'Tustin',
+        ];
+        const optionLabel = (option: string) => {
+          if (key === 'device') return (isZh && SERIAL_DEVICE_LABELS[option]) || option;
+          if (key === 'transport') return transportLabels[option] || option;
+          if (key === 'turbulence_type') return turbulenceLabels[Number(option)] || option;
+          return selectLabels[option] || option;
         };
         return (
-          <div key={key} className="field-row">
-            <label>{paramDef.label}</label>
-            <select value={raw} onChange={e => handleChange(key, e.target.value)}>
+          <div key={key} className={key === 'type' || key === 'device' ? 'field-row' : 'field-row inspector-inline-field'}>
+            <label htmlFor={id}>{label}</label>
+            <select id={id} value={raw} onChange={e => handleChange(key, e.target.value)}>
               {paramDef.options?.map(opt => (
-                <option key={opt} value={opt}>{key === 'device' ? SERIAL_DEVICE_LABELS[opt] || opt : key === 'transport' ? (opt === 'AUTO' ? '自动（USB / 网口）' : opt === 'SERIAL' ? '串口' : '网口（UDP）') : selectLabels[opt] || opt}</option>
+                <option key={opt} value={opt}>{optionLabel(opt)}</option>
               ))}
             </select>
             {key === 'device' &&
               <small>{String(raw || '').includes('ttyACM')
-                ? 'USB HIL 输入与输出使用同一设备和波特率。自动模式会选择可用的 USB 或 UDP 链路。'
-                : <>S1 是 UART2，未接 J23；J23 提供 S2/S4/S5/S6/S7。S2 与板载 RS485 共线，使用板载收发器还需控制 /dev/rs485_dir。{['input', 'output'].includes(node.data.componentType) && 'HIL 输入与输出共用串口时，请选择相同设备和波特率。'}</>}</small>}
+                ? tr('USB HIL 输入与输出使用同一设备和波特率。自动模式会选择可用的 USB 或 UDP 链路。',
+                  'USB HIL input and output share the device and baud rate. Automatic mode selects an available USB or UDP link.')
+                : <>{tr('S1 是 UART2，未接 J23。J23 提供 S2/S4/S5/S6/S7。S2 与板载 RS485 共线，使用板载收发器还需控制 /dev/rs485_dir。',
+                  'J23 provides S2/S4/S5/S6/S7. S1 is UART2 and is not routed to J23. S2 shares the onboard RS485 lines. The onboard transceiver requires /dev/rs485_dir.')}
+                  {['input', 'output'].includes(node.data.componentType) && tr('HIL 输入与输出共用串口时，请选择相同设备和波特率。',
+                    ' Use the same device and baud rate if HIL input and output share a port.')}</>}</small>}
           </div>
         );
       }
       case 'location':
       case 'vector3': {
         const loc = raw || { x: 0, y: 0, z: 0 };
-        const labels = paramDef.type === 'location' ? ['Y', 'X', 'Z'] : ['Roll', 'Pitch', 'Yaw'];
+        const labels = paramDef.type === 'location' ? ['Y', 'X', 'Z']
+          : (isZh ? ['滚转', '俯仰', '偏航'] : ['Roll', 'Pitch', 'Yaw']);
         const axisKeys = paramDef.type === 'location' ? ['y', 'x', 'z'] : ['x', 'y', 'z'];
         const currentUnit = loc.unit || paramDef.unit || '';
-        const unitOptions = currentUnit ? getUnitOptions(currentUnit) : [];
         return (
-          <div key={key} className="field-row">
-            <label>{paramDef.label}</label>
-            <div className="location-inputs">
+          <div key={key} className="field-row inspector-vector" role="group" aria-labelledby={id}>
+            <div className="inspector-vector-heading">
+              <span className="inspector-vector-title" id={id}>{label}</span>
+              <PropertyUnit unit={currentUnit} label={label}
+                onChange={unit => handleLocUnitChange(key, unit, currentUnit)} />
+            </div>
+            <div className="inspector-axes">
               {labels.map((l, i) => {
                 const axis = axisKeys[i];
                 const axisVal = typeof loc[axis] === 'number' ? loc[axis] : 0;
                 return (
-                  <div key={axis} className="axis-input">
-                    <span className="axis-label">{l}</span>
+                  <label key={axis}>
+                    <span>{l}</span>
                     <FloatInput
                       key={`${node.id}:${key}:${axis}:${currentUnit}`}
-                      aria-label={`${paramDef.label} ${l}`}
+                      aria-label={`${label} ${l}`}
                       value={axisVal}
                       onValueChange={value => {
                         const newLoc = { ...loc, [axis]: value };
                         handleChange(key, newLoc);
                       }}
                     />
-                  </div>
+                  </label>
                 );
               })}
-              {unitOptions.length > 1 ? (
-                <select
-                  className="unit-select unit-select-loc"
-                  value={currentUnit}
-                  onChange={e => handleLocUnitChange(key, e.target.value, currentUnit)}
-                  title="切换单位"
-                >
-                  {unitOptions.map(u => (
-                    <option key={u.value} value={u.value}>{u.value}</option>
-                  ))}
-                </select>
-              ) : currentUnit ? (
-                <span className="unit-label">{currentUnit}</span>
-              ) : null}
             </div>
           </div>
         );
@@ -566,45 +611,31 @@ export default memo(function PropertyPanel() {
   };
 
   return (
-    <div className="property-panel">
-      <h3>属性 Properties</h3>
-      <div className="prop-header">
-        <span className="prop-type-badge" style={{ background: def.color }}>
-          {def.icon} {def.label}
-        </span>
-        <button className="delete-btn" onClick={() => { removeNode(node.id); setSelectedNode(null); }}>
-          🗑️ 删除
-        </button>
-      </div>
-      <div className="field-row">
-        <label>名称</label>
-        <input
-          type="text"
-          value={node.data.label}
-          onChange={e => {
-            useFlowStore.setState({
-              nodes: useFlowStore.getState().nodes.map(n =>
-                n.id === node.id ? { ...n, data: { ...n.data, label: e.target.value } } : n
-              ),
-            });
-          }}
-        />
-      </div>
-      <div className="prop-divider" />
+    <div className="property-panel property-inspector">
+      {identityFields}
+      {node.data.componentType === 'engine' && (node.data.params.engine_type === 'brushless_dc' || hasBattery) &&
+        <PropulsionBatteryPanel />}
       {node.data.componentType === 'environment' && <WindProfileEditor
         value={profileFromEnvironment(environmentFromProject({ nodes: [node] }) || {})}
         onChange={profile => {
           withoutAutomaticRuntimeTuning(() => updateNodeParams(node.id, { wind_profile: profile }));
-          useRuntimeTuningStore.setState({ message: '风场修改已保留，点击“应用风场”生效', error: false });
+          useRuntimeTuningStore.setState({
+            ...runtimeTuningNotice('风场修改已保留，点击“应用风场”生效', 'Wind edits retained. Select Apply wind to activate.'),
+            error: false,
+          });
         }}
         onApply={profile => { void refreshRuntimeSnapshot().then(() => {
           const edits = windProfileEdits(profile);
           if (!profile.active) edits.push(...environmentEdits(environmentFromProject({ nodes: [node] }) || {}).filter(edit => edit.key.startsWith('atmosphere/wind-')));
           submitRuntimeEdits(edits);
-        }).catch(error => useRuntimeTuningStore.setState({ message: String(error), error: true })); }}
-        busy={windTuning?.busy} message={windTuning?.message === '等待运行端' ? undefined : windTuning?.message} error={windTuning?.error} />}
+        }).catch(error => useRuntimeTuningStore.setState({ ...runtimeTuningNotice(String(error)), error: true })); }}
+        busy={windTuning?.busy} message={windTuning?.message} error={windTuning?.error} />}
       {Object.entries(def.params)
         .filter(([key]) => {
+          if (key === 'imu_rotation') {
+            return node.data.componentType === 'serial_hil' ||
+              (node.data.componentType === 'output' && node.data.params.type === 'HIL_SENSOR');
+          }
           if (node.data.componentType === 'environment' && node.data.params.wind_profile?.active && ['wind_north_fps', 'wind_east_fps', 'wind_down_fps'].includes(key)) return false;
           const selectedType = node.data.params?.type;
           const hilInput = node.data.componentType === 'input' && selectedType === 'HIL_ACTUATOR_CONTROLS';
@@ -645,6 +676,17 @@ export default memo(function PropertyPanel() {
           return true;
         })
         .map(([key, paramDef]) => {
+          if (key === 'imu_rotation') {
+            return <HilImuRotationField key={node.id} value={String(node.data.params[key] ?? '')}
+              onChange={value => updateNodeParams(node.id, { [key]: value })} />;
+          }
+          if (hilMappings && key === hilProbeAfter) {
+            return <Fragment key={key}>
+              {renderField(key, paramDef)}
+              <HilLatencyProbeFields aircraftName={aircraftName} params={node.data.params}
+                channels={hilMappings} onChange={patch => updateNodeParams(node.id, patch)} />
+            </Fragment>;
+          }
           if (node.data.componentType === 'pwm_capture' && key === 'channels') {
             return <PwmCaptureChannels key={key} nodeId={node.id} params={node.data.params}
               nodes={nodes ?? []} onChange={channels => updateNodeParams(node.id, { channels })} />;
@@ -654,7 +696,7 @@ export default memo(function PropertyPanel() {
             const sourceId = edges?.find(edge => edge.target === node.id &&
               systems.some(system => system.id === edge.source))?.source || '';
             return <div className="field-row" key={key}>
-              <label>{paramDef.label}</label>
+              <label>{labelFor(key)}</label>
               <select value={sourceId} onChange={event => {
                 const systemId = event.target.value;
                 if (systemId) {
@@ -668,22 +710,24 @@ export default memo(function PropertyPanel() {
                   }));
                 }
               }}>
-                <option value="">请选择系统逻辑</option>
+                <option value="">{tr('请选择系统逻辑', 'Select system logic')}</option>
                 {systems.map(system => {
                   const identity = String(system.data.params?.file || system.data.params?.name || system.data.label || '').replace(/\.xml$/i, '');
                   return <option key={system.id} value={system.id}>{identity}</option>;
                 })}
               </select>
-              <small>选择后会自动连接系统节点。VIZTRA_HYM1 请选择 H7_Viztra；未连接的串口传感器无法同步到仿真机。</small>
+              <small>{tr('选择后会自动连接系统节点。VIZTRA_HYM1 请选择 H7_Viztra。串口传感器需连接系统节点才能同步到仿真机。',
+                'Selecting a system connects its node. Select H7_Viztra for VIZTRA_HYM1. Serial sensors need a system connection to sync to the simulator.')}</small>
             </div>;
           }
           if (node.data.componentType === 'serial_sensor' && key === 'fields_xml') {
             return <div className="field-row" key={key}>
-              <label>{paramDef.label}</label>
+              <label>{labelFor(key)}</label>
               <textarea rows={8} spellCheck={false}
                 value={String(node.data.params[key] ?? paramDef.default)}
                 onChange={event => updateNodeParams(node.id, { [key]: event.target.value })} />
-              <small>先将“系统”节点连接到此串口，进入系统逻辑画布生成输出属性。留空时，每条通道的最终输出会自动生成 F32 字段；也可用 field XML 指定类型和顺序。</small>
+              <small>{tr('先连接系统节点，再从系统逻辑画布生成输出属性。留空时，每条通道的最终输出生成一个 F32 字段。也可用 XML 指定字段类型和顺序。',
+                'Connect a system node and generate output properties from its diagram. If blank, each channel output generates an F32 field. Use XML to specify field types and order.')}</small>
             </div>;
           }
           if ((node.data.componentType === 'input' && key === 'properties' &&
@@ -702,22 +746,24 @@ export default memo(function PropertyPanel() {
               updateNodeParams(node.id, { [key]: next.join(',') });
             };
             return (
-              <div className="field-row hil-actuator-properties" key={key}>
-                <label>{paramDef.label}（16 路）</label>
+              <details className="inspector-disclosure hil-actuator-properties" key={key}>
+                <summary>{labelFor(key)}{tr('（16 路）', ' (16 Channels)')}</summary>
                 {values.map((value, index) => (
                   <div className="field-row" key={`${key}-${index}`}>
                     <label>controls[{index}]</label>
                     <SignalPathInput
                       value={value}
-                      placeholder={`JSBSim 输出属性 ${index + 1}`}
+                      inputLabel={`controls[${index}]`}
+                      placeholder={tr(`JSBSim 输出属性 ${index + 1}`, `JSBSim Output Property ${index + 1}`)}
                       onChange={value => updateOutput(index, value)}
                     />
                   </div>
                 ))}
-                <small className="dsdl-loaded-state">
-                  MAVLink HIL_ACTUATOR_CONTROLS 的 controls[0..15] 按顺序映射到 JSBSim 属性
+                <small className="inspector-note">
+                  {tr('将 MAVLink HIL_ACTUATOR_CONTROLS 的 16 路信号按顺序映射到 JSBSim 属性。',
+                    'Maps the 16 MAVLink HIL_ACTUATOR_CONTROLS signals to JSBSim properties in order.')}
                 </small>
-              </div>
+              </details>
             );
           }
           if (node.data.componentType === 'uavcan' && key === 'properties') {
@@ -726,7 +772,8 @@ export default memo(function PropertyPanel() {
             const dsdlFields = parseDsdlFields(node.data.params.dsdl_source);
             const values = String(node.data.params.properties || '')
               .split(',').map(value => value.trim()).filter(Boolean);
-            const mappingLabels = dsdlFields.length > 0 ? dsdlFields.map(field => `DSDL · ${field}`) : (preset?.labels || []);
+            const mappingLabels = dsdlFields.length > 0 ? dsdlFields.map(field => `DSDL · ${field}`)
+              : (isZh ? preset?.labels : preset?.englishLabels) || [];
             const count = mappingLabels.length || Math.max(values.length, 1);
             const updateMapping = (index: number, value: string) => {
               const next = Array.from({ length: count }, (_, i) => values[i] || preset?.properties[i] || '');
@@ -735,17 +782,19 @@ export default memo(function PropertyPanel() {
             };
             return (
               <div className="field-row" key={key}>
-                <label>{paramDef.label}</label>
+                <label>{labelFor(key)}</label>
                 {Array.from({ length: count }, (_, index) => (
                   <div className="field-row" key={`${key}-${index}`}>
-                    <label>{mappingLabels[index] || `DSDL 字段 ${index + 1}`}</label>
+                    <label>{mappingLabels[index] || tr(`DSDL 字段 ${index + 1}`, `DSDL Field ${index + 1}`)}</label>
                     <SignalPathInput
                       value={values[index] || preset?.properties[index] || ''}
-                      placeholder="JSBSim 传感器输出变量"
+                      placeholder={tr('JSBSim 传感器输出变量', 'JSBSim Sensor Output')}
                       onChange={value => updateMapping(index, value)} />
                   </div>
                 ))}
-                <small className="dsdl-loaded-state">{dsdlFields.length > 0 ? `已根据 DSDL 解析 ${dsdlFields.length} 个字段` : '按预设字段顺序映射 JSBSim 传感器输出变量'}</small>
+                <small className="dsdl-loaded-state">{dsdlFields.length > 0
+                  ? tr(`已根据 DSDL 解析 ${dsdlFields.length} 个字段`, `Parsed ${dsdlFields.length} fields from DSDL`)
+                  : tr('按预设字段顺序映射 JSBSim 传感器输出变量', 'Maps JSBSim sensor outputs in preset field order')}</small>
               </div>
             );
           }
@@ -753,8 +802,8 @@ export default memo(function PropertyPanel() {
             const currentPath = String(node.data.params[key] || '');
             return (
               <div className="field-row" key={key}>
-                <label>{paramDef.label}</label>
-                <select value={currentPath} disabled={dsdlLoading} onChange={async e => {
+                <label>{labelFor(key)}</label>
+                <select value={currentPath} disabled={!isTauri || dsdlLoading} onChange={async e => {
                   const path = e.target.value;
                   if (!path) return updateNodeParams(node.id, { dsdl_path: '', dsdl_source: '' });
                   const parts = path.replace(/\.(dsdl|uavcan)$/i, '').split('/');
@@ -768,12 +817,13 @@ export default memo(function PropertyPanel() {
                     updateNodeParams(node.id, { dsdl_path: path, dsdl_type: typeParts.join('.') });
                   }
                 }}>
-                  <option value="">{dsdlLoading ? '正在读取 NuttX DSDL…' : '从 NuttX SD 卡选择 DSDL'}</option>
-                  {currentPath && !dsdlFiles.includes(currentPath) && <option value={currentPath}>{currentPath}（当前值）</option>}
+                  <option value="">{dsdlLoading ? tr('正在读取 NuttX DSDL…', 'Reading NuttX DSDL…')
+                    : tr('从 NuttX SD 卡选择 DSDL', 'Select DSDL from the NuttX SD Card')}</option>
+                  {currentPath && !dsdlFiles.includes(currentPath) && <option value={currentPath}>{currentPath}{tr('（当前值）', ' (Current)')}</option>}
                   {dsdlFiles.map(file => <option key={file} value={file}>{file}</option>)}
                 </select>
                 <label className="dsdl-load-button">
-                  从本机补充加载 DSDL
+                  {tr('从本机补充加载 DSDL', 'Load DSDL from This Computer')}
                   <input type="file" accept=".dsdl" hidden onChange={async e => {
                     const file = e.target.files?.[0];
                     if (!file) return;
@@ -781,9 +831,11 @@ export default memo(function PropertyPanel() {
                     e.target.value = '';
                   }} />
                 </label>
-                {node.data.params.dsdl_source && <small className="dsdl-loaded-state">已从 DSDL 加载：{node.data.params.dsdl_path} · {String(node.data.params.dsdl_source).length} bytes</small>}
-                {!dsdlLoading && dsdlError && <small className="dsdl-loaded-state">NuttX DSDL 读取失败：{dsdlError}</small>}
-                {!dsdlLoading && !dsdlError && dsdlFiles.length === 0 && <small className="dsdl-loaded-state">NuttX `/mnt/sdcard/dsdl/px4` 中未发现 DSDL</small>}
+                {node.data.params.dsdl_source && <small className="dsdl-loaded-state">{tr('已从 DSDL 加载', 'Loaded from DSDL')} · {node.data.params.dsdl_path} · {String(node.data.params.dsdl_source).length} {tr('字节', 'bytes')}</small>}
+                {!isTauri && <small className="dsdl-loaded-state">{tr('读取仿真机 SD 卡需使用桌面版。', 'Use the desktop app to read the simulator SD card.')}</small>}
+                {isTauri && !dsdlLoading && dsdlError && <small className="dsdl-loaded-state">{tr('NuttX DSDL 读取失败', 'Could not read NuttX DSDL')} · {dsdlError}</small>}
+                {isTauri && !dsdlLoading && !dsdlError && dsdlFiles.length === 0 && <small className="dsdl-loaded-state">
+                  {tr('NuttX 的 /mnt/sdcard/dsdl/px4 中未发现 DSDL', 'No DSDL found at /mnt/sdcard/dsdl/px4 on NuttX')}</small>}
               </div>
             );
           }
@@ -792,18 +844,18 @@ export default memo(function PropertyPanel() {
             const currentFile = ownedPath.replace(/^systems\//i, '').replace(/\.xml$/i, '');
             return (
               <div className="field-row" key={key}>
-                <label>{paramDef.label}</label>
+                <label>{labelFor(key)}</label>
                 <select value={currentFile}
                   onChange={e => {
                     const file = e.target.value.replace(/\.xml$/i, '');
                     const path = file ? `systems/${file}.xml` : '';
                     updateNodeParams(node.id, { file, _source_file: file, referencePath: path, source: path ? { fileId: `system:${path}`, path, category: 'system' } : undefined });
                   }}>
-                  <option value="">手动输入或选择系统文件</option>
-                  {currentFile && !systemFiles.includes(currentFile) && <option value={currentFile}>{currentFile}（已识别）</option>}
+                  <option value="">{tr('手动输入或选择系统文件', 'Enter or select a system file')}</option>
+                  {currentFile && !systemFiles.includes(currentFile) && <option value={currentFile}>{currentFile}{tr('（已识别）', ' (Detected)')}</option>}
                   {systemFiles.map(file => <option key={file} value={file}>{file}</option>)}
                 </select>
-                {ownedPath && <small className="dsdl-loaded-state">已识别系统文件：{ownedPath}</small>}
+                {ownedPath && <small className="dsdl-loaded-state">{tr('已识别系统文件', 'Detected System File')} · {ownedPath}</small>}
               </div>
             );
           }
@@ -811,10 +863,10 @@ export default memo(function PropertyPanel() {
             const currentFile = String(node.data.params[key] || '').trim();
             return (
               <div className="field-row" key={key}>
-                <label>{paramDef.label}</label>
+                <label>{labelFor(key)}</label>
                 <select value={node.data.params[key] || ''} onChange={e => updateNodeParams(node.id, { [key]: e.target.value })}>
-                  <option value="">手动输入或选择发动机文件</option>
-                  {currentFile && !engineFiles.includes(currentFile) && <option value={currentFile}>{currentFile}（当前值）</option>}
+                  <option value="">{tr('手动输入或选择发动机文件', 'Enter or select an engine file')}</option>
+                  {currentFile && !engineFiles.includes(currentFile) && <option value={currentFile}>{currentFile}{tr('（当前值）', ' (Current)')}</option>}
                   {engineFiles.map(file => <option key={file} value={file}>{file}</option>)}
                 </select>
               </div>
@@ -824,10 +876,10 @@ export default memo(function PropertyPanel() {
             const currentFile = String(node.data.params[key] || '').trim();
             return (
               <div className="field-row" key={key}>
-                <label>{paramDef.label}</label>
+                <label>{labelFor(key)}</label>
                 <select value={node.data.params[key] || ''} onChange={e => updateNodeParams(node.id, { [key]: e.target.value })}>
-                  <option value="">手动输入或选择螺旋桨文件</option>
-                  {currentFile && !propellerFiles.includes(currentFile) && <option value={currentFile}>{currentFile}（当前值）</option>}
+                  <option value="">{tr('手动输入或选择螺旋桨文件', 'Enter or select a propeller file')}</option>
+                  {currentFile && !propellerFiles.includes(currentFile) && <option value={currentFile}>{currentFile}{tr('（当前值）', ' (Current)')}</option>}
                   {propellerFiles.map(file => <option key={file} value={file}>{file}</option>)}
                 </select>
               </div>
@@ -882,15 +934,15 @@ export default memo(function PropertyPanel() {
             <>
               <div className="prop-divider" />
               <div className="prop-merged-section">
-                <div className="prop-merged-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span>🔗 控制通道 ({channels.length})</span>
-                <button
-                  className="ae-open-expr-btn"
-                  style={{ margin: 0, padding: '2px 10px', fontSize: 11 }}
-                  onClick={() => setFocusedNodeId(node!.id)}
-                  title="在主界面画布中查看/编辑该模块内部的信号流图"
-                >🔍 进入模块画布</button>
-              </div>
+                <div className="prop-merged-title prop-merged-title-with-action">
+                  <span>{tr('控制通道', 'Control Channels')} ({channels.length})</span>
+                  <button
+                    type="button"
+                    className="ae-open-expr-btn"
+                    onClick={() => setFocusedNodeId(node.id)}
+                    title={tr('查看或编辑该模块内部的信号流图', 'View or edit the signal flow inside this module')}
+                  >{tr('进入模块画布', 'Open Module')}</button>
+                </div>
                 {channels.map((ch: any, i: number) => (
                   <SystemChannelEditor
                     key={i}
@@ -909,9 +961,16 @@ export default memo(function PropertyPanel() {
         } catch { return null; }
       })()}
 
+      {supportsPropellerAero(node) && <PropellerAerodynamicsPanel key={`aero-${node.id}`}
+        value={node.data.params.propeller_aero}
+        defaults={node.data.params.file === node.data.params._source_file ? node.data.params._propeller_aero_defaults : undefined}
+        onChange={propeller_aero => updateNodeParams(node.id, { propeller_aero }, { draftOnly: true })} />}
+      {(node.data.componentType === 'engine' || supportsPropellerAero(node)) &&
+        <CoaxialPairPanel key={`coaxial-${node.id}`} nodeId={node.id} />}
+
       {/* Editable merged file params for engine/propeller nodes */}
       {(node.data.componentType === 'engine' || node.data.componentType === 'propeller') && node.data.params._source_file && (() => {
-        const skip = new Set(['file', 'feed', 'location', 'orient', '_source_file', '_root_tag',
+        const skip = new Set(['file', 'feed', 'location', 'orient', '_source_file', '_root_tag', 'disk-drag-coefficient',
           'name', 'ixx_unit', 'diameter_unit', '_tables']);
         const p = node.data.params;
         const merged = Object.entries(p).filter(([k]) => !k.startsWith('_') && !skip.has(k) && typeof p[k] === 'number');
@@ -926,8 +985,8 @@ export default memo(function PropertyPanel() {
           <>
             <div className="prop-divider" />
             <div className="prop-merged-section">
-              <div className="prop-merged-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span>{icon} 引用文件属性 ({p._source_file})</span>
+              <div className="prop-merged-title prop-merged-title-with-action">
+              <span>{icon} {tr('引用文件属性', 'Referenced File Properties')} ({p._source_file})</span>
               {(() => {
                 const tblExprs: ModuleExpression[] = [
                   ...(Array.isArray(p.functions) ? p.functions.map((f:any,fi:number)=>({id:`f${fi}`,name:f.name,expression:f.expression})) : []),
@@ -936,10 +995,10 @@ export default memo(function PropertyPanel() {
                 if (tblExprs.length === 0) return null;
                 return (
                   <button
+                    type="button"
                     className="ae-open-expr-btn"
-                    style={{ margin: 0, padding: '2px 10px', fontSize: 11 }}
                     onClick={() => setCanvasView({
-                      title: '推进系函数与数据表',
+                      title: tr('推进系函数与数据表', 'Propulsion Functions and Tables'),
                       expressions: tblExprs,
                       onChange: (id, expr) => {
                         const idx = Number(id.slice(1));
@@ -948,21 +1007,20 @@ export default memo(function PropertyPanel() {
                         if (cur[idx]) { cur[idx] = { ...cur[idx], expression: expr }; updateNodeParams(node!.id, { [field]: cur }); }
                       },
                     })}
-                  >📐 模块画布</button>
+                  >{tr('模块画布', 'Open Diagram')}</button>
                 );
               })()}
             </div>
               {merged.map(([k, v]) => (
-                <div key={k} className="field-row">
-                  <label>{k}</label>
-                  <div className="field-input-row">
-                    <FloatInput
-                      key={`${node.id}:${k}`}
-                      aria-label={k}
-                      value={v as number}
-                      onValueChange={value => updateNodeParams(node.id, { [k]: value })}
-                    />
-                  </div>
+                <div key={k} className="field-row inspector-inline-field">
+                  <label htmlFor={`${fieldId}-merged-${k}`}>{k}</label>
+                  <FloatInput
+                    id={`${fieldId}-merged-${k}`}
+                    key={`${node.id}:${k}`}
+                    aria-label={k}
+                    value={v as number}
+                    onValueChange={value => updateNodeParams(node.id, { [k]: value })}
+                  />
                 </div>
               ))}
             </div>
@@ -1014,6 +1072,8 @@ export default memo(function PropertyPanel() {
 // ── Table Data Editor Component ────────────────────────────────────────────
 
 function TableDataEditor({ table, onUpdate }: { table: any; onUpdate: (t: any) => void }) {
+  const { isZh } = useLanguage();
+  const tr = (zh: string, en: string) => isZh ? zh : en;
   const [expanded, setExpanded] = useState(false);
   const data: number[][] = table.data || [];
   if (data.length === 0) return null;
@@ -1051,7 +1111,7 @@ function TableDataEditor({ table, onUpdate }: { table: any; onUpdate: (t: any) =
   return (
     <div className="prop-merged-section" style={{ marginTop: 8 }}>
       <div className="prop-merged-title" style={{ cursor: 'pointer' }} onClick={() => setExpanded(!expanded)}>
-        📊 {table.name} ({data.length} 行 × {cols} 列) {expanded ? '▼' : '▶'}
+        {table.name} ({data.length} {tr('行', 'rows')} × {cols} {tr('列', 'columns')}) {expanded ? '▼' : '▶'}
       </div>
       {/* Chart preview */}
       {chartExpr && !expanded && (
@@ -1101,7 +1161,7 @@ function TableDataEditor({ table, onUpdate }: { table: any; onUpdate: (t: any) =
                       <button
                         onClick={() => handleDeleteRow(ri)}
                         style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ef4444', fontSize: 10, padding: 2 }}
-                        title="删除行"
+                        title={tr('删除行', 'Delete Row')}
                       >✕</button>
                     </td>
                   </tr>
@@ -1113,7 +1173,7 @@ function TableDataEditor({ table, onUpdate }: { table: any; onUpdate: (t: any) =
             onClick={handleAddRow}
             style={{ marginTop: 4, padding: '2px 8px', fontSize: 11, cursor: 'pointer',
               background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 3, width: '100%' }}
-          >+ 添加行</button>
+          >{tr('+ 添加行', '+ Add Row')}</button>
         </>
       )}
     </div>
@@ -1172,8 +1232,11 @@ function SystemChannelEditor({
   onAddItem: (chIdx: number) => void;
   onEditCompProp: (chIdx: number, itemIdx: number, field: string) => void;
 }) {
+  const { isZh } = useLanguage();
+  const tr = (zh: string, en: string) => isZh ? zh : en;
   const [expanded, setExpanded] = useState(false);
   const items = channel.items || [];
+  const longChannel = items.length > 24;
 
   const typeColor = (type: string) => {
     const colors: Record<string, string> = {
@@ -1192,17 +1255,24 @@ function SystemChannelEditor({
       >
         <span style={{ fontSize: 10 }}>{expanded ? '▼' : '▶'}</span>
         <span>📂</span>
-        <span style={{ fontWeight: 500 }}>{channel.name || `Channel ${channelIndex + 1}`}</span>
+        <span style={{ fontWeight: 500 }}>{channel.name || `${tr('通道', 'Channel')} ${channelIndex + 1}`}</span>
         <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>({items.length})</span>
       </div>
       {expanded && (
-        <div style={{ paddingLeft: 12, marginTop: 2 }}>
+        <div className={longChannel ? 'property-channel-long' : undefined} style={{ paddingLeft: 12, marginTop: 2 }}>
           {items.map((item: any, j: number) => {
             const summary = getExprSummary(item.expression);
             // Extract properties from expression tree for inline editing
             const props = extractProperties(item.expression);
+            // Reserve space for skipped rows until the browser measures them.
+            const fieldRows = longChannel ? Object.entries(item.componentProps || {}).reduce((count, [field, value]) =>
+              count + (field === 'properties' && Array.isArray(value) ? value.length : 1), 0) : 0;
+            const style = longChannel ? {
+              marginBottom: 2,
+              '--property-item-height': `${24 + 18 * (props.length + fieldRows)}px`,
+            } as CSSProperties : { marginBottom: 2 };
             return (
-              <div key={j} style={{ marginBottom: 2 }}>
+              <div key={j} className="property-channel-item" style={style}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '3px 0',
                   borderBottom: '1px solid var(--border-light, #eee)', fontSize: 11 }}>
                   <span style={{ color: typeColor(item.type), fontWeight: 600, minWidth: 16, textAlign: 'center' }}>
@@ -1214,7 +1284,7 @@ function SystemChannelEditor({
                     onChange={name => onUpdateItem(channelIndex, j, { name })}
                     style={{ flex: 1, border: 'none', background: 'transparent', fontSize: 11,
                       outline: 'none', padding: '1px 2px', color: 'var(--text-primary)', minWidth: 0 }}
-                    placeholder="名称"
+                    placeholder={tr('名称', 'Name')}
                   />
                   {summary && (
                     <span style={{ color: '#6366f1', fontSize: 10, maxWidth: 80, overflow: 'hidden',
@@ -1226,13 +1296,13 @@ function SystemChannelEditor({
                     onClick={() => onEditExpr(channelIndex, j)}
                     style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 3,
                       cursor: 'pointer', fontSize: 10, padding: '1px 4px', color: '#3b82f6', flexShrink: 0 }}
-                    title="编辑表达式"
+                    title={tr('编辑表达式', 'Edit Expression')}
                   >📐</button>
                   <button
                     onClick={() => onDeleteItem(channelIndex, j)}
                     style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ef4444',
                       fontSize: 10, padding: '1px 3px', flexShrink: 0 }}
-                    title="删除"
+                    title={tr('删除', 'Delete')}
                   >✕</button>
                 </div>
                 {/* Inline property editor */}
@@ -1302,7 +1372,7 @@ function SystemChannelEditor({
                             onClick={() => onEditCompProp(channelIndex, j, field)}
                             style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 3,
                               cursor: 'pointer', fontSize: 9, padding: '0 3px', color: '#3b82f6', flexShrink: 0 }}
-                            title="用表达式编辑器打开"
+                            title={tr('用表达式编辑器打开', 'Open in Expression Editor')}
                           >📐</button>
                         </div>
                       );
@@ -1313,13 +1383,13 @@ function SystemChannelEditor({
             );
           })}
           {items.length === 0 && (
-            <div style={{ color: 'var(--text-muted)', fontSize: 10, padding: '4px 0' }}>空通道</div>
+            <div style={{ color: 'var(--text-muted)', fontSize: 10, padding: '4px 0' }}>{tr('空通道', 'Empty Channel')}</div>
           )}
           <button
             onClick={() => onAddItem(channelIndex)}
             style={{ marginTop: 4, padding: '2px 8px', fontSize: 10, cursor: 'pointer',
               background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 3, width: '100%' }}
-          >+ 添加组件</button>
+          >{tr('+ 添加组件', '+ Add Component')}</button>
         </div>
       )}
     </div>

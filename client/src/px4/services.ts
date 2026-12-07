@@ -1,3 +1,4 @@
+import { getLanguage, uiText } from '../i18n';
 import { invoke } from '@tauri-apps/api/core';
 import { aborted, delay, frameUri, FtpReader, Px4Connection } from './connection';
 import { crc32, normalizeParameterValue, parameterSetPayload, parameterValue, stringAt, view } from './protocol';
@@ -9,24 +10,24 @@ export type LogDownloadPhase = 'direct' | 'staging' | 'copying';
 export type UlogSummary = { path: string; name: string; size: number; version: number; duration: number | null; topics: Array<{ name: string; multiId: number; samples: number; frequency: number | null }>; parameters: Record<string, number | string>; info: Record<string, string>; dropoutCount: number; dropoutMs: number; truncated: boolean };
 
 export async function readParameter(link: Px4Connection, name: string, signal: AbortSignal): Promise<Parameter> {
-  if (!/^[A-Za-z0-9_]{1,16}$/.test(name)) throw Error('无效的 PX4 参数名称');
+  if (!/^[A-Za-z0-9_]{1,16}$/.test(name)) throw Error(uiText("无效的 PX4 参数名称", "Invalid PX4 parameter name"));
   const request = new Uint8Array(20); view(request).setInt16(0, -1, true);
   request[2] = link.target.system; request[3] = link.target.component; request.set(new TextEncoder().encode(name), 4);
   const control = new AbortController(), cancel = () => control.abort(); signal.addEventListener('abort', cancel, { once: true });
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
       aborted(signal, link.signal);
-      if (!link.alive) throw Error('请等待飞控心跳后读取参数');
+      if (!link.alive) throw Error(uiText("请等待飞控心跳后读取参数", "Please wait for flight control and read the parameters."));
       const waiting = link.wait(f => f.id === 22 && stringAt(f.payload, 8, 16) === name, 1000, control.signal);
       void waiting.catch(() => {});
       await link.send(20, request);
       try {
         const frame = await waiting, value = parameterValue(frame.payload, link.bytewise);
-        if (!Number.isFinite(value)) throw Error(`${name} 返回了无效数值`);
+        if (!Number.isFinite(value)) throw Error(uiText("{0} 返回了无效数值", "{0} returned invalid value", name));
         return { name, value, type: frame.payload[24], index: view(frame.payload).getUint16(6, true) };
-      } catch (e) { aborted(signal, link.signal); if (attempt === 2) throw Error(`无法读取 ${name}：${e instanceof Error ? e.message : String(e)}`); }
+      } catch (e) { aborted(signal, link.signal); if (attempt === 2) throw Error(uiText("无法读取 {0}：{1}", "Unable to read {0}: {1}", name, e instanceof Error ? e.message : String(e))); }
     }
-    throw Error(`无法读取 ${name}`);
+    throw Error(uiText("无法读取 {0}", "Unable to read {0}", name));
   } finally { control.abort(); signal.removeEventListener('abort', cancel); }
 }
 
@@ -35,7 +36,7 @@ export async function writeParameter(
   update: (parameter: Parameter) => void, confirmedWrite?: () => void,
 ): Promise<Parameter> {
   aborted(signal, link.signal);
-  if (!link.alive) throw Error('请等待飞控心跳后再写入参数');
+  if (!link.alive) throw Error(uiText("请等待飞控心跳后再写入参数", "Please wait for the flight control heart to write the parameters."));
   const expected = normalizeParameterValue(value, parameter.type, link.bytewise);
   const payload = parameterSetPayload(link.target, parameter.name, parameter.type, expected, link.bytewise);
   const control = new AbortController(), cancel = () => control.abort();
@@ -58,12 +59,12 @@ export async function writeParameter(
       }
       if (writeOnce) return;
       const actual = { ...parameter, value: parameterValue(response.payload, link.bytewise) };
-      if (!Number.isFinite(actual.value)) throw Error('飞控返回了无效参数值');
+      if (!Number.isFinite(actual.value)) throw Error(uiText("飞控返回了无效参数值", "Flight returned invalid parameter values"));
       update(actual);
-      if (actual.value !== expected) throw Error(`${parameter.name} 未写入目标值：请求 ${expected}，飞控返回 ${actual.value}`);
+      if (actual.value !== expected) throw Error(uiText("{0} 未写入目标值：请求 {1}，飞控返回 {2}", "{0} not included in target value: Request {1}, flight control returns {2}", parameter.name, expected, actual.value));
       return actual;
     }
-    throw Error(`${parameter.name} 写入结果未确认，请重新读取参数核实`);
+    throw Error(uiText("{0} 写入结果未确认，请重新读取参数核实", "{0} Unrecognised write result, reread parameters to verify", parameter.name));
   };
   try {
     await exchange(23, payload);
@@ -71,7 +72,7 @@ export async function writeParameter(
     const read = new Uint8Array(20); view(read).setInt16(0, -1, true);
     read[2] = link.target.system; read[3] = link.target.component; read.set(new TextEncoder().encode(parameter.name), 4);
     const actual = await exchange(20, read);
-    if (!actual) throw Error('飞控未返回参数回读结果');
+    if (!actual) throw Error(uiText("飞控未返回参数回读结果", "Flying does not return parameter reading back"));
     return actual;
   } finally { control.abort(); signal.removeEventListener('abort', cancel); }
 }
@@ -95,7 +96,7 @@ export async function readParameters(link: Px4Connection, update: (values: Param
     while (expected === null || values.size < expected) {
       await delay(120, link.signal, signal); if (error) throw Error(error);
       if (changed) { update([...values.values()], expected); changed = false; }
-      if (Date.now() - started > 60000) throw Error(`参数读取超时：${values.size}/${expected ?? '?'}，可重新读取缺失参数`);
+      if (Date.now() - started > 60000) throw Error(uiText("参数读取超时：{0}/{1}，可重新读取缺失参数", "Parameter read timeout: {0} / {1}, reread missing parameters", values.size, expected ?? '?'));
       if (Date.now() - retried > 1500) {
         retried = Date.now();
         if (expected === null) await link.send(21, Uint8Array.of(link.target.system, link.target.component));
@@ -122,7 +123,7 @@ export async function readLogs(link: Px4Connection, update: (logs: LogEntry[], e
     while (expected === null || logs.size < expected) {
       await delay(150, link.signal, signal);
       if (logs.size !== previous) { previous = logs.size; update([...logs.values()], expected); }
-      if (Date.now() - started > 15000) throw Error(`日志列表读取超时：${logs.size}/${expected ?? '?'}`);
+      if (Date.now() - started > 15000) throw Error(uiText("日志列表读取超时：{0}/{1}", "Log list read timeout: {0} / {1}", logs.size, expected ?? '?'));
       if (Date.now() - retry > 2000) { retry = Date.now(); await request(); }
     }
     const result = [...logs.values()].sort((a,b) => b.id-a.id); update(result, expected); return result;
@@ -155,7 +156,7 @@ export async function readLogWindow(link: Px4Connection, id: number, offset: num
     while(received<length){
       await delay(20,signal,link.signal);if(error)throw Error(error);if(received===length)break;
       const now=Date.now();
-      if(now-lastData>10000||now-started>60000)throw Error('日志下载停滞，请检查连接后重试');
+      if(now-lastData>10000||now-started>60000)throw Error(uiText("日志下载停滞，请检查连接后重试", "Log download stalled, please check the connection and try again"));
       // PX4 has a single outstanding LOG_REQUEST_DATA range. Do not replace a
       // progressing stream or enqueue several repairs that overwrite each other.
       const rangeComplete=missing(requestedStart,requestedEnd)===requestedEnd;
@@ -177,11 +178,11 @@ export async function downloadLog(
 ): Promise<UlogSummary | null> {
   aborted(signal,link.signal);
   const identity={uid:link.uid,boot:link.bootGeneration,heartbeat:link.heartbeatGeneration,session:link.transport.sessionId,system:link.target.system,component:link.target.component};
-  const checkIdentity=()=>{aborted(signal,link.signal);if(!link.alive||link.transport.sessionId!==identity.session||link.bootGeneration!==identity.boot||(!simulator&&link.heartbeatGeneration!==identity.heartbeat)||(identity.uid&&link.uid!==identity.uid)||link.target.system!==identity.system||link.target.component!==identity.component)throw Error('日志来源飞控或连接已变化，未保存为完整文件');};
+  const checkIdentity=()=>{aborted(signal,link.signal);if(!link.alive||link.transport.sessionId!==identity.session||link.bootGeneration!==identity.boot||(!simulator&&link.heartbeatGeneration!==identity.heartbeat)||(identity.uid&&link.uid!==identity.uid)||link.target.system!==identity.system||link.target.component!==identity.component)throw Error(uiText("日志来源飞控或连接已变化，未保存为完整文件", "Log source flight or connection changed, not saved to complete file"));};
   if (simulator && (link.expectedHost !== simulator || link.armed !== false || !identity.uid || identity.uid === '0')) {
-    throw Error('经任务机下载需要确认飞控已上锁且已识别 UID');
+    throw Error(uiText("经任务机下载需要确认飞控已上锁且已识别 UID", "Check that the flight control is locked and identified by downloading a task engine"));
   }
-  const id = managed ? await invoke<number>('px4_log_begin_managed',{logId:log.id,size:log.size,time:log.time,sessionId:identity.session,system:identity.system,component:identity.component,hardwareUid:identity.uid}) : await invoke<number | null>('px4_log_begin', { name: `px4_log_${log.id}.ulg`, size: log.size }); if (id === null) return null;
+  const id = managed ? await invoke<number>('px4_log_begin_managed',{logId:log.id,size:log.size,time:log.time,sessionId:identity.session,system:identity.system,component:identity.component,hardwareUid:identity.uid}) : await invoke<number | null>('px4_log_begin', { name: `px4_log_${log.id}.ulg`, size: log.size, language: getLanguage() }); if (id === null) return null;
   try {
     managed?.onBegin(id);
     if (simulator) {
@@ -210,7 +211,7 @@ export async function downloadLog(
         link.signal.removeEventListener('abort', cancel);
       }
       checkIdentity();
-      if (link.armed !== false) throw Error('飞控解锁状态已变化，未保存日志');
+      if (link.armed !== false) throw Error(uiText("飞控解锁状态已变化，未保存日志", "Flying unlocked changed, log not saved"));
       progress(log.size, 'copying');
       return await invoke<UlogSummary>('px4_log_finish', { id });
     }
@@ -220,7 +221,7 @@ export async function downloadLog(
       for(let start=0;start<bytes.length;start+=65520){aborted(signal,link.signal);await invoke('px4_log_write',{id,offset:offset+start,bytes:Array.from(bytes.subarray(start,start+65520))});}offset+=bytes.length;
     }
     aborted(signal, link.signal);
-    if(managed){checkIdentity();const current=(await readLogs(link,()=>{},signal)).find(item=>item.id===log.id);if(!current||current.size!==log.size||current.time!==log.time)throw Error('机载日志在下载期间发生变化，未保存为完整文件');}
+    if(managed){checkIdentity();const current=(await readLogs(link,()=>{},signal)).find(item=>item.id===log.id);if(!current||current.size!==log.size||current.time!==log.time)throw Error(uiText("机载日志在下载期间发生变化，未保存为完整文件", "The onboard log changed during downloading and was not saved as a complete file"));}
     if(managed)checkIdentity();else aborted(signal,link.signal); const summary = await invoke<UlogSummary>('px4_log_finish', { id }); return summary;
   } catch (e) { await invoke('px4_log_cancel', { id }).catch(() => {}); if(managed)await invoke('px4_log_transfer_error',{id,error:String(e),cancelled:signal.aborted}).catch(()=>{}); throw e; }
   finally { if (!simulator) await link.send(122, Uint8Array.of(link.target.system, link.target.component)).catch(() => {}); }
@@ -233,11 +234,11 @@ export async function loadVehicleMetadata(link: Px4Connection, signal: AbortSign
     const bytes = uri.startsWith('mftp://') ? await ftp.read(uri, signal) : Uint8Array.from(await invoke<number[]>('px4_metadata_fetch', { uri }));
     aborted(signal, link.signal);
     const text = await invoke<string>('px4_metadata_decode', { bytes: Array.from(bytes) }).catch(error => {
-      throw Error(`元数据解码失败（${uri}）：${error instanceof Error ? error.message : String(error)}`);
+      throw Error(uiText("元数据解码失败（{0}）：{1}", "Metadata decode failed ({0}): {1}", uri, error instanceof Error ? error.message : String(error)));
     });
     // PX4 publishes the general JSON checksum before compression; parameter CRCs cover the downloaded file.
     if (checksum !== undefined && checksum !== 0 && crc32(bytes) !== checksum &&
-        (!decodedChecksum || crc32(new TextEncoder().encode(text)) !== checksum)) throw Error(`飞控元数据 CRC32 校验失败：${uri}`);
+        (!decodedChecksum || crc32(new TextEncoder().encode(text)) !== checksum)) throw Error(uiText("飞控元数据 CRC32 校验失败：{0}", "Flying metadata CRC32 Failed to verify: {0}", uri));
     return text;
   };
   const waiting = link.wait(frame => frame.id === 397 || frame.id === 395, 3000, signal); void waiting.catch(() => {});
@@ -245,7 +246,7 @@ export async function loadVehicleMetadata(link: Px4Connection, signal: AbortSign
   let generalFrame; try { generalFrame = await waiting; } finally { clearTimeout(fallback); }
   const general = JSON.parse(await read(frameUri(generalFrame), view(generalFrame.payload).getUint32(4, true), true));
   const param = Array.isArray(general.metadataTypes) ? general.metadataTypes.find((p: any) => p.type === 1) : null;
-  if (!param || typeof param.uri !== 'string') throw Error('飞控未发布参数元数据地址');
+  if (!param || typeof param.uri !== 'string') throw Error(uiText("飞控未发布参数元数据地址", "Flight Control Unpublished Parameter Metadata Address"));
   const candidates = [{ uri: param.uri, crc: param.fileCrc }, { uri: param.uriFallback, crc: param.fileCrcFallback }].filter(p => typeof p.uri === 'string' && p.uri);
   const errors: string[] = [];
   for (const candidate of candidates) {
@@ -259,5 +260,5 @@ export async function loadVehicleMetadata(link: Px4Connection, signal: AbortSign
       return catalog;
     } catch (e) { aborted(signal, link.signal); if (key) localStorage.removeItem(key); errors.push(`${candidate.uri}：${e instanceof Error ? e.message : String(e)}`); }
   }
-  throw Error(errors.join('；') || '无法取得飞控参数元数据');
+  throw Error(errors.join('；') || uiText("无法取得飞控参数元数据", "Unable to retrieve flight control parameter metadata"));
 }

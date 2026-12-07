@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import {xcd20Document} from './xcd20';
 import { copy, DEFS, Params, TestBlock, TestDocument, validateDocument } from './model';
 
@@ -5,25 +6,25 @@ type Mode = 'MANUAL'|'ALTCTL'|'POSCTL';
 type Axis = 'pitch'|'roll';
 export type BuiltinTest = {id:string;label:string;file:string;mode?:Mode;axis?:Axis;input?:'normal'|'vector'};
 export const BUILTIN_TESTS:readonly BuiltinTest[] = [
-  {id:'four_mode_complete',label:'完整四模式 · 矢量速率 / 回中保持 / 一键回平',file:'10_four_mode_complete.xml'},
-  {id:'four_manual',label:'四模式分组 · 手动三轴 / 每点回位零速',file:'11_four_manual.xml'},
-  {id:'four_altctl',label:'四模式分组 · 定高三轴 / 每点回位零速',file:'12_four_altctl.xml'},
-  {id:'four_posctl',label:'四模式分组 · 普通定点打杆 / 航向±90°',file:'13_four_posctl.xml'},
-  {id:'four_vector',label:'四模式分组 · 矢量双轴速率 / 一键回平',file:'14_four_vector.xml'},
-  {id:'roll_level_90',label:'MorphQuad · 左右近 90° 保持 / 一键调平',file:'15_roll_level_90.xml'},
-  {id:'complete',label:'旧固件九阶段 · 矢量 AUX 角度',file:'morphquad_complete.xml'},
-  {id:'prepare',label:'手动油门起飞 · 控高悬停',file:'00_prepare_hover.xml'},
-  {id:'manual_pitch',label:'普通手动 · Pitch ±45° / 5°',file:'01_manual_pitch.xml',mode:'MANUAL',axis:'pitch',input:'normal'},
-  {id:'manual_roll',label:'普通手动 · Roll ±45° / 5°',file:'02_manual_roll.xml',mode:'MANUAL',axis:'roll',input:'normal'},
-  {id:'altctl_pitch',label:'普通定高 · Pitch ±45° / 5°',file:'03_altctl_pitch.xml',mode:'ALTCTL',axis:'pitch',input:'normal'},
-  {id:'altctl_roll',label:'普通定高 · Roll ±45° / 5°',file:'04_altctl_roll.xml',mode:'ALTCTL',axis:'roll',input:'normal'},
-  {id:'posctl_pitch',label:'普通定点 · Pitch 主杆 ±60% / 2s · 回中刹停',file:'05_posctl_pitch.xml',mode:'POSCTL',axis:'pitch',input:'normal'},
-  {id:'posctl_roll',label:'普通定点 · Roll 主杆 ±60% / 2s · 回中刹停',file:'06_posctl_roll.xml',mode:'POSCTL',axis:'roll',input:'normal'},
-  {id:'vector_pitch',label:'矢量定点 · Pitch 速率与回平',file:'07_vector_pitch.xml',mode:'POSCTL',axis:'pitch',input:'vector'},
-  {id:'vector_roll',label:'矢量定点 · Roll 速率与回平',file:'08_vector_roll.xml',mode:'POSCTL',axis:'roll',input:'vector'},
-  {id:'xcd20_normal_takeoff',label:'XCD20 普通起飞 · 手动 / 定高 / 定点',file:'XCD20_NormalTakeoff.xml'},
-  {id:'xcd20_rail_takeoff',label:'XCD20 双杆自动起飞 → 定点悬停与刹停',file:'XCD20_RailTakeoff.xml'},
-  {id:'posctl_regression',label:'定点专项 · 普通打杆刹停 / 矢量速率',file:'09_posctl_regression.xml'},
+  {id:'four_mode_complete',get label() { return uiText("完整四模式 · 矢量速率 / 回中保持 / 一键回平", "Full Four-Mode Test · Vector Rate / Hold / Auto-Level"); },file:'10_four_mode_complete.xml'},
+  {id:'four_manual',get label() { return uiText("四模式分组 · 手动三轴 / 每点回位零速", "Four-Mode Group · Manual Three-Axis / Return and Stop"); },file:'11_four_manual.xml'},
+  {id:'four_altctl',get label() { return uiText("四模式分组 · 定高三轴 / 每点回位零速", "Four-Mode Group · Altitude Three-Axis / Return and Stop"); },file:'12_four_altctl.xml'},
+  {id:'four_posctl',get label() { return uiText("四模式分组 · 普通定点打杆 / 航向±90°", "Four-Mode Group · Position Stick Input / Heading ±90°"); },file:'13_four_posctl.xml'},
+  {id:'four_vector',get label() { return uiText("四模式分组 · 矢量双轴速率 / 一键回平", "Four-Mode Group · Vector Two-Axis Rate / Auto-Level"); },file:'14_four_vector.xml'},
+  {id:'roll_level_90',get label() { return uiText("MorphQuad · 左右近 90° 保持 / 一键调平", "MorphQuad · Hold near ±90° / Auto-Level"); },file:'15_roll_level_90.xml'},
+  {id:'complete',get label() { return uiText("旧固件九阶段 · 矢量 AUX 角度", "Legacy Firmware · Nine-Stage Vector AUX Angle Test"); },file:'morphquad_complete.xml'},
+  {id:'prepare',get label() { return uiText("手动油门起飞 · 控高悬停", "Manual Throttle Takeoff · Altitude Hold"); },file:'00_prepare_hover.xml'},
+  {id:'manual_pitch',get label() { return uiText("普通手动 · Pitch ±45° / 5°", "Manual · Pitch ±45° / 5° Steps"); },file:'01_manual_pitch.xml',mode:'MANUAL',axis:'pitch',input:'normal'},
+  {id:'manual_roll',get label() { return uiText("普通手动 · Roll ±45° / 5°", "Manual · Roll ±45° / 5° Steps"); },file:'02_manual_roll.xml',mode:'MANUAL',axis:'roll',input:'normal'},
+  {id:'altctl_pitch',get label() { return uiText("普通定高 · Pitch ±45° / 5°", "Altitude · Pitch ±45° / 5° Steps"); },file:'03_altctl_pitch.xml',mode:'ALTCTL',axis:'pitch',input:'normal'},
+  {id:'altctl_roll',get label() { return uiText("普通定高 · Roll ±45° / 5°", "Altitude · Roll ±45° / 5° Steps"); },file:'04_altctl_roll.xml',mode:'ALTCTL',axis:'roll',input:'normal'},
+  {id:'posctl_pitch',get label() { return uiText("普通定点 · Pitch 主杆 ±60% / 2s · 回中刹停", "Position · Pitch ±60% for 2 s · Center and Brake"); },file:'05_posctl_pitch.xml',mode:'POSCTL',axis:'pitch',input:'normal'},
+  {id:'posctl_roll',get label() { return uiText("普通定点 · Roll 主杆 ±60% / 2s · 回中刹停", "Position · Roll ±60% for 2 s · Center and Brake"); },file:'06_posctl_roll.xml',mode:'POSCTL',axis:'roll',input:'normal'},
+  {id:'vector_pitch',get label() { return uiText("矢量定点 · Pitch 速率与回平", "Vector Position · Pitch Rate and Auto-Level"); },file:'07_vector_pitch.xml',mode:'POSCTL',axis:'pitch',input:'vector'},
+  {id:'vector_roll',get label() { return uiText("矢量定点 · Roll 速率与回平", "Vector Position · Roll Rate and Auto-Level"); },file:'08_vector_roll.xml',mode:'POSCTL',axis:'roll',input:'vector'},
+  {id:'xcd20_normal_takeoff',get label() { return uiText("XCD20 普通起飞 · 手动 / 定高 / 定点", "XCD20 Conventional Takeoff · Manual / Altitude / Position"); },file:'XCD20_NormalTakeoff.xml'},
+  {id:'xcd20_rail_takeoff',get label() { return uiText("XCD20 双杆自动起飞 → 定点悬停与刹停", "XCD20 Automatic Rail Takeoff → Position Hold and Braking"); },file:'XCD20_RailTakeoff.xml'},
+  {id:'posctl_regression',get label() { return uiText("定点专项 · 普通打杆刹停 / 矢量速率", "Position Tests · Stick Input and Braking / Vector Rate"); },file:'09_posctl_regression.xml'},
 ];
 export function sweepPoints(limit:number,step=10):number[]{
   const rising=Array.from({length:Math.floor(limit/step)},(_,i)=>(i+1)*step);
@@ -136,7 +137,7 @@ function vectorRateEntry(prefix:string,height:number):TestBlock[]{
 }
 
 export function rollLevel90Document(height:number, automaticTakeoff = false):TestDocument {
-  if (!Number.isFinite(height) || height < 2 || height > 100) throw Error('内置测试高度须为 2～100 m');
+  if (!Number.isFinite(height) || height < 2 || height > 100) throw Error(uiText("内置测试高度须为 2～100 m", "Internal test height must be 2 to 100 m"));
   const waitFor = (id:string, field:string, op:string, value:number, timeout:number) =>
     block(id,'wait_state',{field,op,value,timeout});
   const observe = (id:string, field:string, min:number, max:number, duration:number) =>
@@ -172,7 +173,7 @@ export function rollLevel90Document(height:number, automaticTakeoff = false):Tes
 
   for(const [side,sign] of [['left',-1],['right',1]] as const){
     const id = 'broll90_'+side;
-    const label = sign < 0 ? '左滚' : '右滚';
+    const label = sign < 0 ? uiText("左滚", "Left Roll") : uiText("右滚", "Right Roll");
     doc.blocks.push(
       mark(id+'_approach',`${label}接近 90°`),
       channel(id+'_rate','vector-roll-rate',sign*100),
@@ -267,8 +268,8 @@ function fourModeDocument(id:string,height:number):TestDocument{
 /** Local workspace template: loading does not execute or contact a device. */
 export function builtinDocument(id:string,height=id.startsWith('xcd20_')?3:10):TestDocument{
   if(id.startsWith('xcd20_'))return xcd20Document(id,height);
-  if(!Number.isFinite(height)||height<2||height>100)throw Error('内置测试高度须为 2～100 m');
-  const preset=BUILTIN_TESTS.find(p=>p.id===id);if(!preset)throw Error('内置测试不存在');
+  if(!Number.isFinite(height)||height<2||height>100)throw Error(uiText("内置测试高度须为 2～100 m", "Internal test height must be 2 to 100 m"));
+  const preset=BUILTIN_TESTS.find(p=>p.id===id);if(!preset)throw Error(uiText("内置测试不存在", "Internal Test does not exist"));
   if(id.startsWith('four_'))return fourModeDocument(id,height);
   if(id==='roll_level_90')return rollLevel90Document(height);
   const doc:TestDocument={version:1,name:'',aircraft:'MorphQuad',initialize:'current-instance',duration:2440,rateHz:50,throttle:.5,clock:'realtime',onFinish:id==='complete'?'land':'hold',onAbort:'hold',blocks:[]};

@@ -94,6 +94,9 @@ try {
   await ui.until('!document.querySelector(".aircraft-canvas-selection") && !document.querySelector("[data-id=body].selected")');
   assert.equal(await ui.ev('window.model.getState().edges[0].sourceHandle'),'gear');
   await dragConnection();
+  const idleColors = await ui.ev(`[...document.querySelectorAll('.react-flow__edge-path')].map(el=>getComputedStyle(el).stroke)`);
+  assert.ok(idleColors.includes('rgb(89, 110, 56)') && idleColors.includes('rgb(36, 94, 149)'),
+    'Ground and airframe connections have different colors before selection');
   await ui.click('document.querySelector("[data-id=wing] .aircraft-card-heading")');
   await ui.until('document.querySelector(".aircraft-selection-details")?.textContent.includes("1 条直接连接")');
   const edgeStyles = await ui.ev(`[...document.querySelectorAll('.react-flow__edge-path')].map(el=>[el.getAttribute('id'),getComputedStyle(el).stroke,getComputedStyle(el).opacity])`);
@@ -106,7 +109,7 @@ try {
     return null;
   })`);
   assert.ok(bends.every(x=>x!==null) && Math.abs(bends[0]-bends[1])>5,'Wires approaching the fuselage use distinct vertical lanes');
-  assert.ok(await ui.ev('window.model.getState().edges.every(e=>!e.data?.aircraftLane)'));
+  assert.ok(await ui.ev('window.model.getState().edges.every(e=>!e.data?.aircraftLane && !e.data?.aircraftRoute)'));
   await ui.click('document.querySelector(".aircraft-canvas-selection button")');
   for (const level of [.75, 1]) {
     const preset = `[...document.querySelectorAll('.aircraft-zoom-presets button')].find(b=>b.textContent==='${level * 100}%')`;

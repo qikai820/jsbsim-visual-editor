@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { useLanguage } from '../i18n';
 import { useFlowStore } from '../store/flowStore';
 import { useSignalMonitorStore } from '../store/signalMonitorStore';
-import { useRuntimeTuningStore, refreshRuntimeSnapshot, submitRuntimeEdits } from '../store/runtimeTuningStore';
+import { useRuntimeTuningStore, refreshRuntimeSnapshot, runtimeTuningNotice, submitRuntimeEdits } from '../store/runtimeTuningStore';
 import { projectParameterChanges, projectParameterDiagnostics } from '../sim/runtimeParameters';
 import { isTauri } from '../utils/tauriApi';
 export default function RuntimeTuningPanel() {
@@ -41,7 +41,10 @@ export default function RuntimeTuningPanel() {
       const edits = projectParameterChanges(before, after, runningProject || before);
       if (!edits.length) {
         const reasons = projectParameterDiagnostics(before, after, runningProject || before);
-        if (reasons.length && useRuntimeTuningStore.getState().enabled) useRuntimeTuningStore.setState({message:reasons.join('；'),error:true});
+        if (reasons.length && useRuntimeTuningStore.getState().enabled) useRuntimeTuningStore.setState({
+          ...runtimeTuningNotice(reasons.join('。'), projectParameterDiagnostics(before, after, runningProject || before, false).join('. ')),
+          error: true,
+        });
         return;
       }
       batch ||= { before, after, instance: Number(useSignalMonitorStore.getState().instance) };

@@ -125,7 +125,7 @@ try {
   const sensorId = await evaluate(`window.__rf.getNodes().find(n=>n.data.name==='temp_C').id`);
   await evaluate(`document.querySelector('.react-flow__node[data-id="${sensorId}"]').click()`);
   await until('document.querySelector(".expr-props input")');
-  const changed = await evaluate(`(async()=>{const row=[...document.querySelectorAll('.expr-props .field-row')].find(r=>r.textContent.includes('lag'));
+  const changed = await evaluate(`(async()=>{const row=document.querySelector('.expr-props [data-parameter="lag"]');
    if(!row)throw Error('lag property missing: '+document.querySelector('.expr-props').innerText);const input=row.querySelector('input');
    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'0.125');input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));input.dispatchEvent(new FocusEvent('focusout',{bubbles:true}));return true;})()`);
   assert.ok(changed); await until('window.__calls > 0');
@@ -133,7 +133,7 @@ try {
   assert.deepEqual(saved.filter(doc => doc.dirty).map(doc => doc.path), [sources[0].file]);
   assert.equal(saved.find(doc => doc.path === sources[0].file).content, sources[0].xml.replace('<lag>0</lag>', '<lag>0.125</lag>'), 'one lag edit leaves every other source byte unchanged');
   // A second edit and a revert must still compare against the source snapshot.
-  await evaluate(`(()=>{const input=[...document.querySelectorAll('.expr-props .field-row')].find(r=>r.textContent.includes('lag')).querySelector('input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'0');input.dispatchEvent(new FocusEvent('focusout',{bubbles:true}));})()`);
+  await evaluate(`(()=>{const input=document.querySelector('.expr-props [data-parameter="lag"] input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'0');input.dispatchEvent(new FocusEvent('focusout',{bubbles:true}));})()`);
   await until('window.__calls === 2');
   assert.ok((await evaluate('window.__prepare()')).every(doc => !doc.dirty), 'restoring the original value clears XML changes');
   console.log(`PASS: ${graphs.length} real child XML roundtrips, untouched return, layout-only drag, explicit reorder and exact scalar patch/revert`);

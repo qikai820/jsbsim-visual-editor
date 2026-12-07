@@ -4,9 +4,9 @@ import WindProfileEditor from './WindProfileEditor';
 import { profileFromEnvironment, windProfileEdits, windProfileError, type WindProfile } from '../sim/windProfile';
 import { withoutAutomaticRuntimeTuning } from '../sim/runtimeTuningOrigin';
 import { environmentEdits, environmentFields, projectModelNames } from '../sim/runtimeParameters';
-import { submitRuntimeEdits, useRuntimeTuningStore, refreshRuntimeSnapshot } from '../store/runtimeTuningStore';
-import { useEffect, useMemo, useState } from 'react';
-import { firmwareRollback, firmwareInfo, type FirmwareInfo, firmwareApply, firmwareStage, firmwareStageFile, selectFirmwareFile, isTauri, ftpDownloadSimConfig, ftpUploadSimConfig, MODEL_COMMIT_NOTE_LIMIT, simInstanceSnapshot, ftpGetSimulatorVersion, listenFirmwareProgress, getPlotJugglerRate, setPlotJugglerRate, readSimulatorNetwork, setSimulatorNetwork, SimulatorVersion, type FirmwareSelection, type SimulatorNetworkInterface } from '../utils/tauriApi';
+import { submitRuntimeEdits, useRuntimeTuningStore, refreshRuntimeSnapshot, runtimeTuningNotice } from '../store/runtimeTuningStore';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { firmwareRollback, firmwareInfo, type FirmwareInfo, firmwareApply, firmwareReboot, firmwareStage, firmwareStageFile, selectFirmwareFile, isTauri, ftpDownloadSimConfig, ftpUploadSimConfig, MODEL_COMMIT_NOTE_LIMIT, simInstanceSnapshot, ftpGetSimulatorVersion, listenFirmwareProgress, getPlotJugglerRate, setPlotJugglerRate, readSimulatorNetwork, setSimulatorNetwork, SimulatorVersion, type FirmwareSelection, type SimulatorNetworkInterface } from '../utils/tauriApi';
 import { useLanguage } from '../i18n';
 import { useSimSocket } from '../sim/useSimSocket';
 import { fleetSlotIds, modelGeocentricToGpsLatitude } from '../utils/fleetModelGroups';
@@ -134,6 +134,9 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
   const [snapshotStatus, setSnapshotStatus] = useState('');
   const [firmwareFile, setFirmwareFile] = useState<File | FirmwareSelection | null>(null);
   const [firmwareUpdating, setFirmwareUpdating] = useState(false);
+  const [showFirmwareReboot, setShowFirmwareReboot] = useState(false);
+  const [firmwareRebootError, setFirmwareRebootError] = useState('');
+  const rebootDialog = useRef<HTMLDialogElement>(null);
   const [firmwareStatus, setFirmwareStatus] = useState(tr('请选择 nuttx.bin 固件', 'Select a nuttx.bin firmware image'));
   const [firmwareUploadProgress, setFirmwareUploadProgress] = useState(0);
   const [firmwareInstallProgress, setFirmwareInstallProgress] = useState(0);
@@ -161,7 +164,10 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
     }
   };
   const changeWind = (profile: WindProfile) => {
-    useRuntimeTuningStore.setState({ message: tr('风场修改已保留，点击“应用风场”生效', 'Wind draft retained; click Apply wind to activate'), error: false });
+    useRuntimeTuningStore.setState({
+      ...runtimeTuningNotice('风场修改已保留，点击“应用风场”生效', 'Wind edits retained. Select Apply wind to activate.'),
+      error: false,
+    });
     setConfig((current: any) => ({ ...current, environment: { ...current.environment, windProfile: profile } }));
     const project = useFlowStore.getState();
     const node = project.nodes.find(node => node.data.componentType === 'environment');
@@ -174,7 +180,7 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
       const edits = windProfileEdits(profile);
       if (!profile.active) edits.push(...environmentEdits(config.environment).filter(edit => edit.key.startsWith('atmosphere/wind-')));
       submitRuntimeEdits(edits, [model], Number(instanceId));
-    } catch (error) { useRuntimeTuningStore.setState({ message: String(error), error: true }); }
+    } catch (error) { useRuntimeTuningStore.setState({ ...runtimeTuningNotice(String(error)), error: true }); }
   };
   const selectedVariables: string[] = Array.isArray(config.mcap.selectedVariables) ? config.mcap.selectedVariables : [];
   const criticalVariables: string[] = Array.isArray(config.mcap.criticalVariables) ? config.mcap.criticalVariables : [];
@@ -360,18 +366,55 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
   };
 
   const [firmwareTarget, setFirmwareTarget] = useState<FirmwareInfo | null>(null);
+  const rebootToken = firmwareTarget?.rebootToken;
+  const rebootRequired = tr('固件已写入并校验，重启仿真机后生效。', 'Firmware installed and verified. Reboot the simulator to activate it.');
+  useEffect(() => {
+    if (showFirmwareReboot && rebootToken) rebootDialog.current?.showModal();
+  }, [showFirmwareReboot, rebootToken]);
+
+  const openFirmwareReboot = () => {
+    setFirmwareRebootError('');
+    setShowFirmwareReboot(true);
+  };
+
+  const restartSimulator = async () => {
+    if (!rebootToken || firmwareUpdating) return;
+    setFirmwareUpdating(true);
+    setFirmwareRebootError('');
+    try {
+      await firmwareReboot(rebootToken);
+      setShowFirmwareReboot(false);
+      setFirmwareTarget(null);
+      setSimulatorVersion(null);
+      setVersionStatus(tr('连接恢复后刷新版本', 'Refresh the version after reconnecting'));
+      setFirmwareStatus(tr('已发送重启指令。连接恢复后，点击“刷新”确认固件版本。', 'Reboot command sent. Once the connection returns, click Refresh to check the firmware version.'));
+    } catch (error) {
+      setFirmwareRebootError(String(error));
+    } finally {
+      setFirmwareUpdating(false);
+    }
+  };
+
   useEffect(() => {
     if (tab !== '固件升级') return;
     let active = true;
     setFirmwareTarget(null);
-    void firmwareInfo().then(info => { if (active) setFirmwareTarget(info); })
+    void firmwareInfo().then(info => {
+      if (!active) return;
+      setFirmwareTarget(info);
+      if (info.rebootToken) setFirmwareStatus(rebootRequired);
+    })
       .catch(error => { if (active) setFirmwareStatus(`${tr('无法读取升级通道', 'Upgrade service unavailable')}: ${error}`); });
     return () => { active = false; };
-  }, [tab]);
+  }, [tab, rebootRequired]);
 
   const refreshFirmwareTarget = async () => {
     setFirmwareTarget(null);
-    try { setFirmwareTarget(await firmwareInfo()); setFirmwareStatus(tr('已读取升级通道和槽位', 'Upgrade service and slots refreshed')); }
+    try {
+      const info = await firmwareInfo();
+      setFirmwareTarget(info);
+      setFirmwareStatus(info.rebootToken ? rebootRequired : tr('已读取升级通道和槽位', 'Upgrade service and slots refreshed'));
+    }
     catch (error) { setFirmwareStatus(`${tr('无法读取升级通道', 'Upgrade service unavailable')}: ${error}`); }
   };
 
@@ -381,6 +424,7 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
     setFirmwareUpdating(true);
     try {
       await firmwareRollback();
+      setFirmwareTarget(current => current && { ...current, rebootToken: undefined });
       setFirmwareStatus(tr('已选择上一固件，重启仿真机后生效', 'Previous firmware selected; reboot the simulator to activate'));
     } catch (error) { setFirmwareStatus(`${tr('回退失败', 'Rollback failed')}: ${error}`); }
     finally { setFirmwareUpdating(false); }
@@ -396,19 +440,18 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
       setFirmwareStatus(tr('固件大小必须在 64 KiB 到 64 MiB 之间', 'Firmware size must be between 64 KiB and 64 MiB'));
       return;
     }
-    let target: FirmwareInfo;
-    try { target = await firmwareInfo(); setFirmwareTarget(target); }
-    catch (error) { setFirmwareStatus(`${tr('无法读取升级通道', 'Upgrade service unavailable')}: ${error}`); return; }
-    if (!window.confirm(tr(
-      `即将升级仿真机固件：\n${firmwareFile.name}\n${(firmwareFile.size / 1024 / 1024).toFixed(2)} MiB\n\n文件将先完整上传并校验，再写入 ${target.storage} 并回读校验。写入期间请保持供电和连接。确认继续吗？`,
-      `Upgrade simulator firmware?\n${firmwareFile.name}\n${(firmwareFile.size / 1024 / 1024).toFixed(2)} MiB\n\nThe complete file is uploaded and checked before installation and readback verification on ${target.storage}. Keep power and the connection stable.`
-    ))) return;
-
     setFirmwareUpdating(true);
-    setFirmwareUploadProgress(0);
-    setFirmwareInstallProgress(0);
-    setFirmwareInstallStage('idle');
     try {
+      const target = await firmwareInfo();
+      setFirmwareTarget(target);
+      if (!window.confirm(tr(
+        `即将升级仿真机固件：\n${firmwareFile.name}\n${(firmwareFile.size / 1024 / 1024).toFixed(2)} MiB\n\n文件将先完整上传并校验，再写入 ${target.storage} 并回读校验。写入期间请保持供电和连接。确认继续吗？`,
+        `Upgrade simulator firmware?\n${firmwareFile.name}\n${(firmwareFile.size / 1024 / 1024).toFixed(2)} MiB\n\nThe complete file is uploaded and checked before installation and readback verification on ${target.storage}. Keep power and the connection stable.`
+      ))) return;
+
+      setFirmwareUploadProgress(0);
+      setFirmwareInstallProgress(0);
+      setFirmwareInstallStage('idle');
       setFirmwareStatus(target.source === 'usb-bulk' ? tr('正在通过 USB 上传固件…', 'Uploading firmware over USB…') : tr('正在通过网口上传固件…', 'Uploading firmware over Ethernet…'));
       const staged = 'path' in firmwareFile
         ? await firmwareStageFile(firmwareFile.path)
@@ -416,10 +459,16 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
       setFirmwareUploadProgress(100);
       setFirmwareInstallStage('write');
       setFirmwareStatus(tr(`上传完成，正在写入并回读校验 ${target.storage}…`, `Upload complete; writing and verifying ${target.storage}…`));
+      setFirmwareTarget({ ...target, rebootToken: undefined });
       const result = await firmwareApply(staged.size, staged.crc32);
+      if (!result.installed) throw new Error(tr('仿真机未确认固件安装成功', 'The simulator did not confirm installation'));
       setFirmwareInstallProgress(100);
       setFirmwareInstallStage('success');
-      setFirmwareStatus(`${tr('升级成功，重启仿真机后生效', 'Upgrade successful; reboot the simulator to activate')} · ${result.verification}`);
+      setFirmwareStatus(`${result.rebootRequired ? rebootRequired : tr('固件已写入并校验。', 'Firmware installed and verified.')} · ${result.verification}`);
+      if (result.rebootRequired && result.rebootToken) {
+        setFirmwareTarget({ ...target, rebootToken: result.rebootToken });
+        openFirmwareReboot();
+      }
     } catch (error: any) {
       setFirmwareInstallStage('error');
       setFirmwareStatus(`${tr('升级失败', 'Upgrade failed')}: ${error?.message || error}`);
@@ -597,7 +646,7 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
             <NumberField commit label={tr('20 ft 风速','20 ft wind speed')} value={config.environment.turbulenceWindspeed20ftFps} step={0.1} min={0} unit="ft/s" onChange={(v:any)=>set('environment','turbulenceWindspeed20ftFps',v)} />
             <NumberField commit label={tr('湍流强度','Turbulence severity')} value={config.environment.turbulenceSeverity} step={1} min={0} unit="0–7" onChange={(v:any)=>set('environment','turbulenceSeverity',Math.min(7, Math.max(0, v)))} />
           </div><WindProfileEditor value={profileFromEnvironment(config.environment)} onChange={changeWind} onApply={profile => void applyWind(profile)} busy={windTuning.busy}
-            message={windTuning.message === '等待运行端' ? undefined : windTuning.message} error={windTuning.error}
+            message={isZh ? windTuning.message : windTuning.messageEn} error={windTuning.error}
             legacyFields={<div className="sim-config-grid">
             <NumberField commit label={tr('北向风','North wind')} value={config.environment.windNorthFps} step={0.1} unit="ft/s" onChange={(v:any)=>set('environment','windNorthFps',v)} />
             <NumberField commit label={tr('东向风','East wind')} value={config.environment.windEastFps} step={0.1} unit="ft/s" onChange={(v:any)=>set('environment','windEastFps',v)} />
@@ -659,7 +708,7 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
           </div></section>}
           {tab === '固件升级' && <section className="firmware-upgrade-page">
             <h3>{tr('固件升级', 'Firmware Upgrade')}</h3>
-            <p>{tr('先完整上传并校验固件，再写入仿真机启动存储并回读校验。升级成功后手动重启生效。', 'Upload and check the complete image, then install and verify it on the simulator boot storage. Reboot manually after success.')}</p>
+            <p>{tr('先完整上传并校验固件，再写入仿真机启动存储并回读校验。', 'Upload and check the complete image, then install and verify it on the simulator boot storage.')}</p>
             <div className="firmware-upgrade-card">
               <button type="button" disabled={firmwareUpdating} onClick={() => void refreshFirmwareTarget()}>{tr('刷新设备与槽位', 'Refresh device and slots')}</button>
               <div className="firmware-target"><span>{tr('暂存位置', 'Staging')}</span><b>{firmwareTarget?.path || '—'}</b><span>{firmwareTarget?.target === 'rk3588' ? tr('运行槽 → 升级槽', 'Running → Update slot') : tr('启动位置', 'Boot slot')}</span><b>{firmwareTarget?.boot || '—'}</b></div>
@@ -682,6 +731,9 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
       </div>
       <footer>
         <span role="status">{tab === '固件升级' ? firmwareStatus : tab === '系统设置' ? networkStatus : status}</span>
+        {tab === '固件升级' && rebootToken && <div className="firmware-reboot-entry">
+          <button type="button" className="primary" disabled={firmwareUpdating} onClick={openFirmwareReboot}>{tr('重启仿真机', 'Reboot simulator')}</button>
+        </div>}
         {tab === '系统设置' ? <div>
           <button type="button" className="primary" disabled={!networkCanSave} onClick={() => void applyNetwork()}>
             {networkSaving ? tr('保存中…', 'Saving…') : tr('保存并应用', 'Save & Apply')}
@@ -701,6 +753,19 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
           </div>
         </>}
       </footer>
+      {showFirmwareReboot && rebootToken && <dialog ref={rebootDialog} className="firmware-reboot-dialog"
+        aria-labelledby="firmware-reboot-title" aria-describedby="firmware-reboot-description"
+        onCancel={event => { event.preventDefault(); if (!firmwareUpdating) setShowFirmwareReboot(false); }}>
+        <h3 id="firmware-reboot-title">{tr('固件升级完成', 'Firmware upgrade complete')}</h3>
+        <p id="firmware-reboot-description">{tr('新固件将在仿真机重启后生效。立即重启会中断正在运行的仿真。', 'The new firmware takes effect after reboot. Rebooting now interrupts any running simulation.')}</p>
+        {firmwareRebootError && <p className="firmware-reboot-error" role="alert">{tr('重启失败', 'Reboot failed')} · {firmwareRebootError}</p>}
+        <div className="firmware-reboot-actions">
+          <button type="button" autoFocus disabled={firmwareUpdating} onClick={() => setShowFirmwareReboot(false)}>{tr('稍后重启', 'Reboot later')}</button>
+          <button type="button" className="firmware-update-button" disabled={firmwareUpdating} onClick={() => void restartSimulator()}>
+            {firmwareUpdating ? tr('正在发送重启指令…', 'Sending reboot command…') : tr('立即重启', 'Reboot now')}
+          </button>
+        </div>
+      </dialog>}
       {showVersionManager && <div className="sim-config-version-overlay" onMouseDown={event => { if (event.target === event.currentTarget && !firmwareUpdating) setShowVersionManager(false); }}>
         <section className="sim-config-version-manager">
           <header><b>{tr('仿真机版本管理', 'Simulator Version Manager')}</b><button type="button" disabled={firmwareUpdating} onClick={() => setShowVersionManager(false)}>×</button></header>

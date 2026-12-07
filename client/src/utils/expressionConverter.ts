@@ -7,6 +7,7 @@ import type {
   ExprUnary, ExprAtan2, ExprIfThen, ExprSwitch, ExprComparison,
   UnaryOp, ComparisonOp,
 } from '../types';
+import { operatorPortHeight } from './diagramPortGeometry';
 import { layoutExpressionNodes } from './expressionLayout';
 
 // ── Block definitions ──────────────────────────────────────────────────────
@@ -66,6 +67,28 @@ export const BLOCK_DEFS: Record<string, BlockDef> = {
   pi:            { kind: 'pi', label: 'π', category: 'func', color: '#7c3aed', icon: 'π', inputCount: 0, outputCount: 1 },
   roundmultiple: { kind: 'roundmultiple', label: '取整倍 rnd', category: 'math', color: '#f97316', icon: 'rnd', inputCount: 'variable', outputCount: 1 },
 };
+
+const expressionNamesZh: Record<string, string> = {
+  ifthen: '条件判断', switch: '条件切换', sin: '正弦', cos: '余弦', tan: '正切',
+  asin: '反正弦', acos: '反余弦', atan: '反正切', atan2: '双参数反正切',
+  sqrt: '平方根', exp: '指数', pi: '圆周率',
+  gt: '大于', lt: '小于', ge: '大于或等于', le: '小于或等于', eq: '等于', nq: '不等于',
+};
+const expressionNamesEn: Record<string, string> = {
+  value: 'Constant', function_ref: 'Function Reference', table: 'Lookup Table',
+  ifthen: 'If Then', switch: 'Conditional Switch', pow: 'Power', abs: 'Absolute Value',
+  sin: 'Sine', cos: 'Cosine', tan: 'Tangent', asin: 'Arcsine', acos: 'Arccosine',
+  atan: 'Arctangent', atan2: 'Two-Argument Arctangent', sqrt: 'Square Root', exp: 'Exponential',
+  gt: 'Greater Than', lt: 'Less Than', ge: 'Greater Than or Equal', le: 'Less Than or Equal',
+  eq: 'Equal', nq: 'Not Equal', min: 'Minimum', max: 'Maximum', avg: 'Average', mod: 'Modulo',
+  toradians: 'To Radians', todegrees: 'To Degrees', urandom: 'Uniform Random',
+  roundmultiple: 'Round to Multiple',
+};
+
+export function expressionBlockName(kind: string, isZh: boolean) {
+  if (isZh) return expressionNamesZh[kind] || BLOCK_DEFS[kind]?.label.replace(/ [a-z]+$/i, '') || kind;
+  return expressionNamesEn[kind] || (kind.charAt(0).toUpperCase() + kind.slice(1));
+}
 
 // ── Layout constants ────────────────────────────────────────────────────────
 
@@ -211,7 +234,7 @@ export function treeToGraph(expr: ExprNode, monitorOwner?: string): LayoutResult
 
   const rootInfo = infoMap.get(expr)!;
   return { nodes: layoutExpressionNodes(nodes, edges, {
-    nodeSize: () => ({ width: 56, height: 40 }),
+    nodeSize: node => ({ width: 64, height: operatorPortHeight(Number(node.data.inputCount)) }),
     nodesep: 20, ranksep: 60, marginx: 50, marginy: 50,
   }), edges, rootId: rootInfo.id };
 }
@@ -292,6 +315,8 @@ function rebuildExprNode(original: ExprNode, children: ExprNode[]): ExprNode {
       return { kind: 'difference', left: children[0] || valueNode(0), right: children[1] || valueNode(0) };
     case 'quotient':
       return { kind: 'quotient', left: children[0] || valueNode(0), right: children[1] || valueNode(1) };
+    case 'mod':
+      return { kind: 'mod', left: children[0] || valueNode(0), right: children[1] || valueNode(1) };
     case 'pow':
       return { kind: 'pow', base: children[0] || valueNode(0), exponent: children[1] || valueNode(1) };
     case 'atan2':
@@ -299,6 +324,7 @@ function rebuildExprNode(original: ExprNode, children: ExprNode[]): ExprNode {
 
     case 'abs': case 'sin': case 'cos': case 'tan':
     case 'asin': case 'acos': case 'atan': case 'sqrt': case 'exp':
+    case 'fraction': case 'integer': case 'toradians': case 'todegrees': case 'not':
       return { kind: original.kind, child: children[0] || valueNode(0) };
 
     case 'ifthen':
@@ -350,6 +376,43 @@ export function getChildren(e: ExprNode): ExprNode[] {
     default:
       return [];
   }
+}
+
+export function expressionAtPath(expression: ExprNode | undefined, path: readonly number[]): ExprNode | undefined {
+  return path.reduce<ExprNode | undefined>((node, index) => node && getChildren(node)?.[index], expression);
+}
+
+export function replaceExpressionAtPath(expression: ExprNode, path: readonly number[], replacement: ExprNode): ExprNode {
+  if (!path.length) return replacement;
+  const [index, ...rest] = path;
+  const children = getChildren(expression);
+  const child = children?.[index];
+  if (!child) return expression;
+  const next = replaceExpressionAtPath(child, rest, replacement);
+  if (next === child) return expression;
+  const updated = [...children];
+  updated[index] = next;
+  return { ...expression, ...rebuildExprNode(expression, updated) };
+}
+
+export function compatibleExpressionOperations(expression: ExprNode): BlockDef[] {
+  const current = BLOCK_DEFS[expression.kind];
+  if (!current || current.category === 'input' || current.category === 'table') return [];
+  const count = getChildren(expression)?.length ?? 0;
+  return Object.values(BLOCK_DEFS).filter(def => {
+    if (def.category === 'input' || def.category === 'table') return false;
+    if (def.kind === current.kind || def.inputCount === count) return true;
+    if (def.inputCount !== 'variable') return false;
+    if (def.kind === 'switch') return count >= 3;
+    if (def.kind === 'roundmultiple') return count === 1 || count === 2;
+    if (def.kind === 'sum' || def.kind === 'product') return count >= 1;
+    return count >= 2;
+  });
+}
+
+export function changeExpressionOperation(expression: ExprNode, kind: string): ExprNode {
+  if (kind === expression.kind || !compatibleExpressionOperations(expression).some(def => def.kind === kind)) return expression;
+  return rebuildExprNode({ kind } as ExprNode, getChildren(expression));
 }
 
 function getInputCount(e: ExprNode): number {

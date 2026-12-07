@@ -1492,9 +1492,51 @@ pub fn upload_model_asset_with_progress(
     Ok(())
 }
 
+const EDITOR_LAYOUT_LIMIT: usize = 2 * 1024 * 1024;
+
+pub(crate) fn editor_layout_path(model: &str) -> String {
+    format!("aircraft/{model}/editor.layout.json")
+}
+
+fn editor_layout_model(path: &str) -> Option<&str> {
+    let model = path.strip_prefix("aircraft/")?.strip_suffix("/editor.layout.json")?;
+    (!model.is_empty() && model != "." && model.len() <= 64 && !model.contains("..")
+        && model.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')))
+        .then_some(model)
+}
+
+pub(crate) fn read_editor_layout(path: &str) -> Result<Option<String>, String> {
+    let model = editor_layout_model(path).ok_or("编辑器布局路径无效")?;
+    match read_sd_bytes(path, EDITOR_LAYOUT_LIMIT) {
+        Ok(bytes) if bytes.len() <= EDITOR_LAYOUT_LIMIT => String::from_utf8(bytes).map(Some)
+            .map_err(|error| format!("编辑器布局不是 UTF-8：{error}")),
+        Ok(_) => Err("编辑器布局超过 2 MiB".into()),
+        Err(error) => {
+            let files = sd_directory(&format!("aircraft/{model}"))?;
+            if files.iter().any(|file| file.eq_ignore_ascii_case("editor.layout.json")) {
+                Err(format!("无法读取 {path}：{error}"))
+            } else {
+                Ok(None)
+            }
+        }
+    }
+}
+
+pub(crate) fn validate_editor_layout(path: &str, content: &str) -> Result<(), String> {
+    let model = editor_layout_model(path).ok_or("编辑器布局路径无效")?;
+    if content.len() > EDITOR_LAYOUT_LIMIT { return Err("编辑器布局超过 2 MiB".into()); }
+    let layout: serde_json::Value = serde_json::from_str(content)
+        .map_err(|error| format!("编辑器布局 JSON 无效：{error}"))?;
+    if layout["version"].as_u64() != Some(1) || layout["model"].as_str() != Some(model)
+        || !layout["nodes"].is_array() || !layout["edges"].is_array() {
+        return Err("编辑器布局版本、机型或结构无效".into());
+    }
+    Ok(())
+}
+
 fn safe_config_path(path: &str) -> Result<&str, String> {
     let path = safe_relative_path(path)?.trim_matches('/');
-    let valid = path == "config/global.json"
+    let valid = path == "config/global.json" || editor_layout_model(path).is_some()
         || (path.starts_with("config/models/")
             && path.ends_with(".json")
             && safe_component(
@@ -1511,6 +1553,9 @@ fn safe_config_path(path: &str) -> Result<&str, String> {
 
 pub fn download_config(path: &str) -> Result<String, String> {
     let path = safe_config_path(path)?;
+    if editor_layout_model(path).is_some() {
+        return read_editor_layout(path)?.ok_or_else(|| format!("布局文件不存在：{path}"));
+    }
     if use_usb() {
         return read_usb_library(path, false);
     }
@@ -1522,8 +1567,13 @@ pub fn download_config(path: &str) -> Result<String, String> {
 
 pub fn upload_config(path: &str, content: &str) -> Result<(), String> {
     let path = safe_config_path(path)?;
-    serde_json::from_str::<serde_json::Value>(content)
-        .map_err(|e| format!("invalid config JSON: {e}"))?;
+    let is_layout = editor_layout_model(path).is_some();
+    if is_layout {
+        validate_editor_layout(path, content)?;
+    } else {
+        serde_json::from_str::<serde_json::Value>(content)
+            .map_err(|e| format!("invalid config JSON: {e}"))?;
+    }
     if use_usb() {
         return usb_file::write_all(&format!("jsbsim/{path}"), content.as_bytes());
     }
@@ -1535,7 +1585,11 @@ pub fn upload_config(path: &str, content: &str) -> Result<(), String> {
     let backup = format!("{remote}.bak");
     let auth = credentials();
     let temp_url = format!("{}{}", endpoint()?, temporary);
-    upload_ftp_temporary(&auth, &temp_url, content.as_bytes())?;
+    if is_layout {
+        upload_ftp_temporary_paced(&auth, &temp_url, content.as_bytes(), 1024, Duration::from_millis(5), |_, _| {})?;
+    } else {
+        upload_ftp_temporary(&auth, &temp_url, content.as_bytes())?;
+    }
 
     verify_uploaded_file(&auth, &temporary, content.as_bytes())?;
     commit_uploaded_file(&auth, &temporary, &remote, &backup)?;

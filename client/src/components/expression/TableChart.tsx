@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ExprTable } from '../../types';
+import { useLanguage } from '../../i18n';
 import { axisLabel, formatTableNumber, tableRange, tableSlice, valueColor, type TableAxis, type TablePoint } from '../../utils/tableData';
 import './tableWorkspace.css';
 
@@ -23,6 +24,8 @@ const spaced = (length: number, count = 4) => Array.from(new Set(Array.from({ le
 
 export default function TableChart({ expr, width = 640, height = 390, fixedAxis = 2, slice = 0,
   mode = 'surface', selected, onSelect }: TableChartProps) {
+  const { isZh } = useLanguage();
+  const tr = (zh: string, en: string) => isZh ? zh : en;
   const view = useMemo(() => tableSlice(expr, fixedAxis, slice), [expr, fixedAxis, slice]);
   const [min, max] = useMemo(() => tableRange(expr), [expr]);
   const [camera, setCamera] = useState({ yaw: -.65, elevation: .58, zoom: 1 });
@@ -40,22 +43,23 @@ export default function TableChart({ expr, width = 640, height = 390, fixedAxis 
   }, [expr, mode]);
   const id = useId().replace(/:/g, '');
   const w = Math.max(340, width), h = Math.max(230, height);
-  const rowLabel = axisLabel(expr, view.rowAxis ?? 0);
-  const colLabel = view.columnAxis === undefined ? '' : axisLabel(expr, view.columnAxis);
+  const rowLabel = axisLabel(expr, view.rowAxis ?? 0, isZh);
+  const colLabel = view.columnAxis === undefined ? '' : axisLabel(expr, view.columnAxis, isZh);
   const selectedInView = selected && (expr.tableType !== '3D' || selected[fixedAxis] === slice);
-  const description = (r: number, c: number) => `${rowLabel} = ${fmt(view.rows[r])}${colLabel ? `, ${colLabel} = ${fmt(view.columns[c])}` : ''}; 输出 = ${fmt(view.values[r]?.[c])}`;
+  const description = (r: number, c: number) => `${rowLabel} = ${fmt(view.rows[r])}${colLabel ? `, ${colLabel} = ${fmt(view.columns[c])}` : ''}; ${tr('输出', 'Output')} = ${fmt(view.values[r]?.[c])}`;
   const choose = (r: number, c: number) => onSelect?.(view.pointAt(r, c));
   const finiteValues = view.values.flat().filter((v): v is number => v !== undefined && Number.isFinite(v));
   if (!view.rows.length || !view.columns.length || !finiteValues.length) {
-    return <div className="lut-chart-empty">暂无可显示的数据，请添加断点和数值。</div>;
+    return <div className="lut-chart-empty">{tr('暂无可显示的数据，请添加断点和数值。', 'Add breakpoints and values to show data.')}</div>;
   }
 
   const chartSvgProps = { viewBox: `0 0 ${w} ${h}`, className: 'lut-chart-svg', role: 'img',
-    'aria-label': expr.tableType === '1D' ? '一维插值曲线' : mode === 'surface' ? '可旋转的三维插值曲面' : '当前切片的热力图' };
+    'aria-label': expr.tableType === '1D' ? tr('一维插值曲线', '1D Lookup Curve')
+      : mode === 'surface' ? tr('可旋转的三维插值曲面', 'Rotatable Lookup Surface') : tr('当前切片的热力图', 'Slice Heatmap') };
   const left = 64, right = w - 28, top = 28, bottom = h - 55;
   const legend = <div className="lut-color-legend"><span>{tick(min)}</span>
     <i style={{ background: `linear-gradient(90deg, ${[0, .25, .5, .75, 1].map(t => valueColor(min + t * (max - min), min, max)).join(',')})` }} />
-    <span>{tick(max)}</span><small>输出值 · 全表统一色标</small></div>;
+    <span>{tick(max)}</span><small>{tr('输出值 · 全表统一色标', 'Output · Color scale for the full table')}</small></div>;
 
   if (expr.tableType === '1D') {
     const xMin = Math.min(...view.rows), xMax = Math.max(...view.rows);
@@ -80,7 +84,7 @@ export default function TableChart({ expr, width = 640, height = 390, fixedAxis 
         onClick={() => choose(r, 0)} onKeyDown={e => { if (e.key === 'Enter') choose(r, 0); }}><title>{description(r, 0)}</title></circle>; })}
       {spaced(view.rows.length, 6).map(r => <text key={r} x={point(r)[0]} y={bottom + 20} textAnchor="middle">{tick(view.rows[r])}</text>)}
       <text x={(left + right) / 2} y={h - 8} textAnchor="middle" className="lut-chart-axis-title">{rowLabel}</text>
-      <text x={left} y={17} className="lut-chart-axis-title">输出 f(x)</text>
+      <text x={left} y={17} className="lut-chart-axis-title">{tr('输出', 'Output')} f(x)</text>
     </svg>{legend}</div>;
   }
 
@@ -100,8 +104,8 @@ export default function TableChart({ expr, width = 640, height = 390, fixedAxis 
       </g>))}
       {spaced(view.rows.length, Math.floor((bottom - top) / 24)).map(r => <text key={r} x={left - 9} y={top + (r + .5) * ch + 4} textAnchor="end">{tick(view.rows[r])}</text>)}
       {spaced(view.columns.length, Math.floor((right - left) / 65)).map(c => <text key={c} x={left + (c + .5) * cw} y={bottom + 20} textAnchor="middle">{tick(view.columns[c])}</text>)}
-      <text x={(left + right) / 2} y={h - 8} textAnchor="middle" className="lut-chart-axis-title">列 → {colLabel}</text>
-      <text x={left} y={17} className="lut-chart-axis-title">行 ↓ {rowLabel}</text>
+      <text x={(left + right) / 2} y={h - 8} textAnchor="middle" className="lut-chart-axis-title">{tr('列', 'Column')} → {colLabel}</text>
+      <text x={left} y={17} className="lut-chart-axis-title">{tr('行', 'Row')} ↓ {rowLabel}</text>
     </svg>{legend}</div>;
   }
 
@@ -139,7 +143,7 @@ export default function TableChart({ expr, width = 640, height = 390, fixedAxis 
   const origin = project(-1, 1, 0), xEnd = project(1, 1, 0), yEnd = project(-1, -1, 0), zOrigin = project(-1, -1, 0), zEnd = project(-1, -1, 1.6);
   const reset = () => setCamera({ yaw: -.65, elevation: .58, zoom: 1 });
   return <div className="lut-chart lut-surface-chart">
-    <div className="lut-camera-tools"><span>拖动旋转 · 滚轮缩放 · 点击数据点定位</span><button type="button" onClick={reset}>复位视角</button></div>
+    <div className="lut-camera-tools"><span>{tr('拖动旋转 · 滚轮缩放 · 点击数据点定位', 'Drag to rotate · Scroll to zoom · Click to select a point')}</span><button type="button" onClick={reset}>{tr('复位视角', 'Reset View')}</button></div>
     <svg {...chartSvgProps} ref={surfaceSvg} tabIndex={0}
       onPointerDown={e => { if (e.button !== 0) return; e.currentTarget.focus(); drag.current = { x: e.clientX, y: e.clientY, yaw: camera.yaw, elevation: camera.elevation, moved: false }; e.currentTarget.setPointerCapture(e.pointerId); }}
       onPointerMove={e => { const start = drag.current; if (!start || !e.buttons) return;
@@ -187,7 +191,7 @@ export default function TableChart({ expr, width = 640, height = 390, fixedAxis 
       {[0, .5, 1].map(t => { const p = project(-1, -1, t * 1.5); return <text key={t} x={p.x - 10} y={p.y - 6} textAnchor="end">{tick(min + t * (max - min))}</text>; })}
       <text x={xEnd.x + 12} y={xEnd.y + 39} textAnchor="middle" className="lut-chart-axis-title">{colLabel}</text>
       <text x={yEnd.x - 12} y={yEnd.y + 26} textAnchor="middle" className="lut-chart-axis-title">{rowLabel}</text>
-      <text x={zEnd.x - 7} y={zEnd.y - 13} textAnchor="middle" className="lut-chart-axis-title">输出 f(x)</text>
+      <text x={zEnd.x - 7} y={zEnd.y - 13} textAnchor="middle" className="lut-chart-axis-title">{tr('输出', 'Output')} f(x)</text>
     </svg>{legend}
   </div>;
 }

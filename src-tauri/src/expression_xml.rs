@@ -1219,7 +1219,9 @@ pub fn extract_tables(el: &XmlElement) -> (Vec<serde_json::Value>, Vec<serde_jso
                 if !name.is_empty() && !data.is_empty() {
                     raw.push(serde_json::json!({"name":name,"type":get_attr(child,"type").unwrap_or("internal"),"data":data}));
                 }
-            } else { visit(child, own, &child_path, exprs, raw); }
+            } else if !matches!(child.tag.as_str(), "ground-effect" | "coaxial-pair") {
+                visit(child, own, &child_path, exprs, raw);
+            }
         }
     }
     let mut exprs=Vec::new();let mut raw=Vec::new();

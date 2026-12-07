@@ -47,6 +47,7 @@ fields = {
     "Categories": "Development;",
     "Keywords": "JSBSim;仿真;上位机;",
     "StartupNotify": "true",
+    "StartupWMClass": "Jsbsim-visual-editor",
 }
 print("[Desktop Entry]")
 for key, text in fields.items():

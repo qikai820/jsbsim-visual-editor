@@ -1,4 +1,5 @@
 import { modelStorage } from './utils/modelStorage';
+import { uiText, useLanguage } from './i18n';
 import { useState, useCallback, useEffect, useRef, useMemo, Component, type ReactNode, Suspense, lazy } from 'react';
 import { disabledDependencies } from './utils/disabledGraph';
 import { ReactFlowProvider } from '@xyflow/react';
@@ -31,6 +32,8 @@ import { useSignalMonitorStore } from './store/signalMonitorStore';
 import { initializeSimulatorTransport, isTauri, listenJsbsimLog, simInstanceControl, simInstanceSnapshot, simSyncTime, usbConsoleRead, type SimInstanceSummary } from './utils/tauriApi';
 import { systemCanvasChannels, splitSystemCanvasChannels } from './utils/systemSignalCanvas';
 import { extractOutputSignal, type ChannelItem } from './utils/signalGraph';
+import { aeroCoefficientsToChannels, channelsToAeroCoefficients, mergeAeroLayout, replaceAeroAxisCoefficients,
+  type StoredAeroCoefficient } from './utils/aeroCanvas';
 import { installDialogDragging } from './utils/dialogDragging';
 import { defaultFleetSlots, fleetSlotIds, normalizeFleetInitialOverrides, normalizeFleetNetworkOverrides, normalizeFleetSlots, type FleetInitialOverrides, type FleetNetworkOverrides, type FleetModelGroup } from './utils/fleetModelGroups';
 
@@ -73,50 +76,11 @@ function checkWebGL(): boolean {
   } catch { return false; }
 }
 
-// Aerodynamic functions use the same expression language as FCS functions.
-// Adapt them to channels so the signal-flow canvas can visualise dependencies
-// between coefficients and external aerodynamic properties.
-function aeroCoefficientsToChannels(coefficients: any[]): any[] {
-  const containsTable = (expr: any): boolean => {
-    if (!expr || typeof expr !== 'object') return false;
-    if (expr.kind === 'table') return true;
-    return Object.values(expr).some(value => Array.isArray(value)
-      ? value.some(containsTable)
-      : value && typeof value === 'object' && containsTable(value));
-  };
-  const byAxis = new Map<string, any[]>();
-  for (const coefficient of coefficients) {
-    const axis = String(coefficient?.axis || 'LIFT').toUpperCase();
-    if (!byAxis.has(axis)) byAxis.set(axis, []);
-    byAxis.get(axis)!.push({
-      type: containsTable(coefficient?.expression) ? 'aero_table' : 'function',
-      name: coefficient?.name || `coefficient-${byAxis.get(axis)!.length + 1}`,
-      expression: coefficient?.expression || { kind: 'value', value: 0 },
-      disabled: !!coefficient?.disabled,
-    });
-  }
-  return [...byAxis.entries()].map(([name, items]) => ({ name, items }));
-}
-
-function channelsToAeroCoefficients(channels: any[], previous: any[]): any[] {
-  const metadata = new Map(previous.map(c => [String(c?.name || ''), c]));
-  const coefficients: any[] = [];
-  for (const channel of channels || []) {
-    const axis = String(channel?.name || 'LIFT').toUpperCase();
-    for (const item of channel?.items || []) {
-      const name = String(item?.name || '');
-      if (!name) continue;
-      const old = metadata.get(name);
-      coefficients.push({
-        name,
-        axis,
-        description: old?.description || '',
-        expression: item?.expression || old?.expression || { kind: 'value', value: 0 },
-        ...(item?.disabled ? { disabled: true } : {}),
-      });
-    }
-  }
-  return coefficients;
+function parseAeroCoefficients(raw: string): StoredAeroCoefficient[] {
+  try {
+    const coefficients = JSON.parse(raw);
+    return Array.isArray(coefficients) ? coefficients : [];
+  } catch { return []; }
 }
 
 function findPropertyProducer(signal: string): { moduleId: string; componentId: string; label: string } | null {
@@ -133,7 +97,7 @@ function findPropertyProducer(signal: string): { moduleId: string; componentId: 
         matches.push({
           moduleId: node.id,
           componentId: `c-${ci}-${ii}`,
-          label: String(node.data.label || node.data.params.name || channel.name || '系统'),
+          label: String(node.data.label || node.data.params.name || channel.name || uiText('系统', 'System')),
         });
       }
     }));
@@ -157,19 +121,17 @@ class GlobalErrorBoundary extends Component<{ children: ReactNode }, { hasError:
     if (this.state.hasError) {
       return (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center',
-          width: '100vw', height: '100vh', background: '#f5f7fa', fontFamily: 'sans-serif' }}>
-          <div style={{ textAlign: 'center', padding: 40, background: '#fff',
+          width: '100vw', height: '100vh', background: 'var(--bg-primary, #f5f7fa)', fontFamily: 'sans-serif' }}>
+          <div style={{ textAlign: 'center', padding: 40, background: 'var(--bg-secondary, #fff)',
             borderRadius: 12, boxShadow: '0 4px 20px rgba(0,0,0,0.1)', maxWidth: 500 }}>
             <div style={{ fontSize: 48, marginBottom: 16 }}>⚠️</div>
-            <h2 style={{ color: '#1a2332', marginBottom: 8, fontSize: 18 }}>应用发生错误</h2>
-            <p style={{ color: '#6b7b8d', fontSize: 13, marginBottom: 16, lineHeight: 1.5 }}>
+            <h2 style={{ color: 'var(--text-primary, #1a2332)', marginBottom: 8, fontSize: 18 }}>{uiText("应用发生错误", "Application error")}</h2>
+            <p style={{ color: 'var(--text-secondary, #6b7b8d)', fontSize: 13, marginBottom: 16, lineHeight: 1.5 }}>
               {this.state.error}
             </p>
             <button onClick={() => { this.setState({ hasError: false, error: '' }); window.location.reload(); }}
               style={{ padding: '10px 24px', background: '#3b82f6', color: '#fff', border: 'none',
-                borderRadius: 8, cursor: 'pointer', fontSize: 14, fontWeight: 500 }}>
-              刷新页面
-            </button>
+                borderRadius: 8, cursor: 'pointer', fontSize: 14, fontWeight: 500 }}>{uiText("刷新页面", "Reload")}</button>
           </div>
         </div>
       );
@@ -198,15 +160,13 @@ class Viewer3DSafety extends Component<{ children: ReactNode; onClose: () => voi
         <div className="viewer3d-overlay" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div style={{ textAlign: 'center', color: '#fff', padding: 40, maxWidth: 400 }}>
             <div style={{ fontSize: 48, marginBottom: 16 }}>⚠️</div>
-            <h2 style={{ marginBottom: 8 }}>3D 渲染失败</h2>
+            <h2 style={{ marginBottom: 8 }}>{uiText("3D 渲染失败", "3D rendering failed")}</h2>
             <p style={{ color: '#aaa', marginBottom: 20, fontSize: 13 }}>{this.state.error}</p>
-            <p style={{ color: '#888', marginBottom: 20, fontSize: 12 }}>
-              可能原因：浏览器不支持 WebGL、显卡驱动过旧、或运行在远程/虚拟环境中
-            </p>
+            <p style={{ color: '#888', marginBottom: 20, fontSize: 12 }}>{uiText("可能原因：浏览器不支持 WebGL、显卡驱动过旧、或运行在远程/虚拟环境中", "Check WebGL support, your graphics driver, and whether the app is running in a remote session or virtual machine.")}</p>
             <button onClick={this.props.onClose} style={{
               padding: '10px 24px', background: '#3b82f6', color: '#fff',
               border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 14,
-            }}>← 返回编辑器</button>
+            }}>{uiText("← 返回编辑器", "← Back to Editor")}</button>
           </div>
         </div>
       );
@@ -239,6 +199,7 @@ function savedInstanceSlots(): Record<string, string> {
 }
 
 function AppContent() {
+  const { isZh } = useLanguage();
   useEffect(installDialogDragging, []);
   const selectedNodeId = useFlowStore(state => state.selectedNodeId);
   const modelNodes = useFlowStore(state => state.nodes);
@@ -279,6 +240,7 @@ function AppContent() {
   const { telemetry, connected } = useSimSocket();
   const [sceneMonitorTarget, setSceneMonitorTarget] = useState<SceneMonitorTarget | null>(null);
   const [sceneToolbarHost, setSceneToolbarHost] = useState<HTMLDivElement | null>(null);
+  const [scenePx4StatusHost, setScenePx4StatusHost] = useState<HTMLDivElement | null>(null);
   const [canvasStatusHost, setCanvasStatusHost] = useState<HTMLDivElement | null>(null);
   // Test observations share the existing simulator monitor. Their freshness
   // must not depend on whether the optional 3-D view is open.
@@ -357,7 +319,7 @@ function AppContent() {
       const threshold = Math.max(1, Number(modelStorage.getItem('jsbsim-time-sync-threshold-secs') || 60));
       void simSyncTime(threshold).then(result => {
         if (active && result.synchronized) {
-          setJsbsimLogs(lines => [...lines, `[${new Date().toLocaleTimeString()}] 已自动同步仿真机时间（偏差 ${result.differenceSeconds}s）`].slice(-200));
+          setJsbsimLogs(lines => [...lines, uiText("[{0}] 已自动同步仿真机时间（偏差 {1}s）", "[{0}] Synchronized the simulator clock (offset {1} s)", new Date().toLocaleTimeString(), result.differenceSeconds)].slice(-200));
         }
       }).catch(() => { /* board may not have sent telemetry yet */ });
     };
@@ -465,7 +427,7 @@ function AppContent() {
   }, [applySnapshot, snapshotProject]);
   const handleCopy = useCallback(() => {
     const state = useFlowStore.getState();
-    copiedNode.current = state.nodes.find(node => node.id === state.selectedNodeId) || null;
+    copiedNode.current = state.nodes.find(node => node.id === state.selectedNodeId && node.data.componentType !== 'battery') || null;
   }, []);
   const handlePaste = useCallback(() => {
     if (!copiedNode.current) return;
@@ -539,7 +501,7 @@ function AppContent() {
         failures = 0;
         nshCursor.current = chunk.next;
         if (chunk.lost) {
-          setJsbsimLogs(lines => [...lines, '[NSH/USB] 缓冲区已覆盖部分旧输出'].slice(-500));
+          setJsbsimLogs(lines => [...lines, uiText("[NSH/USB] 缓冲区已覆盖部分旧输出", "[NSH/USB] Older output was overwritten.")].slice(-500));
         }
         let output = decoder.decode(new Uint8Array(chunk.data), { stream: true });
         if (lastWasCr && output.startsWith('\n')) output = output.slice(1);
@@ -559,7 +521,7 @@ function AppContent() {
         if (message.includes('通道忙') || message.includes('transport busy')) {
           timer = setTimeout(poll, 300);
         } else if (++failures >= 3) {
-          setJsbsimLogs(lines => [...lines, `[NSH/USB] 读取失败：${String(error)}；请确认板端固件支持 USB 控制台镜像`].slice(-500));
+          setJsbsimLogs(lines => [...lines, uiText("[NSH/USB] 读取失败：{0}；请确认板端固件支持 USB 控制台镜像", "[NSH/USB] Read failed: {0}. Check that the simulator firmware supports USB console mirroring.", String(error))].slice(-500));
           setShowNshPrints(false);
           modelStorage.setItem('jsbsim-log-show-nsh', 'false');
         } else {
@@ -659,6 +621,9 @@ function AppContent() {
       ? focusedNode
       : null;
   const focusedAero = focusedModule?.data.componentType === 'aero_coefficients';
+  const rawFocusedCoefficients = focusedAero ? focusedModule?.data.params.coefficients || '[]' : '[]';
+  const focusedCoefficients = useMemo(() => parseAeroCoefficients(rawFocusedCoefficients), [rawFocusedCoefficients]);
+  const aeroChannels = useMemo(() => aeroCoefficientsToChannels(focusedCoefficients), [focusedCoefficients]);
   const focusedXmlPath = (() => {
     if (!focusedModule) return '';
     return resolveNodeOwnedPath(focusedModule as any) || String(focusedModule.data.params?.source?.path || '');
@@ -666,17 +631,11 @@ function AppContent() {
   let focusedChannels: any[] = [];
   let focusedTopLevelItems: any[] = [];
   let focusedPropertyDefinitions: { name: string; attrs?: Record<string, string> }[] = [];
-  let focusedCoefficients: any[] = [];
   let focusedLayout: Record<string, { x: number; y: number }> | undefined;
   if (focusedModule) {
     try {
-      if (focusedAero) {
-        const parsed = JSON.parse(focusedModule.data.params.coefficients || '[]');
-        if (Array.isArray(parsed)) {
-          focusedCoefficients = parsed;
-          focusedChannels = aeroCoefficientsToChannels(parsed);
-        }
-      } else {
+      if (focusedAero) focusedChannels = aeroChannels;
+      else {
         const parsed = JSON.parse(focusedModule.data.params.channels);
         if (Array.isArray(parsed)) focusedChannels = parsed;
       }
@@ -708,7 +667,7 @@ function AppContent() {
       const old = baseline.nodes?.find((node: any) => node.id === focusedModule.id && node.data?.componentType === focusedModule.data.componentType);
       if (old) {
         const params = old.data.params || {};
-        if (focusedAero) baselineChannels = aeroCoefficientsToChannels(JSON.parse(params.coefficients || '[]'));
+        if (focusedAero) baselineChannels = aeroCoefficientsToChannels(parseAeroCoefficients(params.coefficients || '[]'));
         else {
           const channels = JSON.parse(params.channels || '[]');
           baselineChannels = focusedModule.data.componentType === 'system'
@@ -720,7 +679,7 @@ function AppContent() {
 
   const selectMultiInstanceFromToolbar = (id: string) => {
     if (id !== multiSelectedInstance && multiConfigEdited &&
-        !window.confirm('当前模型配置尚未保存，切换实例会丢失本页修改。继续吗？')) return;
+        !window.confirm(uiText("当前模型配置尚未保存，切换实例会丢失本页修改。继续吗？", "The current model configuration has not yet been saved. Toggle instances will lose the changes on this page. Continue?"))) return;
     setMultiSelectedInstance(id);
   };
 
@@ -728,11 +687,11 @@ function AppContent() {
     if (fleetBusy || !connected) return;
     const ids = action === 'start' ? instanceIds.filter(id => !!instanceSlots[id]) : instanceIds;
     if (action === 'start' && multiConfigEdited) {
-      setFleetError('请先保存当前多机配置，再启动编组。');
+      setFleetError(uiText("请先保存当前多机配置，再启动编组。", "Save the current multi-machine configuration before starting the group."));
       return;
     }
     if (!ids.length) {
-      setFleetError('请先为实例选择模型。');
+      setFleetError(uiText("请先为实例选择模型。", "Select a model for the instance first."));
       return;
     }
     setFleetBusy(true);
@@ -743,10 +702,10 @@ function AppContent() {
       const failures = results.flatMap((result, index) => result.status === 'rejected'
         ? [`${ids[index]}: ${String(result.reason)}`] : []);
       const sent = ids.length - failures.length;
-      const actionName = { start: '启动', pause: '暂停', resume: '继续', stop: '停止' }[action];
+      const actionName = { start: uiText('启动', 'Start'), pause: uiText('暂停', 'Pause'), resume: uiText('继续', 'Resume'), stop: uiText('停止', 'Stop') }[action];
       const result = failures.length
-        ? `编组${actionName}：${sent} 架命令已发送；${failures.join('；')}`
-        : `编组${actionName}：${sent} 架命令已发送。`;
+        ? uiText("编组{0}：{1} 架命令已发送；{2}", "Fleet {0}: sent commands to {1} instances. {2}", actionName, sent, failures.join("; "))
+        : uiText("编组{0}：{1} 架命令已发送。", "Fleet {0}: sent commands to {1} instances.", actionName, sent);
       setJsbsimLogs(lines => [...lines, `[${new Date().toLocaleTimeString()}] ${result}`].slice(-200));
       if (failures.length) setFleetError(result);
     } finally {
@@ -764,11 +723,11 @@ function AppContent() {
 
   return (
     <div className="app">
-      <Toolbar onShow3D={handleShow3D} sceneToolbarRef={setSceneToolbarHost}
+      <Toolbar onShow3D={handleShow3D} sceneToolbarRef={setSceneToolbarHost} scenePx4StatusHost={scenePx4StatusHost}
         onShowLogCenter={() => setShowLogCenter(true)}
         workspace={workspace} onSelectWorkspace={next => {
           if (workspace === 'multi' && next !== 'multi' && multiConfigEdited &&
-              !window.confirm('当前模型配置尚未保存，离开后会丢失本页修改。继续吗？')) return;
+              !window.confirm(uiText("当前模型配置尚未保存，离开后会丢失本页修改。继续吗？", "The current model configuration has not yet been saved, and changes to this page will be lost when you leave. Continue?"))) return;
           setShow3D(false);
           if (workspace === 'multi' && next === 'editor') setEditorSwitchRequest(multiSelectedInstance);
           setWorkspace(next);
@@ -783,7 +742,7 @@ function AppContent() {
         onAssignInstanceModel={(id, model) => {
           if (workspace === 'multi' && id === multiSelectedInstance &&
               instanceSlots[id] !== model && multiConfigEdited &&
-              !window.confirm('当前模型配置尚未保存，更换模型会丢失本页修改。继续吗？')) return;
+              !window.confirm(uiText("当前模型配置尚未保存，更换模型会丢失本页修改。继续吗？", "The current model configuration has not been saved, and replacing the model will lose the changes on this page. Continue?"))) return;
           if (instanceSlots[id] !== model) setInitialOverrides(current => {
             const next = { ...current }; delete next[id]; return next;
           });
@@ -796,7 +755,7 @@ function AppContent() {
         networkOverrides={networkOverrides}
         onLoadFleetGroup={(group: FleetModelGroup) => {
           if (workspace === 'multi' && multiConfigEdited &&
-              !window.confirm('当前模型配置尚未保存，加载模型组会丢失本页修改。继续吗？')) return false;
+              !window.confirm(uiText("当前模型配置尚未保存，加载模型组会丢失本页修改。继续吗？", "The current model configuration has not been saved, and loading the model group will lose this page. Continue?"))) return false;
           const next = normalizeFleetSlots(group.slots);
           const first = fleetSlotIds(next)[0] || '01';
           setInstanceSlots(fleetSlotIds(next).length ? next : defaultFleetSlots());
@@ -814,15 +773,15 @@ function AppContent() {
         onToggleHud={() => setHudVisible(value => !value)}
         onLog={(line) => setJsbsimLogs(lines => [...lines, line].slice(-200))} />
       {workspace === 'editor' && moduleDependencies.length > 0 && <details className="module-structure-notice module-project-dependencies">
-        <summary>⚠ {moduleDependencies.length} 处信号引用来自已注释模块，请检查下游输入</summary>
+        <summary>⚠ {moduleDependencies.length}{uiText(" 处信号引用来自已注释模块，请检查下游输入", " signal references point to commented-out modules. Check their downstream inputs.")}</summary>
         {moduleDependencies.map((dependency, index) => <div key={index}><code>{dependency.signal}</code> → {dependency.consumer}</div>)}
       </details>}
       {showLogCenter && <LogCenter onClose={() => setShowLogCenter(false)} />}
       <div className="main-content">
         {(workspace === 'scene' || sceneOpened) && (
-          <Suspense fallback={workspace === 'scene' ? <div style={{ padding: 24 }}>加载飞行视景…</div> : null}>
+          <Suspense fallback={workspace === 'scene' ? <div style={{ padding: 24, paddingInlineStart: 'calc(var(--workspace-menu-size) + 8px)' }}>{uiText("加载飞行视景…", "Loading Flight Scene…")}</div> : null}>
             <FlightScene active={workspace === 'scene'} slots={instanceSlots} initialSelected={multiSelectedInstance}
-              toolbarHost={sceneToolbarHost} monitorKeys={monitorTarget ? monitorKeys : []}
+              toolbarHost={sceneToolbarHost} px4StatusRef={setScenePx4StatusHost} monitorKeys={monitorTarget ? monitorKeys : []}
               onMonitorTargetChange={setSceneMonitorTarget}
               onClose={() => setWorkspace('editor')} />
           </Suspense>
@@ -862,6 +821,7 @@ function AppContent() {
             mode="signal"
             moduleDisabled={!!focusedModule.data.params.disabled}
             allowChannelDisable={!focusedAero}
+            aero={focusedAero}
             initialOpenComponentId={sourceJump?.moduleId === focusedModule.id ? sourceJump.componentId : undefined}
             findPropertySource={(signal) => findPropertyProducer(signal)}
             onOpenPropertySource={(signal) => {
@@ -870,7 +830,9 @@ function AppContent() {
               setSourceJump({ moduleId: source.moduleId, componentId: source.componentId });
               setFocusedNodeId(source.moduleId);
             }}
-            title={`${focusedAero ? '气动系数数据流' : `${focusedModule.data.componentType === 'flight_control' ? '飞控' : '系统'} 信号流`}${focusedXmlPath ? `  ·  XML: ${focusedXmlPath}` : '  ·  XML: 未绑定'}`}
+            title={`${focusedAero ? (isZh ? '气动系数数据流' : 'Aerodynamic Coefficient Diagram')
+              : focusedModule.data.componentType === 'flight_control' ? (isZh ? '飞控信号流' : 'Flight Control Signal Flow')
+                : (isZh ? '系统信号流' : 'System Signal Flow')} · XML: ${focusedXmlPath || (isZh ? '未绑定' : 'Unbound')}`}
             channels={focusedModule.data.componentType === 'system'
               ? systemCanvasChannels(focusedChannels, focusedTopLevelItems)
               : focusedChannels}
@@ -891,11 +853,14 @@ function AppContent() {
             modelId={focusedModule.id}
             baselineChannels={baselineChannels}
             initialLayout={focusedLayout}
-            onChannelsChange={(chs) => {
+            onChannelsChange={(chs, axis) => {
               if (focusedAero) {
-                updateNodeParams(focusedModule.id, {
-                  coefficients: JSON.stringify(channelsToAeroCoefficients(chs, focusedCoefficients)),
-                });
+                const current = useFlowStore.getState().nodes.find(node => node.id === focusedModule.id);
+                if (!current || current.data.params.disabled) return;
+                const previous = parseAeroCoefficients(current.data.params.coefficients || '[]');
+                const next = axis === undefined ? channelsToAeroCoefficients(chs, previous)
+                  : replaceAeroAxisCoefficients(previous, axis, chs.find(channel => channel.name === axis)?.items || []);
+                if (!sameHistoryValue(previous, next)) updateNodeParams(current.id, { coefficients: JSON.stringify(next) });
               } else if (focusedModule.data.componentType === 'system') {
                 const separated = splitSystemCanvasChannels(chs);
                 updateNodeParams(focusedModule.id, {
@@ -906,7 +871,13 @@ function AppContent() {
                 updateNodeParams(focusedModule.id, { channels: JSON.stringify(chs) });
               }
             }}
-            onLayoutChange={(layout) => updateNodeParams(focusedModule.id, { layout: JSON.stringify(layout) })}
+            onLayoutChange={(layout, axis) => {
+              const current = useFlowStore.getState().nodes.find(node => node.id === focusedModule.id);
+              if (!current) return;
+              const saved = focusedAero ? mergeAeroLayout(current.data.params.layout, layout, axis) : layout;
+              const next = JSON.stringify(saved);
+              if (next !== current.data.params.layout) updateNodeParams(current.id, { layout: next });
+            }}
             onBack={() => { setSourceJump(null); setFocusedNodeId(null); }}
           />
         ) : (
@@ -923,25 +894,26 @@ function AppContent() {
                 if ((e.target as HTMLElement).closest('button')) return;
                 hudDrag.current = { x: e.clientX, y: e.clientY, left: hudPos.x, top: hudPos.y };
                 setDraggingHud(true);
-              }}><span>HUD · {activeInstance} · FLIGHT DISPLAY</span><span className="hud-window-actions"><span>↕ 拖动</span><button onClick={() => setHudVisible(false)} title="隐藏 HUD" aria-label="隐藏 HUD">×</button></span></div>
+              }}><span>HUD · {activeInstance} · FLIGHT DISPLAY</span><span className="hud-window-actions"><span>{uiText("↕ 拖动", "↕ Drag")}</span><button onClick={() => setHudVisible(false)} title={uiText("隐藏 HUD", "Hide HUD")} aria-label={uiText("隐藏 HUD", "Hide HUD")}>×</button></span></div>
               <FlightHud telemetry={hudTelemetry} connected={hudConnected} />
             </div>
           )}
           <div className="right-dock-panels">
             {showJsbsimLog && (
               <div className="jsbsim-log-sidebar jsbsim-log-detached" style={floatingWindowStyle(logPos)}>
-                <div className="jsbsim-log-sidebar-head" onPointerDown={e => { if ((e.target as HTMLElement).closest('button, input, label')) return; logDrag.current = { x: e.clientX, y: e.clientY, left: logPos.x, top: logPos.y }; setDraggingLog(true); }}><span>🖥️ JSBSim 信息</span><div><label className="jsbsim-log-nsh-toggle" title="通过 USB 显示板端调试控制台的打印"><input type="checkbox" checked={showNshPrints} onChange={event => { const enabled = event.target.checked; setShowNshPrints(enabled); modelStorage.setItem('jsbsim-log-show-nsh', String(enabled)); }} />NSH 打印</label><button className="jsbsim-log-clear" onClick={() => setJsbsimLogs([])}>清理</button><button onClick={() => setShowJsbsimLog(false)} aria-label="关闭 JSBSim 信息">×</button></div></div>
+                <div className="jsbsim-log-sidebar-head" onPointerDown={e => { if ((e.target as HTMLElement).closest('button, input, label')) return; logDrag.current = { x: e.clientX, y: e.clientY, left: logPos.x, top: logPos.y }; setDraggingLog(true); }}><span>{uiText("🖥️ JSBSim 信息", "JSBSim Console")}</span><div><label className="jsbsim-log-nsh-toggle" title={uiText("通过 USB 显示板端调试控制台的打印", "Show the simulator debug console over USB")}><input type="checkbox" checked={showNshPrints} onChange={event => { const enabled = event.target.checked; setShowNshPrints(enabled); modelStorage.setItem('jsbsim-log-show-nsh', String(enabled)); }} />{uiText("NSH 打印", "NSH Output")}</label><button className="jsbsim-log-clear" onClick={() => setJsbsimLogs([])}>{uiText("清理", "Clear")}</button><button onClick={() => setShowJsbsimLog(false)} aria-label={uiText("关闭 JSBSim 信息", "Close JSBSim Console")}>×</button></div></div>
                 <div ref={logWindowRef} className="sim-log-window jsbsim-log-sidebar-window" onScroll={event => {
                   const element = event.currentTarget;
                   followLogTailRef.current =
                     element.scrollHeight - element.scrollTop - element.clientHeight < 24;
                 }}>
-                  {jsbsimLogs.length === 0 ? <span className="sim-log-empty">暂无信息</span> : jsbsimLogs.map((line, i) => <div key={`${i}-${line}`} className="sim-log-line">{line}</div>)}
+                  {jsbsimLogs.length === 0 ? <span className="sim-log-empty">{uiText("暂无信息", "No output yet")}</span> : jsbsimLogs.map((line, i) => <div key={`${i}-${line}`} className="sim-log-line">{line}</div>)}
                 </div>
               </div>
             )}
             {workspace === 'editor' && !focusedModule && (selectedNodeId || editingSubFileId) && <div className="right-sidebar">
-              <PropertyPanel /><FileManager />
+              <PropertyPanel />
+              <FileManager />
             </div>}
           </div>
         </div>
@@ -952,22 +924,19 @@ function AppContent() {
         <div className="canvas-status-host" ref={setCanvasStatusHost} />
       </footer>}
       {monitorWindow && <ScopeWindow key={monitorWindow} />}
-      {monitorError && <div className="monitor-connection-hint" style={{ bottom: 80 }}>{monitorError}<button onClick={() => useSignalMonitorStore.setState({ error: '' })}>关闭</button></div>}
-      {armedScope && <div className="monitor-connection-hint">点击任意信号线，接入示波器通道<button onClick={() => useSignalMonitorStore.setState({ armedScope: null })}>取消 / Esc</button></div>}
+      {monitorError && <div className="monitor-connection-hint" style={{ bottom: 80 }}>{monitorError}<button onClick={() => useSignalMonitorStore.setState({ error: '' })}>{uiText("关闭", "Close")}</button></div>}
+      {armedScope && <div className="monitor-connection-hint">{uiText("点击任意信号线，接入示波器通道", "Select a signal wire to add it to the scope. ")}<button onClick={() => useSignalMonitorStore.setState({ armedScope: null })}>{uiText("取消 / Esc", "Cancel / Esc")}</button></div>}
       {/* WebGL not available dialog */}
       {webglFail && (
         <div className="viewer3d-overlay" style={{ alignItems: 'center', justifyContent: 'center' }}>
           <div style={{ textAlign: 'center', color: '#fff', padding: 40, maxWidth: 400 }}>
             <div style={{ fontSize: 48, marginBottom: 16 }}>🖥️</div>
-            <h2 style={{ marginBottom: 8 }}>WebGL 不可用</h2>
-            <p style={{ color: '#aaa', marginBottom: 20, lineHeight: 1.6 }}>
-              您的浏览器不支持 WebGL 3D 渲染。<br />
-              请尝试使用最新版 Chrome / Firefox / Edge 浏览器。
-            </p>
+            <h2 style={{ marginBottom: 8 }}>{uiText("WebGL 不可用", "WebGL unavailable")}</h2>
+            <p style={{ color: '#aaa', marginBottom: 20, lineHeight: 1.6 }}>{uiText("您的浏览器不支持 WebGL 3D 渲染。", "This browser does not support WebGL rendering.")}<br />{uiText("请尝试使用最新版 Chrome / Firefox / Edge 浏览器。", "Try a current version of Chrome, Firefox, or Edge.")}</p>
             <button onClick={() => setWebglFail(false)} style={{
               padding: '10px 24px', background: '#3b82f6', color: '#fff',
               border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 14,
-            }}>← 返回编辑器</button>
+            }}>{uiText("← 返回编辑器", "← Back to Editor")}</button>
           </div>
         </div>
       )}
@@ -976,7 +945,7 @@ function AppContent() {
       {show3D && (
         <Suspense fallback={
           <div className="viewer3d-overlay" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <div style={{ color: '#fff', fontSize: 16 }}>🛩️ 加载 3D 引擎...</div>
+            <div style={{ color: '#fff', fontSize: 16 }}>{uiText("🛩️ 加载 3D 引擎...", "Loading 3D engine…")}</div>
           </div>
         }>
           <Viewer3DSafety onClose={() => setShow3D(false)}>

@@ -1,3 +1,4 @@
+import { uiText } from '../../i18n';
 import { memo, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { Html, Line, OrbitControls } from '@react-three/drei';
@@ -231,7 +232,7 @@ function Aircraft({ id, feed, layers, selected, onSelect, revision, groundY, gro
       <Airframe model={latest.model} color={stale ? '#89949f' : color} feed={feed} id={id} showThrust={layers.thrust && !stale} showAxes={layers.axes} />
       {layers.labels && <Html position={[0, .55, 0]} center zIndexRange={[20, 0]}>
         <button className={`scene-aircraft-label ${stale ? 'stale' : ''}`} style={{ borderColor: color }} onClick={() => onSelect(id)}>
-          {id} · {latest.model}{stale ? ' · 数据过期' : ''}
+          {id} · {latest.model}{stale ? uiText(" · 数据过期", " :: Expiry of data") : ''}
         </button>
       </Html>}
     </group>

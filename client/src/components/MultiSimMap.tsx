@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from 'react';
 import type { SimInstanceSummary } from '../utils/tauriApi';
 import { fleetSlotIds, type FleetInitialOverrides } from '../utils/fleetModelGroups';
@@ -226,32 +227,32 @@ export default function MultiSimMap({ connected, instances, selected, slots, ini
     else if (event.key === '-') updateView(current => ({ ...current, zoom: Math.max(MIN_ZOOM, current.zoom - 1) }));
   }
 
-  return <section className="multi-sim-map" aria-label="机群地图">
+  return <section className="multi-sim-map" aria-label={uiText("机群地图", "Air fleet maps")}>
     <div className="multi-sim-map-canvas" ref={mapNode} role="application" tabIndex={0}
-      aria-label="Bing 卫星地图，方向键平移，加减号缩放，显示各架飞机位置"
+      aria-label={uiText("Bing 卫星地图，方向键平移，加减号缩放，显示各架飞机位置", "Bing satellite map, direction keys horizontally, plus minus sign scaling to show aircraft locations")}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp} onWheel={onWheel} onKeyDown={onKeyDown}>
       <div className="multi-sim-map-actions">
-        <button type="button" disabled={!positions.length} onPointerDown={event => event.stopPropagation()} onClick={fitAll}>显示全部</button>
+        <button type="button" disabled={!positions.length} onPointerDown={event => event.stopPropagation()} onClick={fitAll}>{uiText("显示全部", "Show All")}</button>
         <button type="button" disabled={!selectedPosition} onPointerDown={event => event.stopPropagation()} onClick={() => {
           if (selectedPosition) updateView({ lat: selectedPosition.lat, lng: selectedPosition.lng, zoom: 17 });
-        }}>定位选中</button>
+        }}>{uiText("定位选中", "Position Selection")}</button>
       </div>
       {tiles.map(tile => <img key={tile.key} src={tile.url} alt="" draggable={false}
         className="multi-sim-map-tile" style={{ left: tile.left, top: tile.top }} />)}
       {markers.map(({ point, x, y }) => <span key={point.id}
         className={`multi-sim-map-marker${point.id === selected ? ' selected' : ''}${point.source === 'live' ? '' : ` ${point.source}`}`}
         style={{ left: x, top: y }} onPointerDown={event => event.stopPropagation()} onClick={() => onSelect(point.id)}
-        title={`${point.id} · ${point.model} · ${point.source === 'live' ? '实时遥测' : point.source === 'initial' ? '编组起点，尚无飞机位置遥测' : '最后位置'} · ${point.lat}, ${point.lng}${Number.isFinite(point.altitude) ? ` · ${point.altitude?.toFixed(1)} m` : ''}`}>{point.source === 'initial' ? `起${point.id}` : point.id}</span>)}
-      {!positions.length && <div className="multi-sim-map-message">等待飞机经纬度遥测或仿真组初始位置</div>}
+        title={`${point.id} · ${point.model} · ${point.source === 'live' ? uiText("实时遥测", "Real-time telemetry") : point.source === 'initial' ? uiText("编组起点，尚无飞机位置遥测", "Group start, no telemetry of aircraft position.") : uiText("最后位置", "Last position")} · ${point.lat}, ${point.lng}${Number.isFinite(point.altitude) ? ` · ${point.altitude?.toFixed(1)} m` : ''}`}>{point.source === 'initial' ? uiText("起{0}", "Start {0}", point.id) : point.id}</span>)}
+      {!positions.length && <div className="multi-sim-map-message">{uiText("等待飞机经纬度遥测或仿真组初始位置", "Waiting for the initial position of the aircraft at longitude telemetry or simulation group")}</div>}
       {selectedPosition && <div className="multi-sim-map-coordinate">
-        <strong>实例 {selected} · {selectedPosition.source === 'live' ? '实时遥测' : selectedPosition.source === 'initial' ? '编组起点（尚无飞机位置）' : '最后位置'}</strong>
+        <strong>{uiText("实例 ", "Instance ")}{selected} · {selectedPosition.source === 'live' ? uiText("实时遥测", "Real-time telemetry") : selectedPosition.source === 'initial' ? uiText("编组起点（尚无飞机位置）", "Group starting point (no aircraft location available)") : uiText("最后位置", "Last position")}</strong>
         <span>{Math.abs(selectedPosition.lat)}° {selectedPosition.lat < 0 ? 'S' : 'N'}，{Math.abs(selectedPosition.lng)}° {selectedPosition.lng < 0 ? 'W' : 'E'}</span>
-        {Number.isFinite(selectedPosition.altitude) && <span>{selectedPosition.source === 'initial' ? '地面海拔' : '飞机海拔'} {selectedPosition.altitude?.toFixed(1)} m</span>}
-        {selectedPosition.source !== 'initial' && selectedStart && <small>编组起点 {selectedStart.latitudeDeg}°，{selectedStart.longitudeDeg}° · 水平偏移 {distanceFromStart?.toFixed(2)} m</small>}
-        {nearby && <small>飞机间距很近，地图点位按真实比例重叠；可在实例列表中切换查看坐标。</small>}
+        {Number.isFinite(selectedPosition.altitude) && <span>{selectedPosition.source === 'initial' ? uiText("地面海拔", "Altitude of ground") : uiText("飞机海拔", "Aircraft altitude")} {selectedPosition.altitude?.toFixed(1)} m</span>}
+        {selectedPosition.source !== 'initial' && selectedStart && <small>{uiText("编组起点 ", "Group starting point ")}{selectedStart.latitudeDeg}°，{selectedStart.longitudeDeg}{uiText("° · 水平偏移 ", " · Horizontal offset ")}{distanceFromStart?.toFixed(2)} m</small>}
+        {nearby && <small>{uiText("飞机间距很近，地图点位按真实比例重叠；可在实例列表中切换查看坐标。", "The distance between aircraft is very close and the map points overlap on a real scale; the coordinates can be rotated in the list of instances.")}</small>}
       </div>}
-      <div className="multi-sim-map-zoom" aria-label="地图缩放">
+      <div className="multi-sim-map-zoom" aria-label={uiText("地图缩放", "Map Scale")}>
         <button type="button" disabled={view.zoom >= MAX_ZOOM} onPointerDown={event => event.stopPropagation()}
           onClick={() => updateView(current => ({ ...current, zoom: Math.min(MAX_ZOOM, current.zoom + 1) }))}>+</button>
         <button type="button" disabled={view.zoom <= MIN_ZOOM} onPointerDown={event => event.stopPropagation()}

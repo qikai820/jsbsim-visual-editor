@@ -1,3 +1,4 @@
+import { uiText } from '../../i18n';
 import { LoadingManager, type Object3D, type Material, type Texture } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { resolveSceneResource, sceneAssetBytes, sceneAssetJson, type SceneAsset } from '../../sim/sceneDocument';
@@ -25,7 +26,7 @@ export async function loadSceneAsset(asset: SceneAsset, signal = new AbortContro
   const json = sceneAssetJson(asset);
   for (const extension of json.extensionsRequired ?? []) {
     if (['KHR_draco_mesh_compression', 'EXT_meshopt_compression', 'KHR_texture_basisu'].includes(extension)) {
-      throw new Error(`${asset.entry} 使用 ${extension} 压缩，请先导出为不压缩的 GLB/glTF`);
+      throw new Error(uiText("{0} 使用 {1} 压缩，请先导出为不压缩的 GLB/glTF", "{0} Use {1} compression, export first to uncompressed GLB/glTF", asset.entry, extension));
     }
   }
   const files = new Map(asset.files.map(file => [file.path, file.data]));
@@ -34,14 +35,14 @@ export async function loadSceneAsset(asset: SceneAsset, signal = new AbortContro
   for (const resource of [...(json.buffers ?? []), ...(json.images ?? [])]) {
     if (!resource.uri || resource.uri.startsWith('data:')) continue;
     const path = resolveSceneResource(asset.entry, resource.uri);
-    if (!files.has(path)) throw new Error(`缺少资源：${path}。请使用目录导入，或同时选择配套文件。`);
+    if (!files.has(path)) throw new Error(uiText("缺少资源：{0}。请使用目录导入，或同时选择配套文件。", "Missing resources: {0}. Use directory import, or select a companion file.", path));
   }
   const manager = new LoadingManager(), failures: string[] = [];
   manager.onError = url => { failures.push(url.startsWith('data:') || url.startsWith('blob:') ? '模型内嵌资源' : url); };
   manager.setURLModifier(url => {
     if (url.startsWith('data:') || url.startsWith('blob:')) return url;
     const path = resolveSceneResource(asset.entry, url), data = files.get(path);
-    if (!data) throw new Error(`缺少资源：${path}`);
+    if (!data) throw new Error(uiText("缺少资源：{0}", "Lack of resources: {0}", path));
     return data;
   });
   const gltf = await waitForSceneTask(
@@ -52,9 +53,9 @@ export async function loadSceneAsset(asset: SceneAsset, signal = new AbortContro
   // Only the default scene is displayed. Other scenes may share resources, so
   // include their resources in the owner's disposal without reparenting them.
   const root = gltf.scene;
-  if (!root) { gltf.scenes.forEach(disposeSceneAsset); throw new Error(`${asset.entry} 没有可显示的场景`); }
+  if (!root) { gltf.scenes.forEach(disposeSceneAsset); throw new Error(uiText("{0} 没有可显示的场景", "{0} No scenes to show", asset.entry)); }
   ownedScenes.set(root, gltf.scenes);
-  if (failures.length) { disposeSceneAsset(root); throw new Error(`无法解码模型资源：${failures.join('、')}`); }
+  if (failures.length) { disposeSceneAsset(root); throw new Error(uiText("无法解码模型资源：{0}", "Cannot decode model resource: {0}", failures.join('、'))); }
   root.userData.sceneSource = asset.entry;
   return root;
 }

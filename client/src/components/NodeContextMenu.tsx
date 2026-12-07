@@ -1,11 +1,13 @@
+import { uiText } from '../i18n';
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 export interface NodeMenuAction { label: string; run: () => void; disabled?: boolean; hint?: string; danger?: boolean }
-export default function NodeContextMenu({ x, y, title, actions, onClose }: {
-  x: number; y: number; title: string; actions: NodeMenuAction[]; onClose: () => void;
+export default function NodeContextMenu({ x, y, title, actions, onClose, onHelp }: {
+  x: number; y: number; title: string; actions: NodeMenuAction[]; onClose: () => void; onHelp?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const items = onHelp ? [...actions, { label: uiText('帮助', 'Help'), run: onHelp }] : actions;
   useEffect(() => {
     const close = (event: MouseEvent) => { if (!ref.current?.contains(event.target as Node)) onClose(); };
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } };
@@ -19,8 +21,8 @@ export default function NodeContextMenu({ x, y, title, actions, onClose }: {
       window.removeEventListener('resize', onClose);
     };
   }, [onClose]);
-  return createPortal(<div ref={ref} role="menu" aria-label="模块右键菜单" className="node-context-menu"
-    style={{ left: Math.max(8, Math.min(x, window.innerWidth - 248)), top: Math.max(8, Math.min(y, window.innerHeight - (actions.length * 40 + 64))) }}
+  return createPortal(<div ref={ref} role="menu" aria-label={uiText("模块右键菜单", "Module Right Key Menu")} className="node-context-menu"
+    style={{ left: Math.max(8, Math.min(x, window.innerWidth - 248)), top: Math.max(8, Math.min(y, window.innerHeight - (items.length * 40 + 64))) }}
     onContextMenu={event => event.preventDefault()} onKeyDown={event => {
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
       event.preventDefault();
@@ -29,7 +31,8 @@ export default function NodeContextMenu({ x, y, title, actions, onClose }: {
       buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
     }}>
     <div className="node-context-title">{title}</div>
-    {actions.map(action => <button key={action.label} role="menuitem" disabled={action.disabled} title={action.hint}
+    {items.map(action => <button key={action.label} role="menuitem" disabled={action.disabled} title={action.hint}
+      aria-haspopup={action.run === onHelp ? 'dialog' : undefined}
       className={action.danger ? 'danger' : ''} onClick={() => { action.run(); onClose(); }}>
       {action.label}{action.hint && <small>{action.hint}</small>}
     </button>)}

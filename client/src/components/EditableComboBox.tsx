@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import SerialAssistantIcon from './SerialAssistantIcon';
@@ -102,7 +103,7 @@ export default function EditableComboBox({ label, ariaLabel, options, value, dis
           } else if (event.key === 'Tab') setOpen(false);
         }} />
       {suffix && <span className="serial-assistant-combo-suffix">{suffix}</span>}
-      <button type="button" aria-label={`展开${label.replace(/（.*?）/, '')}列表`} aria-expanded={expanded} disabled={disabled}
+      <button type="button" aria-label={uiText("展开{0}列表", "Expand {0} List", label.replace(/（.*?）/, ''))} aria-expanded={expanded} disabled={disabled}
         onMouseDown={event => event.preventDefault()} onClick={() => {
           if (expanded) setOpen(false); else showOptions();
           inputRef.current?.focus();
@@ -110,15 +111,15 @@ export default function EditableComboBox({ label, ariaLabel, options, value, dis
     </div>
     {error && <span className="serial-assistant-input-error" id={`${id}-error`} role="alert">{error}</span>}
     {expanded && createPortal(<div className="serial-assistant-combo-menu" ref={menuRef} style={position}>
-      <div className="serial-assistant-combo-menu-title">{suffix ? '常用波特率' : '可用串口'}</div>
+      <div className="serial-assistant-combo-menu-title">{suffix ? uiText("常用波特率", "Port Rate Common") : uiText("可用串口", "Available Serial")}</div>
       <div className="serial-assistant-combo-options" id={`${id}-options`} role="listbox" aria-label={label}>
         {matches.map((option, index) => <button type="button" key={option.value} id={`${id}-option-${index}`} role="option" tabIndex={-1}
           aria-selected={option.value === value} className={index === activeIndex ? 'active' : ''}
           onMouseEnter={() => setActiveIndex(index)} onMouseDown={event => event.preventDefault()} onClick={() => choose(option.value)}
           title={option.label}><span>{option.label}</span>{option.value === value && <span aria-hidden="true">✓</span>}</button>)}
-        {!matches.length && <div className="serial-assistant-combo-empty">{suffix ? '无匹配预设，直接输入数值即可' : '未找到匹配串口，可直接输入路径'}</div>}
+        {!matches.length && <div className="serial-assistant-combo-empty">{suffix ? uiText("无匹配预设，直接输入数值即可", "No match preset. Just enter the number.") : uiText("未找到匹配串口，可直接输入路径", "No matching entry found, directly enter path")}</div>}
       </div>
-      <div className="serial-assistant-combo-menu-foot">{suffix ? '300～4000000 · 可直接输入自定义值' : '选择串口，或直接输入设备路径'}</div>
+      <div className="serial-assistant-combo-menu-foot">{suffix ? uiText("300～4000000 · 可直接输入自定义值", "300 ~ 4 million. Enter a custom value directly") : uiText("选择串口，或直接输入设备路径", "Select a serial entry, or directly enter the device path")}</div>
     </div>, popupHost)}
   </div>;
 }

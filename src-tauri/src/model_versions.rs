@@ -126,7 +126,7 @@ fn validate_path(model: &str, path: &str) -> Result<(), String> {
             || path.starts_with("engine/"));
     if path.len() > 206
         || !path.split('/').all(component)
-        || !(xml || config_paths(model).iter().any(|p| p == path))
+        || !(xml || config_paths(model).iter().any(|p| p == path) || path == ftp::editor_layout_path(model))
     {
         return Err(format!("不支持的模型版本路径 {path}"));
     }
@@ -190,6 +190,9 @@ pub fn catalog() -> Result<BTreeMap<String, Revision>, String> {
 // Confirm absence with the parent listing. A read failure on a listed file
 // must block a save, since this snapshot might be needed to recover it.
 fn read_file(path: &str) -> Result<Option<String>, String> {
+    if path.ends_with("/editor.layout.json") {
+        return ftp::read_editor_layout(path);
+    }
     let (parent, name) = path.rsplit_once('/').ok_or("模型文件路径无效")?;
     match ftp::read_sd_bytes(path, LIMIT) {
         Ok(bytes) => {
@@ -227,14 +230,74 @@ fn check_files(model: &str, files: &Files) -> Result<(), String> {
     if !files.contains_key(&main_path(model)) || files.len() > MAX_FILES {
         return Err("模型版本缺少主文件或文件数超限".into());
     }
-    let mut names = BTreeSet::new();
     for path in files.keys() {
         validate_path(model, path)?;
-        if !names.insert(path.to_ascii_lowercase()) {
-            return Err(format!("模型文件路径重复 {path}"));
-        }
     }
     Ok(())
+}
+
+fn listed_sd_path(path: &str) -> Result<bool, String> {
+    let mut parent = String::new();
+    for part in path.split('/') {
+        if !ftp::sd_directory(&parent)?.iter().any(|name| name == part) {
+            return Ok(false);
+        }
+        if !parent.is_empty() {
+            parent.push('/');
+        }
+        parent.push_str(part);
+    }
+    Ok(true)
+}
+
+fn collect_sources(
+    main: String,
+    source: Option<String>,
+    paths: BTreeSet<String>,
+    mut read: impl FnMut(&str) -> Result<Option<String>, String>,
+    mut listed: impl FnMut(&str) -> Result<bool, String>,
+) -> Result<Files, String> {
+    let mut by_name = BTreeMap::<String, Vec<String>>::from([(
+        main.to_ascii_lowercase(),
+        vec![main.clone()],
+    )]);
+    let mut size = source.as_ref().map_or(0, String::len);
+    // Prefer the canonical entry point when a case-insensitive volume lists
+    // its actual name with a different spelling.
+    let mut files = Files::from([(main.clone(), source)]);
+    for path in paths.into_iter().filter(|path| path != &main) {
+        let text = read(&path)?;
+        let names = by_name.entry(path.to_ascii_lowercase()).or_default();
+        let mut alias = None;
+        for (index, existing) in names.iter().enumerate() {
+            // Coincidentally identical files on a case-sensitive volume are
+            // still independent when both spellings appear in its directory.
+            if text.is_none() || files[existing] != text {
+                continue;
+            }
+            let existing_listed = listed(existing)?;
+            let path_listed = listed(&path)?;
+            if !existing_listed || !path_listed {
+                alias = Some((index, !existing_listed && path_listed && existing != &main));
+                break;
+            }
+        }
+        if let Some((index, use_listed_name)) = alias {
+            if use_listed_name {
+                files.remove(&names[index]);
+                names[index] = path.clone();
+                files.insert(path, text);
+            }
+            continue;
+        }
+        size += text.as_ref().map_or(0, String::len);
+        if size > LIMIT {
+            return Err("模型快照超过 64 MiB".into());
+        }
+        names.push(path.clone());
+        files.insert(path, text);
+    }
+    Ok(files)
 }
 
 fn aircraft_xml(model: &str) -> Result<Vec<String>, String> {
@@ -272,17 +335,23 @@ fn aircraft_xml(model: &str) -> Result<Vec<String>, String> {
 fn sources(model: &str, extras: Vec<String>, resolve: bool) -> Result<Files, String> {
     directory(model)?;
     let mut paths: BTreeSet<_> = extras.into_iter().chain(config_paths(model)).collect();
-    paths.extend(aircraft_xml(model)?);
+    paths.insert(ftp::editor_layout_path(model));
+    let listed: BTreeSet<_> = aircraft_xml(model)?.into_iter().collect();
+    paths.extend(listed.iter().cloned());
     if paths.len() > MAX_FILES {
         return Err("模型文件数超限".into());
     }
     let main = main_path(model);
     let source = read_file(&main)?;
-    let mut files = Files::from([(main.clone(), source.clone())]);
-    if let Some(source) = source.filter(|_| resolve) {
+    let mut resolved_sources = BTreeMap::new();
+    if let Some(source) = source.as_ref().filter(|_| resolve) {
         let (_, refs) = remote_model::load(model, |path| {
             if path == main {
                 Ok(source.clone())
+            } else if paths.contains(path) {
+                let text = read_file(path)?.ok_or_else(|| format!("文件不存在：{path}"))?;
+                resolved_sources.insert(path.to_owned(), text.clone());
+                Ok(text)
             } else {
                 ftp::download_path(path)
             }
@@ -294,17 +363,16 @@ fn sources(model: &str, extras: Vec<String>, resolve: bool) -> Result<Files, Str
             paths.insert(reference.path);
         }
     }
-    paths.retain(|path| !files.contains_key(path));
-    let mut size = files.values().flatten().map(String::len).sum::<usize>();
-    for path in paths {
-        validate_path(model, &path)?;
-        let text = read_file(&path)?;
-        size += text.as_ref().map_or(0, String::len);
-        if size > LIMIT {
-            return Err("模型快照超过 64 MiB".into());
-        }
-        files.insert(path, text);
+    for path in &paths {
+        validate_path(model, path)?;
     }
+    let files = collect_sources(main, source, paths,
+        |path| match resolved_sources.remove(path) {
+            Some(text) => Ok(Some(text)),
+            None => read_file(path),
+        },
+        |path| if listed.contains(path) { Ok(true) } else { listed_sd_path(path) },
+    )?;
     check_files(model, &files)?;
     Ok(files)
 }
@@ -464,6 +532,36 @@ pub fn save_config(
         .map_err(|e| format!("模型配置已写入，无法提交版本：{e}"))
 }
 
+pub fn save_editor_layout(
+    model: &str,
+    paths: Vec<String>,
+    content: &str,
+    expected: Option<&str>,
+    note: &str,
+) -> Result<Revision, String> {
+    let path = ftp::editor_layout_path(model);
+    ftp::validate_editor_layout(&path, content)?;
+    let note = commit_note(note, "更新画布布局")?;
+    let _lock = MODEL_WRITE.lock().map_err(|e| e.to_string())?;
+    let mut files = sources(model, paths, true)?;
+    let previous = files[&path].as_deref();
+    if previous != Some(content) {
+        if previous != expected {
+            return Err("仿真机画布布局在对比后已变化，请重新对比".into());
+        }
+        store(model, "布局保存前备份".into(), files.clone(), Phase::Before)?;
+        if ftp::read_editor_layout(&path)?.as_deref() != previous {
+            return Err("仿真机画布布局在保存前已变化，请重新对比".into());
+        }
+        // The transport verifies the final pathname byte for byte. Reuse the
+        // model bytes collected for the backup when only the layout changed.
+        ftp::upload_config(&path, content)?;
+        files.insert(path, Some(content.into()));
+    }
+    store(model, note, files, Phase::Saved)
+        .map_err(|error| format!("画布布局已回读，版本提交失败。再次保存可重试：{error}"))
+}
+
 fn current_files(snapshot: &Snapshot) -> Result<Files, String> {
     snapshot
         .files
@@ -489,6 +587,29 @@ fn compare(snapshot: &Snapshot, current: &Files) -> Result<Preview, String> {
         changes,
         token: digest(&(&snapshot.digest, current))?,
     })
+}
+
+fn check_restore_names(
+    files: &Files,
+    changes: &[Change],
+    mut listed: impl FnMut(&str) -> Result<bool, String>,
+) -> Result<(), String> {
+    let mut by_name = BTreeMap::<String, Vec<&str>>::new();
+    for path in files.keys() {
+        by_name.entry(path.to_ascii_lowercase()).or_default().push(path);
+    }
+    let changed_names: BTreeSet<_> = changes.iter().map(|change| change.path.to_ascii_lowercase()).collect();
+    for (name, paths) in by_name {
+        if paths.len() < 2 || !changed_names.contains(&name) {
+            continue;
+        }
+        for path in &paths {
+            if !listed(path)? {
+                return Err(format!("版本包含仅大小写不同的路径 {}，当前存储无法确认这些路径对应独立文件", paths.join("、")));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn note(model: &str, id: &str) -> Result<String, String> {
@@ -517,14 +638,19 @@ pub fn restore(model: &str, id: &str, token: &str) -> Result<RestoreResult, Stri
             revision: None,
         });
     }
+    check_restore_names(&snapshot.files, &preview.changes, listed_sd_path)?;
     for change in &preview.changes {
         if let Some(json) = change
             .target
             .as_ref()
             .filter(|_| change.path.ends_with(".json"))
         {
-            serde_json::from_str::<serde_json::Value>(json)
-                .map_err(|e| format!("{} 的版本配置无效：{e}", change.path))?;
+            if change.path == ftp::editor_layout_path(model) {
+                ftp::validate_editor_layout(&change.path, json)?;
+            } else {
+                serde_json::from_str::<serde_json::Value>(json)
+                    .map_err(|e| format!("{} 的版本配置无效：{e}", change.path))?;
+            }
         }
     }
     let target_label = target.label();
@@ -536,8 +662,14 @@ pub fn restore(model: &str, id: &str, token: &str) -> Result<RestoreResult, Stri
     )?;
     let backup_label = backup.label();
     let mut changes = preview.changes;
-    // Update dependencies first, then publish the aircraft entry point.
-    changes.sort_by_key(|change| change.path == main_path(model));
+    // Publish the layout after its model and dependencies.
+    let main = main_path(model);
+    let layout = ftp::editor_layout_path(model);
+    changes.sort_by_key(|change| match change.path.as_str() {
+        path if path == layout => 2,
+        path if path == main => 1,
+        _ => 0,
+    });
     for (done, change) in changes.iter().enumerate() {
         let apply = || -> Result<(), String> {
             if read_file(&change.path)? != change.current {
@@ -573,4 +705,51 @@ pub fn restore(model: &str, id: &str, token: &str) -> Result<RestoreResult, Stri
         count: changes.len(),
         revision: Some(revision),
     })
+}
+
+#[cfg(test)]
+mod case_tests {
+    use super::*;
+
+    const MAIN: &str = "aircraft/MorphQuad/MorphQuad.xml";
+    const LOWER: &str = "aircraft/MorphQuad/morphquad.xml";
+    const LAYOUT: &str = "aircraft/MorphQuad/editor.layout.json";
+
+    fn collect(lower_content: &str, main_listed: bool) -> Files {
+        collect_sources(
+            MAIN.into(),
+            Some("main content".into()),
+            [LOWER.into(), LAYOUT.into()].into_iter().collect(),
+            |path| Ok(Some(if path == LOWER { lower_content } else { "layout" }.into())),
+            |path| Ok(main_listed || path != MAIN),
+        ).unwrap()
+    }
+
+    #[test]
+    fn fat_alias_is_archived_once_under_model_entry_point() {
+        let files = collect("main content", false);
+        assert_eq!(files[MAIN].as_deref(), Some("main content"));
+        assert!(!files.contains_key(LOWER));
+        assert_eq!(files[LAYOUT].as_deref(), Some("layout"));
+        check_files("MorphQuad", &files).unwrap();
+    }
+
+    #[test]
+    fn distinct_case_variants_remain_independent() {
+        for lower in ["legacy content", "main content"] {
+            let files = collect(lower, true);
+            assert_eq!(files[MAIN].as_deref(), Some("main content"));
+            assert_eq!(files[LOWER].as_deref(), Some(lower));
+            check_files("MorphQuad", &files).unwrap();
+        }
+    }
+
+    #[test]
+    fn layout_restore_needs_no_case_disambiguation_for_unchanged_xml() {
+        let files = collect("legacy content", true);
+        let change = |path: &str| Change { path: path.into(), current: None, target: files[path].clone() };
+        check_restore_names(&files, &[change(LAYOUT)], |_| panic!("unchanged XML must not be probed")).unwrap();
+        check_restore_names(&files, &[change(MAIN)], |_| Ok(true)).unwrap();
+        assert!(check_restore_names(&files, &[change(MAIN)], |path| Ok(path != LOWER)).is_err());
+    }
 }

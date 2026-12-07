@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile,writeFile} from 'node:fs/promises';
 import {uiBrowser} from './support/ui-browser.mjs';
 const f=JSON.parse(await readFile('tests/fixtures/px4-mavlink.json','utf8'));
-const setup=`window.calls=[];window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:(command,args)=>window.native(command,args)};window.change=(element,value)=>{Object.getOwnPropertyDescriptor(element instanceof HTMLSelectElement?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(element,value);element.dispatchEvent(new Event(element instanceof HTMLSelectElement?'change':'input',{bubbles:true}));};`;
+const setup=`localStorage.setItem('jsbsim-language','zh-CN');window.calls=[];window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:(command,args)=>window.native(command,args)};window.change=(element,value)=>{Object.getOwnPropertyDescriptor(element instanceof HTMLSelectElement?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(element,value);element.dispatchEvent(new Event(element instanceof HTMLSelectElement?'change':'input',{bubbles:true}));};`;
 const source=`import React from 'react';import{createRoot}from'react-dom/client';import Toolbox from './src/components/Px4Toolbox';import OriginalNsh from './src/components/NshConsoleDialog';import ParameterEditor from './src/components/Px4ParameterEditor';import{useFlowStore}from'./src/store/flowStore';import{useSignalMonitorStore}from'./src/store/signalMonitorStore';import{Parser,encode,view,crc32}from'./src/px4/protocol';import{Px4Connection}from'./src/px4/connection';import{Terminal}from'@xterm/xterm';import './src/App.css';
 const openConnection=Px4Connection.prototype.open;Px4Connection.prototype.open=async function(...args){window.latestPx4Connection=this;return openConnection.apply(this,args);};
 const original=Terminal.prototype.open;Terminal.prototype.open=function(...args){window.term=this;return original.apply(this,args);};
@@ -60,7 +60,11 @@ if(command==='tool_transport_write'){for(const m of parser.push(Uint8Array.from(
 return null;};
 window.unmount=()=>root.unmount();window.mountToolbox=()=>{root=createRoot(document.getElementById('root'));root.render(<Toolbox onClose={()=>root.unmount()}/>);};window.mountOriginal=mode=>{root.unmount();localStorage.setItem('jsbsim-simulator-transport',mode);root=createRoot(document.getElementById('root'));root.render(<OriginalNsh onClose={()=>root.unmount()}/>);};window.mountReadOnlyEditor=()=>{root=createRoot(document.getElementById('root'));root.render(<ParameterEditor parameter={{name:'TEST_INT',value:0,type:6,index:0}} meta={{...metadata.parameters[0],readOnly:true,values:[],bitmask:[]}} matched={true} connected={true} bidirectional={true} bytewise={true} busy={false} onWrite={()=>window.readOnlyWrite=true}/>);};let root=createRoot(document.getElementById('root'));root.render(<Toolbox onClose={()=>root.unmount()}/>);`;
 const ui=await uiBrowser(source,{setup});
-const {ev,until,click,send}=ui;
+const {ev,until,send}=ui;
+const click=async expression=>{
+ await ev(`(${expression}).scrollIntoView({block:'nearest',inline:'nearest'})`);
+ await ui.click(expression);
+};
 try{
  await until('document.querySelector(".px4-status.connected")');
  await until('document.querySelector(".px4-metadata-status").textContent.includes("飞控匹配")');
@@ -327,6 +331,33 @@ try{
  await until(`document.querySelector('[aria-label="参数新值"]')`);
  assert.equal(await ev(`document.querySelector('[aria-label="参数新值"]').disabled`),true,'firmware read-only parameter cannot be edited');
  assert.equal(await ev(`document.querySelector('.px4-parameter-editor button[type="submit"]').disabled`),true);
+ await ev('window.unmount()');
+ await ev('window.mountToolbox()');
+ await until('document.querySelector(".px4-panel-resize-handle")');
+ const bounds=()=>ev(`document.querySelector('.px4-toolbox').getBoundingClientRect().toJSON()`);
+ const drag=async(selector,dx,dy)=>{
+  const {x,y}=await ev(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+  await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:x+dx,y:y+dy,button:'left',buttons:1});
+  await send('Input.dispatchMouseEvent',{type:'mouseReleased',x:x+dx,y:y+dy,button:'left',clickCount:1});
+ };
+ const initial=await bounds();
+ assert.equal(initial.width,680,'toolbox starts at half of the 1360px main viewport');
+ assert.equal(initial.height,864,'default height still fits the viewport with the original margins');
+ await drag('.px4-toolbox-head h2',100,0);
+ const moved=await bounds();
+ assert.equal(moved.x,initial.x+100);
+ assert.equal(moved.width,initial.width);
+ await drag('.px4-panel-resize-handle',65,-100);
+ const resized=await bounds();
+ assert.equal(resized.x,moved.x);
+ assert.equal(resized.width,moved.width+65);
+ assert.equal(resized.height,moved.height-100);
+ await drag('.px4-toolbox-head h2',-150,60);
+ const movedAgain=await bounds();
+ assert.equal(movedAgain.x,resized.x-150);
+ assert.equal(movedAgain.y,resized.y+60);
+ assert.deepEqual(ui.errors,[]);
  await ev('window.unmount()');
  console.log('PASS: automatic forwarding, parameters/logs/NSH, passive PX4 prints with filters/pause/copy/clear/chunks/auto-scroll, heartbeat-driven mode action plus independent reboot, progress and mutual exclusion, standalone reboot/rejection without parameter writes, legacy recovery, HITL switching, GPS restoration, armed refusal, responsive layouts and teardown.');
 }finally{await ui.close();}

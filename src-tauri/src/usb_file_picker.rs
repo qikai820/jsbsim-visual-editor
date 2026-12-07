@@ -1,3 +1,4 @@
+use crate::dialog_language::DialogLanguage;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -122,7 +123,7 @@ fn prepare_folder(source: PathBuf, directory: String) -> Result<PreparedFolder, 
 }
 
 #[cfg(target_os = "linux")]
-async fn choose_conflict_policy(window: tauri::WebviewWindow) -> Result<Option<ConflictPolicy>, String> {
+async fn choose_conflict_policy(window: tauri::WebviewWindow, language: DialogLanguage) -> Result<Option<ConflictPolicy>, String> {
     use gtk::prelude::*;
     let (sender, receiver) = tokio::sync::oneshot::channel::<Result<Option<ConflictPolicy>, String>>();
     let parent_window = window.clone();
@@ -131,12 +132,12 @@ async fn choose_conflict_policy(window: tauri::WebviewWindow) -> Result<Option<C
             let result = async {
                 let parent = parent_window.gtk_window().map_err(|error| error.to_string())?;
                 let dialog = gtk::Dialog::with_buttons(
-                    Some("目标已有同名文件夹"), Some(&parent), gtk::DialogFlags::MODAL, &[],
+                    Some(language.text("目标已有同名文件夹", "A folder with this name already exists")), Some(&parent), gtk::DialogFlags::MODAL, &[],
                 );
-                dialog.add_button("覆盖全部同名文件", gtk::ResponseType::Other(1));
-                dialog.add_button("跳过全部同名文件", gtk::ResponseType::Other(2));
-                dialog.add_button("取消", gtk::ResponseType::Cancel);
-                let label = gtk::Label::new(Some("同名文件夹将合并。遇到同名文件时，选择覆盖或跳过；其他文件照常上传。"));
+                dialog.add_button(language.text("覆盖全部同名文件", "Replace All Matching Files"), gtk::ResponseType::Other(1));
+                dialog.add_button(language.text("跳过全部同名文件", "Skip All Matching Files"), gtk::ResponseType::Other(2));
+                dialog.add_button(language.text("取消", "Cancel"), gtk::ResponseType::Cancel);
+                let label = gtk::Label::new(Some(language.text("同名文件夹将合并。遇到同名文件时，选择覆盖或跳过；其他文件照常上传。", "Folders with the same name will be merged. Choose how to handle existing files with matching names. Other files will upload as usual.")));
                 label.set_line_wrap(true);
                 label.set_margin_top(16);
                 label.set_margin_bottom(16);
@@ -160,7 +161,7 @@ async fn choose_conflict_policy(window: tauri::WebviewWindow) -> Result<Option<C
 
 #[cfg(target_os = "linux")]
 async fn choose_source(window: tauri::WebviewWindow, previous_path: Option<String>,
-                       action: gtk::FileChooserAction, title: &'static str)
+                       action: gtk::FileChooserAction, title: &'static str, language: DialogLanguage)
     -> Result<Option<PathBuf>, String> {
     use gtk::prelude::*;
 
@@ -171,7 +172,7 @@ async fn choose_source(window: tauri::WebviewWindow, previous_path: Option<Strin
             let result = async {
                 let parent = parent_window.gtk_window().map_err(|error| error.to_string())?;
                 let dialog = gtk::FileChooserNative::new(
-                    Some(title), Some(&parent), action, Some("上传"), Some("取消"),
+                    Some(title), Some(&parent), action, Some(language.text("上传", "Upload")), Some(language.text("取消", "Cancel")),
                 );
                 dialog.set_modal(true);
                 if let Some(previous) = previous_path.as_deref().map(Path::new) {
@@ -211,9 +212,10 @@ pub async fn pick_and_upload(
     window: tauri::WebviewWindow,
     directory: String,
     previous_path: Option<String>,
+    language: DialogLanguage,
 ) -> Result<Option<UsbUploadSelection>, String> {
     let selected = choose_source(window, previous_path, gtk::FileChooserAction::Open,
-                                 "选择上传到仿真机的文件").await?;
+                                 language.text("选择上传到仿真机的文件", "Select a file to upload to the simulator"), language).await?;
     match selected {
         Some(source) => super::run_blocking(move || {
             let remote_path = remote_path(&directory, &source)?;
@@ -230,14 +232,14 @@ pub async fn pick_and_upload(
 
 #[cfg(target_os = "linux")]
 pub async fn pick_and_upload_folder(window: tauri::WebviewWindow, directory: String,
-                                    previous_path: Option<String>)
+                                    previous_path: Option<String>, language: DialogLanguage)
     -> Result<Option<UsbFolderUploadSelection>, String> {
     let selected = choose_source(window.clone(), previous_path, gtk::FileChooserAction::SelectFolder,
-                                 "选择上传到仿真机的文件夹").await?;
+                                 language.text("选择上传到仿真机的文件夹", "Select a folder to upload to the simulator"), language).await?;
     let Some(source) = selected else { return Ok(None); };
     let prepared = super::run_blocking(move || prepare_folder(source, directory)).await?;
     let policy = if prepared.root_exists {
-        let Some(policy) = choose_conflict_policy(window.clone()).await? else { return Ok(None); };
+        let Some(policy) = choose_conflict_policy(window.clone(), language).await? else { return Ok(None); };
         policy
     } else { ConflictPolicy::Overwrite };
     super::run_blocking(move || upload_folder(prepared, policy, window).map(Some)).await
@@ -344,13 +346,14 @@ pub async fn pick_and_upload(
     _window: tauri::WebviewWindow,
     _directory: String,
     _previous_path: Option<String>,
+    _language: DialogLanguage,
 ) -> Result<Option<UsbUploadSelection>, String> {
     Err("此平台请使用文件选择框上传".into())
 }
 
 #[cfg(not(target_os = "linux"))]
 pub async fn pick_and_upload_folder(_window: tauri::WebviewWindow, _directory: String,
-                                    _previous_path: Option<String>)
+                                    _previous_path: Option<String>, _language: DialogLanguage)
     -> Result<Option<UsbFolderUploadSelection>, String> {
     Err("此平台请使用文件夹选择框上传".into())
 }

@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 export type HistoryTab = 'fdm' | 'cpu' | 'memory' | 'temperature' | 'network' | 'log';
@@ -11,12 +12,12 @@ export type BoardHistory = {
   resources: { at: number; memory: number | null; bytes: number | null; fresh: boolean }[];
 };
 const metrics = {
-  fdm: { label: 'FDM', title: 'FDM 周期耗时', unit: 'ms', digits: 3 },
-  cpu: { label: 'CPU', title: 'CPU 最高核心占用', unit: '%', digits: 1 },
-  memory: { label: '内存', title: '内存占用', unit: '%', digits: 1 },
-  temperature: { label: '温度', title: '硬件温度', unit: '°C', digits: 1 },
-  network: { label: '网口', title: '板端网口收发速率', unit: 'KiB/s', digits: 1 },
-  log: { label: '日志', title: 'MCAP 已录制数据', unit: 'KiB', digits: 1 },
+  fdm: { label: 'FDM', get title() { return uiText("FDM 周期耗时", "FDM cycle time-consuming"); }, unit: 'ms', digits: 3 },
+  cpu: { label: 'CPU', get title() { return uiText("CPU 最高核心占用", "CPU maximum core occupancy"); }, unit: '%', digits: 1 },
+  memory: { get label() { return uiText("内存", "Memory"); }, get title() { return uiText("内存占用", "Memory Occupancy"); }, unit: '%', digits: 1 },
+  temperature: { get label() { return uiText("温度", "Temperature"); }, get title() { return uiText("硬件温度", "Hardware temperature"); }, unit: '°C', digits: 1 },
+  network: { get label() { return uiText("网口", "Ethernet"); }, get title() { return uiText("板端网口收发速率", "Port/port rate"); }, unit: 'KiB/s', digits: 1 },
+  log: { get label() { return uiText("日志", "Logs"); }, get title() { return uiText("MCAP 已录制数据", "MMAP recorded data"); }, unit: 'KiB', digits: 1 },
 };
 const colors = ['#127b75', '#a06c26', '#476db1', '#89669d'];
 
@@ -94,12 +95,12 @@ export default function StatusHistoryChart({ tab, onTab, onBack, onOverview, his
   };
   const offset = Math.round((time - now) / 1000);
   return <>
-    <header className="status-heading"><button type="button" autoFocus onClick={onBack}>‹ 返回状态</button><strong>状态曲线</strong><small>{fresh ? '实时遥测' : '等待更新'}</small></header>
-    <div className="history-tabs" role="group" aria-label="曲线指标">
+    <header className="status-heading"><button type="button" autoFocus onClick={onBack}>{uiText("‹ 返回状态", "‹ Back to Status")}</button><strong>{uiText("状态曲线", "Status Curve")}</strong><small>{fresh ? uiText("实时遥测", "Real-time telemetry") : uiText("等待更新", "Waiting for update")}</small></header>
+    <div className="history-tabs" role="group" aria-label={uiText("曲线指标", "Curved indicators")}>
       {(Object.keys(metrics) as HistoryTab[]).map(key => <button type="button" aria-pressed={key === tab} key={key}
         onClick={() => { onTab(key); setCursor(null); }}>{metrics[key].label}</button>)}
     </div>
-    <div className="history-head"><b>{metric.title}</b><div role="group" aria-label="时间范围">
+    <div className="history-head"><b>{metric.title}</b><div role="group" aria-label={uiText("时间范围", "Time frame")}>
       {[30,60,120].map(s => <button type="button" key={s} aria-pressed={seconds === s}
         onClick={() => { setSeconds(s); setCursor(null); }}>{s} s</button>)}
     </div></div>
@@ -110,15 +111,15 @@ export default function StatusHistoryChart({ tab, onTab, onBack, onOverview, his
       <text x="7" y="13">{metric.unit}</text>
       {[0,1,2,3,4].map(i => { const value = low + (top - low) * i / 4; return <g key={i}>
         <path d={`M46 ${y(value)}H402`} className="history-grid"/><text x="40" y={y(value)+3} textAnchor="end">{Number(value.toPrecision(3))}</text>
-        <text x={46 + i * 89} y="150" textAnchor={i===0?'start':i===4?'end':'middle'}>{i===4?'现在':`−${seconds*(4-i)/4} s`}</text></g>; })}
+        <text x={46 + i * 89} y="150" textAnchor={i===0?'start':i===4?'end':'middle'}>{i===4?uiText("现在", "Now."):`−${seconds*(4-i)/4} s`}</text></g>; })}
       {lines.map((line, i) => <path key={line.name} d={path(line.samples)} className="history-line" stroke={colors[i]}/>)}
-      {values.length === 0 ? <text x="220" y="77" textAnchor="middle">此时段暂无有效采样</text> : <>
+      {values.length === 0 ? <text x="220" y="77" textAnchor="middle">{uiText("此时段暂无有效采样", "No valid sampling at this time.")}</text> : <>
         <path d={`M${x(time)} 25V128`} className="history-marker"/>
         {lines.map((line,i) => { const v=nearest(line); return v == null ? null : <circle key={line.name} cx={x(time)} cy={y(v)} r="3" fill={colors[i]}/>; })}
       </>}
     </svg>
-    <div className="history-readings"><b>{offset === 0 ? '现在' : offset+' s'}</b>{lines.map((line,i) =>
+    <div className="history-readings"><b>{offset === 0 ? uiText("现在", "Now.") : offset+' s'}</b>{lines.map((line,i) =>
       <span key={line.name}><i style={{background:colors[i]}}/>{line.name} <b>{nearest(line)?.toFixed(metric.digits) ?? '—'} {metric.unit}</b></span>)}</div>
-    <button type="button" className="history-overview" onClick={onOverview}>多曲线总览 ›</button>
+    <button type="button" className="history-overview" onClick={onOverview}>{uiText("多曲线总览 ›", "Multicurve Summary")}</button>
   </>;
 }

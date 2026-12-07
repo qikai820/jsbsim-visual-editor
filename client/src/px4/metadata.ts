@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { XMLParser } from 'fast-xml-parser';
 import { normalizeParameterValue } from './protocol';
 export type ParameterMeta = {
@@ -14,7 +15,7 @@ export class MetadataCatalog {
   private patterns: Array<[RegExp, ParameterMeta]> = [];
   readonly count: number;
   constructor(parameters: unknown[], readonly source: MetadataSource) {
-    if (parameters.length > 30000) throw Error('元数据参数数量超过 30000');
+    if (parameters.length > 30000) throw Error(uiText("元数据参数数量超过 30000", "Number of metadata parameters in excess of 30000"));
     for (const item of parameters) {
       if (!item || typeof item !== 'object') continue;
       const p = item as Record<string, any>, name = text(p.name);
@@ -28,7 +29,7 @@ export class MetadataCatalog {
       else this.exact.set(name, meta);
     }
     this.count = this.exact.size + this.patterns.length;
-    if (!this.count) throw Error('文件中没有有效的参数元数据');
+    if (!this.count) throw Error(uiText("文件中没有有效的参数元数据", "No valid parameter metadata in file"));
   }
   get(name: string): ParameterMeta | undefined {
     const exact = this.exact.get(name); if (exact) return exact;
@@ -36,9 +37,9 @@ export class MetadataCatalog {
   }
 }
 export function parseMetadata(content: string, source: MetadataSource): MetadataCatalog {
-  if (content.length > 16 * 1024 * 1024) throw Error('元数据超过 16 MiB');
+  if (content.length > 16 * 1024 * 1024) throw Error(uiText("元数据超过 16 MiB", "Metadata in excess of 16 MiB"));
   if (content.trimStart().startsWith('<')) {
-    if (/<!DOCTYPE|<!ENTITY/i.test(content)) throw Error('参数 XML 不允许包含 DTD/实体声明');
+    if (/<!DOCTYPE|<!ENTITY/i.test(content)) throw Error(uiText("参数 XML 不允许包含 DTD/实体声明", "XML does not allow the inclusion of DTD/Entity Declarations"));
     const doc = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '', processEntities: true }).parse(content);
     const parameters = list(doc.parameters?.group).flatMap((g: any) => list(g.parameter).map((p: any) => ({
       ...p, name: p.name, category: 'Standard', group: g.name,
@@ -51,19 +52,19 @@ export function parseMetadata(content: string, source: MetadataSource): Metadata
     return new MetadataCatalog(parameters, source);
   }
   const json = JSON.parse(content);
-  if (!json || !Array.isArray(json.parameters) || (json.version !== undefined && json.version !== 1)) throw Error('不支持的 PX4 参数元数据格式');
+  if (!json || !Array.isArray(json.parameters) || (json.version !== undefined && json.version !== 1)) throw Error(uiText("不支持的 PX4 参数元数据格式", "Unsupported PX4 Parameter Metadata Format"));
   return new MetadataCatalog(json.parameters, source);
 }
-export const metadataLabel = (source: MetadataSource) => ({ bundled: '内置参考库', vehicle: '飞控元数据', cache: '飞控匹配缓存', import: '本地导入' })[source.kind];
+export const metadataLabel = (source: MetadataSource) => ({ bundled: uiText("内置参考库", "Bundled Reference"), vehicle: uiText("飞控元数据", "Vehicle Metadata"), cache: uiText("飞控匹配缓存", "Matched Vehicle Cache"), import: uiText("本地导入", "Local Import") })[source.kind];
 
 export function validateParameterEdit(value: number, type: number, bytewise: boolean, meta?: ParameterMeta) {
-  if (meta?.readOnly) throw Error('固件标记为只读');
+  if (meta?.readOnly) throw Error(uiText("固件标记为只读", "Solidware Mark as Read-only"));
   const normalized = normalizeParameterValue(value, type, bytewise);
   const comparable = (number: number) => type === 9 ? Math.fround(number) : number;
   const defined = (meta?.default !== undefined && comparable(meta.default) === normalized)
     || meta?.values.some(option => comparable(option.value) === normalized);
   if (!defined && ((meta?.min !== undefined && normalized < comparable(meta.min))
     || (meta?.max !== undefined && normalized > comparable(meta.max))))
-    throw Error(`超出固件允许范围 ${meta?.min ?? '未指定'} ～ ${meta?.max ?? '未指定'}`);
+    throw Error(uiText("超出固件允许范围 {0} ～ {1}", "Overwhelmed by solidware {0} ~ {1}", meta?.min ?? '未指定', meta?.max ?? '未指定'));
   return normalized;
 }

@@ -15,12 +15,12 @@
 .serial-assistant-heading>div{display:flex;flex-direction:column;gap:2px}
 .serial-assistant-head strong{font-size:16px;font-weight:600;letter-spacing:.2px}
 .serial-assistant-head small{font-size:11px;color:var(--sa-muted)}
-.serial-assistant-logo{display:grid;place-items:center;width:36px;height:36px;background:var(--sa-tint);color:var(--sa-blue);border:1px solid #dce8fa;border-radius:10px}
+.serial-assistant-logo{display:grid;place-items:center;width:36px;height:36px;background:var(--sa-tint);color:var(--sa-blue);border:1px solid var(--theme-line-soft, #dce8fa);border-radius:10px}
 .serial-assistant-head .serial-assistant-logo .serial-assistant-icon{width:21px;height:21px}
 .serial-assistant-head .serial-assistant-window-actions>button{border:0;background:transparent;width:30px;padding:5px}
 .serial-assistant-connection-badge{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--sa-muted);background:var(--sa-soft);padding:4px 9px;border-radius:20px;white-space:nowrap}
 .serial-assistant-connection-badge i{width:6px;height:6px;border-radius:50%;background:currentColor}
-.serial-assistant-connection-badge.connected{color:var(--sa-green);background:#eaf7f1}
+.serial-assistant-connection-badge.connected{color:var(--sa-green);background:var(--theme-raised, #eaf7f1)}
 .serial-assistant-body{display:grid;grid-template-columns:230px minmax(0,1fr);flex:1;min-height:0}
 .serial-assistant-connect{display:flex;flex-direction:column;align-items:stretch;gap:17px;min-height:0;overflow:auto;padding:16px;background:var(--sa-soft);border-right:1px solid var(--sa-border)}
 .serial-assistant label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--sa-muted);min-width:0}
@@ -81,20 +81,20 @@
 .serial-assistant-filter label input[type=checkbox]{width:13px;height:13px;margin:0;accent-color:var(--sa-blue)}
 .serial-assistant-filter>span{flex:0}
 .serial-assistant-filter>select{width:auto;max-width:155px;height:31px;font-size:11px}
-.serial-assistant-limited{padding:8px 15px;margin:0;background:#fff7e7;color:#925900;border-bottom:1px solid #f0dfb9;font-size:12px}
+.serial-assistant-limited{padding:8px 15px;margin:0;background:var(--theme-warning-bg, #fff7e7);color:var(--theme-warning, #925900);border-bottom:1px solid var(--theme-line-soft, #f0dfb9);font-size:12px}
 .serial-assistant-scroll{flex:1;min-height:0;overflow:auto;background:var(--sa-bg)}
 .serial-assistant-grid-head{position:sticky;top:0;z-index:1;background:var(--sa-soft);color:var(--sa-muted);border-bottom:1px solid var(--sa-border);font-size:11px}
 .serial-assistant-raw-grid{display:grid;grid-template-columns:105px 48px 39px minmax(130px,1fr) 90px;align-items:center;gap:8px;padding:9px 15px;min-width:540px}
 .serial-assistant-raw-grid.network{grid-template-columns:105px 48px 39px 140px minmax(130px,1fr) 90px;min-width:700px}
 .serial-assistant-peer{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--sa-muted)}
-.serial-assistant-row{border-bottom:1px solid #edf1f6;font-variant-numeric:tabular-nums;font-size:12px}
+.serial-assistant-row{border-bottom:1px solid var(--theme-line-soft, #edf1f6);font-variant-numeric:tabular-nums;font-size:12px}
 .serial-assistant-row:hover{background:var(--sa-soft)}
 .serial-assistant-row>span:first-child{color:var(--sa-muted);font-size:11px}
 .serial-assistant-row code,.serial-assistant-frame-row code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--sa-text)}
 .serial-assistant-rx{color:var(--sa-blue);font-weight:600;font-size:11px}
 .serial-assistant-tx{color:var(--sa-green);font-weight:600;font-size:11px}
 .serial-assistant-frame-grid{display:grid;grid-template-columns:40px 103px 42px 56px 43px 50px minmax(110px,1fr);align-items:center;gap:7px;min-width:590px;padding:9px 13px;text-align:left}
-.serial-assistant .serial-assistant-frame-row{display:grid;width:100%;min-height:38px;justify-content:initial;border:0;border-bottom:1px solid #edf1f6;border-radius:0;background:var(--sa-bg);color:var(--sa-text);font-size:12px}
+.serial-assistant .serial-assistant-frame-row{display:grid;width:100%;min-height:38px;justify-content:initial;border:0;border-bottom:1px solid var(--theme-line-soft, #edf1f6);border-radius:0;background:var(--sa-bg);color:var(--sa-text);font-size:12px}
 .serial-assistant .serial-assistant-frame-row:hover{background:var(--sa-soft)}
 .serial-assistant .serial-assistant-frame-row.selected{background:var(--sa-tint)}
 .serial-assistant-ok{color:var(--sa-green)}
@@ -135,8 +135,8 @@
 .serial-assistant-status{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;flex-shrink:0;padding:9px 16px;border-top:1px solid var(--sa-border);background:var(--sa-bg);color:var(--sa-muted);font-size:11px;font-variant-numeric:tabular-nums}
 .serial-assistant-status>span:first-child{min-width:0;overflow-wrap:anywhere}
 .serial-assistant-status>span:last-child{white-space:nowrap;margin-left:auto}
-.serial-assistant-message{position:absolute;left:50%;bottom:48px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;max-width:min(700px,calc(100vw - 50px));padding:9px 12px;border:1px solid #c3d9fa;border-radius:8px;background:#eef5ff;color:#2c5c9c;box-shadow:0 8px 22px rgba(22,48,65,.14);overflow-wrap:anywhere;font-size:12px}
-.serial-assistant-message.error{border-color:#e6b6b5;background:#fff1f1;color:var(--sa-red)}
+.serial-assistant-message{position:absolute;left:50%;bottom:48px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;max-width:min(700px,calc(100vw - 50px));padding:9px 12px;border:1px solid var(--theme-line, #c3d9fa);border-radius:8px;background:var(--theme-raised, #eef5ff);color:var(--theme-info, #2c5c9c);box-shadow:0 8px 22px rgba(22,48,65,.14);overflow-wrap:anywhere;font-size:12px}
+.serial-assistant-message.error{border-color:var(--theme-line, #e6b6b5);background:var(--theme-raised, #fff1f1);color:var(--sa-red)}
 .serial-assistant .serial-assistant-message button{border:0;background:transparent;color:inherit;padding:0;min-height:20px}
 @media(max-width:1050px){.serial-assistant-body{grid-template-columns:205px minmax(0,1fr)}.serial-assistant-connect{padding:14px 12px}.serial-assistant-workspace.with-analysis{grid-template-columns:minmax(0,1fr) 235px}.serial-assistant-data-head{padding:0 12px}.serial-assistant-data-actions{padding:3px 0 7px}.serial-assistant-filter{gap:8px;padding:9px 12px}}
 @media(max-width:700px){.serial-assistant-overlay{padding:6px}.serial-assistant{width:calc(100vw - 12px);height:calc(100vh - 12px);min-width:0;min-height:0;resize:none}.serial-assistant-head{padding:12px;gap:8px}.serial-assistant-head strong{font-size:14px}.serial-assistant-head small{display:none}.serial-assistant-heading,.serial-assistant-window-actions{gap:8px}.serial-assistant-logo{width:32px;height:32px}.serial-assistant-body{display:flex;flex-direction:column;overflow:auto}.serial-assistant-connect{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);overflow:visible;gap:12px;padding:12px;border-right:0;border-bottom:1px solid var(--sa-border);flex-shrink:0}.serial-assistant-modes{grid-column:1/-1;grid-template-columns:repeat(4,minmax(0,1fr))}.serial-assistant-modes button{font-size:11px!important}.serial-assistant-serial-fields,.serial-assistant-network-fields{display:contents}.serial-assistant-connect>.serial-assistant-primary,.serial-assistant-line-settings,.serial-assistant-network-hint{grid-column:1/-1}.serial-assistant-serial-options{grid-column:1/-1;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.serial-assistant-main{min-height:550px;flex-shrink:0;overflow:visible}.serial-assistant-workspace{min-height:300px}.serial-assistant-workspace.with-analysis{display:flex;flex-direction:column}.serial-assistant-data{min-height:250px;flex:1}.serial-assistant-analysis{min-height:220px;max-height:350px;border-left:0;border-top:1px solid var(--sa-border)}.serial-assistant-data-actions{gap:1px}.serial-assistant-data-actions button{padding:3px!important}.serial-assistant-send{padding:12px}.serial-assistant-send-settings{gap:7px}.serial-assistant-send-settings>button{font-size:11px}.serial-assistant-send-options>button{font-size:0}.serial-assistant-status{padding:7px 12px;gap:4px}.serial-assistant-status>span:last-child{margin-left:0}.serial-assistant-message{max-width:calc(100vw - 32px)}}

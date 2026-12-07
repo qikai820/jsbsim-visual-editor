@@ -93,7 +93,7 @@ pub fn writable(path: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"_-/".contains(&c))
         && ((parts.len() == 3 && parts[0] == "test" && parts[1] == "requirements"
-            && ["manual-tilt-deg","altitude-tilt-deg","vector-tilt-deg","morphquad-servo-range-deg","xcd20-takeoff"].contains(&parts[2]))
+            && ["manual-tilt-deg","altitude-tilt-deg","vector-tilt-deg","morphquad-servo-range-deg","xcd20-takeoff","hil-closed-loop"].contains(&parts[2]))
             || (parts.len() == 4
             && parts[0] == "test"
             && parts[1] == "channel"
@@ -173,6 +173,7 @@ pub fn writable(path: &str) -> bool {
             .contains(&path))
 }
 pub fn readonly(path: &str) -> bool {
+    if super::hil_latency::METRICS.contains(&path) { return true; }
     if ["contact-mask","valid-mask","released-mask"].iter().any(|k|path==format!("test/sim/rail-{k}")){return true;}
     ["origin-x-m","origin-y-m","heading-deg"].iter().any(|k| path == format!("test/reference/{k}"))
         || ["active","target-rad","target-deg","relative-target-deg","error-deg","held-s","position-error-m"].iter().any(|k| path == format!("test/heading/{k}"))
@@ -502,7 +503,7 @@ pub fn parse(xml: &str) -> Result<Script, String> {
         n.attrs(&["value"])?;
         n.only(&[])?;
         let path = n.text.trim().to_string();
-        if !writable(&path) && !readonly(&path) {
+        if !writable(&path) && !readonly(&path) && path != super::hover_hq::REQUIREMENT {
             return Err(format!("不支持的初始属性：{path}"));
         }
         let value = finite(n.attr("value"))?;
@@ -640,6 +641,12 @@ pub fn parse(xml: &str) -> Result<Script, String> {
     }
     if events.is_empty() {
         return Err("脚本没有事件".into());
+    }
+    if let Some(mode) = properties.get(super::hil_latency::REQUIREMENT) {
+        super::hil_latency::validate_script(*mode, end, &properties, &events)?;
+    }
+    if let Some(mode) = properties.get(super::hover_hq::REQUIREMENT) {
+        super::hover_hq::validate_script(*mode, end, &properties, &events)?;
     }
     for path in refs {
         if !readonly(&path) && !properties.contains_key(&path) {

@@ -1,3 +1,4 @@
+use crate::dialog_language::DialogLanguage;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::Read;
@@ -192,7 +193,7 @@ pub fn finish(id: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-async fn choose_and_launch(window: tauri::WebviewWindow, local_path: PathBuf)
+async fn choose_and_launch(window: tauri::WebviewWindow, local_path: PathBuf, language: DialogLanguage)
     -> Result<Option<String>, String> {
     use gtk::gio::prelude::*;
     use gtk::prelude::*;
@@ -205,7 +206,7 @@ async fn choose_and_launch(window: tauri::WebviewWindow, local_path: PathBuf)
                 let parent = parent.gtk_window().map_err(|error| error.to_string())?;
                 let file = gtk::gio::File::for_path(&local_path);
                 let dialog = gtk::AppChooserDialog::new(Some(&parent), gtk::DialogFlags::MODAL, &file);
-                dialog.set_title("选择电脑编辑器");
+                dialog.set_title(language.text("选择电脑编辑器", "Choose a local editor"));
                 if let Ok(chooser) = dialog.widget().downcast::<gtk::AppChooserWidget>() {
                     chooser.set_show_other(true);
                 }
@@ -233,7 +234,7 @@ async fn choose_and_launch(window: tauri::WebviewWindow, local_path: PathBuf)
 }
 
 #[cfg(target_os = "linux")]
-pub async fn open(window: tauri::WebviewWindow, path: String, directory: String)
+pub async fn open(window: tauri::WebviewWindow, path: String, directory: String, language: DialogLanguage)
     -> Result<Option<EditorSessionInfo>, String> {
     let (local_path, size, checksum) = super::run_blocking({
         let path = path.clone();
@@ -242,7 +243,7 @@ pub async fn open(window: tauri::WebviewWindow, path: String, directory: String)
             super::download_usb_file(&path, &directory)
         }
     }).await?;
-    let application = choose_and_launch(window, local_path.clone()).await;
+    let application = choose_and_launch(window, local_path.clone(), language).await;
     let application = match application {
         Ok(Some(application)) => application,
         Ok(None) => {
@@ -269,7 +270,7 @@ pub async fn open(window: tauri::WebviewWindow, path: String, directory: String)
 }
 
 #[cfg(not(target_os = "linux"))]
-pub async fn open(_window: tauri::WebviewWindow, _path: String, _directory: String)
+pub async fn open(_window: tauri::WebviewWindow, _path: String, _directory: String, _language: DialogLanguage)
     -> Result<Option<EditorSessionInfo>, String> {
     Err("当前平台暂不支持选择电脑编辑器".into())
 }

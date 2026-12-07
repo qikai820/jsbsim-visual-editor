@@ -1,3 +1,5 @@
+import type { AppTheme } from './appTheme';
+
 export interface ToolbarAppearance {
   color: string;
   transparency: number;
@@ -5,21 +7,32 @@ export interface ToolbarAppearance {
 
 const COLOR_KEY = 'jsbsim-toolbar-color';
 const TRANSPARENCY_KEY = 'jsbsim-toolbar-transparency';
-const DEFAULT_APPEARANCE: ToolbarAppearance = { color: '#ffffff', transparency: 28 };
+const PRESET_APPEARANCE: Record<AppTheme, ToolbarAppearance> = {
+  default: { color: '#ffffff', transparency: 28 },
+  dark: { color: '#1a2634', transparency: 12 },
+  'soft-light': { color: '#e6e7ea', transparency: 0 },
+  outdoor: { color: '#eceff3', transparency: 0 },
+};
 
-export function getToolbarAppearance(): ToolbarAppearance {
-  const storedColor = localStorage.getItem(COLOR_KEY);
-  const storedTransparency = Number(localStorage.getItem(TRANSPARENCY_KEY));
+function appearanceKey(key: string, theme: AppTheme): string {
+  return theme === 'default' ? key : `${key}-${theme}`;
+}
+
+export function getToolbarAppearance(theme: AppTheme): ToolbarAppearance {
+  const preset = PRESET_APPEARANCE[theme];
+  const storedColor = localStorage.getItem(appearanceKey(COLOR_KEY, theme));
+  const storedTransparency = localStorage.getItem(appearanceKey(TRANSPARENCY_KEY, theme));
+  const transparency = Number(storedTransparency);
   return {
-    color: storedColor && /^#[0-9a-f]{6}$/i.test(storedColor) ? storedColor : DEFAULT_APPEARANCE.color,
-    transparency: localStorage.getItem(TRANSPARENCY_KEY) !== null && Number.isFinite(storedTransparency)
-      ? Math.max(0, Math.min(100, storedTransparency)) : DEFAULT_APPEARANCE.transparency,
+    color: storedColor && /^#[0-9a-f]{6}$/i.test(storedColor) ? storedColor : preset.color,
+    transparency: storedTransparency !== null && Number.isFinite(transparency)
+      ? Math.max(0, Math.min(100, transparency)) : preset.transparency,
   };
 }
 
-export function saveToolbarAppearance(appearance: ToolbarAppearance): void {
-  localStorage.setItem(COLOR_KEY, appearance.color);
-  localStorage.setItem(TRANSPARENCY_KEY, String(appearance.transparency));
+export function saveToolbarAppearance(theme: AppTheme, appearance: ToolbarAppearance): void {
+  localStorage.setItem(appearanceKey(COLOR_KEY, theme), appearance.color);
+  localStorage.setItem(appearanceKey(TRANSPARENCY_KEY, theme), String(appearance.transparency));
 }
 
 export function toolbarBackground({ color, transparency }: ToolbarAppearance): string {

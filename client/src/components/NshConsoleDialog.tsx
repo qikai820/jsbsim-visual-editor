@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ToolTransport } from '../px4/transport';
@@ -68,9 +69,9 @@ export default function NshConsoleDialog({ onClose }: { onClose: () => void }) {
   };
 
   if (legacy) return <NshCommandConsoleDialog onClose={onClose}/>;
-  return <div className="nsh-console-overlay" role="dialog" aria-label="NuttX NSH 控制台" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+  return <div className="nsh-console-overlay" role="dialog" aria-label={uiText("NuttX NSH 控制台", "NuttX NSH Console")} onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="nsh-console" style={position ? { position: 'fixed', left: position.left, top: position.top, margin: 0 } : undefined} onMouseDown={event => event.stopPropagation()}>
-      <header onPointerDown={beginDrag} onPointerMove={drag} onPointerUp={endDrag} onPointerCancel={endDrag}><div><b>⌨ NuttX NSH 控制台</b><small>{target} · 持续交互会话 · 标题栏拖动 · 右下角缩放</small></div><button onClick={onClose}>×</button></header>
+      <header onPointerDown={beginDrag} onPointerMove={drag} onPointerUp={endDrag} onPointerCancel={endDrag}><div><b>{uiText("⌨ NuttX NSH 控制台", "NuttX NSH Console")}</b><small>{target}{uiText(" · 持续交互会话 · 标题栏拖动 · 右下角缩放", " · Interactive session · Drag the title bar to move · Drag the corner to resize")}</small></div><button onClick={onClose}>×</button></header>
       {error && <div className="nsh-terminal-error" role="alert">{error}</div>}
       <NshTerminal channel={channel} connected={connected} />
       <span className="nsh-resize-corner" aria-hidden="true" />

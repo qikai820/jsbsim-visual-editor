@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 export type SerialDirection = 'rx' | 'tx';
 type PacketMeta = { peer?: string; streamId?: number; datagram?: boolean };
 export type SerialChunk = PacketMeta & { direction: SerialDirection; timeMs: number; elapsedUs: number; bytes: number[] };
@@ -39,7 +40,7 @@ export const DEFAULT_FRAMING_RULE: FramingRule = {
 
 export function parseHex(source: string): number[] {
   const clean = source.replace(/[\s,:-]/g, '');
-  if (!clean || clean.length % 2 || /[^0-9a-f]/i.test(clean)) throw new Error('HEX 须由成对的十六进制字符组成');
+  if (!clean || clean.length % 2 || /[^0-9a-f]/i.test(clean)) throw new Error(uiText("HEX 须由成对的十六进制字符组成", "HEX shall consist of paired hexadecimal characters"));
   return clean.match(/../g)!.map(pair => parseInt(pair, 16));
 }
 
@@ -52,21 +53,21 @@ export function toAscii(bytes: readonly number[]): string {
 }
 
 export function validateFramingRule(rule: FramingRule): void {
-  if (!['fixed', 'headerLength', 'headerFooter', 'delimiter', 'gap'].includes(rule.mode)) throw new Error('拆帧方式无效');
-  if (!['none', 'sum8', 'xor8', 'crc16Modbus'].includes(rule.checksum)) throw new Error('校验方式无效');
-  if (!['little', 'big'].includes(rule.lengthEndian) || !['payload', 'total'].includes(rule.lengthMeaning)) throw new Error('长度字段设置无效');
-  if (!Array.isArray(rule.fields)) throw new Error('字段定义无效');
-  if (!Number.isInteger(rule.maxLength) || rule.maxLength < 2 || rule.maxLength > 65536) throw new Error('最大帧长须为 2～65536 字节');
-  if (rule.mode === 'fixed' && (!Number.isInteger(rule.fixedLength) || rule.fixedLength < 1 || rule.fixedLength > rule.maxLength)) throw new Error('固定帧长无效');
-  if (['headerLength', 'headerFooter'].includes(rule.mode) && parseHex(rule.header).length > rule.maxLength) throw new Error('帧头超过最大帧长');
-  if (rule.mode === 'headerFooter' && parseHex(rule.footer).length > rule.maxLength) throw new Error('帧尾超过最大帧长');
-  if (rule.mode === 'delimiter' && parseHex(rule.delimiter).length > rule.maxLength) throw new Error('结束符超过最大帧长');
-  if (rule.mode === 'headerLength' && (!Number.isInteger(rule.lengthOffset) || rule.lengthOffset < 0 || ![1, 2, 4].includes(rule.lengthWidth) || rule.lengthOffset + rule.lengthWidth > rule.maxLength)) throw new Error('长度字段设置无效');
-  if (rule.mode === 'gap' && (!Number.isFinite(rule.gapMs) || rule.gapMs <= 0)) throw new Error('间隔须大于 0 ms');
-  if (!Number.isInteger(rule.checksumStart) || rule.checksumStart < 0 || rule.checksumStart >= rule.maxLength) throw new Error('校验起点无效');
+  if (!['fixed', 'headerLength', 'headerFooter', 'delimiter', 'gap'].includes(rule.mode)) throw new Error(uiText("拆帧方式无效", "The frame is not valid."));
+  if (!['none', 'sum8', 'xor8', 'crc16Modbus'].includes(rule.checksum)) throw new Error(uiText("校验方式无效", "Validation invalid"));
+  if (!['little', 'big'].includes(rule.lengthEndian) || !['payload', 'total'].includes(rule.lengthMeaning)) throw new Error(uiText("长度字段设置无效", "Length field settings are invalid"));
+  if (!Array.isArray(rule.fields)) throw new Error(uiText("字段定义无效", "Field definition is invalid"));
+  if (!Number.isInteger(rule.maxLength) || rule.maxLength < 2 || rule.maxLength > 65536) throw new Error(uiText("最大帧长须为 2～65536 字节", "Maximum frame length shall be 2-65536 bytes"));
+  if (rule.mode === 'fixed' && (!Number.isInteger(rule.fixedLength) || rule.fixedLength < 1 || rule.fixedLength > rule.maxLength)) throw new Error(uiText("固定帧长无效", "Fixed frame length invalid"));
+  if (['headerLength', 'headerFooter'].includes(rule.mode) && parseHex(rule.header).length > rule.maxLength) throw new Error(uiText("帧头超过最大帧长", "The frame is longer than the maximum frame."));
+  if (rule.mode === 'headerFooter' && parseHex(rule.footer).length > rule.maxLength) throw new Error(uiText("帧尾超过最大帧长", "The frame end exceeds the maximum frame length"));
+  if (rule.mode === 'delimiter' && parseHex(rule.delimiter).length > rule.maxLength) throw new Error(uiText("结束符超过最大帧长", "Ender greater than maximum frame"));
+  if (rule.mode === 'headerLength' && (!Number.isInteger(rule.lengthOffset) || rule.lengthOffset < 0 || ![1, 2, 4].includes(rule.lengthWidth) || rule.lengthOffset + rule.lengthWidth > rule.maxLength)) throw new Error(uiText("长度字段设置无效", "Length field settings are invalid"));
+  if (rule.mode === 'gap' && (!Number.isFinite(rule.gapMs) || rule.gapMs <= 0)) throw new Error(uiText("间隔须大于 0 ms", "The interval must be greater than 0 ms"));
+  if (!Number.isInteger(rule.checksumStart) || rule.checksumStart < 0 || rule.checksumStart >= rule.maxLength) throw new Error(uiText("校验起点无效", "Validation starting point invalid"));
   for (const field of rule.fields) {
     if (typeof field.name !== 'string' || !field.name.trim() || !['u8','s8','u16','s16','u32','s32','f32','f64','ascii','hex'].includes(field.type) ||
-      !['little','big'].includes(field.endian) || !Number.isInteger(field.offset) || field.offset < 0 || !Number.isInteger(field.length) || field.length <= 0 || !Number.isFinite(field.scale)) throw new Error('字段名称、类型、偏移、长度或比例无效');
+      !['little','big'].includes(field.endian) || !Number.isInteger(field.offset) || field.offset < 0 || !Number.isInteger(field.length) || field.length <= 0 || !Number.isFinite(field.scale)) throw new Error(uiText("字段名称、类型、偏移、长度或比例无效", "Invalid field name, type, offset, length or proportion"));
   }
 }
 

@@ -1,5 +1,6 @@
 //! Read only the model directory explicitly selected by the user. A browser
 //! FileList cannot discover siblings of a selected aircraft XML.
+use crate::dialog_language::DialogLanguage;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -123,7 +124,7 @@ fn collect_xml(root: &Path, directory: &Path, files: &mut Vec<ImportXml>, bytes:
 }
 
 #[cfg(target_os = "linux")]
-pub async fn pick_model(window: tauri::WebviewWindow, directory: bool, initial_directory: Option<String>) -> Result<Option<ModelImport>, String> {
+pub async fn pick_model(window: tauri::WebviewWindow, directory: bool, initial_directory: Option<String>, language: DialogLanguage) -> Result<Option<ModelImport>, String> {
     use gtk::prelude::*;
     let (sender, receiver) = tokio::sync::oneshot::channel::<Result<Option<PathBuf>, String>>();
     let parent = window.clone();
@@ -132,10 +133,10 @@ pub async fn pick_model(window: tauri::WebviewWindow, directory: bool, initial_d
             let result = async {
                 let parent = parent.gtk_window().map_err(|e| e.to_string())?;
                 let dialog = gtk::FileChooserNative::new(
-                    Some(if directory { "选择模型目录（扫描全部 XML）" } else { "选择主模型 XML（自动关联同目录 XML）" }),
+                    Some(if directory { language.text("选择模型目录（扫描全部 XML）", "Select model folder (scan all XML files)") } else { language.text("选择主模型 XML（自动关联同目录 XML）", "Select main model XML (include related XML files)") }),
                     Some(&parent),
                     if directory { gtk::FileChooserAction::SelectFolder } else { gtk::FileChooserAction::Open },
-                    Some("扫描并确认"), Some("取消"),
+                    Some(language.text("扫描并确认", "Scan and Review")), Some(language.text("取消", "Cancel")),
                 );
                 dialog.set_modal(true);
                 // A removed or inaccessible previous directory should leave
@@ -145,7 +146,7 @@ pub async fn pick_model(window: tauri::WebviewWindow, directory: bool, initial_d
                 }
                 if !directory {
                     let filter = gtk::FileFilter::new();
-                    filter.set_name(Some("XML 模型文件"));
+                    filter.set_name(Some(language.text("XML 模型文件", "XML model files")));
                     // GLib patterns support * and ?, not shell [] ranges.
                     for pattern in ["*.xml", "*.XML", "*.Xml", "*.xMl", "*.xmL", "*.XMl", "*.XmL", "*.xML"] {
                         filter.add_pattern(pattern);

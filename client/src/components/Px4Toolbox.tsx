@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent } from 'react';
+import { getLanguage, uiText, useLanguage } from '../i18n';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Px4Connection } from '../px4/connection';
 import { metadataLabel, parseMetadata, type MetadataCatalog } from '../px4/metadata';
@@ -26,16 +27,66 @@ import { usePx4Router } from '../px4/router';
 import { createPx4VoiceParameterHandler, registerPx4VoiceParameterOwner } from '../px4/voiceParameters';
 import './Px4Toolbox.css';
 
+type ToolboxBounds = { left: number; top: number; width: number; height: number };
+type ToolboxGesture = {
+  mode: 'move' | 'resize';
+  pointerId: number;
+  x: number;
+  y: number;
+  scale: number;
+  bounds: ToolboxBounds;
+};
+
 type LibraryItem = { path: string; name: string; size: number; source: 'downloaded' | 'local'; stamp?: string };
-const EMPTY_CHANNEL: TerminalChannel = { write: async () => { throw Error('请先连接飞控'); }, subscribe: () => () => {} };
+const EMPTY_CHANNEL: TerminalChannel = { write: async () => { throw Error(uiText("请先连接飞控", "Connect a flight controller first.")); }, subscribe: () => () => {} };
 function stored<T>(key: string, fallback: T): T { try { const value = JSON.parse(localStorage.getItem(key) || 'null'); return value ?? fallback; } catch { return fallback; } }
 function save(key: string, value: unknown) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* A full preferences store does not stop device operations. */ } }
 const bytes = (n: number) => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1)+' KiB' : (n/1048576).toFixed(1)+' MiB';
-const logTime = (n: number) => n ? new Date(n*1000).toLocaleString('zh-CN', { hour12: false }) : '时间未知';
+const logTime = (n: number) => n ? new Date(n*1000).toLocaleString(uiText('zh-CN', 'en-US'), { hour12: false }) : uiText("时间未知", "Unknown Time");
 const valueText = (p: Parameter) => p.type === 9 ? String(Number(p.value.toPrecision(7))) : String(p.value);
 const typeText: Record<number,string> = { 1:'UINT8',2:'INT8',3:'UINT16',4:'INT16',5:'UINT32',6:'INT32',9:'FLOAT' };
 
 export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpenVoice, nativeWindow = false, windowControls, onWindowDrag, onWindowMaximize }: { onClose: () => void; visible?: boolean; onShowScene?: () => void; onOpenVoice?: () => void; nativeWindow?: boolean; windowControls?:ReactNode; onWindowDrag?:(event:PointerEvent<HTMLElement>)=>void; onWindowMaximize?:()=>void }) {
+  const panelRef = useRef<HTMLElement>(null);
+  const gesture = useRef<ToolboxGesture | null>(null);
+  const [bounds, setBounds] = useState<ToolboxBounds | null>(null);
+
+  const beginGesture = (event: PointerEvent<HTMLElement>, mode: ToolboxGesture['mode']) => {
+    if (event.button !== 0 || gesture.current) return;
+    if (mode === 'move' && (event.target as Element).closest('button,input,select,textarea,a')) return;
+    const panel = panelRef.current;
+    const viewport = panel?.parentElement;
+    if (!panel || !viewport?.clientWidth) return;
+
+    const rect = panel.getBoundingClientRect();
+    const area = viewport.getBoundingClientRect();
+    const scale = area.width / viewport.clientWidth;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    gesture.current = {
+      mode, scale, pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+      bounds: { left: (rect.left - area.left) / scale, top: (rect.top - area.top) / scale,
+        width: rect.width / scale, height: rect.height / scale },
+    };
+  };
+
+  const updateGesture = (event: PointerEvent<HTMLElement>) => {
+    const start = gesture.current;
+    const viewport = panelRef.current?.parentElement;
+    if (!start || start.pointerId !== event.pointerId || !viewport) return;
+    const dx = (event.clientX - start.x) / start.scale;
+    const dy = (event.clientY - start.y) / start.scale;
+    const { left, top, width, height } = start.bounds;
+    setBounds(start.mode === 'move'
+      ? { left: left + dx, top: top + dy, width, height }
+      : { left, top, width: Math.min(width + dx, viewport.clientWidth - left),
+        height: Math.min(height + dy, viewport.clientHeight - top) });
+  };
+
+  const endGesture = (event: PointerEvent<HTMLElement>) => {
+    if (gesture.current?.pointerId === event.pointerId) gesture.current = null;
+  };
+
   const nodes = useFlowStore(s => s.nodes), selectedInstance = useSignalMonitorStore(s => s.instance);
   const sourceSwitching = useFlightTestStore(s=>s.rcSourceSwitching);
   const testRunning = useFlightTestStore(sessionIsActive), runInstance = useFlightTestStore(s => s.runInstance);
@@ -43,17 +94,19 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
   const instance = (testRunning||sourceSwitching) && runInstance !== null ? String(runInstance).padStart(2, '0') : selectedInstance;
   const router = usePx4Router();
   const routeConfig = router.snapshot?.state==='running' ? router.snapshot.active_config : router.snapshot?.config;
-  const sources = useMemo(() => simulatorPx4Sources(nodes, routeConfig, router.snapshot?.state !== 'stopped'), [nodes,JSON.stringify(routeConfig),router.snapshot?.state]);
+  const { language } = useLanguage();
+  const sources = useMemo(() => simulatorPx4Sources(nodes, routeConfig, router.snapshot?.state !== 'stopped'), [nodes,JSON.stringify(routeConfig),router.snapshot?.state,language]);
   const [sourceKey, setSourceKey] = useState('');
   const source = selectSimulatorPx4Source(sources, sourceKey);
   const routerReady=!!router.snapshot||!!router.error;
-  const nextSourceIdentity = JSON.stringify([routerReady,router.snapshot?.simulator,source.service ? 'service' : instance,source]);
+  const nextSourceIdentity = JSON.stringify([routerReady, router.snapshot?.simulator, source.service ? 'service' : instance,
+    source.key, source.id, source.port, source.enabled, source.bidirectional, source.fingerprint]);
   const sourceLease = useRef(nextSourceIdentity);
   // Selecting another aircraft only changes the view during a run. Rebuilding
   // this transport would close the native runner's pinned session.
   if (!testRunning&&!sourceSwitching) sourceLease.current = nextSourceIdentity;
   const sourceIdentity = sourceLease.current;
-  const [sourceState, setSourceState] = useState('等待仿真机数据');
+  const [sourceState, setSourceState] = useState<() => string>(() => () => uiText("等待仿真机数据", "Waiting for simulator data"));
   const [tab, setTab] = useState<'parameters'|'logs'|'messages'|'nsh'|'forwarding'|'testing'|'identification'|'sitl'|'firmware'>('parameters');
   const [firmwareOpened, setFirmwareOpened] = useState(false), [firmwareBusy, setFirmwareBusy] = useState(false);
   const firmwareBusyRef = useRef(false);
@@ -67,19 +120,19 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
   const mounted = useRef(true), linkRef = useRef<Px4Connection | null>(null), shellRef = useRef<Px4Shell | null>(null);
   const metadataAbort = useRef<AbortController>(), operation = useRef<AbortController>();
   const beforeTestRun = useCallback(async () => {
-    if (firmwareBusyRef.current) throw Error('PX4 固件升级进行中');
-    if (operation.current && !operation.current.signal.aborted) throw Error('其他飞控操作进行中');
+    if (firmwareBusyRef.current) throw Error(uiText("PX4 固件升级进行中", "PX4 Solidware Upgrading under way"));
+    if (operation.current && !operation.current.signal.aborted) throw Error(uiText("其他飞控操作进行中", "Other flying operations are in progress"));
     metadataAbort.current?.abort(); await shellRef.current?.close();
   }, []);
   const beforeFirmwareOperation = useCallback(async () => {
     const current=useFlightTestStore.getState();
-    if(sessionIsActive(current)||current.rcSourceSwitching||(operation.current&&!operation.current.signal.aborted))throw Error('其他飞控操作进行中，请等待完成');
+    if(sessionIsActive(current)||current.rcSourceSwitching||(operation.current&&!operation.current.signal.aborted))throw Error(uiText("其他飞控操作进行中，请等待完成", "Other flight operations in progress, please wait for completion."));
     firmwareBusyChanged(true); metadataAbort.current?.abort(); await shellRef.current?.close();
   }, [firmwareBusyChanged]);
   const rebootOperation = useRef(false);
   const softwareFirmwareReboot = async (target: FirmwareUsbTarget) => {
     const connection = linkRef.current, terminal = shellRef.current;
-    if (!source.bidirectional || !connection || !terminal) throw Error('请先连接双向 PX4 工具箱');
+    if (!source.bidirectional || !connection || !terminal) throw Error(uiText("请先连接双向 PX4 工具箱", "Please connect to the PX4 toolbox in both directions first."));
     const abort = new AbortController();
     operation.current = abort;
     rebootOperation.current = true;
@@ -116,19 +169,19 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
   const relayNeedsIdentity = !!logDownloadHost && (link?.armed !== false || !link?.uid || link.uid === '0');
   const simulationStateKnown = alive && typeof link?.hilEnabled === 'boolean' && typeof link?.armed === 'boolean';
   const controllerRestarting = busy === 'simulation' || busy === 'reboot';
-  const controllerUnavailable = controllerRestarting ? controllerProgress || '正在重启飞控…'
-    : !source.enabled ? '转发服务未启动，请在“转发设置”中启动服务'
-    : !alive ? '等待飞控心跳，请检查飞控连接与转发服务'
-    : !source.bidirectional ? '当前转发链路为单向，无法发送切换指令'
-    : typeof link?.armed !== 'boolean' ? '正在读取飞控解锁状态…'
-    : link?.armed ? '飞控已解锁，请先上锁后操作'
-    : busy ? '其他飞控操作进行中，请等待完成或取消后操作'
+  const controllerUnavailable = controllerRestarting ? controllerProgress || uiText("正在重启飞控…", "Restarting flight controller…")
+    : !source.enabled ? uiText("转发服务未启动，请在“转发设置”中启动服务", "Start the router in Forwarding Settings.")
+    : !alive ? uiText("等待飞控心跳，请检查飞控连接与转发服务", "Waiting for a flight controller heartbeat. Check the connection and router.")
+    : !source.bidirectional ? uiText("当前转发链路为单向，无法发送切换指令", "The router link is one-way and cannot send a mode switch command.")
+    : typeof link?.armed !== 'boolean' ? uiText("正在读取飞控解锁状态…", "Reading arming state…")
+    : link?.armed ? uiText("飞控已解锁，请先上锁后操作", "Disarm the flight controller before continuing.")
+    : busy ? uiText("其他飞控操作进行中，请等待完成或取消后操作", "Complete or cancel the current flight controller operation first.")
     : '';
-  const simulationUnavailable = controllerUnavailable || (!simulationStateKnown ? '正在读取飞控模式和解锁状态…' : '');
-  const simulationButtonLabel = busy === 'simulation' ? '正在切换…' : !simulationStateKnown ? '等待飞控状态' : link?.hilEnabled ? '退出仿真' : '进入仿真';
+  const simulationUnavailable = controllerUnavailable || (!simulationStateKnown ? uiText("正在读取飞控模式和解锁状态…", "Reading the flight mode and arming state…") : '');
+  const simulationButtonLabel = busy === 'simulation' ? uiText("正在切换…", "Switching…") : !simulationStateKnown ? uiText("等待飞控状态", "Waiting for flight controller status") : link?.hilEnabled ? uiText("退出仿真", "Exit Simulation") : uiText("进入仿真", "Enter Simulation");
   useEffect(() => {
     mounted.current = true; const abort = new AbortController();
-    void fetch('/px4/PX4ParameterFactMetaData.json', { signal: abort.signal }).then(r => { if (!r.ok) throw Error('内置参数库读取失败'); return r.text(); }).then(text => {
+    void fetch('/px4/PX4ParameterFactMetaData.json', { signal: abort.signal }).then(r => { if (!r.ok) throw Error(uiText("内置参数库读取失败", "Inline parameter library reading failed")); return r.text(); }).then(text => {
       const fallback = parseMetadata(text, { kind:'bundled', label:'QGC / PX4ParameterFactMetaData.json', matched:false }); bundled.current = fallback;
       if (mounted.current) setCatalog(current => current || fallback);
     }).catch(e => { if (!abort.signal.aborted && mounted.current) setMetadataError(String(e)); });
@@ -142,7 +195,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
   const loadMetadata = async (connection: Px4Connection) => {
     metadataAbort.current?.abort(); const abort = new AbortController(); metadataAbort.current = abort; setMetadataBusy(true); setMetadataError('');
     try { const metadata = await loadVehicleMetadata(connection, abort.signal); if (mounted.current && linkRef.current === connection && !abort.signal.aborted) setCatalog(metadata); }
-    catch (e) { if (mounted.current && !abort.signal.aborted && linkRef.current === connection) setMetadataError(`飞控元数据未取得，使用参考库：${String(e)}`); }
+    catch (e) { if (mounted.current && !abort.signal.aborted && linkRef.current === connection) setMetadataError(uiText("飞控元数据未取得，使用参考库：{0}", "Flight control metadata not obtained, using reference library: {0}", String(e))); }
     finally { if (mounted.current && metadataAbort.current === abort) setMetadataBusy(false); }
   };
   useEffect(() => {
@@ -155,8 +208,8 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
       // Recreate incompatible instances instead of leaving the mode action disabled forever.
       const compatible = owned instanceof Px4Connection && (!owned.lastHeartbeat || typeof owned.heartbeatMode === 'number');
       if (owned?.connected && compatible && (!owned.lastHeartbeat || Date.now()-owned.lastHeartbeat<5000)) return;
-      if (!source.enabled) { setSourceState('仿真机 MAVLink 转发已关闭'); return; }
-      if (!Number.isInteger(source.port) || source.port<1 || source.port>65535) { setSourceState('MAVLink 转发端口无效'); return; }
+      if (!source.enabled) { setSourceState(() => () => uiText("仿真机 MAVLink 转发已关闭", "Simulator MAVLink forwarding is off.")); return; }
+      if (!Number.isInteger(source.port) || source.port<1 || source.port>65535) { setSourceState(() => () => uiText("MAVLink 转发端口无效", "Invalid MAVLink forwarding port.")); return; }
       opening = true;
       try {
         unsubscribeMessages?.(); px4Messages.resetAssembly();
@@ -176,11 +229,11 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
         };
         connection.onError = terminal.onError = e=>{if(!disposed&&mounted.current&&!rebootOperation.current)setError(e);};
         terminal.onChange = ()=>{if(!disposed&&mounted.current)refresh(v=>v+1);};
-        setSourceState('自动接收仿真机转发数据');
+        setSourceState(() => () => uiText("自动接收仿真机转发数据", "Listening for forwarded simulator data"));
         await connection.open({network:{mode:'udp',host:'',port:source.port,localHost:'0.0.0.0',localPort:source.port}});
         if (disposed) {await connection.close();return;}
-        setSourceState('仿真机转发通道已就绪'); refresh(v=>v+1);
-      } catch(e) { if(!disposed&&mounted.current)setSourceState(simulatorPx4AttachError(source.port, e)); }
+        setSourceState(() => () => uiText("仿真机转发通道已就绪", "Simulator forwarding link ready")); refresh(v=>v+1);
+      } catch(e) { if(!disposed&&mounted.current)setSourceState(() => () => simulatorPx4AttachError(source.port, e)); }
       finally { opening=false; }
     };
     void attach(); const timer=setInterval(()=>void attach(),2500);
@@ -191,10 +244,10 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
   },[visible,tab,alive,shell,source.bidirectional,testRunning,sourceSwitching,firmwareBusy]);
   const runExclusive = useCallback(async <T,>(kind: string, task: (signal: AbortSignal) => Promise<T>) => {
     if (firmwareBusyRef.current || sessionIsActive(useFlightTestStore.getState()) || (operation.current && !operation.current.signal.aborted))
-      throw Error('其他飞控操作进行中，请等待完成');
+      throw Error(uiText("其他飞控操作进行中，请等待完成", "Other flight operations in progress, please wait for completion."));
     const abort = new AbortController(); operation.current = abort; setBusy(kind); setError(''); setMessage('');
     try { return await task(abort.signal); } catch (e) {
-      if (mounted.current) { if (abort.signal.aborted) setMessage('操作已取消'); else setError(String(e)); }
+      if (mounted.current) { if (abort.signal.aborted) setMessage(uiText("操作已取消", "Operation cancelled")); else setError(String(e)); }
       throw e;
     }
     finally { if (operation.current === abort) { operation.current = undefined; if (mounted.current) setBusy(''); } }
@@ -217,13 +270,13 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
       : [...values, parameter]);
   })), [runExclusive]);
   useEffect(()=>registerNshOwner(async request=>{
-    if(firmwareBusyRef.current)throw Error('PX4 固件升级进行中，未发送 NSH 命令');
+    if(firmwareBusyRef.current)throw Error(uiText("PX4 固件升级进行中，未发送 NSH 命令", "PX4 Solidware Upgrading, not sending NSH commands"));
     const valid=validateNshRequest(request),current=useFlightTestStore.getState();
-    if(sessionIsActive(current)||current.rcSourceSwitching)throw Error('仿真测试或遥控器来源切换中，未发送 NSH 命令');
-    if(operation.current&&!operation.current.signal.aborted)throw Error('其他飞控操作进行中，未发送 NSH 命令');
+    if(sessionIsActive(current)||current.rcSourceSwitching)throw Error(uiText("仿真测试或遥控器来源切换中，未发送 NSH 命令", "Simulation test or remote control source switching, NSH command not sent"));
+    if(operation.current&&!operation.current.signal.aborted)throw Error(uiText("其他飞控操作进行中，未发送 NSH 命令", "Other flight operations are ongoing, NSH command not sent"));
     const connection=linkRef.current,terminal=shellRef.current;
-    if(!connection?.alive||!terminal||!source.bidirectional)throw Error('请先连接双向 PX4 工具箱并等待新鲜心跳');
-    if(connection.armed!==false)throw Error('MCP NSH 需要确认飞控未解锁，未发送命令');
+    if(!connection?.alive||!terminal||!source.bidirectional)throw Error(uiText("请先连接双向 PX4 工具箱并等待新鲜心跳", "Please connect to the PX4 toolbox and wait for a fresh heartbeat"));
+    if(connection.armed!==false)throw Error(uiText("MCP NSH 需要确认飞控未解锁，未发送命令", "MCP NSH needs to confirm flight unlocked, no command sent"));
     const bootloaderReboot = valid.command === 'reboot -b';
     const abort=new AbortController();operation.current=abort;metadataAbort.current?.abort();setBusy('mcp-nsh');setError('');setMessage('');
     const identity = {target:{...connection.target},sessionId:connection.transport.sessionId!};
@@ -241,7 +294,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
       }
       setTab('nsh');
       const result=await terminal.runCommand(valid.command,valid.timeoutMs,abort.signal);
-      if(linkRef.current!==connection||!connection.alive)throw Error('NSH 执行期间飞控连接已变化，结果不作为当前连接确认');
+      if(linkRef.current!==connection||!connection.alive)throw Error(uiText("NSH 执行期间飞控连接已变化，结果不作为当前连接确认", "The flight connection was changed during NSH execution and the result is not confirmed as current connection"));
       return {...result,...identity};
     } catch(e){if(mounted.current)setError(String(e));throw e;}
     finally{if(operation.current===abort){rebootOperation.current=false;operation.current=undefined;if(mounted.current)setBusy('');}}
@@ -272,11 +325,11 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     });
   };
   const readAll = () => { const current = linkRef.current; if (!current?.alive) return; setParameterComplete(false); setParameters([]); setExpected(null);
-    void run('parameters', async signal => { await readParameters(current, (p,n) => { if (mounted.current && !signal.aborted && linkRef.current===current) { setParameters(p); setExpected(n); } }, signal); if (mounted.current && !signal.aborted && linkRef.current===current) { setParameterComplete(true); setMessage('参数读取完成'); } }); };
+    void run('parameters', async signal => { await readParameters(current, (p,n) => { if (mounted.current && !signal.aborted && linkRef.current===current) { setParameters(p); setExpected(n); } }, signal); if (mounted.current && !signal.aborted && linkRef.current===current) { setParameterComplete(true); setMessage(uiText("参数读取完成", "Parameter Read Complete")); } }); };
   const refreshLogs = () => { const current = linkRef.current; if (!current?.alive) return; setLogs([]); setLogExpected(null); setSelectedLogs([]);
-    void run('logs', async signal => { await readLogs(current, (l,n) => { if (mounted.current && !signal.aborted && linkRef.current===current) { setLogs(l); setLogExpected(n); } }, signal); if (mounted.current && !signal.aborted && linkRef.current===current) setMessage('日志列表读取完成'); }); };
+    void run('logs', async signal => { await readLogs(current, (l,n) => { if (mounted.current && !signal.aborted && linkRef.current===current) { setLogs(l); setLogExpected(n); } }, signal); if (mounted.current && !signal.aborted && linkRef.current===current) setMessage(uiText("日志列表读取完成", "Log List Read Finished")); }); };
   const importMetadata = async () => {
-    try { const result = await invoke<{ name:string; text:string } | null>('px4_metadata_pick'); if (!result || !mounted.current) return;
+    try { const result = await invoke<{ name:string; text:string } | null>('px4_metadata_pick', { language: getLanguage() }); if (!result || !mounted.current) return;
       const metadata = parseMetadata(result.text, { kind:'import', label:result.name, matched:false }); metadataAbort.current?.abort(); setMetadataBusy(false); setMetadataError(''); setCatalog(metadata);
     } catch (e) { setError(String(e)); }
   };
@@ -306,17 +359,17 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
       const actual = await writeParameter(current, parameter, value, signal, confirmed => {
         if (mounted.current && linkRef.current === current && !signal.aborted) setParameters(values => values.map(p => p.name === confirmed.name ? confirmed : p));
       });
-      if (mounted.current && linkRef.current === current && !signal.aborted) setMessage(`${actual.name} 已写入并回读确认：${valueText(actual)}${parameter.meta?.rebootRequired ? '；需重启飞控后生效' : ''}`);
+      if (mounted.current && linkRef.current === current && !signal.aborted) setMessage(uiText("{0} 已写入并回读确认：{1}{2}", "{0} written and read back: {1} {2}", actual.name, valueText(actual), parameter.meta?.rebootRequired ? uiText("；需重启飞控后生效", ";effective once rebooted") : ''));
     });
   };
-  const groupTitle = search.trim() ? '全局搜索结果' : group==='all'?'全部参数':group==='favorites'?'收藏参数':groups.find(g => g.key===group)?.name||'参数分组';
+  const groupTitle = search.trim() ? uiText("全局搜索结果", "Global search results") : group==='all'?uiText("全部参数", "All Parameters"):group==='favorites'?uiText("收藏参数", "Favorite Parameters"):groups.find(g => g.key===group)?.name||uiText("参数分组", "Parameter Groups");
   const exportParameters = async () => {
     if (!filtered.length) return;
     try { const current = linkRef.current; const text = `# PX4 parameters\n# ${parameterComplete?'Complete read':'Partial read'}; source SYS ${current?.target.system ?? 0} / COMP ${current?.target.component ?? 0}\n# MAV ID\tCOMPONENT ID\tPARAM NAME\tVALUE\tTYPE\n`+filtered.map(p => `${current?.target.system??0}\t${current?.target.component??0}\t${p.name}\t${p.value}\t${p.type}`).join('\n')+'\n';
-      const path = await invoke<string|null>('px4_parameters_save', { text }); if (path) setMessage('已导出：'+path);
+      const path = await invoke<string|null>('px4_parameters_save', { text, language: getLanguage() }); if (path) setMessage(uiText("已导出：", "Exported:")+path);
     } catch (e) { setError(String(e)); }
   };
-  const addGroup = () => { const name = newGroup.trim(); if (!name || name === '__proto__') return; if (Object.prototype.hasOwnProperty.call(custom,name)) { setError('分组名称已存在'); return; }
+  const addGroup = () => { const name = newGroup.trim(); if (!name || name === '__proto__') return; if (Object.prototype.hasOwnProperty.call(custom,name)) { setError(uiText("分组名称已存在", "Group name already exists")); return; }
     setCustom(c => ({ ...c,[name]:[] })); setMode('custom'); setGroup(name); setAssignGroup(name); setAddingGroup(false); setNewGroup(''); };
   const deviceKey = link?.uid && link.uid !== '0' ? link.uid : `${source.service?'service':instance}:${source.id}:${source.port}:${link?.target.system??0}:${link?.target.component??0}`;
   const stamp = (log: LogEntry) => [deviceKey,log.id,log.time,log.size].join(':');
@@ -326,7 +379,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     setLibrary(items => [item,...items.filter(i => i.path!==s.path)].slice(0,64)); setSummary(s); setSelectedLog('local:'+s.path); setDetailTab('overview');
   };
   const runAllocatorAb = (height: number) => {
-    if (operation.current || firmwareBusyRef.current) throw Error('其他飞控操作正在进行');
+    if (operation.current || firmwareBusyRef.current) throw Error(uiText("其他飞控操作正在进行", "Other flying operations are under way."));
     metadataAbort.current?.abort();
     return startAllocatorAb(height, {
       getLink: () => linkRef.current,
@@ -341,7 +394,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     catch (e) { if (mounted.current && generation === summaryGeneration.current) setError(String(e)); }
     finally { if (mounted.current && generation === summaryGeneration.current) setSummaryBusy(false); }
   };
-  const openLog = async () => { try { const s = await invoke<UlogSummary|null>('px4_log_pick'); if (s && mounted.current) { summaryGeneration.current++; addLibrary(s,'local'); setLogSource('local'); } } catch (e) { setError(String(e)); } };
+  const openLog = async () => { try { const s = await invoke<UlogSummary|null>('px4_log_pick', { language: getLanguage() }); if (s && mounted.current) { summaryGeneration.current++; addLibrary(s,'local'); setLogSource('local'); } } catch (e) { setError(String(e)); } };
   const trackDownload = (log: LogEntry, index: number, count: number, simulator?: string) => {
     let phase: LogDownloadPhase = simulator ? 'staging' : 'direct';
     let received = 0;
@@ -365,29 +418,29 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
       for (let i=0;i<queue.length;i++) { const l=queue[i];
         const progress = trackDownload(l, i+1, queue.length, logDownloadHost);
         const s = await downloadLog(current,l,signal,progress,undefined,logDownloadHost);
-        if (s && mounted.current && !signal.aborted && linkRef.current===current) { summaryGeneration.current++; addLibrary(s,'downloaded',l); setSelectedLogs(ids => ids.filter(id => id!==l.id)); setMessage('日志已保存：'+s.path); }
+        if (s && mounted.current && !signal.aborted && linkRef.current===current) { summaryGeneration.current++; addLibrary(s,'downloaded',l); setSelectedLogs(ids => ids.filter(id => id!==l.id)); setMessage(uiText("日志已保存：", "Log saved:")+s.path); }
       }
     }); };
   useEffect(()=>registerLogOwner(async request=>{
     const valid=validateLogRequest(request);
     if(valid.action==='cancel'){
-      const active=mcpDownload.current;if(!active||active.id!==valid.jobId)throw Error('当前工具箱没有该下载任务');
+      const active=mcpDownload.current;if(!active||active.id!==valid.jobId)throw Error(uiText("当前工具箱没有该下载任务", "No current download task in the current toolbox"));
       active.abort.abort();await active.done;return {jobId:valid.jobId,cancelRequested:true};
     }
     const state=useFlightTestStore.getState(),connection=linkRef.current;
-    if(firmwareBusyRef.current||sessionIsActive(state)||state.rcSourceSwitching||(operation.current&&!operation.current.signal.aborted))throw Error('其他飞控操作正在进行，未读取日志');
-    if(!connection?.alive||!source.bidirectional||connection.armed!==false)throw Error('读取日志需要新鲜、上锁的双向飞控连接');
+    if(firmwareBusyRef.current||sessionIsActive(state)||state.rcSourceSwitching||(operation.current&&!operation.current.signal.aborted))throw Error(uiText("其他飞控操作正在进行，未读取日志", "Other flight control operations are ongoing, no logs read"));
+    if(!connection?.alive||!source.bidirectional||connection.armed!==false)throw Error(uiText("读取日志需要新鲜、上锁的双向飞控连接", "Reading the log requires a fresh, locked two-way flight connection"));
     const abort=new AbortController();operation.current=abort;metadataAbort.current?.abort();setBusy(valid.action==='list'?'mcp-logs':'download');setTab('logs');setLogSource('onboard');setError('');
     const release=()=>{if(operation.current===abort){operation.current=undefined;if(mounted.current){setBusy('');setDownloadProgress(undefined);}}};
     try{
       await shellRef.current?.close();
       const entries=await readLogs(connection,(items,total)=>{if(mounted.current){setLogs(items);setLogExpected(total);}},abort.signal);
-      if(linkRef.current!==connection||!connection.alive||connection.armed!==false)throw Error('日志连接或解锁状态已变化，未开始下载');
+      if(linkRef.current!==connection||!connection.alive||connection.armed!==false)throw Error(uiText("日志连接或解锁状态已变化，未开始下载", "Log connection or unlock status changed, not started downloading"));
       const identity={sessionId:connection.transport.sessionId,target:{...connection.target},hardwareUid:connection.uid};
       if(valid.action==='list'){release();return {...identity,logs:entries};}
-      if(!connection.uid)throw Error('尚未识别飞控 UID，未开始日志下载');
+      if(!connection.uid)throw Error(uiText("尚未识别飞控 UID，未开始日志下载", "No flight control recognized UID, no log download started"));
       const log=entries.find(l=>l.id===valid.id);
-      if(!log||log.size!==valid.expectedSize||log.time!==valid.expectedTime)throw Error('机载日志列表已变化，请重新读取列表后选择');
+      if(!log||log.size!==valid.expectedSize||log.time!==valid.expectedTime)throw Error(uiText("机载日志列表已变化，请重新读取列表后选择", "The list of onboard logs has changed. Please reread the list and choose"));
       const progress = trackDownload(log, 1, 1, logDownloadHost);
       let readyResolve!:(v:unknown)=>void,readyReject!:(e:unknown)=>void;
       const ready=new Promise<unknown>((resolve,reject)=>{readyResolve=resolve;readyReject=reject;});
@@ -396,8 +449,8 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
       active.done=(async()=>{
         try{
           const result=await downloadLog(connection,log,abort.signal,progress,{onBegin:id=>{active.id=id;readyResolve({...identity,jobId:id,status:'downloading',log});}},logDownloadHost);
-          if(result&&mounted.current){addLibrary(result,'downloaded',log);setMessage('日志已保存：'+result.path);}
-        }catch(e){readyReject(e);if(mounted.current){if(abort.signal.aborted)setMessage('日志下载已取消');else setError(String(e));}}
+          if(result&&mounted.current){addLibrary(result,'downloaded',log);setMessage(uiText("日志已保存：", "Log saved:")+result.path);}
+        }catch(e){readyReject(e);if(mounted.current){if(abort.signal.aborted)setMessage(uiText("日志下载已取消", "Log download canceled"));else setError(String(e));}}
         finally{stopOnArm();if(mcpDownload.current===active)mcpDownload.current=undefined;release();}
       })();
       return await ready;
@@ -409,75 +462,80 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
   const visibleRemote = logs.filter(l => (`${l.id} ${logTime(l.time)}`).includes(logSearch.trim()));
   const visibleLocal = library.filter(l => l.source===logSource && l.name.toLowerCase().includes(logSearch.toLowerCase()));
   const selectedRemote = selectedLog.startsWith('remote:') ? logs.find(l => l.id===Number(selectedLog.slice(7))) : undefined;
-  return <div className={'px4-toolbox-overlay'+(nativeWindow?' px4-native-window':'')} hidden={!visible} role="dialog" aria-modal="false" aria-label="PX4 工具箱" onKeyDown={e=>e.stopPropagation()}>
-    <section className={'px4-toolbox'+(tab==='testing'?' px4-testing':'')+(tab==='testing'&&testFocus?' px4-test-focus':'')}>
-      <header className="px4-toolbox-head" onPointerDown={onWindowDrag} onDoubleClick={event=>{if(!(event.target as HTMLElement).closest('button,input,select'))onWindowMaximize?.();}}><div><h2>PX4 工具箱</h2><small>实例 {instance}{link?.target.system?' · SYS '+link.target.system:''} · {alive?'PX4 在线':'等待 PX4'}{link?.hilEnabled?' · HIL':''}</small></div><div className="px4-window-actions"><button type="button" aria-expanded={connectionOpen} onClick={()=>setConnectionOpen(v=>!v)}>连接与仿真</button>{onOpenVoice&&<button type="button" aria-label="PX4 参数语音操作" onClick={onOpenVoice}>语音</button>}<div className="px4-title-controls">{windowControls||<button type="button" aria-label="关闭 PX4 工具箱" title="隐藏工具箱，测试继续运行" onClick={onClose}>×</button>}</div></div></header>
-      <div className="px4-connectbar" hidden={tab==='sitl'||tab==='firmware'||(tab==='testing'||tab==='identification')&&!connectionOpen}><span className={'px4-status '+(alive?'connected':'')}>{alive?'● 仿真机 PX4 数据在线':'◌ 等待仿真机 PX4 数据'}</span><span className="px4-muted">{source.service?'常驻服务':'实例 '+instance}{link?.target.system?' · SYS '+link.target.system+' / COMP '+link.target.component:''}{link?.version?' · PX4 '+link.version:''}</span><span className="px4-endpoint">{source.name} · {sourceState}</span>{sources.length>1&&<select disabled={!!busy} aria-label="仿真机转发来源" value={source.key} onChange={e=>setSourceKey(e.target.value)}>{sources.map(s=><option key={s.key} value={s.key}>{s.name} · {s.id}</option>)}</select>}</div>
-      <div className="px4-simulationbar" aria-label="飞控仿真模式" hidden={tab==='sitl'||tab==='firmware'||(tab==='testing'||tab==='identification')&&!connectionOpen}>
-        <div><b>{!simulationStateKnown?'飞控模式待确认':link?.hilEnabled?'仿真模式 · HIL':'正常模式'}</b><small id="px4-simulation-hint" aria-live="polite">{simulationUnavailable || '切换模式后自动重启飞控'}</small></div>
-        <div><button type="button" className="px4-primary" disabled={!!simulationUnavailable} aria-describedby="px4-simulation-hint" aria-busy={busy==='simulation'} title={simulationUnavailable || '切换模式并重启飞控'} onClick={()=>{const current=linkRef.current;if(typeof current?.hilEnabled==='boolean')switchSimulation(!current.hilEnabled);}}>{simulationButtonLabel}</button><button type="button" aria-label="重启飞控" disabled={!!controllerUnavailable} aria-describedby="px4-simulation-hint" aria-busy={busy==='reboot'} title={controllerUnavailable || '重启当前连接的飞控'} onClick={restartFlightController}>{busy==='reboot'?'正在重启…':'重启飞控'}</button></div>
+  const panelStyle = bounds ? {
+    '--pt-left': `${bounds.left}px`, '--pt-top': `${bounds.top}px`,
+    '--pt-width': `${bounds.width}px`, '--pt-height': `${bounds.height}px`,
+  } as CSSProperties : undefined;
+  return <div className={'px4-toolbox-overlay'+(nativeWindow?' px4-native-window':' px4-floating-window')} hidden={!visible} role="dialog" aria-modal="false" aria-label={uiText("PX4 工具箱", "PX4 Toolbox")} onKeyDown={e=>e.stopPropagation()}>
+    <section ref={panelRef} style={panelStyle} className={'px4-toolbox'+(tab==='testing'?' px4-testing':'')+(tab==='testing'&&testFocus?' px4-test-focus':'')} onPointerMove={updateGesture} onLostPointerCapture={endGesture}>
+      <header className="px4-toolbox-head" onPointerDown={nativeWindow ? onWindowDrag : event => beginGesture(event, 'move')} onDoubleClick={event=>{if(!(event.target as HTMLElement).closest('button,input,select'))onWindowMaximize?.();}}><div><h2>{uiText("PX4 工具箱", "PX4 Toolbox")}</h2><small>{uiText("实例 ", "Instance ")}{instance}{link?.target.system?' · SYS '+link.target.system:''} · {alive?uiText("PX4 在线", "PX4 Online"):uiText("等待 PX4", "Waiting for PX4")}{link?.hilEnabled?' · HIL':''}</small></div><div className="px4-window-actions"><button type="button" aria-expanded={connectionOpen} onClick={()=>setConnectionOpen(v=>!v)}>{uiText("连接与仿真", "Connection & Simulation")}</button>{onOpenVoice&&<button type="button" aria-label={uiText("PX4 参数语音操作", "PX4 Parameter Voice Control")} onClick={onOpenVoice}>{uiText("语音", "Voice")}</button>}<div className="px4-title-controls">{windowControls||<button type="button" aria-label={uiText("关闭 PX4 工具箱", "Close PX4 Toolbox")} title={uiText("隐藏工具箱，测试继续运行", "Hide the toolbox while the test continues")} onClick={onClose}>×</button>}</div></div></header>
+      <div className="px4-connectbar" hidden={tab==='sitl'||tab==='firmware'||(tab==='testing'||tab==='identification')&&!connectionOpen}><span className={'px4-status '+(alive?'connected':'')}>{alive?uiText("● 仿真机 PX4 数据在线", "• Simulator PX4 data online"):uiText("◌ 等待仿真机 PX4 数据", "Waiting for simulator PX4 data")}</span><span className="px4-muted">{source.service?uiText("常驻服务", "Resident service"):uiText("实例 ", "Instance ")+instance}{link?.target.system?' · SYS '+link.target.system+' / COMP '+link.target.component:''}{link?.version?' · PX4 '+link.version:''}</span><span className="px4-endpoint">{source.name} · {sourceState()}</span>{sources.length>1&&<select disabled={!!busy} aria-label={uiText("仿真机转发来源", "Simulator forward source")} value={source.key} onChange={e=>setSourceKey(e.target.value)}>{sources.map(s=><option key={s.key} value={s.key}>{s.name} · {s.id}</option>)}</select>}</div>
+      <div className="px4-simulationbar" aria-label={uiText("飞控仿真模式", "Flying Simulation Mode")} hidden={tab==='sitl'||tab==='firmware'||(tab==='testing'||tab==='identification')&&!connectionOpen}>
+        <div><b>{!simulationStateKnown?uiText("飞控模式待确认", "Flight mode to be confirmed."):link?.hilEnabled?uiText("仿真模式 · HIL", "Simulation Mode. HIL"):uiText("正常模式", "Normal Mode")}</b><small id="px4-simulation-hint" aria-live="polite">{simulationUnavailable || uiText("切换模式后自动重启飞控", "The flight controller restarts after switching mode.")}</small></div>
+        <div><button type="button" className="px4-primary" disabled={!!simulationUnavailable} aria-describedby="px4-simulation-hint" aria-busy={busy==='simulation'} title={simulationUnavailable || uiText("切换模式并重启飞控", "Switch mode and restart the flight controller")} onClick={()=>{const current=linkRef.current;if(typeof current?.hilEnabled==='boolean')switchSimulation(!current.hilEnabled);}}>{simulationButtonLabel}</button><button type="button" aria-label={uiText("重启飞控", "Restart Flight Controller")} disabled={!!controllerUnavailable} aria-describedby="px4-simulation-hint" aria-busy={busy==='reboot'} title={controllerUnavailable || uiText("重启当前连接的飞控", "Restart the connected flight controller")} onClick={restartFlightController}>{busy==='reboot'?uiText("正在重启…", "Restarting…"):uiText("重启飞控", "Restart Flight Controller")}</button></div>
       </div>
-      {tab!=='sitl'&&tab!=='firmware'&&tab!=='identification'&&!source.bidirectional&&<div className="px4-notice">当前仿真机转发为单向，无法请求参数、日志或发送 NSH 输入。</div>}
-      <nav className="px4-tabs" role="tablist" aria-label="PX4 功能">{(['parameters','logs','messages','nsh','testing','identification','sitl','firmware','forwarding'] as const).map(t=><button disabled={!!busy&&t==='forwarding'} key={t} type="button" role="tab" id={'px4-tab-'+t} aria-controls={'px4-panel-'+t} aria-selected={tab===t} onClick={()=>{setTab(t);if(t==='sitl')setSitlOpened(true);if(t==='firmware')setFirmwareOpened(true);}}>{({parameters:'参数',logs:'日志',messages:'PX4 打印',nsh:'NSH 控制台',testing:'仿真测试',identification:'模型辨识',sitl:'软件飞控',firmware:'固件升级',forwarding:'转发设置'})[t]}</button>)}</nav>
-      {tab!=='identification' && error && <div className="px4-notice error" role="alert">{error}<button aria-label="关闭错误提示" onClick={()=>setError('')}>×</button></div>}
-      {tab!=='identification' && message && <div className="px4-notice" role="status">{message}<button aria-label="关闭状态提示" onClick={()=>setMessage('')}>×</button></div>}
+      {tab!=='sitl'&&tab!=='firmware'&&tab!=='identification'&&!source.bidirectional&&<div className="px4-notice">{uiText("当前仿真机转发为单向，无法请求参数、日志或发送 NSH 输入。", "The current simulator forwards in a one-way way, and cannot request parameters, logs or send NSH input.")}</div>}
+      <nav className="px4-tabs" role="tablist" aria-label={uiText("PX4 功能", "PX4 Tools")}>{(['parameters','logs','messages','nsh','testing','identification','sitl','firmware','forwarding'] as const).map(t=><button disabled={!!busy&&t==='forwarding'} key={t} type="button" role="tab" id={'px4-tab-'+t} aria-controls={'px4-panel-'+t} aria-selected={tab===t} onClick={()=>{setTab(t);if(t==='sitl')setSitlOpened(true);if(t==='firmware')setFirmwareOpened(true);}}>{({parameters:uiText('参数','Parameters'),logs:uiText('日志','Logs'),messages:uiText('PX4 打印','PX4 Messages'),nsh:uiText('NSH 控制台','NSH Console'),testing:uiText('仿真测试','Simulation Tests'),identification:uiText('模型辨识','Model Identification'),sitl:uiText('软件飞控','SITL'),firmware:uiText('固件升级',"Firmware Update"),forwarding:uiText('转发设置','Forwarding')})[t]}</button>)}</nav>
+      {tab!=='identification' && error && <div className="px4-notice error" role="alert">{error}<button aria-label={uiText("关闭错误提示", "Close Error Hint")} onClick={()=>setError('')}>×</button></div>}
+      {tab!=='identification' && message && <div className="px4-notice" role="status">{message}<button aria-label={uiText("关闭状态提示", "Close Status Hint")} onClick={()=>setMessage('')}>×</button></div>}
       <section role="tabpanel" id="px4-panel-parameters" aria-labelledby="px4-tab-parameters" hidden={tab!=='parameters'} className="px4-panel">
         <div className="px4-parameter-layout">
-          <aside className="px4-groups"><h3>参数分组</h3><select aria-label="参数分组方式" value={mode} onChange={e=>{setMode(e.target.value as typeof mode);setGroup('all');}}><option value="metadata">QGC 元数据分组</option><option value="prefix">按参数前缀</option><option value="custom">自定义分组</option></select>
-            <button aria-pressed={group==='all'} onClick={()=>setGroup('all')}><span>全部参数</span><small>{parameters.length}</small></button><button aria-pressed={group==='favorites'} onClick={()=>setGroup('favorites')}><span>☆ 收藏参数</span><small>{rows.filter(p=>favorites.includes(p.name)).length}</small></button>
+          <aside className="px4-groups"><h3>{uiText("参数分组", "Parameter Groups")}</h3><select aria-label={uiText("参数分组方式", "Parameter Grouping Method")} value={mode} onChange={e=>{setMode(e.target.value as typeof mode);setGroup('all');}}><option value="metadata">{uiText("QGC 元数据分组", "QGC Metadata Group")}</option><option value="prefix">{uiText("按参数前缀", "Press Parameter Prefix")}</option><option value="custom">{uiText("自定义分组", "Custom Group")}</option></select>
+            <button aria-pressed={group==='all'} onClick={()=>setGroup('all')}><span>{uiText("全部参数", "All Parameters")}</span><small>{parameters.length}</small></button><button aria-pressed={group==='favorites'} onClick={()=>setGroup('favorites')}><span>{uiText("☆ 收藏参数", "Collection Parameters")}</span><small>{rows.filter(p=>favorites.includes(p.name)).length}</small></button>
             <div className="px4-group-list">{groups.map((g,i)=><div key={g.key}>{(i===0||groups[i-1].category!==g.category)&&<div className="px4-category">{g.category}</div>}<button aria-pressed={group===g.key} onClick={()=>setGroup(g.key)}><span>{g.name}</span><small>{g.count}</small></button></div>)}</div>
-            <button className="px4-new-group" onClick={()=>setAddingGroup(v=>!v)}>＋ 新建自定义分组</button>{addingGroup&&<form onSubmit={e=>{e.preventDefault();addGroup();}}><input aria-label="新分组名称" value={newGroup} maxLength={40} placeholder="分组名称" onChange={e=>setNewGroup(e.target.value)}/><button type="submit">创建</button></form>}
+            <button className="px4-new-group" onClick={()=>setAddingGroup(v=>!v)}>{uiText("＋ 新建自定义分组", "+ New Custom Group")}</button>{addingGroup&&<form onSubmit={e=>{e.preventDefault();addGroup();}}><input aria-label={uiText("新分组名称", "New Group Name")} value={newGroup} maxLength={40} placeholder={uiText("分组名称", "Group Name")} onChange={e=>setNewGroup(e.target.value)}/><button type="submit">{uiText("创建", "Create")}</button></form>}
           </aside>
-          <div className="px4-list-pane"><div className="px4-list-actions"><h3>{groupTitle}</h3><div><button disabled={!filtered.length} onClick={()=>void exportParameters()}>导出当前组</button><button className="px4-primary" disabled={!alive||!source.bidirectional||!!busy} onClick={readAll}>读取全部</button>{busy==='parameters'&&<button onClick={()=>operation.current?.abort()}>取消</button>}</div></div>
-            <div className="px4-filter"><input aria-label="搜索 PX4 参数" placeholder="搜索全部参数：名称或说明" value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="参数筛选" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">全部参数</option><option value="changed">偏离参考默认</option><option value="favorite">仅收藏</option></select></div>
-            <div className="px4-table-scroll"><table className="px4-param-table"><thead><tr><th>☆</th><th>参数 / 说明</th><th>当前值</th><th>参考默认</th></tr></thead><tbody>{filtered.slice(page*60,(page+1)*60).map(p=><tr key={p.name} className={selected?.name===p.name?'selected':''}><td><button aria-label={(favorites.includes(p.name)?'取消收藏 ':'收藏 ')+p.name} aria-pressed={favorites.includes(p.name)} onClick={()=>setFavorites(f=>f.includes(p.name)?f.filter(n=>n!==p.name):[...f,p.name])}>{favorites.includes(p.name)?'★':'☆'}</button></td><td><button className="px4-param-pick" onClick={()=>setSelectedParam(p.name)}><code>{p.name}</code><small>{p.meta?.shortDesc||'暂无元数据说明'}</small></button></td><td className="px4-number">{p.changed&&<span className="px4-change-dot"/>}{valueText(p)}</td><td className="px4-number px4-muted">{p.meta?.default??'—'}</td></tr>)}</tbody></table>
-              {!filtered.length&&<div className="px4-empty">{parameters.length?'没有匹配的参数':'仿真机数据就绪后，点击“读取全部”获取 PX4 参数'}</div>}
-            </div><div className="px4-list-footer"><span>{parameters.length}/{expected??'?'} 项 · {busy==='parameters'?'读取中':parameterComplete?'读取完成':parameters.length?'部分数据':'尚未读取'}</span><div><button disabled={page===0} onClick={()=>setPage(p=>p-1)}>上一页</button><span>{Math.min(page+1,Math.max(1,Math.ceil(filtered.length/60)))} / {Math.max(1,Math.ceil(filtered.length/60))}</span><button disabled={(page+1)*60>=filtered.length} onClick={()=>setPage(p=>p+1)}>下一页</button></div></div>
+          <div className="px4-list-pane"><div className="px4-list-actions"><h3>{groupTitle}</h3><div><button disabled={!filtered.length} onClick={()=>void exportParameters()}>{uiText("导出当前组", "Export Current Group")}</button><button className="px4-primary" disabled={!alive||!source.bidirectional||!!busy} onClick={readAll}>{uiText("读取全部", "Read All")}</button>{busy==='parameters'&&<button onClick={()=>operation.current?.abort()}>{uiText("取消", "Cancel")}</button>}</div></div>
+            <div className="px4-filter"><input aria-label={uiText("搜索 PX4 参数", "Search for PX4 arguments")} placeholder={uiText("搜索全部参数：名称或说明", "Search for all parameters: name or description")} value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label={uiText("参数筛选", "Parameter Filter")} value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">{uiText("全部参数", "All Parameters")}</option><option value="changed">{uiText("偏离参考默认", "Deviation from Reference Default")}</option><option value="favorite">{uiText("仅收藏", "Only Collections")}</option></select></div>
+            <div className="px4-table-scroll"><table className="px4-param-table"><thead><tr><th>☆</th><th>{uiText("参数 / 说明", "Parameter / Description")}</th><th>{uiText("当前值", "Current value [p]")}</th><th>{uiText("参考默认", "Reference Default")}</th></tr></thead><tbody>{filtered.slice(page*60,(page+1)*60).map(p=><tr key={p.name} className={selected?.name===p.name?'selected':''}><td><button aria-label={(favorites.includes(p.name)?uiText("取消收藏 ", "Cancel Collection "):uiText("收藏 ", "Collection "))+p.name} aria-pressed={favorites.includes(p.name)} onClick={()=>setFavorites(f=>f.includes(p.name)?f.filter(n=>n!==p.name):[...f,p.name])}>{favorites.includes(p.name)?'★':'☆'}</button></td><td><button className="px4-param-pick" onClick={()=>setSelectedParam(p.name)}><code>{p.name}</code><small>{p.meta?.shortDesc||uiText("暂无元数据说明", "No metadata description")}</small></button></td><td className="px4-number">{p.changed&&<span className="px4-change-dot"/>}{valueText(p)}</td><td className="px4-number px4-muted">{p.meta?.default??'—'}</td></tr>)}</tbody></table>
+              {!filtered.length&&<div className="px4-empty">{parameters.length?uiText("没有匹配的参数", "No arguments matched"):uiText("仿真机数据就绪后，点击“读取全部”获取 PX4 参数", "Once the simulator data is ready, click Read All to get PX4 arguments")}</div>}
+            </div><div className="px4-list-footer"><span>{parameters.length}/{expected??'?'}{uiText(" 项 · ", " Item. ")}{busy==='parameters'?uiText("读取中", "Reading"):parameterComplete?uiText("读取完成", "Read finished"):parameters.length?uiText("部分数据", "Selected data"):uiText("尚未读取", "Not read yet")}</span><div><button disabled={page===0} onClick={()=>setPage(p=>p-1)}>{uiText("上一页", "Previous Page")}</button><span>{Math.min(page+1,Math.max(1,Math.ceil(filtered.length/60)))} / {Math.max(1,Math.ceil(filtered.length/60))}</span><button disabled={(page+1)*60>=filtered.length} onClick={()=>setPage(p=>p+1)}>{uiText("下一页", "Next Page")}</button></div></div>
           </div>
-          <aside className="px4-details"><div className="px4-detail-heading"><h3>参数详情</h3><span>{selected?.meta?.readOnly&&catalog?.source.matched?'只读':'可修改'}</span></div>{selected?<><code className="px4-detail-name">{selected.name}</code><p>{selected.meta?.shortDesc||'暂无元数据说明'}</p><div className="px4-current-value"><div><small>当前读取值</small><strong>{valueText(selected)}</strong></div><span>{typeText[selected.type]||selected.type}</span></div>
+          <aside className="px4-details"><div className="px4-detail-heading"><h3>{uiText("参数详情", "Parameter Details")}</h3><span>{selected?.meta?.readOnly&&catalog?.source.matched?uiText("只读", "Read-only"):uiText("可修改", "Modifyable")}</span></div>{selected?<><code className="px4-detail-name">{selected.name}</code><p>{selected.meta?.shortDesc||uiText("暂无元数据说明", "No metadata description")}</p><div className="px4-current-value"><div><small>{uiText("当前读取值", "Current Read Value")}</small><strong>{valueText(selected)}</strong></div><span>{typeText[selected.type]||selected.type}</span></div>
             <Px4ParameterEditor key={deviceKey+':'+selected.name} parameter={selected} meta={selected.meta} matched={!!catalog?.source.matched} connected={alive} bidirectional={source.bidirectional} busy={!!busy} bytewise={link?.bytewise??true} onWrite={writeSelectedParameter}/>
-            {selected.meta?.longDesc&&<details><summary>详细说明 · 原文</summary><p>{selected.meta.longDesc}</p></details>}
-            <dl><dt>参考默认</dt><dd>{selected.meta?.default??'—'}</dd><dt>单位</dt><dd>{selected.meta?.units||'—'}</dd><dt>范围</dt><dd>{selected.meta?.min??'未指定'} ～ {selected.meta?.max??'未指定'}</dd><dt>类别</dt><dd>{selected.meta?.category||'未匹配'}</dd><dt>分组</dt><dd>{selected.meta?.group||selected.name.split('_')[0]}</dd>{selected.meta?.rebootRequired&&<><dt>生效要求</dt><dd>需重启</dd></>}</dl>
-            {!!selected.meta?.values.length&&<details><summary>枚举含义</summary>{selected.meta.values.map(v=><div className="px4-value-label" key={v.value}><code>{v.value}</code><span>{v.description}</span></div>)}</details>}
-            {!!selected.meta?.bitmask.length&&<details open><summary>位掩码含义</summary>{selected.meta.bitmask.map(v=><div className="px4-value-label" key={v.index}><code>Bit {v.index} {((selected.value>>>v.index)&1)?'✓':''}</code><span>{v.description}</span></div>)}</details>}
-            <div className="px4-detail-source"><small>分组与注释来源</small><b>{selected.meta&&catalog?metadataLabel(catalog.source):'元数据未匹配'}</b><span>{selected.meta&&catalog?catalog.source.label:'仅按参数前缀分组'}</span><span>{catalog?.source.matched&&selected.meta?(catalog.source.crc?'飞控发布 · CRC32 校验通过':'飞控发布 · 未提供 CRC32'):'固件匹配未验证'}</span></div>
-            <label>加入自定义分组<div className="px4-assign"><select aria-label="加入自定义分组" value={assignGroup||Object.keys(custom)[0]||''} onChange={e=>setAssignGroup(e.target.value)}>{!Object.keys(custom).length&&<option value="">请先新建分组</option>}{Object.keys(custom).map(g=><option key={g}>{g}</option>)}</select><button disabled={!Object.keys(custom).length} onClick={()=>{const g=assignGroup||Object.keys(custom)[0];if(g)setCustom(c=>({...c,[g]:[...new Set([...(c[g]||[]),selected.name])]}));}}>加入</button></div></label>
-            <small className="px4-muted">已加入：{Object.entries(custom).filter(([,names])=>names.includes(selected.name)).map(([g])=>g).join('、')||'无'}</small>
-          </>:<div className="px4-empty">选择参数查看说明</div>}</aside>
+            {selected.meta?.longDesc&&<details><summary>{uiText("详细说明 · 原文", "Detailed description — original")}</summary><p>{selected.meta.longDesc}</p></details>}
+            <dl><dt>{uiText("参考默认", "Reference Default")}</dt><dd>{selected.meta?.default??'—'}</dd><dt>{uiText("单位", "Unit")}</dt><dd>{selected.meta?.units||'—'}</dd><dt>{uiText("范围", "Scope")}</dt><dd>{selected.meta?.min??uiText("未指定", "Unspecified")} ～ {selected.meta?.max??uiText("未指定", "Unspecified")}</dd><dt>{uiText("类别", "Category")}</dt><dd>{selected.meta?.category||uiText("未匹配", "No match")}</dd><dt>{uiText("分组", "Group")}</dt><dd>{selected.meta?.group||selected.name.split('_')[0]}</dd>{selected.meta?.rebootRequired&&<><dt>{uiText("生效要求", "Entry into force requirements")}</dt><dd>{uiText("需重启", "Reboot required")}</dd></>}</dl>
+            {!!selected.meta?.values.length&&<details><summary>{uiText("枚举含义", "Quantum meaning")}</summary>{selected.meta.values.map(v=><div className="px4-value-label" key={v.value}><code>{v.value}</code><span>{v.description}</span></div>)}</details>}
+            {!!selected.meta?.bitmask.length&&<details open><summary>{uiText("位掩码含义", "Bitmask Meaning")}</summary>{selected.meta.bitmask.map(v=><div className="px4-value-label" key={v.index}><code>Bit {v.index} {((selected.value>>>v.index)&1)?'✓':''}</code><span>{v.description}</span></div>)}</details>}
+            <div className="px4-detail-source"><small>{uiText("分组与注释来源", "Grouping & Comment Sources")}</small><b>{selected.meta&&catalog?metadataLabel(catalog.source):uiText("元数据未匹配", "Metadata not matched")}</b><span>{selected.meta&&catalog?catalog.source.label:uiText("仅按参数前缀分组", "Grouped by parameter prefix")}</span><span>{catalog?.source.matched&&selected.meta?(catalog.source.crc?uiText("飞控发布 · CRC32 校验通过", "Published by PX4 · CRC32 Verified"):uiText("飞控发布 · 未提供 CRC32", "Published by PX4 · CRC32 Unavailable")):uiText("固件匹配未验证", "Firmware Match Unverified")}</span></div>
+            <label>{uiText("加入自定义分组", "Add Custom Group ")}<div className="px4-assign"><select aria-label={uiText("加入自定义分组", "Add Custom Group")} value={assignGroup||Object.keys(custom)[0]||''} onChange={e=>setAssignGroup(e.target.value)}>{!Object.keys(custom).length&&<option value="">{uiText("请先新建分组", "Please create a new group first")}</option>}{Object.keys(custom).map(g=><option key={g}>{g}</option>)}</select><button disabled={!Object.keys(custom).length} onClick={()=>{const g=assignGroup||Object.keys(custom)[0];if(g)setCustom(c=>({...c,[g]:[...new Set([...(c[g]||[]),selected.name])]}));}}>{uiText("加入", "Add")}</button></div></label>
+            <small className="px4-muted">{uiText("已加入：", "Accession: ")}{Object.entries(custom).filter(([,names])=>names.includes(selected.name)).map(([g])=>g).join('、')||uiText("无", "None")}</small>
+          </>:<div className="px4-empty">{uiText("选择参数查看说明", "Select Parameters to View Notes")}</div>}</aside>
         </div>
-        <div className="px4-metadata-status"><span>{metadataBusy?'正在读取飞控元数据…':catalog?metadataLabel(catalog.source)+' · '+catalog.count+' 项 · '+(catalog.source.matched?'飞控匹配':'仅供参考，固件匹配未验证'):'暂无元数据'}{metadataError&&<span className="px4-metadata-error">{metadataError}</span>}</span><div><button disabled={!alive||!source.bidirectional||metadataBusy} onClick={()=>linkRef.current&&void loadMetadata(linkRef.current)}>刷新飞控元数据</button><button onClick={()=>void importMetadata()}>导入元数据</button></div></div>
+        <div className="px4-metadata-status"><span>{metadataBusy?uiText("正在读取飞控元数据…", "Reading PX4 parameter metadata…"):catalog?metadataLabel(catalog.source)+' · '+catalog.count+uiText(" 项 · ", " Item. ")+(catalog.source.matched?uiText("飞控匹配", "Vehicle Match"):uiText("仅供参考，固件匹配未验证", "Reference only. Firmware match unverified.")):uiText("暂无元数据", "No metadata available for now")}{metadataError&&<span className="px4-metadata-error">{metadataError}</span>}</span><div><button disabled={!alive||!source.bidirectional||metadataBusy} onClick={()=>linkRef.current&&void loadMetadata(linkRef.current)}>{uiText("刷新飞控元数据", "Refresh PX4 Metadata")}</button><button onClick={()=>void importMetadata()}>{uiText("导入元数据", "Import Metadata")}</button></div></div>
       </section>
       <section role="tabpanel" id="px4-panel-logs" aria-labelledby="px4-tab-logs" hidden={tab!=='logs'} className="px4-panel">
-        <div className="px4-log-layout"><aside className="px4-groups"><h3>日志来源</h3>{[['onboard','板载日志',logs.length],['downloaded','已下载',library.filter(l=>l.source==='downloaded').length],['local','本地导入',library.filter(l=>l.source==='local').length]].map(([key,label,n])=><button key={key} aria-pressed={logSource===key} onClick={()=>setLogSource(String(key))}><span>{label}</span><small>{n}</small></button>)}</aside>
-          <div className="px4-list-pane"><div className="px4-list-actions"><h3>{logSource==='onboard'?'板载日志':logSource==='downloaded'?'已下载':'本地导入'}</h3><div><button onClick={()=>void openLog()}>打开本地 .ulg</button><button disabled={!alive||!source.bidirectional||!!busy} onClick={refreshLogs}>刷新板载列表</button></div></div>
-            <div className="px4-filter"><input aria-label="搜索 PX4 日志" placeholder="搜索日志编号、时间或文件名" value={logSearch} onChange={e=>setLogSearch(e.target.value)}/>
-              {logSource==='onboard'&&logRelayHost&&<select aria-label="PX4 日志下载路径" disabled={!!busy} value={preferLogRelay ? 'relay' : 'direct'} onChange={e=>setPreferLogRelay(e.target.value==='relay')}>
-                <option value="relay">经任务机下载</option><option value="direct">直接下载</option>
+        <div className="px4-log-layout"><aside className="px4-groups"><h3>{uiText("日志来源", "Log Source")}</h3>{[['onboard',uiText('板载日志','Onboard Logs'),logs.length],['downloaded',uiText('已下载','Downloaded'),library.filter(l=>l.source==='downloaded').length],['local',uiText('本地导入','Local Imports'),library.filter(l=>l.source==='local').length]].map(([key,label,n])=><button key={key} aria-pressed={logSource===key} onClick={()=>setLogSource(String(key))}><span>{label}</span><small>{n}</small></button>)}</aside>
+          <div className="px4-list-pane"><div className="px4-list-actions"><h3>{logSource==='onboard'?uiText('板载日志', 'Onboard Logs'):logSource==='downloaded'?uiText("已下载", "Downloaded"):uiText("本地导入", "Local Import")}</h3><div><button onClick={()=>void openLog()}>{uiText("打开本地 .ulg", "Open local.ulg")}</button><button disabled={!alive||!source.bidirectional||!!busy} onClick={refreshLogs}>{uiText("刷新板载列表", "Refresh Board List")}</button></div></div>
+            <div className="px4-filter"><input aria-label={uiText("搜索 PX4 日志", "Search for PX4 Log")} placeholder={uiText("搜索日志编号、时间或文件名", "Search log number, time or filename")} value={logSearch} onChange={e=>setLogSearch(e.target.value)}/>
+              {logSource==='onboard'&&logRelayHost&&<select aria-label={uiText("PX4 日志下载路径", "PX4 Log Download Path")} disabled={!!busy} value={preferLogRelay ? 'relay' : 'direct'} onChange={e=>setPreferLogRelay(e.target.value==='relay')}>
+                <option value="relay">{uiText("经任务机下载", "Download by Task Machine")}</option><option value="direct">{uiText("直接下载", "Direct Download")}</option>
               </select>}
-              {logSource==='onboard'&&<button className="px4-primary" disabled={!alive||!source.bidirectional||!!busy||!selectedLogs.length||relayNeedsIdentity} title={relayNeedsIdentity ? '经任务机下载需要确认飞控已上锁且已识别 UID' : undefined} onClick={()=>download(selectedLogs)}>下载所选（{selectedLogs.length}）</button>}
-              {(busy==='logs'||busy==='mcp-logs'||(busy==='download'&&!downloadProgress))&&<button onClick={()=>operation.current?.abort()}>取消</button>}
+              {logSource==='onboard'&&<button className="px4-primary" disabled={!alive||!source.bidirectional||!!busy||!selectedLogs.length||relayNeedsIdentity} title={relayNeedsIdentity ? uiText("经任务机下载需要确认飞控已上锁且已识别 UID", "Check that the flight control is locked and identified by downloading a task engine") : undefined} onClick={()=>download(selectedLogs)}>{uiText("下载所选（", "Download Selected ")}{selectedLogs.length}）</button>}
+              {(busy==='logs'||busy==='mcp-logs'||(busy==='download'&&!downloadProgress))&&<button onClick={()=>operation.current?.abort()}>{uiText("取消", "Cancel")}</button>}
             </div>
-            <div className="px4-table-scroll"><table className="px4-log-table"><thead><tr>{logSource==='onboard'&&<th><input type="checkbox" aria-label="选择全部板载日志" checked={!!visibleRemote.length&&visibleRemote.every(l=>selectedLogs.includes(l.id))} onChange={e=>setSelectedLogs(e.target.checked?visibleRemote.map(l=>l.id):[])}/></th>}<th>日志 / 飞控报告时间</th><th>大小</th><th>状态</th></tr></thead><tbody>
-              {logSource==='onboard'?visibleRemote.map(l=><tr key={l.id} className={selectedLog==='remote:'+l.id?'selected':''}><td><input type="checkbox" aria-label={'选择日志 '+l.id} checked={selectedLogs.includes(l.id)} onChange={e=>setSelectedLogs(ids=>e.target.checked?[...ids,l.id]:ids.filter(id=>id!==l.id))}/></td><td><button className="px4-log-pick" onClick={()=>{const item=localFor(l);if(item){void inspectLocal(item);}else{summaryGeneration.current++;setSummaryBusy(false);setSummary(undefined);setSelectedLog('remote:'+l.id);}}}><code>日志 #{l.id}</code><small>{logTime(l.time)}</small></button></td><td>{bytes(l.size)}</td><td>{localFor(l)?'本地可用':'待下载'}</td></tr>):visibleLocal.map(l=><tr key={l.path} className={selectedLog==='local:'+l.path?'selected':''}><td><button className="px4-log-pick" onClick={()=>void inspectLocal(l)}><code>{l.name}</code><small>{l.path}</small></button></td><td>{bytes(l.size)}</td><td>本地文件</td></tr>)}
-            </tbody></table>{(logSource==='onboard'?!visibleRemote.length:!visibleLocal.length)&&<div className="px4-empty">{logSource==='onboard'?'仿真机数据就绪后刷新板载日志列表':'暂无本地日志'}</div>}</div>
-            <div className="px4-list-footer"><span>{logSource==='onboard'?`${logs.length}/${logExpected??'?'} 个板载日志`:visibleLocal.length+' 个文件'}</span><span>ULog · .ulg</span></div>
-            {downloadProgress&&<div className="px4-download"><div><span>日志 #{downloadProgress.id} · 队列 {downloadProgress.index}/{downloadProgress.count}{busy==='download'&&(' · '+(downloadProgress.phase==='staging'?'接收到任务机':downloadProgress.phase==='copying'?'下载到电脑':'下载中'))}</span>{busy==='download'&&<button onClick={()=>operation.current?.abort()}>取消下载</button>}</div><progress max={downloadProgress.total} value={downloadProgress.received}/><small>{bytes(downloadProgress.received)} / {bytes(downloadProgress.total)} · {bytes(downloadRate)}/s{downloadEta!==null?` · 预计剩余 ${downloadEta} 秒`:""}</small></div>}
+            <div className="px4-table-scroll"><table className="px4-log-table"><thead><tr>{logSource==='onboard'&&<th><input type="checkbox" aria-label={uiText('选择全部板载日志', 'Select All Onboard Logs')} checked={!!visibleRemote.length&&visibleRemote.every(l=>selectedLogs.includes(l.id))} onChange={e=>setSelectedLogs(e.target.checked?visibleRemote.map(l=>l.id):[])}/></th>}<th>{uiText("日志 / 飞控报告时间", "Log / Flight Report Time")}</th><th>{uiText("大小", "Size")}</th><th>{uiText("状态", "Status")}</th></tr></thead><tbody>
+              {logSource==='onboard'?visibleRemote.map(l=><tr key={l.id} className={selectedLog==='remote:'+l.id?'selected':''}><td><input type="checkbox" aria-label={uiText("选择日志 ", "Select Log ")+l.id} checked={selectedLogs.includes(l.id)} onChange={e=>setSelectedLogs(ids=>e.target.checked?[...ids,l.id]:ids.filter(id=>id!==l.id))}/></td><td><button className="px4-log-pick" onClick={()=>{const item=localFor(l);if(item){void inspectLocal(item);}else{summaryGeneration.current++;setSummaryBusy(false);setSummary(undefined);setSelectedLog('remote:'+l.id);}}}><code>{uiText("日志 #", "Log # ")}{l.id}</code><small>{logTime(l.time)}</small></button></td><td>{bytes(l.size)}</td><td>{localFor(l)?uiText("本地可用", "Locally Available"):uiText("待下载", "Pending Download")}</td></tr>):visibleLocal.map(l=><tr key={l.path} className={selectedLog==='local:'+l.path?'selected':''}><td><button className="px4-log-pick" onClick={()=>void inspectLocal(l)}><code>{l.name}</code><small>{l.path}</small></button></td><td>{bytes(l.size)}</td><td>{uiText("本地文件", "Local File")}</td></tr>)}
+            </tbody></table>{(logSource==='onboard'?!visibleRemote.length:!visibleLocal.length)&&<div className="px4-empty">{logSource==='onboard'?uiText("仿真机数据就绪后刷新板载日志列表", "List of simulator data refreshed while refreshing board logs"):uiText("暂无本地日志", "No local log at this time")}</div>}</div>
+            <div className="px4-list-footer"><span>{logSource==='onboard'?uiText("{0}/{1} 个板载日志", "{0} / {1} board logs", logs.length, logExpected??'?'):visibleLocal.length+uiText(" 个文件", " A file")}</span><span>ULog · .ulg</span></div>
+            {downloadProgress&&<div className="px4-download"><div><span>{uiText("日志 #", "Log # ")}{downloadProgress.id}{uiText(" · 队列 ", " • Queue ")}{downloadProgress.index}/{downloadProgress.count}{busy==='download'&&(' · '+(downloadProgress.phase==='staging'?uiText("接收到任务机", "Organisation"):downloadProgress.phase==='copying'?uiText("下载到电脑", "Download to Computer"):uiText("下载中", "Downloading")))}</span>{busy==='download'&&<button onClick={()=>operation.current?.abort()}>{uiText("取消下载", "Cancel Download")}</button>}</div><progress max={downloadProgress.total} value={downloadProgress.received}/><small>{bytes(downloadProgress.received)} / {bytes(downloadProgress.total)} · {bytes(downloadRate)}/s{downloadEta!==null?uiText(" · 预计剩余 {0} 秒", " • Projected remaining {0} seconds", downloadEta):""}</small></div>}
           </div>
-          <aside className="px4-details"><h3>日志详情</h3>{summaryBusy?<p>正在读取 ULog…</p>:summary?<><code className="px4-detail-name">{summary.name}</code><div className="px4-log-detail-tabs">{[['overview','概览'],['topics','主题'],['parameters','参数快照']].map(([k,label])=><button key={k} aria-pressed={detailTab===k} onClick={()=>setDetailTab(k)}>{label}</button>)}</div>
-            {detailTab==='overview'&&<><dl><dt>时长</dt><dd>{summary.duration===null?'未知':summary.duration.toFixed(1)+' s'}</dd><dt>大小</dt><dd>{bytes(summary.size)}</dd><dt>主题数</dt><dd>{summary.topics.length}</dd><dt>丢失记录</dt><dd>{summary.dropoutCount} 次 / {summary.dropoutMs} ms</dd></dl>{Object.entries(summary.info).filter(([k])=>/ver_|sys_|hardware|software/.test(k)).map(([k,v])=><p className="px4-log-info" key={k}><small>{k}</small><code>{v}</code></p>)}{summary.truncated&&<p className="px4-error-text">文件尾部不完整；概览仅包含已解析部分。</p>}<small className="px4-muted">{summary.path}</small></>}
-            {detailTab==='topics'&&summary.topics.map(t=><div className="px4-value-label" key={t.name+':'+t.multiId}><code>{t.name}{t.multiId?' ['+t.multiId+']':''}</code><span>{t.samples} 条{t.frequency!==null?' · '+t.frequency.toFixed(1)+' Hz':''}</span></div>)}
+          <aside className="px4-details"><h3>{uiText("日志详情", "Log Details")}</h3>{summaryBusy?<p>{uiText("正在读取 ULog…", "Reading ULog...")}</p>:summary?<><code className="px4-detail-name">{summary.name}</code><div className="px4-log-detail-tabs">{[['overview','概览'],['topics','主题'],['parameters','参数快照']].map(([k,label])=><button key={k} aria-pressed={detailTab===k} onClick={()=>setDetailTab(k)}>{label}</button>)}</div>
+            {detailTab==='overview'&&<><dl><dt>{uiText("时长", "Length")}</dt><dd>{summary.duration===null?uiText("未知", "Unknown"):summary.duration.toFixed(1)+' s'}</dd><dt>{uiText("大小", "Size")}</dt><dd>{bytes(summary.size)}</dd><dt>{uiText("主题数", "Number of topics")}</dt><dd>{summary.topics.length}</dd><dt>{uiText("丢失记录", "Lost records")}</dt><dd>{summary.dropoutCount}{uiText(" 次 / ", " Subsistence/ ")}{summary.dropoutMs} ms</dd></dl>{Object.entries(summary.info).filter(([k])=>/ver_|sys_|hardware|software/.test(k)).map(([k,v])=><p className="px4-log-info" key={k}><small>{k}</small><code>{v}</code></p>)}{summary.truncated&&<p className="px4-error-text">{uiText("文件尾部不完整；概览仅包含已解析部分。", "The end of the document is incomplete; the overview contains only the section that has been analysed.")}</p>}<small className="px4-muted">{summary.path}</small></>}
+            {detailTab==='topics'&&summary.topics.map(t=><div className="px4-value-label" key={t.name+':'+t.multiId}><code>{t.name}{t.multiId?' ['+t.multiId+']':''}</code><span>{t.samples}{uiText(" 条", " records ")}{t.frequency!==null?' · '+t.frequency.toFixed(1)+' Hz':''}</span></div>)}
             {detailTab==='parameters'&&Object.entries(summary.parameters).map(([k,v])=><div className="px4-value-label" key={k}><code>{k}</code><span>{String(v)}</span></div>)}
-          </>:selectedRemote?<><code className="px4-detail-name">日志 #{selectedRemote.id}</code><dl><dt>记录时间</dt><dd>{logTime(selectedRemote.time)}</dd><dt>文件大小</dt><dd>{bytes(selectedRemote.size)}</dd><dt>状态</dt><dd>尚未下载</dd></dl><button className="px4-primary" disabled={!alive||!source.bidirectional||!!busy||relayNeedsIdentity} onClick={()=>download([selectedRemote.id])}>下载此日志</button><p className="px4-muted">下载后可查看概览、主题和日志内参数快照。</p></>:<div className="px4-empty">选择日志查看详情</div>}</aside>
+          </>:selectedRemote?<><code className="px4-detail-name">{uiText("日志 #", "Log # ")}{selectedRemote.id}</code><dl><dt>{uiText("记录时间", "Recording time")}</dt><dd>{logTime(selectedRemote.time)}</dd><dt>{uiText("文件大小", "File Size")}</dt><dd>{bytes(selectedRemote.size)}</dd><dt>{uiText("状态", "Status")}</dt><dd>{uiText("尚未下载", "Not Downloaded")}</dd></dl><button className="px4-primary" disabled={!alive||!source.bidirectional||!!busy||relayNeedsIdentity} onClick={()=>download([selectedRemote.id])}>{uiText("下载此日志", "Download this log")}</button><p className="px4-muted">{uiText("下载后可查看概览、主题和日志内参数快照。", "A snapshot of the overview, themes and parameters in the log can be viewed after downloading.")}</p></>:<div className="px4-empty">{uiText("选择日志查看详情", "Select Log to View Details")}</div>}</aside>
         </div>
       </section>
       <section role="tabpanel" id="px4-panel-messages" aria-labelledby="px4-tab-messages" hidden={tab!=='messages'} className="px4-panel"><Px4Messages messages={px4Messages} online={alive} visible={visible&&tab==='messages'}/></section>
-      <section role="tabpanel" id="px4-panel-nsh" aria-labelledby="px4-tab-nsh" hidden={tab!=='nsh'} className="px4-panel px4-nsh-panel"><div className="px4-nsh-heading"><div><b>NuttX NSH 控制台</b><small>仿真机转发 · PX4 {link?.target.system?'SYS '+link.target.system+' / COMP '+link.target.component:'等待识别'} · MAVLink Shell</small></div>{busy==='mcp-nsh'&&<button onClick={()=>operation.current?.abort()}>取消 MCP 命令</button>}<small>{busy==='mcp-nsh'?'MCP 命令执行中，终端输入暂不可用':controllerRestarting?'飞控操作进行中，终端输入暂不可用':shell?.active&&alive?'交互会话已就绪':'等待仿真机终端数据'}</small></div><NshTerminal channel={shell||EMPTY_CHANNEL} connected={!!shell?.active&&alive&&!busy} historyKey={`px4-nsh-history-${link?.target.system??0}-${link?.target.component??0}`}/></section>
+      <section role="tabpanel" id="px4-panel-nsh" aria-labelledby="px4-tab-nsh" hidden={tab!=='nsh'} className="px4-panel px4-nsh-panel"><div className="px4-nsh-heading"><div><b>{uiText("NuttX NSH 控制台", "NuttX NSH Console")}</b><small>{uiText("仿真机转发 · PX4 ", "Simulator forwarding PX4 ")}{link?.target.system?'SYS '+link.target.system+' / COMP '+link.target.component:uiText("等待识别", "Waiting for recognition")} · MAVLink Shell</small></div>{busy==='mcp-nsh'&&<button onClick={()=>operation.current?.abort()}>{uiText("取消 MCP 命令", "Cancel MCP command")}</button>}<small>{busy==='mcp-nsh'?uiText("MCP 命令执行中，终端输入暂不可用", "Terminal input is not available pending MCP command execution"):controllerRestarting?uiText("飞控操作进行中，终端输入暂不可用", "Flight operations are ongoing, terminal input is not available for now."):shell?.active&&alive?uiText("交互会话已就绪", "Interactive session is ready"):uiText("等待仿真机终端数据", "Waiting for simulation terminal data")}</small></div><NshTerminal channel={shell||EMPTY_CHANNEL} connected={!!shell?.active&&alive&&!busy} historyKey={`px4-nsh-history-${link?.target.system??0}-${link?.target.component??0}`}/></section>
       <section role="tabpanel" id="px4-panel-testing" aria-labelledby="px4-tab-testing" hidden={tab!=='testing'} className="px4-panel ft-panel"><Px4FlightTest link={link||null} instance={Number(instance)} bidirectional={source.bidirectional} disabled={!!operationBusy||firmwareBusy} beforeRun={beforeTestRun} onAllocatorAb={runAllocatorAb} onShowScene={onShowScene} onFocusChange={setTestFocus}/></section>
       <section role="tabpanel" id="px4-panel-identification" aria-labelledby="px4-tab-identification" hidden={tab!=='identification'} className="px4-panel"><Px4ModelIdentification nativeWindow={nativeWindow}/></section>
       <section role="tabpanel" id="px4-panel-forwarding" aria-labelledby="px4-tab-forwarding" hidden={tab!=='forwarding'} className="px4-panel"><Px4RouterSettings router={router} disabled={!!busy}/></section>
       <section role="tabpanel" id="px4-panel-sitl" aria-labelledby="px4-tab-sitl" hidden={tab!=='sitl'} className="px4-panel">{sitlOpened&&<Px4Sitl disabled={!!busy}/>}</section>
       <section role="tabpanel" id="px4-panel-firmware" aria-labelledby="px4-tab-firmware" hidden={tab!=='firmware'} className="px4-panel">{firmwareOpened&&<Px4Firmware disabled={!!busy&&busy!=='firmware'} beforeOperation={beforeFirmwareOperation} onBusyChange={firmwareBusyChanged} onSoftwareReboot={source.bidirectional&&alive?softwareFirmwareReboot:undefined}/>}</section>
-      <footer className="px4-toolbox-footer" hidden={tab==='identification'}><span>{tab==='firmware'?'仿真机 USB 飞控升级':alive?'仿真机 PX4 数据正常':'等待仿真机转发数据'}{link?.connected&&!alive&&link.lastHeartbeat>0?' · 心跳超时':''}</span><span>{tab==='firmware'?'本地 / 仿真机固件 · USB Bootloader':tab==='sitl'?'本机 PX4 · 独立运行目录':tab==='parameters'?'参数值来自飞控；分组与注释来自元数据':tab==='logs'?'完整接收并验证后保存 .ulg 文件':tab==='messages'?'飞控实时打印 · MAVLink STATUSTEXT':tab==='forwarding'?'仿真机独立服务 · 开机自动启动':tab==='testing'?'后台执行 · JSBSim XML · 仿真机转发':'持续交互会话 · 终端输出由飞控返回'}</span></footer>
+      <footer className="px4-toolbox-footer" hidden={tab==='identification'}><span>{tab==='firmware'?uiText("仿真机 USB 飞控升级", "Simulator USB flight upgrade"):alive?uiText("仿真机 PX4 数据正常", "Simulator PX4 data normal"):uiText("等待仿真机转发数据", "Waiting for Simulator to forward data")}{link?.connected&&!alive&&link.lastHeartbeat>0?uiText(" · 心跳超时", " • Heart beat timeout"):''}</span><span>{tab==='firmware'?uiText("本地 / 仿真机固件 · USB Bootloader", "Local / Simulator Solid. USB Bootloader"):tab==='sitl'?uiText("本机 PX4 · 独立运行目录", "This machine PX4. Independent Run Directory"):tab==='parameters'?uiText("参数值来自飞控；分组与注释来自元数据", "Parameter values from flight control; grouping and comment from metadata"):tab==='logs'?uiText("完整接收并验证后保存 .ulg 文件", "Fully receive and validate.ulg files and save them"):tab==='messages'?uiText("飞控实时打印 · MAVLink STATUSTEXT", "Flying Real Time Printing. MAVLink STATUSTEXT"):tab==='forwarding'?uiText("仿真机独立服务 · 开机自动启动", "Autostart."):tab==='testing'?uiText("后台执行 · JSBSim XML · 仿真机转发", "Backstage execution of JSBSim XML Simulator forward"):uiText("持续交互会话 · 终端输出由飞控返回", "Continue interactive session. Terminal output returned from flight")}</span></footer>
+      {!nativeWindow && <div className="px4-panel-resize-handle" aria-hidden="true" onPointerDown={event => beginGesture(event, 'resize')} />}
     </section>
   </div>;
 }

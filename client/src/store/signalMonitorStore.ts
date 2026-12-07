@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { uiText } from '../i18n';
 import { canonicalMonitorProperty, type SignalBinding } from '../sim/monitorIdentity';
 import { SignalHistory } from '../sim/signalHistory';
 export type { MonitorPoint } from '../sim/signalHistory';
@@ -39,7 +40,8 @@ export const useSignalMonitorStore = create<MonitorState>((set, get) => ({
   },
   addScope: (graph, position = { x: 300, y: 280 }, bindings = []) => {
     const id = `scope-${crypto.randomUUID()}`;
-    const scope = { id, graph, title: `示波器 ${get().project.scopes.length + 1}`, position, channels: bindings, windowSeconds: 30 };
+    const title = uiText('示波器 {0}', 'Scope {0}', get().project.scopes.length + 1);
+    const scope = { id, graph, title, position, channels: bindings, windowSeconds: 30 };
     set({ project: { ...get().project, scopes: [...get().project.scopes, scope] }, armedScope: bindings.length ? null : id });
     return id;
   },

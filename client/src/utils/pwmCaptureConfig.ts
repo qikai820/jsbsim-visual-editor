@@ -28,13 +28,13 @@ export function defaultPwmCaptureChannel(device: string, index: number): PwmCapt
 
 // Existing projects stored one channel directly on the node. Keep that
 // editable and serializable until the first channel-list edit migrates it.
-export function getPwmCaptureChannels(params: Record<string, any> = {}): PwmCaptureChannel[] {
+export function getPwmCaptureChannels(params: Record<string, any> = {}, isZh = true): PwmCaptureChannel[] {
   if (params.channels !== undefined) {
     const raw = typeof params.channels === 'string' ? JSON.parse(params.channels) : params.channels;
-    if (!Array.isArray(raw)) throw new Error('PWM 捕获通道列表格式无效');
+    if (!Array.isArray(raw)) throw new Error(isZh ? 'PWM 捕获通道列表格式无效' : 'Invalid PWM capture channel list');
     return raw.map((channel, index) => {
       if (!channel || typeof channel !== 'object' || Array.isArray(channel)) {
-        throw new Error(`PWM 捕获通道 ${index + 1} 格式无效`);
+        throw new Error(isZh ? `PWM 捕获通道 ${index + 1} 格式无效` : `Invalid PWM capture channel ${index + 1}`);
       }
       return { ...defaultPwmCaptureChannel(String(channel.device || ''), index), ...channel };
     });

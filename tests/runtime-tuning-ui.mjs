@@ -58,11 +58,11 @@ try {
  await evaluate(`document.querySelector('.react-flow__node[data-id="c-0-0"]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
  await until('Boolean(document.querySelector(".comp-prop-panel"))');
  const edit=async(value,blur=true)=>{
-   await evaluate(`(()=>{const row=[...document.querySelectorAll('.comp-prop-panel .field-row')].find(row=>row.textContent.includes('增益 gain')),input=row.querySelector('input');input.focus();input.select();})()`);
+   await evaluate(`(()=>{const input=document.querySelector('.comp-prop-panel [data-parameter="gain"] input');input.focus();input.select();})()`);
    await send('Input.insertText',{text:String(value)});
    if(blur){await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});}
  };
- assert.equal(await evaluate(`(()=>{const input=[...document.querySelectorAll('.comp-prop-panel .field-row')].find(row=>row.textContent.includes('增益 gain')).querySelector('input'),r=input.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===input;})()`),true,'scope leaves the parameter panel interactive');
+ assert.equal(await evaluate(`(()=>{const input=document.querySelector('.comp-prop-panel [data-parameter="gain"] input'),r=input.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===input;})()`),true,'scope leaves the parameter panel interactive');
  const scopePosition=await evaluate(`(()=>{const r=document.querySelector('[data-testid=scope-window]').getBoundingClientRect();return{x:r.x,y:r.y};})()`);
  const handle=await evaluate(`(()=>{const r=document.querySelector('.monitor-window-grip').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`);
  await send('Input.dispatchMouseEvent',{type:'mousePressed',...handle,button:'left',buttons:1,clickCount:1});
@@ -140,7 +140,7 @@ try {
  await editMass(20);await until(`Math.abs(window.__values['_tuning/mass/emptywt']-20/.45359237)<1e-10`);
  assert.equal(await evaluate(`window.__record('01','test/gain').firstTime`),first,'mass edit keeps scope history');
  await evaluate(`window.__flow.getState().setSelectedNode(null)`);await select('test/sensor');
- await setField('偏置 bias',4);await until(`window.__calls.at(-1).args.edits.some(edit=>edit.value===4)`);
+ await setField('偏置',4);await until(`window.__calls.at(-1).args.edits.some(edit=>edit.value===4)`);
  assert.equal(await evaluate(`window.__calls.at(-1).args.edits[0].key`),await evaluate(`(async()=>(await import('/src/sim/runtimeParameters.ts')).componentParameterKey('test/sensor','bias'))()`));
  await setField('quantization.max',12);await until(`window.__calls.at(-1).args.edits.some(edit=>edit.value===12)`);
  await evaluate('window.__parameters=0');await until('window.__tuning.getState().snapshot.tuning.parameters===0');

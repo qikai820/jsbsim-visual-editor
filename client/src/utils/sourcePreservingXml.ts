@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { xmlContentEqual, xmlElementsEqual } from './xmlContentEqual';
 import { decodeDisabledComment } from './disabledXml';
 import { expressionToXmlText } from './expressionXml';
@@ -23,7 +24,7 @@ const FUNCTION_EXPRESSION_CHILDREN = new Set([
 function parseDocument(xml: string, label: string): XMLDocument {
   const document = new DOMParser().parseFromString(xml, 'application/xml');
   const error = document.querySelector('parsererror');
-  if (error) throw new Error(`${label} XML 无法解析：${error.textContent?.trim() || '格式错误'}`);
+  if (error) throw new Error(uiText("{0} XML 无法解析：{1}", "{0} XML could not be parsed: {1}", label, error.textContent?.trim() || '格式错误'));
   return document;
 }
 
@@ -90,7 +91,7 @@ function patchPropulsionSource(sourceXml: string, params: Record<string, unknown
       for(const index of item.function_path) target=target && directElements(target).filter(child=>!['description','documentation','clipto','output','input','gain'].includes(child.tagName))[index];
       tables=target?.tagName==='table'?[target]:[];
     }
-    if(tables.length!==1) throw new Error(`无法唯一确定查表 ${item.name || item.function_owner || '(未命名)'}，请重新加载完整模型`);
+    if(tables.length!==1) throw new Error(uiText("无法唯一确定查表 {0}，请重新加载完整模型", "Unable to determine only checklist {0}, reload complete model", item.name || item.function_owner || '(未命名)'));
     const source=tables[0];
     const rendered=parseDocument(expressionToXmlText(item.expression),'查表修改').querySelector('table')!;
     if(source.getAttribute('type')==='internal') for(const iv of Array.from(rendered.querySelectorAll(':scope > independentVar'))) iv.remove();
@@ -104,10 +105,10 @@ function patchPropulsionSource(sourceXml: string, params: Record<string, unknown
     if(!item.expression)continue;
     const candidates=Array.from(root.querySelectorAll('function')).filter(fn=>(fn.getAttribute('name') || '')===String(item._source_name ?? item.name));
     const functions=item._source_parent ? candidates.filter(fn=>fn.parentElement?.tagName===item._source_parent) : candidates;
-    if(functions.length!==1)throw new Error(`无法唯一确定函数 ${item.name}，请重新加载完整模型`);
+    if(functions.length!==1)throw new Error(uiText("无法唯一确定函数 {0}，请重新加载完整模型", "Unable to determine only function {0}, reload the complete model", item.name));
     const source=functions[0], rendered=parseDocument(expressionToXmlText(item.expression as ExprNode),'函数修改').documentElement;
     const old=directElements(source).filter(child=>FUNCTION_EXPRESSION_CHILDREN.has(child.tagName));
-    if(old.length!==1 || rendered.children.length!==1)throw new Error(`函数 ${item.name} 的表达式结构无法安全替换`);
+    if(old.length!==1 || rendered.children.length!==1)throw new Error(uiText("函数 {0} 的表达式结构无法安全替换", "The expression structure of function {0} cannot be safely replaced", item.name));
     old[0].replaceWith(document.importNode(rendered.children[0],true));
   }
 
@@ -145,14 +146,14 @@ export function scanXmlSpans(xml: string, includeDisabled = false): XmlSpan {
       else if (char === '"' || char === "'") quote = char;
       else if (char === '>') return index + 1;
     }
-    throw new Error('XML 标签未闭合');
+    throw new Error(uiText("XML 标签未闭合", "XML tag not closed"));
   };
   for (let index = 0; index < xml.length;) {
     const start = xml.indexOf('<', index);
     if (start < 0) break;
     if (xml.startsWith('<!--', start)) {
       const end = xml.indexOf('-->', start + 4);
-      if (end < 0) throw new Error('XML 注释未闭合');
+      if (end < 0) throw new Error(uiText("XML 注释未闭合", "XML Comment is not closed"));
       const disabledXml = includeDisabled ? decodeDisabledComment(xml.slice(start + 4, end)) : null;
       if (disabledXml !== null) {
         const decoded = scanXmlSpans(disabledXml, true);
@@ -163,28 +164,28 @@ export function scanXmlSpans(xml: string, includeDisabled = false): XmlSpan {
       index = end + 3;
     } else if (xml.startsWith('<![CDATA[', start)) {
       const end = xml.indexOf(']]>', start + 9);
-      if (end < 0) throw new Error('XML CDATA 未闭合');
+      if (end < 0) throw new Error(uiText("XML CDATA 未闭合", "XML CDATA is not closed"));
       index = end + 3;
     } else if (xml.startsWith('<?', start)) {
       const end = xml.indexOf('?>', start + 2);
-      if (end < 0) throw new Error('XML 处理指令未闭合');
+      if (end < 0) throw new Error(uiText("XML 处理指令未闭合", "XML processing command is not closed"));
       index = end + 2;
     } else if (xml.startsWith('<!', start)) {
       // DTD internal subsets need a full XML tokenizer; the caller uses the
       // DOM fallback for these uncommon files.
-      throw new Error('XML 文档类型需要 DOM 合并');
+      throw new Error(uiText("XML 文档类型需要 DOM 合并", "XML document type requires DOM merge"));
     } else if (xml.startsWith('</', start)) {
       const end = tagEnd(start + 2);
       const tag = xml.slice(start + 2, end - 1).trim();
       const span = stack.pop();
-      if (!span || span.tag !== tag) throw new Error('XML 标签范围不匹配');
+      if (!span || span.tag !== tag) throw new Error(uiText("XML 标签范围不匹配", "XML tag range does not match"));
       span.closeStart = start;
       span.end = end;
       index = end;
     } else {
       const end = tagEnd(start + 1);
       const tag = /^<([^\s/>]+)/.exec(xml.slice(start, end))?.[1];
-      if (!tag) throw new Error('XML 标签名缺失');
+      if (!tag) throw new Error(uiText("XML 标签名缺失", "XML Tag Name Missing"));
       const selfClosing = /\/\s*>$/.test(xml.slice(start, end));
       const span: XmlSpan = { tag, start, openEnd: end, closeStart: end, end, children: [] };
       if (stack.length) stack[stack.length - 1].children.push(span);
@@ -193,7 +194,7 @@ export function scanXmlSpans(xml: string, includeDisabled = false): XmlSpan {
       index = end;
     }
   }
-  if (stack.length || roots.length !== 1) throw new Error('XML 根节点范围不完整');
+  if (stack.length || roots.length !== 1) throw new Error(uiText("XML 根节点范围不完整", "XML Root range incomplete"));
   return roots[0];
 }
 
@@ -219,7 +220,7 @@ export function patchNumericTableText(current:string, wantedText:string, lineEnd
   const rows=(text:string)=>text.replace(/<!--[\s\S]*?-->/g,'').trim().split(/\r?\n/)
     .map(row=>row.trim()).filter(Boolean).map(row=>row.split(/\s+/));
   const before=rows(current),after=rows(wantedText),values=after.flat();
-  if(values.some(value=>!Number.isFinite(Number(value))))throw new Error('查表包含无效数值');
+  if(values.some(value=>!Number.isFinite(Number(value))))throw new Error(uiText("查表包含无效数值", "Checklist contains invalid values"));
   if(JSON.stringify(before.map(row=>row.length))!==JSON.stringify(after.map(row=>row.length))) {
     return (current.match(/<!--[\s\S]*?-->/g)||[]).join(lineEnding)+wantedText;
   }
@@ -228,7 +229,7 @@ export function patchNumericTableText(current:string, wantedText:string, lineEnd
     if(token.startsWith('<!--'))return token;
     const value=values[index++];return Number(token)===Number(value)?token:value;
   });
-  if(index!==values.length)throw new Error('查表数值数量不匹配');
+  if(index!==values.length)throw new Error(uiText("查表数值数量不匹配", "Check the number of values that do not match"));
   return text;
 }
 
@@ -257,7 +258,7 @@ function patchSystemText(sourceXml: string, source: Element, candidate: Element)
       .join(lineEnding);
   };
   const visit = (original: Element, wanted: Element, span: XmlSpan): void => {
-    if (original.tagName !== span.tag) throw new Error('XML 节点位置不匹配');
+    if (original.tagName !== span.tag) throw new Error(uiText("XML 节点位置不匹配", "XML does not match position"));
     if (xmlElementsEqual(original, wanted)) return;
 
     const sourceChildren = directElements(original);
@@ -270,9 +271,9 @@ function patchSystemText(sourceXml: string, source: Element, candidate: Element)
           equivalentLookupTable(sourceChildren[0], candidateChildren[0]) &&
           Array.from(wanted.attributes).every(attr => original.getAttribute(attr.name) === attr.value)) return;
     }
-    if (sourceChildren.length !== span.children.length) throw new Error('XML 子节点位置不匹配');
+    if (sourceChildren.length !== span.children.length) throw new Error(uiText("XML 子节点位置不匹配", "XML subnode does not match"));
     for (let index = 0; index < sourceChildren.length; index++) {
-      if (sourceChildren[index].tagName !== span.children[index].tag) throw new Error('XML 子节点顺序不匹配');
+      if (sourceChildren[index].tagName !== span.children[index].tag) throw new Error(uiText("XML 子节点顺序不匹配", "XML does not match the order of subnodes"));
     }
 
     const changedAttrs = Array.from(wanted.attributes).some(attr => original.getAttribute(attr.name) !== attr.value);
@@ -285,7 +286,7 @@ function patchSystemText(sourceXml: string, source: Element, candidate: Element)
 
     if (!sourceChildren.length && !candidateChildren.length) {
       if (original.textContent !== wanted.textContent) {
-        if (span.closeStart === span.openEnd) throw new Error('自闭合元素的文本修改需要重新建模');
+        if (span.closeStart === span.openEnd) throw new Error(uiText("自闭合元素的文本修改需要重新建模", "Text modification of the closed element requires remodeling"));
         const current = sourceXml.slice(span.openEnd, span.closeStart);
         if (original.tagName === 'tableData' || (current.includes('<!--') &&
             Number.isFinite(Number(original.textContent)) && Number.isFinite(Number(wanted.textContent)))) {
@@ -293,7 +294,7 @@ function patchSystemText(sourceXml: string, source: Element, candidate: Element)
             text:patchNumericTableText(current,wanted.textContent || '',lineEnding)});
           return;
         }
-        if (original.childNodes.length > 1 || original.firstChild?.nodeType !== Node.TEXT_NODE) throw new Error('复杂文本节点需要 DOM 合并');
+        if (original.childNodes.length > 1 || original.firstChild?.nodeType !== Node.TEXT_NODE) throw new Error(uiText("复杂文本节点需要 DOM 合并", "Complex text node requires DOM merge"));
         const leading = current.match(/^\s*/)?.[0] || '';
         const trailing = current.match(/\s*$/)?.[0] || '';
         edits.push({ start: span.openEnd, end: span.closeStart,
@@ -325,7 +326,7 @@ function patchSystemText(sourceXml: string, source: Element, candidate: Element)
       }
     }
     if (additions.length) {
-      if (span.closeStart === span.openEnd) throw new Error('自闭合元素需要 DOM 合并');
+      if (span.closeStart === span.openEnd) throw new Error(uiText("自闭合元素需要 DOM 合并", "Auto-conclusion elements require DOM merge"));
       const inner = sourceXml.slice(span.openEnd, span.closeStart);
       const trailing = inner.match(/(?:\r?\n[ \t]*)$/)?.[0] || '';
       const insertAt = span.closeStart - trailing.length;
@@ -338,7 +339,7 @@ function patchSystemText(sourceXml: string, source: Element, candidate: Element)
   let result = sourceXml;
   let nextStart = sourceXml.length;
   for (const edit of edits.sort((left, right) => right.start - left.start)) {
-    if (edit.end > nextStart) throw new Error('XML 修改范围重叠');
+    if (edit.end > nextStart) throw new Error(uiText("XML 修改范围重叠", "XML Modified Scope Overlapping"));
     result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
     nextStart = edit.start;
   }
@@ -353,7 +354,7 @@ function patchSystemSource(sourceXml: string, generatedXml: string): string {
     return patchSystemText(sourceXml, source.documentElement, candidate.documentElement);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    const blocked = new Error(`无法安全定位 System XML 的最小修改，已取消保存：${reason}`);
+    const blocked = new Error(uiText("无法安全定位 System XML 的最小修改，已取消保存：{0}", "Cannot safely locate the smallest modifications of System XML, unsaved: {0}", reason));
     blocked.name = 'XmlPatchUnsafeError';
     throw blocked;
   }
@@ -372,9 +373,9 @@ export function patchExistingSubfileXml(
   params: Record<string, unknown>,
   generatedSystemXml?: string,
 ): string {
-  if (!sourceXml.trim()) throw new Error('子文件原始 XML 为空');
+  if (!sourceXml.trim()) throw new Error(uiText("子文件原始 XML 为空", "Subfile Original XML is empty"));
   if (fileType === 'system') {
-    if (!generatedSystemXml?.trim()) throw new Error('System XML 补丁内容为空');
+    if (!generatedSystemXml?.trim()) throw new Error(uiText("System XML 补丁内容为空", "System XML Patch is empty"));
     return patchSystemSource(sourceXml, generatedSystemXml);
   }
   return patchPropulsionSource(sourceXml, params);

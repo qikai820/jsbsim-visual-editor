@@ -1,3 +1,4 @@
+import { uiText } from '../../i18n';
 import { useLayoutEffect, useRef, type ComponentType } from 'react';
 import { EdgeLabelRenderer, useReactFlow, type EdgeProps } from '@xyflow/react';
 import { monitorEdgeId, sampleText, useSignalMonitorStore } from '../../store/signalMonitorStore';
@@ -67,11 +68,11 @@ export function withSignalMonitor(Edge: ComponentType<EdgeProps>) {
       {label && <EdgeLabelRenderer><div className="monitor-value-label nodrag nopan" data-testid="signal-value-label"
         style={{ transform: `translate(-50%,-100%) translate(${(props.sourceX + props.targetX) / 2 + (label.offset?.x || 0)}px,${(props.sourceY + props.targetY) / 2 + (label.offset?.y || 0) - 8}px)` }}
         onPointerDown={startMove} onDoubleClick={event => { event.stopPropagation(); state.toggleLabel(graph.graph, props.id, bindings); }}>
-        {!bindings.length ? <span>此关联线无标量信号</span> : bindings.map(binding => {
+        {!bindings.length ? <span>{uiText("此关联线无标量信号", "This association line has no trace signal")}</span> : bindings.map(binding => {
           const value = sampleText(binding, state.instance, state);
           const live = value.status === '实时' || value.status === '低速遥测';
           const sample = state.samples[`${state.instance}:${binding.key}`];
-          return <div key={binding.key} className={live ? '' : 'stale'} title={`${binding.label}\n${value.status}${sample ? ` · 仿真时间 ${sample.t.toFixed(3)} s` : ''}`}>
+          return <div key={binding.key} className={live ? '' : 'stale'} title={`${binding.label}\n${value.status}${sample ? uiText(" · 仿真时间 {0} s", " · Simulation time {0} s", sample.t.toFixed(3)) : ''}`}>
             {bindings.length > 1 && <small>{binding.label.split('/').pop()} </small>}<strong data-testid="signal-number" data-sample-time={sample?.t}>{value.text}</strong>{!live && <small> {value.status}</small>}
           </div>;
         })}

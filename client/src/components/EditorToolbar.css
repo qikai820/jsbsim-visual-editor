@@ -1,21 +1,80 @@
-/* Respond to the space available after the user's display scaling. */
-.toolbar-shell { container:command-strip / inline-size; position:relative; flex-shrink:0; z-index:2300; }
-.editor-toolbar .toolbar-center > .file-menu-anchor:not([hidden]),.editor-toolbar .command-menus > .file-menu-anchor:not([hidden]) {display:flex;align-items:center}
-.toolbar.editor-toolbar:not(.toolbar-scene) {grid-template-columns:minmax(0,1fr) auto}
-.toolbar.editor-toolbar:not(.toolbar-scene) > .native-window-controls {grid-column:2;grid-row:1}
-.toolbar.editor-toolbar:not(.toolbar-scene) > .toolbar-content {grid-row:1}
-.toolbar.editor-toolbar { position:relative; min-height:48px; padding:7px 10px; gap:8px; align-items:center; border-bottom-color:#cedbd8; }
+.app {
+  /* Shared with the controls that sit directly beneath the workspace icon. */
+  --workspace-menu-scale:.8;
+  --workspace-menu-size:calc(56px * var(--workspace-menu-scale));
+  --editor-toolbar-height:clamp(
+    calc(32px / var(--display-zoom, 1)),
+    calc(var(--display-viewport-width, 100vw) / 50 + 8px / var(--display-zoom, 1)),
+    calc(48px / max(1, var(--display-zoom, 1)))
+  );
+  --workspace-menu-overhang:max(0px, calc(var(--workspace-menu-size) - var(--editor-toolbar-height)));
+}
+.toolbar-shell {
+  container:command-strip / inline-size;
+  position:relative;
+  flex-shrink:0;
+  z-index:2300;
+}
+.editor-toolbar .toolbar-center > .file-menu-anchor:not([hidden]),.editor-toolbar .command-menu-triggers > .file-menu-anchor:not([hidden]) {display:flex;align-items:center}
+.toolbar.editor-toolbar {
+  --toolbar-control-height:var(--editor-toolbar-height);
+  --toolbar-control-radius:calc(16px / var(--display-zoom, 1));
+  position:relative; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+  height:var(--toolbar-control-height); min-height:var(--toolbar-control-height);
+  padding:0 10px; gap:8px; border-bottom:0;
+}
+.toolbar.editor-toolbar > .toolbar-content {grid-column:1;grid-row:1;flex-wrap:nowrap}
+.toolbar.editor-toolbar > .native-window-controls {grid-column:2;grid-row:1}
+.editor-toolbar .toolbar-center {flex-wrap:nowrap}
+.editor-toolbar .toolbar-right {flex:none;flex-wrap:nowrap}
+.editor-toolbar .toolbar-center > :is(.file-menu-anchor,.command-menus,.sim-menu-wrap) {flex:none}
 .editor-toolbar .toolbar-content,.editor-toolbar .toolbar-center,.editor-toolbar .toolbar-right { gap:6px; }
-.editor-toolbar .command-menus { display:flex; align-items:center; gap:1px; position:relative; padding:0 5px; border-left:1px solid #d7e1df; }
+.editor-toolbar .command-menus { display:flex; align-items:center; position:relative; padding:0 5px; border-left:1px solid #d7e1df; }
+.editor-toolbar .command-menu-triggers { display:flex; align-items:center; }
+.editor-toolbar:not(.toolbar-scene) .command-menu-triggers {
+  background-color:#7892aa18;
+  border-radius:var(--toolbar-control-radius);
+  overflow:hidden;
+}
 .editor-toolbar .command-menus [hidden],.compact-menu-anchor,.editor-toolbar .compact-mcp,.metric-compact { display:none; }
 .editor-toolbar .command-menus .file-menu-trigger,.editor-toolbar .toolbar-right > button,.editor-toolbar .toolbar-center > .file-menu-anchor > .file-menu-trigger {
-  display:inline-flex; align-items:center; justify-content:center; gap:5px; height:32px; padding:0 7px; border:0; border-radius:6px;
+  display:inline-flex; align-items:center; justify-content:center; gap:5px; height:var(--toolbar-control-height);
+  padding:0 7px; border:0; border-radius:var(--toolbar-control-radius);
   color:#28434a; background:transparent; box-shadow:none; font-size:13px; white-space:nowrap;
 }
 .editor-toolbar .command-menus .file-menu-trigger:hover,.editor-toolbar .file-menu-trigger[aria-expanded=true],.editor-toolbar .toolbar-right > button:hover { background:#e7f1ed; color:#185e55; }
-.editor-toolbar .toolbar-center > .file-menu-anchor > .workspace-menu-trigger { width:32px; padding:0; border-radius:8px; background:#1c4349; color:#ddf2ec; }
-.editor-toolbar .toolbar-center > .file-menu-anchor > .workspace-menu-trigger:hover { background:#28575b; color:white; }
-.editor-toolbar .editor-instance-model { display:block; min-width:0; max-width:126px; font-size:14px; line-height:16px; font-weight:650; }
+.editor-toolbar:not(.toolbar-scene) .command-menu-triggers .file-menu-trigger { border-radius:0; }
+.editor-toolbar:not(.toolbar-scene) .command-menu-triggers .file-menu-trigger:focus-visible { outline-offset:-2px; }
+.editor-toolbar .workspace-menu-anchor {
+  --workspace-menu-width:var(--workspace-menu-size);
+  --workspace-icon-color:#228b81;
+  position:static;
+  width:var(--workspace-menu-width);
+}
+.editor-toolbar.toolbar-scene .workspace-menu-anchor { --workspace-icon-color:#85d7cf; }
+.editor-toolbar .toolbar-center .workspace-menu-trigger {
+  position:absolute;
+  inset-block-start:0;
+  inset-inline-start:0;
+  width:var(--workspace-menu-width);
+  height:var(--workspace-menu-size);
+  padding:0;
+  border:0;
+  background:transparent;
+}
+.editor-toolbar .workspace-menu-trigger:focus-visible { outline:2px solid var(--workspace-icon-color); outline-offset:-2px; }
+.editor-toolbar .toolbar-center .workspace-menu-trigger:hover { background:transparent; }
+.editor-toolbar .workspace-menu-trigger:is(:hover,[aria-expanded=true]) > img { --workspace-icon-brightness:.85; }
+.editor-toolbar .workspace-menu-trigger > svg { position:absolute; color:var(--workspace-icon-color); }
+.editor-toolbar .workspace-menu-trigger > img {
+  display:block;
+  width:100%;
+  height:100%;
+  object-fit:contain;
+  object-position:left top;
+  filter:url(#workspace-icon-airframe) brightness(var(--workspace-icon-brightness,1));
+}
+.editor-toolbar .editor-instance-model { display:block; min-width:0; max-width:126px; overflow:hidden; text-overflow:ellipsis; font-size:14px; line-height:16px; font-weight:650; }
 .editor-toolbar .toolbar-recording { width:6px;height:6px;background:#ce544a;border-radius:50%; }
 .editor-toolbar .sim-menu-wrap { gap:4px; }
 .editor-toolbar .sim-split-trigger button { background:#147568;border-color:#147568; }
@@ -31,8 +90,16 @@
 .editor-toolbar .sim-menu-wrap .sim-mcap-status.failed {color:#aa342b}.editor-toolbar .sim-menu-wrap .sim-mcap-status.recording {color:#196950}
 .editor-toolbar .sim-runtime-metrics b { font:600 12px ui-monospace,monospace; }
 .editor-toolbar .window-controls {gap:1px; margin-left:0; border-left:1px solid #d7e1df;padding-left:5px;}
-.editor-toolbar .window-controls button {width:26px;min-width:0;height:29px;min-height:0;padding:0;border:0;background:transparent;}
+.editor-toolbar .native-window-controls > button {width:26px;min-width:0;height:var(--toolbar-control-height);min-height:0;padding:0;border:0;background:transparent;}
 .editor-toolbar .window-controls button:hover {background:#e7eeed}.editor-toolbar .window-controls .window-close:hover {background:#bd524b}
+.editor-toolbar :is(
+  .toolbar-center > .file-menu-anchor > .editor-instance-trigger,
+  .sim-menu-wrap > button,
+  .toolbar-right > button,
+  .native-window-controls > button
+):where(:not(:hover,:focus-visible,[aria-expanded=true],.active,.stale,.recording,.failed)) {
+  background-color:#7892aa18;
+}
 .editor-toolbar .file-menu-dropdown {max-height:calc(var(--display-viewport-height,100vh) - 85px);overflow:auto;overscroll-behavior:contain;}
 @container command-strip (max-width:1499px) { .editor-toolbar .sim-metric-temperature { display:none; } }
 @container command-strip (max-width:1260px) {
@@ -47,25 +114,19 @@
 @container command-strip (max-width:1090px) {
   .editor-toolbar .command-menus {padding-inline:3px}
   .editor-toolbar .compact-menu-anchor {display:block}
-  .editor-toolbar .command-menus > .file-menu-anchor > .file-menu-trigger {display:none}
-  .editor-toolbar .command-menus > .file-menu-anchor {position:static}
+  .editor-toolbar .command-menu-triggers > .file-menu-anchor > .file-menu-trigger {display:none}
+  .editor-toolbar .command-menu-triggers > .file-menu-anchor {position:static}
 }
 @container command-strip (max-width:990px) {
   .editor-toolbar .toolbar-right {display:none}
   .editor-toolbar .compact-mcp,.editor-toolbar .metric-compact {display:inline}
 }
 @container command-strip (max-width:780px) { .editor-toolbar .sim-metric-fdm,.editor-toolbar .sim-metric-caret {display:none} }
+@container command-strip (max-width:760px) { .toolbar.editor-toolbar {padding-inline:6px;gap:4px} }
 @container command-strip (max-width:690px) {
-  .toolbar.editor-toolbar:not(.toolbar-scene) {display:grid;grid-template-columns:minmax(0,1fr) auto;justify-content:start;gap:3px 4px;padding:2px 6px;min-height:38px}
-  .editor-toolbar:not(.toolbar-scene) .toolbar-content,.editor-toolbar:not(.toolbar-scene) .toolbar-center {display:contents}
-  .editor-toolbar:not(.toolbar-scene) .toolbar-center > .file-menu-anchor,.editor-toolbar:not(.toolbar-scene) .command-menus {grid-row:1}
-  .toolbar.editor-toolbar:not(.toolbar-scene) {grid-template-columns:auto auto minmax(0,1fr) auto}
-  .toolbar.editor-toolbar:not(.toolbar-scene) > .native-window-controls {grid-row:1;grid-column:4;justify-self:end}
-  .editor-toolbar:not(.toolbar-scene) .command-menus {justify-self:start}
-  .editor-toolbar:not(.toolbar-scene) .sim-menu-wrap,.editor-toolbar:not(.toolbar-scene) .toolbar-center > button {grid-column:1/-1;grid-row:2}
-  .editor-toolbar .sim-menu-wrap {min-width:0;gap:2px;flex-wrap:wrap;border-top:1px solid #d9e5df;padding-top:3px}
-  .editor-toolbar .sim-menu-wrap > .sim-runtime-metrics {margin-left:auto}
-  .editor-toolbar .sim-metric-fdm,.editor-toolbar .sim-metric-caret {display:none}
+  .editor-toolbar .sim-menu-wrap {gap:2px}
+  .editor-toolbar:not(.toolbar-scene) .sim-menu-wrap {position:static}
+  .editor-toolbar:not(.toolbar-scene) .sim-dropdown {left:4px;max-width:calc(100% - 8px)}
   .editor-toolbar .sim-split-trigger .sim-primary-action {min-width:48px;padding-inline:5px}
   .editor-toolbar .sim-split-trigger .sim-dropdown-toggle {width:18px}
   .editor-toolbar .file-menu-anchor,.editor-toolbar .command-menus,.editor-toolbar .compact-menu-anchor {position:static}
@@ -74,7 +135,22 @@
   .editor-toolbar .file-menu-dropdown button {white-space:normal}
   .editor-toolbar .native-window-controls {padding-left:0;border:0}
   .editor-toolbar .toolbar-center > .file-menu-anchor > .editor-instance-trigger {padding-inline:3px}
-  .editor-toolbar .window-controls button {width:22px}
+  .editor-toolbar .native-window-controls > button {width:22px}
+}
+@container command-strip (max-width:510px) {
+  .editor-toolbar .workspace-menu-anchor {--workspace-menu-width:calc(44px * var(--workspace-menu-scale))}
+}
+@container command-strip (max-width:460px) {
+  .toolbar.editor-toolbar {padding-inline:3px;gap:2px}
+  .editor-toolbar .native-window-controls > button {width:20px;flex-basis:20px}
+  .editor-toolbar .toolbar-center,.editor-toolbar .sim-menu-wrap {gap:1px}
+  .editor-toolbar .toolbar-center > .command-menus {padding-inline:1px}
+  .editor-toolbar .editor-instance-model {max-width:44px}
+  .editor-toolbar .compact-menu-anchor > .file-menu-trigger {width:26px;padding:0}
+  .editor-toolbar .compact-menu-anchor > .file-menu-trigger > span,.editor-toolbar .metric-compact {display:none}
+  .editor-toolbar .sim-menu-wrap > button {width:20px;padding:0;justify-content:center}
+  .toolbar.editor-toolbar .sim-split-trigger .sim-primary-action {min-width:50px;padding-inline:5px}
+  .toolbar.editor-toolbar .sim-split-trigger .sim-dropdown-toggle {width:19px}
 }
 
 .editor-toolbar .sim-dropdown {max-width:calc(var(--display-viewport-width,100vw) - 12px);max-height:calc(var(--display-viewport-height,100vh) - 86px);overflow:auto}

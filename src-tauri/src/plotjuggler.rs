@@ -1,11 +1,13 @@
+use quick_xml::events::{BytesStart, BytesText, Event};
+use quick_xml::{Reader, Writer, XmlVersion};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::collections::VecDeque;
-use std::io::{Read, Seek, SeekFrom};
+use std::collections::{HashSet, VecDeque};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -15,6 +17,7 @@ const DEFAULT_RATE_HZ: u16 = 50;
 const HISTORY_SECONDS: f64 = 300.0;
 const HISTORY_MAX_BYTES: usize = 32 * 1024 * 1024;
 const REPLAY_BATCH_BYTES: usize = 8192;
+const LIVE_LAYOUT: &str = "layout-v2.xml";
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,11 +124,56 @@ pub fn submit(raw: &[u8]) {
     }
 }
 
+fn series_path(path: &str) -> String {
+    let path = path.trim_start_matches('/');
+    match path {
+        "altitude_m" | "latitude_deg" | "longitude_deg" | "airspeed_mps" | "groundspeed_mps"
+        | "vertical_speed_mps" | "roll_deg" | "pitch_deg" | "yaw_deg" => {
+            return format!("flight/{path}");
+        }
+        "actuator_rate_hz" | "autopilot" | "base_mode" | "board_id" | "custom_mode"
+        | "heartbeat_age_ms" | "heartbeat_count" | "network_local_port" | "usb_product_id"
+        | "usb_vendor_id" | "vehicle_type" => return format!("hil/flight_controller/{path}"),
+        "capture_monotonic_us" | "command" | "display_rate_hz" | "request_id" | "task_generation"
+        | "task_offset" | "task_top_protocol" | "task_total" | "tree_generation" | "tree_offset"
+        | "tree_total" | "wall_time_s" | "xml_diagnostics" => return format!("diagnostics/{path}"),
+        "task_top/fdm_avg_ms" => return "fdm/average_ms".into(),
+        _ => {}
+    }
+
+    let Some((root, tail)) = path.split_once('/') else {
+        return format!("model/{path}");
+    };
+    match root {
+        "fdm" | "monitor" => path.into(),
+        "simulation" => format!("fdm/simulation/{tail}"),
+        "task_top" => {
+            if let Some(metric) = tail.strip_prefix("fdm_") {
+                format!("fdm/{metric}")
+            } else if tail.starts_with("simulation_") {
+                format!("fdm/simulation/{tail}")
+            } else {
+                format!("system/{tail}")
+            }
+        }
+        "lpwork_profile" => format!("system/{path}"),
+        _ => {
+            if let Some(link) = tail.strip_prefix("jsbsim/hil/")
+                .filter(|_| !root.is_empty() && root.bytes().all(|byte| byte.is_ascii_digit()))
+            {
+                format!("hil/{root}/{link}")
+            } else {
+                format!("model/{path}")
+            }
+        }
+    }
+}
+
 // Only actual values in this packet become samples. Never forward the UI's
 // cached/merged tree, which would fabricate repeated samples for sparse slices.
 fn flatten(path: &str, value: &Value, output: &mut Map<String, Value>) {
     match value {
-        Value::Number(_) => { output.insert(path.trim_start_matches('/').into(), value.clone()); }
+        Value::Number(_) => { output.insert(series_path(path), value.clone()); }
         Value::Object(fields) => {
             for (key, value) in fields {
                 let key = key.trim_start_matches('/');
@@ -156,20 +204,102 @@ fn packet(payload: &Value, time: f64) -> Option<Value> {
         };
         flatten(path, value, &mut values);
     }
-    if let Some(top) = payload.get("task_top") {
-        for (source, target) in [
-            ("fdm_run_ms", "fdm/run_ms"),
-            ("fdm_avg_ms", "fdm/average_ms"),
-            ("fdm_max_ms", "fdm/max_ms"),
-            ("fdm_samples", "fdm/samples"),
-        ] {
-            if let Some(value @ Value::Number(_)) = top.get(source) {
-                values.insert(target.into(), value.clone());
+    if values.is_empty() { None } else { Some(json!({"time": time, "values": values})) }
+}
+
+fn migrate_layout(xml: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut reader = Reader::from_reader(xml);
+    let mut derived_names = HashSet::new();
+    loop {
+        match reader.read_event()? {
+            Event::Start(element) | Event::Empty(element)
+                if matches!(element.name().as_ref(), b"snippet" | b"script") =>
+            {
+                if let Some(name) = element.try_get_attribute("name")? {
+                    derived_names.insert(name.decoded_and_normalized_value(
+                        XmlVersion::Implicit1_0, reader.decoder(),
+                    )?.into_owned());
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+
+    let migrate_name = |name: &str| {
+        if name.is_empty() || derived_names.contains(name) { name.to_owned() } else { series_path(name) }
+    };
+    let rewrite_curve = |element: BytesStart<'_>, decoder| -> Result<BytesStart<'static>, quick_xml::Error> {
+        let has_axes = element.try_get_attribute("curve_x")?.is_some();
+        let mut rewritten = BytesStart::new("curve");
+        for attr in element.attributes() {
+            let attr = attr?;
+            match attr.key.as_ref() {
+                b"curve_x" | b"curve_y" | b"name" if attr.key.as_ref() != b"name" || !has_axes => {
+                    let name = attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)?;
+                    let key = std::str::from_utf8(attr.key.as_ref()).expect("ASCII curve attribute");
+                    rewritten.push_attribute((key, migrate_name(&name).as_str()));
+                }
+                _ => rewritten.push_attribute(attr),
+            }
+        }
+        Ok(rewritten)
+    };
+
+    let mut reader = Reader::from_reader(xml);
+    let mut writer = Writer::new(Vec::with_capacity(xml.len()));
+    let mut additional_sources = false;
+    loop {
+        let event = reader.read_event()?;
+        match event {
+            Event::Start(element) if element.name().as_ref() == b"curve" => {
+                writer.write_event(Event::Start(rewrite_curve(element, reader.decoder())?))?;
+            }
+            Event::Empty(element) if element.name().as_ref() == b"curve" => {
+                writer.write_event(Event::Empty(rewrite_curve(element, reader.decoder())?))?;
+            }
+            Event::Start(element) if element.name().as_ref() == b"linked_source"
+                || (additional_sources && element.name().as_ref().starts_with(b"v")) =>
+            {
+                let end = element.to_end();
+                let content = reader.read_text(end.name())?;
+                let text = content.xml10_content()?;
+                let name = quick_xml::escape::unescape(text.trim())?;
+                writer.write_event(Event::Start(element.borrow()))?;
+                writer.write_event(Event::Text(BytesText::new(&migrate_name(&name))))?;
+                writer.write_event(Event::End(end))?;
+            }
+            Event::Eof => break,
+            other => {
+                match &other {
+                    Event::Start(element) if element.name().as_ref() == b"additional_sources" => additional_sources = true,
+                    Event::End(element) if element.name().as_ref() == b"additional_sources" => additional_sources = false,
+                    _ => {}
+                }
+                writer.write_event(other)?;
             }
         }
     }
-    if values.is_empty() { None } else { Some(json!({"time": time, "values": values})) }
+    Ok(writer.into_inner())
 }
+
+fn live_layout_path(directory: &Path) -> Result<PathBuf, String> {
+    let path = directory.join(LIVE_LAYOUT);
+    if path.is_file() { return Ok(path); }
+    let previous = match fs::read(directory.join("layout.xml")) {
+        Ok(previous) => previous,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(path),
+        Err(error) => return Err(format!("无法读取旧实时曲线布局：{error}")),
+    };
+    let migrated = migrate_layout(&previous).map_err(|error| format!("无法迁移实时曲线布局：{error}"))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
+    temporary.write_all(&migrated).map_err(|error| error.to_string())?;
+    if let Err(error) = temporary.persist_noclobber(&path) {
+        if error.error.kind() != ErrorKind::AlreadyExists { return Err(error.to_string()); }
+    }
+    Ok(path)
+}
+
 fn executable() -> Result<PathBuf, String> {
     let mut candidates = Vec::new();
     if let Some(path) = std::env::var_os("JSBSIM_PLOTJUGGLER_BIN") { candidates.push(PathBuf::from(path)); }
@@ -248,6 +378,7 @@ impl Bridge {
             }
         }
         fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+        let layout_path = live_layout_path(directory)?;
         let status_path = directory.join(format!("status-{}.json", std::process::id()));
         if status_path.exists() { fs::remove_file(&status_path).map_err(|e| e.to_string())?; }
         let log_path = directory.join("plotjuggler.log");
@@ -261,12 +392,14 @@ impl Bridge {
         drop(reservation);
         socket.connect(destination).map_err(|e| e.to_string())?;
         let child = Command::new(&executable)
-            .args(["--nosplash", "--start_streamer", "--buffer_size", "300", "--window_title", "JSBSim · PlotJuggler", "--plugin_folders"])
+            // A failed OpenGL context leaves the plots blank even while telemetry is arriving.
+            .args(["--nosplash", "--disable_opengl", "--start_streamer", "--buffer_size", "300",
+                   "--window_title", "JSBSim · PlotJuggler", "--plugin_folders"])
             .arg(plugins)
             .args(["--enabled_plugins", "libJSBSimLive;libPublisherCSV;libToolboxFFT;libToolboxLuaEditor;libToolboxQuaternion;libPublisherVideoViewer"])
             .env("JSBSIM_PLOTJUGGLER_PORT", port.to_string())
             .env("JSBSIM_PLOTJUGGLER_STATUS", &status_path)
-            .env("JSBSIM_PLOTJUGGLER_LAYOUT", directory.join("layout.xml"))
+            .env("JSBSIM_PLOTJUGGLER_LAYOUT", &layout_path)
             .env("XDG_CONFIG_HOME", directory.join("config"))
             .stdin(Stdio::null()).stdout(log.try_clone().map_err(|e| e.to_string())?).stderr(log)
             .spawn().map_err(|e| format!("无法启动 PlotJuggler: {e}"))?;
@@ -385,14 +518,14 @@ mod tests {
     fn sparse_packets_keep_sampling_and_task_identity() {
         let a = packet(&json!({"timestamp": 9.0, "properties": {"/attitude/phi-deg": 3.0}}), 12.0).unwrap();
         let b = packet(&json!({"timestamp": 0.0, "properties": {"/position/h-sl-ft": 8.0}}), 13.0).unwrap();
-        assert_eq!(a["values"]["attitude/phi-deg"], 3.0);
-        assert!(b["values"].get("attitude/phi-deg").is_none());
+        assert_eq!(a["values"]["model/attitude/phi-deg"], 3.0);
+        assert!(b["values"].get("model/attitude/phi-deg").is_none());
         assert_eq!(b["time"], 13.0);
-        assert_eq!(b["values"]["simulation/time_s"], 0.0);
+        assert_eq!(b["values"]["fdm/simulation/time_s"], 0.0);
         let tasks = packet(&json!({"task_top":{"tasks":[{"pid":42,"load":70},{"pid":8,"load":20}]}}), 1.0).unwrap();
         let reordered = packet(&json!({"task_top":{"tasks":[{"pid":8,"load":30},{"pid":42,"load":10}]}}), 2.0).unwrap();
-        assert_eq!(tasks["values"]["task_top/tasks/pid_42/load"], 70);
-        assert_eq!(reordered["values"]["task_top/tasks/pid_42/load"], 10);
+        assert_eq!(tasks["values"]["system/tasks/pid_42/load"], 70);
+        assert_eq!(reordered["values"]["system/tasks/pid_42/load"], 10);
         let fdm = packet(&json!({"kind":"task_top","task_top":{
             "fdm_run_ms":1.25,"fdm_avg_ms":1.10,"fdm_max_ms":2.0,"fdm_samples":10
         }}), 3.0).unwrap();
@@ -400,7 +533,46 @@ mod tests {
         assert_eq!(fdm["values"]["fdm/average_ms"], 1.10);
         assert_eq!(fdm["values"]["fdm/max_ms"], 2.0);
         assert_eq!(fdm["values"]["fdm/samples"], 10);
+        assert_eq!(fdm["values"].as_object().unwrap().len(), 4);
+        let hil = packet(&json!({"kind":"hil_timing","/01/jsbsim/hil/usb":{
+            "rtt_ms":2.3,"rx_jitter_ms":0.2,"rx_outage":0,"closed_loop_ms":null
+        }, "/02/jsbsim/hil/udp":{"rtt_ms":4.1}}), 4.0).unwrap();
+        assert_eq!(hil["values"]["hil/01/usb/rtt_ms"], 2.3);
+        assert_eq!(hil["values"]["hil/01/usb/rx_jitter_ms"], 0.2);
+        assert_eq!(hil["values"]["hil/01/usb/rx_outage"], 0);
+        assert!(hil["values"].get("hil/01/usb/closed_loop_ms").is_none());
+        assert_eq!(hil["values"]["hil/02/udp/rtt_ms"], 4.1);
+        let fields = packet(&json!({"altitude_m":502.5,"heartbeat_age_ms":51,
+            "tree_offset":100,"monitor":{"sequence":7},
+            "properties":{"/01/jsbsim/fcs/aileron-cmd-norm":0.5}}), 4.5).unwrap();
+        assert_eq!(fields["values"], json!({"flight/altitude_m":502.5,
+            "hil/flight_controller/heartbeat_age_ms":51,"diagnostics/tree_offset":100,
+            "monitor/sequence":7,"model/01/jsbsim/fcs/aileron-cmd-norm":0.5}));
         assert!(packet(&json!({"kind":"heartbeat","state":"running"}), 1.0).is_none());
+    }
+
+    #[test]
+    fn migrates_legacy_layout_references_only_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let legacy = directory.path().join("layout.xml");
+        let xml = r##"<root><plot mode="TimeSeries"><curve name="altitude_m" color="#333"/>
+            <curve name="derived"><transform name="scale"/></curve></plot>
+            <plot mode="XYPlot"><curve name="trajectory" curve_x="pitch_deg" curve_y="01/jsbsim/hil/usb/rtt_ms"/></plot>
+            <customMathEquations><snippet name="derived"><linked_source>task_top/fdm_run_ms</linked_source>
+            <additional_sources><v1>sensor/a&amp;b</v1><v2>altitude_m</v2></additional_sources>
+            <function>return value</function></snippet></customMathEquations></root>"##;
+        fs::write(&legacy, xml).unwrap();
+        let path = live_layout_path(directory.path()).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        for expected in ["name=\"flight/altitude_m\"", "name=\"derived\"", "name=\"trajectory\"",
+            "curve_x=\"flight/pitch_deg\"", "curve_y=\"hil/01/usb/rtt_ms\"", "color=\"#333\"",
+            "<linked_source>fdm/run_ms</linked_source>", "<v1>model/sensor/a&amp;b</v1>",
+            "<v2>flight/altitude_m</v2>", "<function>return value</function>"] {
+            assert!(saved.contains(expected), "missing {expected} in {saved}");
+        }
+        assert_eq!(fs::read_to_string(&legacy).unwrap(), xml);
+        assert_eq!(live_layout_path(directory.path()).unwrap(), path);
+        assert_eq!(fs::read_to_string(&path).unwrap(), saved);
     }
 
     #[test]
@@ -427,15 +599,15 @@ mod tests {
         let b = packet(&json!({"properties":{"/b":2}}), 0.04).unwrap();
         let c = packet(&json!({"properties":{"/a":3}}), 0.08).unwrap();
         let d = packet(&json!({"properties":{"/c":4}}), 0.10).unwrap();
-        assert_eq!(sampler.next(a, start, 10).unwrap()["values"]["a"], 1);
+        assert_eq!(sampler.next(a, start, 10).unwrap()["values"]["model/a"], 1);
         assert!(sampler.next(b, start + Duration::from_millis(40), 10).is_none());
         assert!(sampler.next(c, start + Duration::from_millis(80), 10).is_none());
         let output = sampler.next(d, start + Duration::from_millis(100), 10).unwrap();
-        assert_eq!(output["values"], json!({"a":3,"b":2,"c":4}));
+        assert_eq!(output["values"], json!({"model/a":3,"model/b":2,"model/c":4}));
         assert_eq!(output["time"], 0.10);
         let e = packet(&json!({"properties":{"/b":5}}), 0.20).unwrap();
         let output = sampler.next(e, start + Duration::from_millis(200), 10).unwrap();
-        assert_eq!(output["values"], json!({"b":5}));
+        assert_eq!(output["values"], json!({"model/b":5}));
         assert!(Bridge::default().set_rate(201).is_err());
     }
 
@@ -468,7 +640,8 @@ mod tests {
             assert_eq!(pid, bridge.session.lock().unwrap().as_ref().unwrap().child.id());
             for i in 0..100 {
                 let payload = json!({"timestamp": i as f64 * 0.01,
-                    "properties": {"/validation/sine": (i as f64 * 0.1).sin()}});
+                    "properties": {"/validation/sine": (i as f64 * 0.1).sin()},
+                    "/01/jsbsim/hil/udp": {"rx_seen":0,"rx_outage":1,"rtt_ms":null}});
                 recorder.record("127.0.0.1:5801", &payload);
                 bridge.forward(&payload);
                 std::thread::sleep(std::time::Duration::from_millis(10));
@@ -480,8 +653,8 @@ mod tests {
                     assert_eq!(status.sent, 100);
                     assert_eq!(status.dropped, 0);
                     let report: Value = serde_json::from_slice(&fs::read(directory.join(format!("status-{}.json", std::process::id()))).unwrap()).unwrap();
-                    assert_eq!(report["samples"], 200);
-                    assert_eq!(report["series"], 2);
+                    assert_eq!(report["samples"], 400);
+                    assert_eq!(report["series"], 4);
                     assert!(report["buffer_seconds"].as_i64().unwrap_or(0) >= 299);
                     break;
                 }
@@ -540,7 +713,7 @@ mod tests {
                 assert!(Instant::now() < deadline, "Reopened PlotJuggler received {} of 103 history samples", status.received);
                 std::thread::sleep(Duration::from_millis(100));
             }
-            let layout_path = directory.join("layout.xml");
+            let layout_path = directory.join(LIVE_LAYOUT);
             let deadline = Instant::now() + Duration::from_secs(8);
             let layout = loop {
                 if let Ok(layout) = fs::read_to_string(&layout_path) {
@@ -560,19 +733,20 @@ mod tests {
             let plot_start = renamed.find("<plot ").unwrap();
             let plot_end = plot_start + renamed[plot_start..].find('>').unwrap();
             renamed.insert_str(plot_end + 1,
-                "<curve name=\"missing/airspeed_mps\" color=\"#1f77b4\"/>");
-            fs::write(&layout_path, renamed).unwrap();
+                "<curve name=\"altitude_m\" color=\"#1f77b4\"/>");
             {
                 let mut session = bridge.session.lock().unwrap();
                 let session = session.as_mut().unwrap();
                 session.child.kill().unwrap();
                 session.child.wait().unwrap();
             }
+            fs::remove_file(&layout_path).unwrap();
+            fs::write(directory.join("layout.xml"), renamed).unwrap();
             bridge.start(&directory).unwrap();
             let deadline = Instant::now() + Duration::from_secs(8);
             loop {
                 let saved = fs::read_to_string(&layout_path).unwrap();
-                if saved.contains("Saved tab") && saved.contains("missing/airspeed_mps")
+                if saved.contains("Saved tab") && saved.contains("flight/altitude_m")
                     && !saved.contains("restart-sentinel") {
                     // The timer wrote the restored native tab back to disk.
                     break;
@@ -580,6 +754,9 @@ mod tests {
                 assert!(Instant::now() < deadline, "PlotJuggler did not restore the saved tab");
                 std::thread::sleep(Duration::from_millis(100));
             }
+            let log = fs::read_to_string(directory.join("plotjuggler.log")).unwrap();
+            assert!(!log.contains("QOpenGLWidget: Failed to create context"), "{log}");
+            assert!(!log.contains("qt.qpa.backingstore: composeAndFlush:"), "{log}");
         });
         if let Some(session) = bridge.session.lock().unwrap().as_mut() {
             let _ = session.child.kill();

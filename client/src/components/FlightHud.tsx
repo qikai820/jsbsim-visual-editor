@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import type { Telemetry } from '../sim/useSimSocket';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
@@ -63,7 +64,7 @@ export default function FlightHud({ telemetry, connected }: FlightHudProps) {
   const roll = readAttitude(telemetry, 0);
   const verticalSpeed = readField(telemetry, ['vertical_speed_fpm']) ?? (readField(telemetry, ['vertical_speed_mps']) != null ? readField(telemetry, ['vertical_speed_mps'])! * 196.85 : null) ?? read(telemetry, ['/velocities/v-down-fps']) ?? (read(telemetry, ['/velocities/v-down-mps']) != null ? -read(telemetry, ['/velocities/v-down-mps'])! * 196.85 : null) ?? (readCompact(telemetry, 'vel', 2) != null ? -readCompact(telemetry, 'vel', 2)! * 196.85 : null);
 
-  return <div className="flight-hud" aria-label="飞行状态 HUD">
+  return <div className="flight-hud" aria-label={uiText("飞行状态 HUD", "Flight status HUD")}>
     <div className="hud-new-status"><span>3D ATTITUDE</span><span className={connected ? 'hud-online' : 'hud-offline'}>{connected ? '● LINKED' : '○ NO LINK'}</span></div>
     <div className="flight-hud-main">
       <div className="hud-attitude hud-attitude-3d"><InteractiveAircraft roll={roll || 0} pitch={pitch || 0} yaw={heading || 0} /><div className="hud-3d-attitude-label"><span>ROLL <b>{roll == null ? '--' : `${roll.toFixed(1)}°`}</b></span><span>PITCH <b>{pitch == null ? '--' : `${pitch.toFixed(1)}°`}</b></span><span>YAW <b>{heading == null ? '--' : `${heading.toFixed(1)}°`}</b></span><span>SIM TIME <b>{telemetry?.t == null ? '--' : `${telemetry.t.toFixed(1)}s`}</b></span></div></div>

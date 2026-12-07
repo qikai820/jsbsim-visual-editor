@@ -356,18 +356,25 @@ export function projectParameterChanges(before: Project, after: Project, running
   return [...new Map(result.map(edit => [edit.key, edit])).values()];
 }
 /** Report edits that cannot be mapped to the loaded component graph. */
-export function projectParameterDiagnostics(before: Project, after: Project, running: Project = before): string[] {
+export function projectParameterDiagnostics(before: Project, after: Project, running: Project = before, isZh = true): string[] {
   const previous = groups(before), next = groups(after), loaded = groups(running), reasons = new Set<string>();
   for (const node of after.nodes) {
     if (['scope'].includes(node.data.componentType)) continue;
     const oldNode = before.nodes.find(item=>item.id===node.id);
-    if (!oldNode) { reasons.add(`${node.data.label || node.data.componentType}：新增组件需重新加载`); continue; }
+    const name = node.data.label || node.data.componentType;
+    if (!oldNode) {
+      reasons.add(isZh ? `${name}：新增组件需重新加载` : `${name}: Reload the model to add this component`);
+      continue;
+    }
     if (JSON.stringify(canonical(node.data.params)) === JSON.stringify(canonical(oldNode.data.params))) continue;
     const ids = [...new Set([...previous.keys(),...next.keys()])].filter(id=>id===node.id || id.startsWith(node.id+':'));
     if (!ids.length || ids.some(id=>previous.get(id)?.shape !== next.get(id)?.shape || loaded.get(id)?.shape !== next.get(id)?.shape))
-      reasons.add(`${node.data.label || node.data.componentType}：结构或尚未支持的参数已保留，需重新加载`);
+      reasons.add(isZh ? `${name}：结构或尚未支持的参数已保留，需重新加载`
+        : `${name}: Reload the model to apply structural changes or parameters unsupported by live tuning`);
   }
-  if (before.nodes.some(node=>node.data.componentType!=='scope' && !after.nodes.some(item=>item.id===node.id))) reasons.add('删除组件需重新加载');
+  if (before.nodes.some(node=>node.data.componentType!=='scope' && !after.nodes.some(item=>item.id===node.id))) {
+    reasons.add(isZh ? '删除组件需重新加载' : 'Reload the model to apply component removal');
+  }
   return [...reasons];
 }
 export function projectModelNames(project: any): string[] {

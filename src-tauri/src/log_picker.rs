@@ -1,3 +1,4 @@
+use crate::dialog_language::DialogLanguage;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -49,7 +50,7 @@ pub fn list_downloaded_logs(configured_directory: Option<&str>) -> Result<Vec<Lo
 }
 
 #[cfg(target_os = "linux")]
-pub async fn pick_log(window: tauri::WebviewWindow) -> Result<Option<LogSelection>, String> {
+pub async fn pick_log(window: tauri::WebviewWindow, language: DialogLanguage) -> Result<Option<LogSelection>, String> {
     use gtk::prelude::*;
     let (sender, receiver) = tokio::sync::oneshot::channel::<Result<Option<PathBuf>, String>>();
     let parent = window.clone();
@@ -58,12 +59,12 @@ pub async fn pick_log(window: tauri::WebviewWindow) -> Result<Option<LogSelectio
             let result = async {
                 let parent = parent.gtk_window().map_err(|e| e.to_string())?;
                 let dialog = gtk::FileChooserNative::new(
-                    Some("选择 MCAP 日志"), Some(&parent), gtk::FileChooserAction::Open,
-                    Some("打开"), Some("取消"),
+                    Some(language.text("选择 MCAP 日志", "Select MCAP log")), Some(&parent), gtk::FileChooserAction::Open,
+                    Some(language.text("打开", "Open")), Some(language.text("取消", "Cancel")),
                 );
                 dialog.set_modal(true);
                 let filter = gtk::FileFilter::new();
-                filter.set_name(Some("MCAP 日志 (*.mcap)"));
+                filter.set_name(Some(language.text("MCAP 日志 (*.mcap)", "MCAP logs (*.mcap)")));
                 filter.add_pattern("*.mcap");
                 filter.add_pattern("*.MCAP");
                 dialog.add_filter(filter);

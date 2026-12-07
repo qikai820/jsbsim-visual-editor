@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 export type RouterConfig = { device:string; baud:number; host:string; qgc_port:number; toolbox_port:number };
@@ -26,7 +27,7 @@ export function usePx4Router() {
   };
   useEffect(()=>{active.current=true;void refresh();const timer=setInterval(()=>void refresh(),3000);return()=>{active.current=false;clearInterval(timer);};},[]);
   const mutate=async(command:string,args:Record<string,unknown>)=>{
-    if(working.current)throw Error('转发服务正在处理上一项操作');
+    if(working.current)throw Error(uiText("转发服务正在处理上一项操作", "The forwarding service is processing the previous operation"));
     working.current=true;revision.current++;setBusy(true);setOperationError('');
     try {const next=await invoke<RouterSnapshot>(command,args);if(active.current)setSnapshot(next);return next;}
     catch(e){if(active.current)setOperationError(String(e));throw e;}

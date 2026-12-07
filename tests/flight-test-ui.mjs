@@ -21,6 +21,7 @@ const loadTemplate=async(id='complete')=>{await click(toolbarButton('模板'));a
 try{
  await until('document.querySelector("[data-block=b3]")');
  assert.equal(await ev(`document.querySelector('[aria-label="选择内置测试"]').value`),'four_mode_complete','complete test is visible by default');
+ assert.equal(await ev(`document.querySelector('[aria-label="选择内置测试"] option[value="hil_closed_loop"]') === null`),true);
  assert.equal(await ev(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='执行飞控测试').disabled`),true,'live controls gated without HIL');
  assert.equal(await ev(`document.querySelector('.ft-target').textContent.includes('COM_RC_IN_MODE')`),false,'no input-mode prerequisite in the status line');
  const rect=await ev('document.querySelector("[data-block=b3]").getBoundingClientRect().height');assert(rect<=45,'compact control block');

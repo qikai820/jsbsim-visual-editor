@@ -53,7 +53,7 @@ function validateOutput(output: Element): void {
   fields.forEach(validateField);
 }
 
-function logicOutputs(node: { data: AircraftNodeData }): string[] {
+export function systemOutputProperties(node: { data: AircraftNodeData }): string[] {
   let channels: any[] = [];
   try { channels = JSON.parse(String(node.data.params?.channels || '[]')); } catch { /* validation below */ }
   if (!Array.isArray(channels)) return [];
@@ -79,7 +79,10 @@ function defaultOutputs(node: { data: AircraftNodeData }, available: string[]): 
       : identity.includes('baro')
         ? ['sensor/baro/presStatic_Pa', 'sensor/baro/temp_C']
         : available;
-  return presets.filter(value => available.includes(value));
+  return presets.map(value => {
+    if (available.includes(value)) return value;
+    return value.replace(/(sensor\/imu\/(?:accel|gyro|mag)[XYZ])_/, '$1_body_');
+  }).filter(value => available.includes(value));
 }
 
 export function serializeSerialSensors(
@@ -103,7 +106,7 @@ export function serializeSerialSensors(
     if (source?.data.componentType !== 'system') {
       throw new Error(`${sensorLabel}：请连接一个系统节点，并在其逻辑画布中生成传感器信号`);
     }
-    const outputs = logicOutputs(source);
+    const outputs = systemOutputProperties(source);
     if (!outputs.length) throw new Error(`${sensorLabel}：系统逻辑画布还没有输出信号`);
     params.logic_name = String(source.data.params?.file || source.data.params?.name || '')
       .replace(/\.xml$/i, '').split('/').pop();
@@ -134,7 +137,7 @@ export function serializeSerialSensors(
       for (const field of Array.from(fragment.documentElement.children)) {
         validateField(field);
         const property = field.getAttribute('property');
-        if (property && !logicOutputs(source!).includes(property)) {
+        if (property && !outputs.includes(property)) {
           throw new Error(`${params.name || '串口传感器'}：字段 ${field.getAttribute('property') || ''} 不是相连逻辑画布的输出`);
         }
         output.appendChild(doc.importNode(field, true));

@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 import { parseXmlDocument } from './xmlDelta';
 import { patchNumericTableText, scanXmlSpans, type XmlSpan } from './sourcePreservingXml';
 import type { PreparedXml } from './modelXmlSync';
@@ -75,7 +76,7 @@ function reference(files: PreparedXml[], parent: string, file: string, library: 
   const directory = parent.slice(0, parent.lastIndexOf('/') + 1);
   const candidates = [directory + name, library + name, name];
   const match = candidates.map(path => files.find(document => document.path === path)).find(Boolean);
-  if (!match) throw Error(`模型缺少 ${name}，请在主窗口加载完整模型。`);
+  if (!match) throw Error(uiText("模型缺少 {0}，请在主窗口加载完整模型。", "The model is missing {0}, please load the complete model in the main window.", name));
   return match;
 }
 
@@ -91,7 +92,7 @@ function readDrive(files: PreparedXml[], main: PreparedXml, root: Element, board
         engine.getAttribute('file')?.replace(/\.xml$/i, '') !== motorName ||
         direct(engine, 'thruster').length !== 1 ||
         direct(engine, 'thruster')[0].getAttribute('file')?.replace(/\.xml$/i, '') !== propName)) {
-    throw Error('此辨识结果适用于使用 400 KV 电机与 15×5 桨的 MorphQuad2 四组共轴动力模型。');
+    throw Error(uiText("此辨识结果适用于使用 400 KV 电机与 15×5 桨的 MorphQuad2 四组共轴动力模型。", "This recognition applies to the four-axis power model of MorphQuad2 using 400 KV generators with 15x5 oars."));
   }
   const motor = parseXmlDocument(reference(files, source.path, motorName!, 'engine/').content).documentElement;
   const prop = parseXmlDocument(reference(files, source.path, propName!, 'engine/').content).documentElement;
@@ -101,14 +102,14 @@ function readDrive(files: PreparedXml[], main: PreparedXml, root: Element, board
     const field = only(matches, `动力模型缺少唯一的 ${name}。`);
     const text = label(field), number = Number(text);
     if (!text || !Number.isFinite(number) || number < 0 || !units.includes(field.getAttribute('unit') || '')) {
-      throw Error(`动力模型的 ${name} 数值或单位不受支持。`);
+      throw Error(uiText("动力模型的 {0} 数值或单位不受支持。", "The {0} values or units of the power model are not supported.", name));
     }
     return number;
   };
   if (motor.tagName !== 'brushless_dc_motor' || prop.tagName !== 'propeller' ||
       readNumber(prop, 'minpitch', ['','DEG'], 0) !== readNumber(prop, 'maxpitch', ['','DEG'], 0) ||
       direct(prop, 'table').some(table => /_MACH$/.test(table.getAttribute('name') || ''))) {
-    throw Error('当前电机或螺旋桨结构不支持静推力换算。');
+    throw Error(uiText("当前电机或螺旋桨结构不支持静推力换算。", "The current electrical or propeller structure does not support the conversion of static thrust."));
   }
   const diameter = readNumber(prop, 'diameter', ['IN']) * 0.0254;
   const voltage = readNumber(motor, 'maxvolts', ['', 'VOLTS']);
@@ -120,7 +121,7 @@ function readDrive(files: PreparedXml[], main: PreparedXml, root: Element, board
       `缺少螺旋桨 ${name} 查表。`);
     const rows = numericRows(only(direct(table, 'tableData'), `缺少 ${name} 表数据。`));
     if (!rows.every(row => row.length === 2) || !ascending(rows.map(row => row[0])) ||
-        rows[0][0] > 0 || rows[rows.length - 1][0] < 0) throw Error(`${name} 缺少固定桨在零前进比的系数。`);
+        rows[0][0] > 0 || rows[rows.length - 1][0] < 0) throw Error(uiText("{0} 缺少固定桨在零前进比的系数。", "{0} Lack of coefficients for fixed oars to zero forward ratio.", name));
     return interpolate(rows.map(row => row[0]), rows.map(row => row[1]), 0) * readNumber(prop, factor, [''], 1);
   };
   const terrain = Array.from(board.querySelectorAll('switch'))
@@ -134,7 +135,7 @@ function readDrive(files: PreparedXml[], main: PreparedXml, root: Element, board
   const backEmf = 60 / kv;
   const idle = resistance * noLoad;
   if (!(voltage > 0 && backEmf > 0 && thrustFactor > 0 && powerTerm > 0 && Number.isFinite(powerTerm + backEmf))) {
-    throw Error('当前动力模型参数无法换算为有效静推力。');
+    throw Error(uiText("当前动力模型参数无法换算为有效静推力。", "Current power model parameters cannot be converted to effective static thrust."));
   }
   return {
     altitudeM,
@@ -153,7 +154,7 @@ function readDrive(files: PreparedXml[], main: PreparedXml, root: Element, board
 function numericRows(element: Element): number[][] {
   const rows = label(element).split(/\r?\n/).map(row => row.trim()).filter(Boolean)
     .map(row => row.split(/\s+/).map(Number));
-  if (!rows.length || rows.some(row => row.some(value => !Number.isFinite(value)))) throw Error('模型查表包含无效数据。');
+  if (!rows.length || rows.some(row => row.some(value => !Number.isFinite(value)))) throw Error(uiText("模型查表包含无效数据。", "Model tables contain invalid data."));
   return rows;
 }
 
@@ -165,7 +166,7 @@ function readDutyTable(channel: Element): { commands: number[]; volts: number[];
     const vars = direct(table, 'independentVar');
     if (label(vars.find(item => item.getAttribute('lookup') === 'row')) !== raw(arm) ||
         label(vars.find(item => item.getAttribute('lookup') === 'column')) !== BUS) {
-      throw Error('当前电机查表的输入属性与模型辨识不兼容。');
+      throw Error(uiText("当前电机查表的输入属性与模型辨识不兼容。", "The input properties of the current electrical checklist are not compatible with model identification."));
     }
     return only(direct(table, 'tableData'), '当前电机查表缺少数据。');
   });
@@ -175,7 +176,7 @@ function readDutyTable(channel: Element): { commands: number[]; volts: number[];
       commands[0] !== 0 || commands[commands.length - 1] !== 1 || !ascending(commands) ||
       values.some(row => row.length !== volts.length || row.some(value => value < 0 || value > 1)) ||
       cells.slice(1).some(cell => JSON.stringify(numericRows(cell)) !== JSON.stringify([volts, ...rows]))) {
-    throw Error('当前四组共轴电机须采用一致的有效占空比查表。');
+    throw Error(uiText("当前四组共轴电机须采用一致的有效占空比查表。", "The current four groups of co-axis are required to use a consistent and effective space ratio sheet."));
   }
   return { commands, volts, values, cells };
 }
@@ -192,13 +193,13 @@ export function planIdentificationChange(files: PreparedXml[], result: Identific
       ![0, 1].includes(profile.nominal_curve_type) || !(profile.nominal_pair_tmax_n > 0) ||
       profile.nominal_pair_curve_cmd.length !== 18 || profile.nominal_pair_curve_n.length !== 18 ||
       !ascending(profile.nominal_pair_curve_cmd) || !ascending(profile.nominal_pair_curve_n)) {
-    throw Error('辨识结果缺少通过验证的推力修正参数。');
+    throw Error(uiText("辨识结果缺少通过验证的推力修正参数。", "Identification results lack validated thrust correction parameters."));
   }
   const main = files.find(file => file.category === 'main');
-  if (!main) throw Error('请先在主窗口加载完整的 MorphQuad2 模型。');
+  if (!main) throw Error(uiText("请先在主窗口加载完整的 MorphQuad2 模型。", "Please load the complete MorphQuad2 model first in the main window."));
   const root = parseXmlDocument(main.content).documentElement;
   const model = root.getAttribute('name') || '';
-  if (!/^Morph[ _-]?Quad(?:[ _-]?(?:2|Net))?$/i.test(model)) throw Error(`当前模型是 ${model || '未命名模型'}，请选择对应的 MorphQuad2 模型。`);
+  if (!/^Morph[ _-]?Quad(?:[ _-]?(?:2|Net))?$/i.test(model)) throw Error(uiText("当前模型是 {0}，请选择对应的 MorphQuad2 模型。", "The current model is {0}, please select the corresponding MorphQuad2 model.", model || '未命名模型'));
   const boardRef = only(direct(root, 'system').filter(element => /(?:^|\/)BoardActuators(?:\.xml)?$/.test(element.getAttribute('file') || '')),
     '当前模型未引用唯一的 BoardActuators.xml。');
   const file = reference(files, main.path, boardRef.getAttribute('file')!, 'systems/');
@@ -206,12 +207,12 @@ export function planIdentificationChange(files: PreparedXml[], result: Identific
   const drive = readDrive(files, main, root, board);
   const channels = direct(board, 'channel');
   const previous = channels.find(channel => channel.getAttribute('name') === CHANNEL);
-  if (channels.filter(channel => channel.getAttribute('name') === CHANNEL).length > 1) throw Error('模型存在重复的电机查表。');
+  if (channels.filter(channel => channel.getAttribute('name') === CHANNEL).length > 1) throw Error(uiText("模型存在重复的电机查表。", "The model has a duplicate electrical check-up."));
   const bus = direct(board, 'property').filter(property => label(property) === BUS);
-  if (bus.length > 1) throw Error('模型存在重复的母线电压属性。');
+  if (bus.length > 1) throw Error(uiText("模型存在重复的母线电压属性。", "Models have duplicated main-line voltage properties."));
   const rawVoltage = bus[0]?.getAttribute('value');
   const priorVoltage = rawVoltage == null ? null : Number(rawVoltage);
-  if (priorVoltage !== null && !Number.isFinite(priorVoltage)) throw Error('模型的原母线电压配置无效。');
+  if (priorVoltage !== null && !Number.isFinite(priorVoltage)) throw Error(uiText("模型的原母线电压配置无效。", "The original parent-line voltage configuration of the model is invalid."));
   const inputs = Array.from({ length: 8 }, (_, motor) => {
     const channel = only(channels.filter(item => item.getAttribute('name') === `motor-${motor}`), `当前模型缺少电机 ${motor} 的独立通道。`);
     const actuator = only(direct(channel, 'actuator'), `电机 ${motor} 的执行器结构不兼容。`);
@@ -219,10 +220,10 @@ export function planIdentificationChange(files: PreparedXml[], result: Identific
     const arm = Math.floor(motor / 2), before = label(input), after = calibrated(arm);
     if (before !== (previous ? after : raw(arm)) ||
         label(direct(actuator, 'output')[0]) !== `fcs/throttle-pos-norm[${motor}]`) {
-      throw Error(`电机 ${motor} 的现有接线与共轴桨模型不匹配。`);
+      throw Error(uiText("电机 {0} 的现有接线与共轴桨模型不匹配。", "The power {0} does not match the coaxial oar model.", motor));
     }
     if (previous && Array.from(board.children).indexOf(previous) >= Array.from(board.children).indexOf(channel)) {
-      throw Error('现有电机查表的执行顺序无效。');
+      throw Error(uiText("现有电机查表的执行顺序无效。", "The order of execution of the existing electrical instrument is not valid."));
     }
     return { motor, before, after, input, channel };
   });
@@ -232,7 +233,7 @@ export function planIdentificationChange(files: PreparedXml[], result: Identific
     : command;
   const { min, max } = { min: rounded(result.motor_command.min), max: rounded(result.motor_command.max) };
   const volts = sorted([...(old?.volts || []), result.bus_voltage_v.min, profile.voltage_ref_v, result.bus_voltage_v.max]);
-  if (volts.length < 2 || volts.length > 24) throw Error('新旧电压网格无法合并，请检查模型的电压查表。');
+  if (volts.length < 2 || volts.length > 24) throw Error(uiText("新旧电压网格无法合并，请检查模型的电压查表。", "The old and new voltage grid cannot be merged. Please check the model's voltage table."));
   const target = (cmd: number, v: number) => {
     const nominal = profile.nominal_curve_type === 0 ? profile.nominal_pair_tmax_n * cmd ** 2
       : interpolate(profile.nominal_pair_curve_cmd, profile.nominal_pair_curve_n, cmd);
@@ -248,7 +249,7 @@ export function planIdentificationChange(files: PreparedXml[], result: Identific
   const comparisonCommands = sorted([min, (min + max) / 2, max]);
   const commands = sorted([0, 1, ...Array.from({ length: 101 }, (_, i) => i / 100),
     ...(old?.commands || []), ...profile.nominal_pair_curve_cmd, lower, upper, ...comparisonCommands]);
-  if (commands.length > 512 || lower >= min || upper <= max) throw Error('无法在拟合区间两侧建立有效的推力过渡。');
+  if (commands.length > 512 || lower >= min || upper <= max) throw Error(uiText("无法在拟合区间两侧建立有效的推力过渡。", "It is not possible to establish an effective push transition between the two sides of the proposed zone."));
   const next = (cmd: number, v: number) => {
     if (cmd <= lower || cmd >= upper) return oldDuty(cmd, v);
     if (cmd < min) return interpolate([lower, min], [oldDuty(lower, v), target(min, v)], cmd);
@@ -258,7 +259,7 @@ export function planIdentificationChange(files: PreparedXml[], result: Identific
   const matrix = commands.map(cmd => volts.map(v => rounded(next(cmd, v))));
   if (matrix.some((row, i) => row.some((value, j) => !Number.isFinite(value) ||
       value < 0 || value > 1 || i > 0 && value < matrix[i - 1][j]))) {
-    throw Error('该模型无法达到目标推力且保持电机指令单调，已保留原查表。');
+    throw Error(uiText("该模型无法达到目标推力且保持电机指令单调，已保留原查表。", "The model was unable to reach the thrust of the target and kept the electrical command single, and the original checklist was retained."));
   }
   const dutyChanges = commands.flatMap((command, i) => volts.flatMap((voltage, j) => {
     const before = rounded(oldDuty(command, voltage)), after = matrix[i][j];

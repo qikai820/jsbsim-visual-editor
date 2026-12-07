@@ -12,7 +12,29 @@ fn flow_shape(mut value: Value) -> Value {
     value["table_type"] = dimension;
     value
 }
+
+fn aerodynamic_axes_round_trip() {
+    let xml = r#"<fdm_config name="BodyAxes" version="2.0"><aerodynamics>
+      <function name="aero/shared"><value>2</value></function>
+      <axis name="X"><function name="aero/longitudinal"><property>aero/shared</property></function></axis>
+      <axis name="Y"><function name="aero/lateral"><value>3</value></function></axis>
+      <axis name="Z"><function name="aero/vertical"><value>4</value></function></axis>
+    </aerodynamics></fdm_config>"#;
+    let files = std::collections::HashMap::new();
+    let project = xml_parser::parse_xml(xml, &files).unwrap();
+    let generated = xml_generator::generate_xml(&project).unwrap();
+    let reloaded = xml_parser::parse_xml(&generated, &files).unwrap();
+    let coefficients = |graph: &Value| -> Vec<Value> {
+        let aero = graph["nodes"].as_array().unwrap().iter()
+            .find(|node| node["data"]["componentType"] == "aero_coefficients").unwrap();
+        serde_json::from_str(aero["data"]["params"]["coefficients"].as_str().unwrap()).unwrap()
+    };
+    assert_eq!(coefficients(&reloaded), coefficients(&project));
+    println!("PASS: X/Y/Z and shared aerodynamic functions survive XML export and reimport.");
+}
+
 fn main() {
+    aerodynamic_axes_round_trip();
     let table = json!({"kind":"table","tableType":"3D","var1":"aero/alpha-rad","var2":"fcs/elevator-pos-rad","var3":"velocities/mach",
         "breakpoints1":[-0.2,0.4],"breakpoints2":[-1.0,1.0],"breakpoints3":[0.0,0.8],
         "data":[[0.123456789012345,-1.0],[2.0,3.0],[4.0,5.0],[6.0,7.0]]});
