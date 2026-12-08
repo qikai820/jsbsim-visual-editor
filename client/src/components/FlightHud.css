@@ -1,0 +1,152 @@
+.jsbsim-hud-window {
+  position: relative;
+  top: 0;
+  right: 0;
+  z-index: 2;
+  flex: none;
+  align-self: flex-end;
+  max-width: calc(var(--display-viewport-width, 100vw) - 2 * var(--property-dock-inset, 8px));
+  pointer-events: none;
+}
+.jsbsim-hud-window.hud-editing { z-index: 4; }
+.flight-hud { position: relative; color: var(--theme-text, var(--text-primary)); }
+.flight-hud-aircraft {
+  position: absolute;
+  inset: 15% 0 13%;
+  pointer-events: auto;
+  background: radial-gradient(ellipse at 50% 47%, var(--bg-primary) 39%, transparent 76%);
+}
+.flight-hud-aircraft > div {
+  mask-image: linear-gradient(180deg, transparent, #000 8%, #000 81%, transparent),
+              linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-composite: intersect;
+}
+.flight-hud-reading { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; }
+.flight-hud-reading:is(:hover, :focus-within) { z-index: 2; }
+.flight-hud-reading[data-selected] { z-index: 3; }
+.flight-hud-value {
+  display: flex;
+  align-items: baseline;
+  padding: 1px 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+  text-shadow: 0 1px 3px var(--bg-primary);
+}
+.flight-hud-value strong { font-weight: 650; }
+.flight-hud-value small { margin-left: .35em; color: var(--theme-muted, #526477); font-size: max(10px, .76em); }
+.flight-hud-reading[data-custom-color] .flight-hud-value small { color: inherit; }
+.flight-hud-value small.is-angle { margin: 0; color: inherit; font-size: inherit; font-weight: 650; }
+.flight-hud-variable-name {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  width: max-content;
+  max-width: min(230px, 75vw);
+  padding: 4px 7px;
+  border: 1px solid var(--theme-line, var(--border));
+  border-radius: 5px;
+  background: var(--theme-surface, var(--bg-secondary));
+  color: var(--theme-text, var(--text-primary));
+  box-shadow: var(--shadow-sm);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.flight-hud-value:is(:hover, :focus-visible) .flight-hud-variable-name { display: block; }
+.flight-hud-reading[data-tooltip-below] .flight-hud-variable-name { top: calc(100% + 4px); bottom: auto; }
+.flight-hud-reading[data-tooltip-align="left"] .flight-hud-variable-name { left: 0; transform: none; }
+.flight-hud-reading[data-tooltip-align="right"] .flight-hud-variable-name { right: 0; left: auto; transform: none; }
+.flight-hud-actions {
+  position: absolute;
+  top: 24px;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+.jsbsim-hud-window:is(:hover, :focus-within, .hud-editing) .flight-hud-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.flight-hud-actions button, .flight-hud-resize-reading, .flight-hud-resize-window {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  padding: 0;
+  border: 1px solid var(--theme-line, var(--border));
+  border-radius: 5px;
+  background: var(--theme-surface, var(--bg-secondary));
+  color: var(--theme-text, var(--text-primary));
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.hud-editing .flight-hud-value, .flight-hud-actions .flight-hud-move-window { cursor: grab; touch-action: none; }
+.hud-editing .flight-hud-value:active, .flight-hud-actions .flight-hud-move-window:active { cursor: grabbing; }
+.hud-editing .flight-hud-reading[data-selected] .flight-hud-value {
+  outline: 1px dashed var(--theme-info, var(--accent));
+  background: var(--theme-info-bg, var(--accent-light));
+}
+.flight-hud-resize-reading, .flight-hud-resize-window {
+  position: absolute;
+  touch-action: none;
+  pointer-events: auto;
+}
+.flight-hud-resize-reading { width: 17px; height: 17px; bottom: -9px; right: -12px; cursor: nwse-resize; font-size: 10px; }
+.flight-hud-resize-window { z-index: 4; bottom: 0; left: 0; cursor: nesw-resize; }
+.flight-hud-editor {
+  position: absolute;
+  z-index: 2251;
+  bottom: 8px;
+  left: 8px;
+  display: grid;
+  gap: 8px;
+  width: min(332px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--theme-line, var(--border));
+  border-radius: 8px;
+  background: var(--theme-surface, var(--bg-secondary));
+  color: var(--theme-text, var(--text-primary));
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+}
+.flight-hud-editor-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.flight-hud-add-form { display: grid; gap: 8px; }
+.flight-hud-editor label, .flight-hud-path-field { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 5px; }
+.flight-hud-add-error { color: var(--theme-error, var(--danger)); }
+.flight-hud-reading-status { color: var(--theme-muted, var(--text-secondary)); }
+.flight-hud-editor label:has(output) { grid-template-columns: 82px minmax(0, 1fr) auto; }
+.flight-hud-editor :is(input:not([type="range"]), select, button) {
+  min-width: 0;
+  min-height: 27px;
+  padding: 3px 6px;
+  border: 1px solid var(--theme-line, var(--border));
+  border-radius: 4px;
+  background: var(--theme-raised, var(--bg-primary));
+  color: inherit;
+  font: inherit;
+}
+.flight-hud-editor input[type="range"] { width: 100%; accent-color: var(--theme-info, var(--accent)); }
+.flight-hud-color { display: grid; grid-template-columns: 82px 42px minmax(0, 1fr); align-items: center; gap: 5px; }
+.flight-hud-color > label { display: block; }
+.flight-hud-color > input[type="color"] { width: 100%; padding: 2px; cursor: pointer; }
+.flight-hud-color > button:disabled { opacity: .55; cursor: default; }
+.flight-hud-editor input[aria-invalid="true"] { border-color: var(--theme-error, var(--danger)); }
+.flight-hud-editor button { width: fit-content; cursor: pointer; }
+.flight-hud-editor button:hover, .flight-hud-actions button:hover { background: var(--theme-info-bg, var(--accent-light)); }
+.flight-hud-editor .flight-hud-remove { color: var(--theme-error, #b33939); }

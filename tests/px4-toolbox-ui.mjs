@@ -5,6 +5,7 @@ const f=JSON.parse(await readFile('tests/fixtures/px4-mavlink.json','utf8'));
 const setup=`localStorage.setItem('jsbsim-language','zh-CN');window.calls=[];window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:(command,args)=>window.native(command,args)};window.change=(element,value)=>{Object.getOwnPropertyDescriptor(element instanceof HTMLSelectElement?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(element,value);element.dispatchEvent(new Event(element instanceof HTMLSelectElement?'change':'input',{bubbles:true}));};`;
 const source=`import React from 'react';import{createRoot}from'react-dom/client';import Toolbox from './src/components/Px4Toolbox';import OriginalNsh from './src/components/NshConsoleDialog';import ParameterEditor from './src/components/Px4ParameterEditor';import{useFlowStore}from'./src/store/flowStore';import{useSignalMonitorStore}from'./src/store/signalMonitorStore';import{Parser,encode,view,crc32}from'./src/px4/protocol';import{Px4Connection}from'./src/px4/connection';import{Terminal}from'@xterm/xterm';import './src/App.css';
 const openConnection=Px4Connection.prototype.open;Px4Connection.prototype.open=async function(...args){window.latestPx4Connection=this;return openConnection.apply(this,args);};
+import{executeMcpRequest}from'./src/flight-test/mcp';window.callMcp=executeMcpRequest;
 const original=Terminal.prototype.open;Terminal.prototype.open=function(...args){window.term=this;return original.apply(this,args);};
 const fixtures=${JSON.stringify(f)};const parser=new Parser();let seq=0,channel,session=0,line='';window.toolClosed=0;window.saved=[];window.shellInput='';
 useFlowStore.setState({nodes:[{id:'relay',type:'aircraftComponent',position:{x:0,y:0},data:{componentType:'mavlink_forwarder',params:{id:'qgc',name:'QGC MAVLink',qgc_port:14550,enabled:true,bidirectional:true}}},{id:'toolbox-relay',type:'aircraftComponent',position:{x:0,y:0},data:{componentType:'mavlink_forwarder',params:{id:'px4-toolbox',name:'PX4 工具箱转发',qgc_port:14553,enabled:true,bidirectional:true}}}]});
@@ -41,11 +42,18 @@ if(command==='tool_transport_pin_peer')return;
 if(command==='px4_metadata_fetch')return Array.from(args.uri.endsWith('params.json')?metaBytes:generalBytes);
 if(command==='px4_metadata_decode')return new TextDecoder().decode(Uint8Array.from(args.bytes));
 if(command==='px4_parameters_save'){window.exported=args.text;return '/tmp/px4.params';}
-if(command==='px4_log_begin'){window.job=(window.job||0)+1;window.saved=Array(file.length).fill(0);return window.job;}
+if(command==='px4_log_begin'||command==='px4_log_begin_managed'){window.job=(window.job||0)+1;window.saved=Array(file.length).fill(0);return window.job;}
 if(command==='px4_log_write'){args.bytes.forEach((b,i)=>window.saved[args.offset+i]=b);return;}
 if(command==='px4_log_finish'||command==='px4_log_inspect'||command==='px4_log_pick')return summary;
 if(command==='px4_log_cancel'){window.cancelled=args.id;return;}
-if(command==='px4_log_relay'){window.relayProgress={staged:file.length/2,saved:0,copying:false};await new Promise(resolve=>setTimeout(resolve,500));window.relayProgress={staged:file.length,saved:file.length/2,copying:true};await new Promise(resolve=>setTimeout(resolve,500));window.saved=Array.from(file);return;}
+if(command==='px4_log_usb_list')return {system:9,component:1,hardwareUid:'abcd',logs:[{id:6,time:1700000001,size:file.length}]};
+if(command==='px4_log_backups')return window.backups || [];
+if(command==='px4_log_copy_backup'){
+ window.relayProgress={staged:0,saved:0,copying:true};
+ if(window.holdBackupCopy)await new Promise(resolve=>{window.releaseBackupCopy=resolve;});
+ window.saved=Array.from(file);return;
+}
+if(command==='px4_log_relay'){window.relayProgress=args.request.usb?{staged:0,saved:0,copying:true}:{staged:file.length/2,saved:0,copying:false};if(args.request.usb&&window.holdUsbRelay)await new Promise(resolve=>{window.releaseUsbRelay=resolve;});await new Promise(resolve=>setTimeout(resolve,500));window.relayProgress={staged:args.request.usb?0:file.length,saved:file.length/2,copying:true};await new Promise(resolve=>setTimeout(resolve,500));window.saved=Array.from(file);return;}
 if(command==='px4_log_relay_progress')return window.relayProgress;
 if(command==='tool_transport_write'){for(const m of parser.push(Uint8Array.from(args.bytes))){const p=m.payload,d=view(p);
  if(m.id===21){event(Uint8Array.from(fixtures.int32));event(Uint8Array.from(fixtures.float));}
@@ -165,11 +173,13 @@ try{
  await click(`document.getElementById('px4-tab-logs')`);
  await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='刷新板载列表')`);
  await until('document.querySelectorAll(".px4-log-table tbody tr").length===1');
+ assert.equal(await ev("document.querySelector('.px4-log-locations').textContent"),'飞控机');
  await click(`document.querySelector('.px4-log-pick')`);
  await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='下载此日志')`);
  await until('window.calls.some(c=>c.command==="px4_log_finish")');
  assert.deepEqual(await ev('window.saved'),await ev('window.logBytes'),'complete chunk coverage before finishing');
  await until('document.querySelector(".px4-log-detail-tabs")');
+ assert.deepEqual(await ev("Array.from(document.querySelectorAll('.px4-log-locations span'), label=>label.textContent)"),['飞控机','本地电脑']);
  await click(`Array.from(document.querySelectorAll('.px4-log-detail-tabs button')).find(b=>b.textContent==='参数快照')`);
  assert.ok(await ev('document.querySelector("#px4-panel-logs .px4-details").textContent.includes("TEST_INT")'));
  await ev('window.holdLogs=true');
@@ -178,16 +188,96 @@ try{
  await until('window.job===2');
  await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='取消下载')`);
  await until('window.cancelled===2');
- await ev('window.router.log_cache=true');
+ await ev(`window.router.log_cache=true;window.router.source='udp';window.router.log_usb=true`);
  await until(`document.querySelector('[aria-label="PX4 日志下载路径"]')?.value==='relay'`);
+ await until(`document.querySelector('#px4-panel-logs .px4-filter').textContent.includes('通过网口下载')`);
+ assert.equal(await ev(`document.querySelector('.px4-connection-details .px4-log-link').textContent`),'网口下载');
  await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='下载所选（1）')`);
  await until(`document.querySelector('.px4-download').textContent.includes('接收到任务机')`);
+ assert.equal(await ev(`document.querySelector('.px4-log-link').textContent`),'网口下载');
+ assert.match(await ev("document.querySelector('.px4-log-locations').textContent"),/仿真机暂存/);
  await until(`document.querySelector('.px4-download').textContent.includes('下载到电脑')`);
  await until(`window.calls.filter(c=>c.command==='px4_log_finish').length===2`);
  assert.deepEqual(await ev(`window.calls.find(c=>c.command==='px4_log_relay').args.request`),{
    simulator:'127.0.0.1',sessionId:1,system:7,component:1,hardwareUid:'4d2',logId:42,time:1700000000,size:180,
  });
  assert.deepEqual(await ev('window.saved'),await ev('window.logBytes'));
+ await until(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='刷新板载列表').disabled===false`);
+ assert.deepEqual(await ev(`window.callMcp({name:'upper_list_logs',arguments:{}})`),{
+   sessionId:1,target:{system:7,component:1},hardwareUid:'4d2',logs:[{id:42,time:1700000000,size:180}],
+ });
+ assert.equal(await ev(`window.calls.some(c=>c.command==='px4_log_usb_list')`),false);
+ // Fall back to USB if the advertised UDP route has no live heartbeat.
+ await ev(`window.flight.rebooting=true;window.latestPx4Connection.lastHeartbeat=0;window.unloadModel()`);
+ await until(`document.querySelector('#px4-panel-logs .px4-filter').textContent.includes('通过 USB 下载')`);
+ assert.equal(await ev(`document.querySelector('.px4-log-link').textContent`),'USB 下载');
+ assert.equal(await ev(`!!document.querySelector('.px4-status.connected')`),false);
+ const networkLogRequests = await ev(`window.calls.filter(c=>c.command==='tool_transport_write'&&[117,119].includes(c.args.bytes[7])).length`);
+ await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='刷新板载列表')`);
+ await until(`document.querySelector('[aria-label="选择日志 6"]')`);
+ assert.equal(await ev(`!!document.querySelector('[aria-label="选择日志 42"]')`),false);
+ await click(`document.querySelector('[aria-label="选择日志 6"]')`);
+ await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='下载所选（1）')`);
+ await until(`document.querySelector('.px4-download').textContent.includes('下载到电脑')`);
+ assert.doesNotMatch(await ev("document.querySelector('.px4-log-locations').textContent"),/仿真机暂存/);
+ await until(`window.calls.filter(c=>c.command==='px4_log_finish').length===3`);
+ assert.deepEqual(await ev(`window.calls.find(c=>c.command==='px4_log_relay'&&c.args.request.usb).args.request`),{
+   simulator:'127.0.0.1',sessionId:null,system:9,component:1,hardwareUid:'abcd',usb:true,logId:6,time:1700000001,size:180,
+ });
+ await until(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='刷新板载列表').disabled===false`);
+ assert.deepEqual(await ev(`window.callMcp({name:'upper_list_logs',arguments:{}})`),{
+   sessionId:null,target:{system:9,component:1},hardwareUid:'abcd',logs:[{id:6,time:1700000001,size:180}],
+ });
+ const usbJob = await ev(`window.holdUsbRelay=true;window.callMcp({name:'upper_download_log',arguments:{id:6,expectedSize:180,expectedTime:1700000001}})`);
+ assert.equal(usbJob.hardwareUid,'abcd');
+ assert.equal(usbJob.sessionId,null);
+ await ev(`window.flight.rebooting=false;window.flightHeartbeat()`);
+ await until(`window.releaseUsbRelay && document.querySelector('.px4-status.connected') && !document.querySelector('[aria-label="选择日志 6"]')`);
+ assert.equal(await ev(`document.querySelector('.px4-log-link').textContent`),'USB 下载','the active download keeps its USB label after Ethernet recovers');
+ await ev('window.releaseUsbRelay()');
+ await until(`window.calls.filter(c=>c.command==='px4_log_finish').length===4`);
+ assert.equal(await ev(`window.calls.filter(c=>c.command==='tool_transport_write'&&[117,119].includes(c.args.bytes[7])).length`),networkLogRequests);
+ await until(`document.querySelector('#px4-panel-logs .px4-filter').textContent.includes('通过网口下载') && !document.querySelector('[aria-label="选择日志 6"]')`);
+ assert.equal(await ev(`document.querySelector('.px4-log-link').textContent`),'网口下载');
+
+ const backupName='00000000000004d2-42-1700000000-180-0b40eb42ff.ulg';
+ const archivedName='000000000000abcd-77-1700000001-180-9a51d138b5.ulg';
+ await ev(`window.backups=[{id:77,time:1700000001,size:180,name:${JSON.stringify(archivedName)},hardwareUid:'abcd'},
+   {id:42,time:1700000000,size:180,name:${JSON.stringify(backupName)},hardwareUid:'4d2'}]`);
+ await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='刷新板载列表')`);
+ await until(`document.querySelector('.px4-log-locations')?.textContent.includes('仿真机')`);
+ await ev(`window.change(document.querySelector('[aria-label="PX4 日志下载路径"]'),'direct')`);
+ await click(`document.querySelector('[aria-label="选择日志 42"]')`);
+ assert.equal(await ev(`document.querySelector('.px4-log-link').textContent`),'从仿真机下载');
+ const controllerLogRequests = `window.calls.filter(c=>c.command==='px4_log_relay'||c.command==='px4_log_usb_list'||(c.command==='tool_transport_write'&&[117,119].includes(c.args.bytes[7]))).length`;
+ const requestsBeforeCopy = await ev(controllerLogRequests);
+ await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='下载所选（1）')`);
+ await until(`window.calls.filter(c=>c.command==='px4_log_finish').length===5`);
+ assert.deepEqual(await ev(`window.calls.find(c=>c.command==='px4_log_copy_backup').args`),{id:6,simulator:'127.0.0.1',name:backupName});
+ assert.equal(await ev(controllerLogRequests),requestsBeforeCopy,'an onboard item with a matching simulator backup skips the flight controller');
+
+ await until(`!Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='刷新板载列表').disabled`);
+ const archiveJob=await ev(`window.callMcp({name:'upper_download_log',arguments:{id:42,expectedSize:180,expectedTime:1700000000}})`);
+ assert.equal(archiveJob.sessionId,null);
+ assert.deepEqual(archiveJob.log,{id:42,size:180,time:1700000000});
+ await until(`window.calls.filter(c=>c.command==='px4_log_finish').length===6`);
+ assert.equal(await ev(controllerLogRequests),requestsBeforeCopy,'MCP skips even the flight controller log list when the backup matches');
+
+ await ev(`window.router.source='none';window.router.log_usb=false;window.flight.rebooting=true;window.latestPx4Connection.lastHeartbeat=0`);
+ await until(`!document.querySelector('.px4-status.connected')`);
+ await click(`Array.from(document.querySelectorAll('#px4-panel-logs .px4-groups button')).find(b=>b.textContent.startsWith('仿真机日志'))`);
+ await until(`document.querySelectorAll('.px4-log-pick').length===2`);
+ await click(`Array.from(document.querySelectorAll('.px4-log-pick')).find(b=>b.textContent.includes('#77'))`);
+ await ev('window.holdBackupCopy=true');
+ await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='下载此日志')`);
+ await until(`window.releaseBackupCopy && document.querySelector('.px4-download').textContent.includes('从仿真机下载到电脑')`);
+ await ev('window.releaseBackupCopy()');
+ await until(`window.calls.filter(c=>c.command==='px4_log_finish').length===7`);
+ assert.equal(await ev(`window.calls.filter(c=>c.command==='px4_log_copy_backup').at(-1).args.name`),archivedName);
+ assert.equal(await ev(controllerLogRequests),requestsBeforeCopy,'simulator backups are downloadable with neither flight controller route online');
+ assert.deepEqual(await ev('window.saved'),await ev('window.logBytes'));
+ await ev(`window.flight.rebooting=false;window.flightHeartbeat()`);
+ await ev(`delete window.router.source;window.router.log_usb=false`);
  await click(`document.getElementById('px4-tab-nsh')`);
  await until('window.term && window.shellInput.includes("\\n")');
  const terminalText=`Array.from({length:window.term.buffer.active.length},(_,i)=>window.term.buffer.active.getLine(i)?.translateToString(true)||'').join('\\n')`;
@@ -241,8 +331,10 @@ try{
  await click(`Array.from(document.querySelectorAll('.px4-router-settings button')).find(b=>b.textContent==='放弃修改')`);
  await click(`Array.from(document.querySelectorAll('.px4-router-settings button')).find(b=>b.textContent==='停止服务')`);
  await until('window.router.state==="stopped"');
+ await until(`document.querySelector('.px4-connectbar').textContent.includes('仿真机 MAVLink 转发已关闭')`);
  await click(`Array.from(document.querySelectorAll('.px4-router-settings button')).find(b=>b.textContent==='启动服务')`);
  await until('window.router.state==="running"');
+ await until(`document.querySelector('.px4-connectbar .px4-status.connected')&&!document.querySelector('.px4-connectbar').textContent.includes('仿真机 MAVLink 转发已关闭')`);
  for(const width of[768,390]){await send('Emulation.setDeviceMetricsOverride',{width,height:780,deviceScaleFactor:1,mobile:false});await new Promise(r=>setTimeout(r,100));assert.ok(await ev('document.querySelector(".px4-router-settings").scrollWidth<=document.querySelector(".px4-router-settings").clientWidth+1'));}
  await send('Emulation.setDeviceMetricsOverride',{width:1360,height:900,deviceScaleFactor:1,mobile:false});
  const modeButton=`document.querySelector('.px4-simulationbar button')`;
@@ -272,6 +364,16 @@ try{
  assert.equal(await ev('window.flight.gps'),0);
  assert.equal(await ev(`JSON.parse(localStorage.getItem('px4-hitl-gps-backup-v1:4d2')).gps1Config`),201);
  assert.ok(await ev(`document.querySelector('.px4-simulationbar b').textContent.includes('仿真模式')`));
+ assert.ok(await ev(`(() => {
+   const bar = document.querySelector('.px4-connectbar');
+   const [connection, simulation] = Array.from(bar.children, card => card.getBoundingClientRect());
+   const {left, right} = bar.getBoundingClientRect();
+   return Math.abs(connection.top - simulation.top) < 1
+     && Math.abs(connection.width - simulation.width) < 1
+     && Math.abs(connection.left - left - parseFloat(getComputedStyle(bar).paddingLeft)) < 1
+     && Math.abs(right - simulation.right - parseFloat(getComputedStyle(bar).paddingRight)) < 1;
+ })()`),'connection and HIL cards share the full desktop row evenly');
+ assert.doesNotMatch(await ev(`document.querySelector('.px4-connectbar').textContent`),/仿真机常驻转发服务|仿真机转发通道已就绪/);
  await ev('window.unmount()');await until('window.toolClosed>0');await ev('window.mountToolbox()');
  await until(`document.querySelector('.px4-simulationbar b')?.textContent.includes('仿真模式')`);
  await click(exit);
@@ -302,7 +404,16 @@ try{
  assert.equal(await ev(`(${rebootButton}).disabled`),false,'rejected reboot releases the operation lock');
  assert.equal(await ev('window.paramWrites.length'),writesBeforeReboot);
  await ev('window.rejectReboot=false');
- for(const width of[768,390]){await send('Emulation.setDeviceMetricsOverride',{width,height:780,deviceScaleFactor:1,mobile:false});await new Promise(r=>setTimeout(r,100));assert.ok(await ev('document.querySelector(".px4-simulationbar").scrollWidth<=document.querySelector(".px4-simulationbar").clientWidth+1'));}
+ for (const width of [768,390]) {
+  await send('Emulation.setDeviceMetricsOverride',{width,height:780,deviceScaleFactor:1,mobile:false});
+  assert.ok(await ev(`(() => {
+    const bar = document.querySelector('.px4-connectbar');
+    const [connection, simulation] = Array.from(bar.children, card => card.getBoundingClientRect());
+    return Math.abs(connection.left - simulation.left) < 1
+      && connection.bottom < simulation.top
+      && bar.scrollWidth <= bar.clientWidth + 1;
+  })()`),'connection and simulation cards stack without overflow at '+width);
+ }
  await send('Emulation.setDeviceMetricsOverride',{width:1360,height:900,deviceScaleFactor:1,mobile:false});
  if(process.env.PX4_UI_SCREENSHOTS){const r=await send('Page.captureScreenshot',{format:'png'});await writeFile(process.env.PX4_UI_SCREENSHOTS+'-simulation.png',Buffer.from(r.data,'base64'));}
  assert.deepEqual(ui.errors,[],'no unhandled browser errors');
@@ -338,7 +449,9 @@ try{
  const drag=async(selector,dx,dy)=>{
   const {x,y}=await ev(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`);
   await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
+  await ev('new Promise(requestAnimationFrame)');
   await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:x+dx,y:y+dy,button:'left',buttons:1});
+  await ev('new Promise(requestAnimationFrame)');
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',x:x+dx,y:y+dy,button:'left',clickCount:1});
  };
  const initial=await bounds();
@@ -359,5 +472,5 @@ try{
  assert.equal(movedAgain.y,resized.y+60);
  assert.deepEqual(ui.errors,[]);
  await ev('window.unmount()');
- console.log('PASS: automatic forwarding, parameters/logs/NSH, passive PX4 prints with filters/pause/copy/clear/chunks/auto-scroll, heartbeat-driven mode action plus independent reboot, progress and mutual exclusion, standalone reboot/rejection without parameter writes, legacy recovery, HITL switching, GPS restoration, armed refusal, responsive layouts and teardown.');
+ console.log('PASS: automatic forwarding, parameters/logs/NSH, offline simulator backup and backup-first downloads, Ethernet log priority and USB fallback for the UI and MCP, passive PX4 prints with filters/pause/copy/clear/chunks/auto-scroll, heartbeat-driven mode action plus independent reboot, progress and mutual exclusion, standalone reboot/rejection without parameter writes, legacy recovery, HITL switching, GPS restoration, armed refusal, responsive layouts and teardown.');
 }finally{await ui.close();}

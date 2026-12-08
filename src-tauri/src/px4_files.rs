@@ -20,6 +20,7 @@ pub(crate) struct UlogReader<R> {
     remaining: u64,
     payload: Vec<u8>,
     pub(crate) truncated: bool,
+    pub(crate) start_time_us: u64,
 }
 
 impl<R: Read> UlogReader<R> {
@@ -37,6 +38,7 @@ impl<R: Read> UlogReader<R> {
             remaining: size - 16,
             payload: Vec::new(),
             truncated: false,
+            start_time_us: u64::from_le_bytes(header[8..16].try_into().unwrap()),
         })
     }
 
@@ -328,7 +330,6 @@ fn finish(id: u64) -> Result<UlogSummary, String> {
     Ok(summary)
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) async fn choose(
     window: tauri::WebviewWindow,
     save: bool,
@@ -337,6 +338,20 @@ pub(crate) async fn choose(
     patterns: &[&str],
     language: DialogLanguage,
 ) -> Result<Option<PathBuf>, String> {
+    Ok(choose_paths(window, save, title, name, patterns, language, false)
+        .await?.into_iter().next())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) async fn choose_paths(
+    window: tauri::WebviewWindow,
+    save: bool,
+    title: &str,
+    name: &str,
+    patterns: &[&str],
+    language: DialogLanguage,
+    multiple: bool,
+) -> Result<Vec<PathBuf>, String> {
     use gtk::prelude::*;
     let (tx, rx) = tokio::sync::oneshot::channel();
     let parent = window.clone();
@@ -360,6 +375,7 @@ pub(crate) async fn choose(
                         Some(language.text("取消", "Cancel")),
                     );
                     dialog.set_modal(true);
+                    dialog.set_select_multiple(multiple);
                     dialog.set_do_overwrite_confirmation(true);
                     if save {
                         dialog.set_current_name(&name);
@@ -370,9 +386,10 @@ pub(crate) async fn choose(
                     }
                     dialog.add_filter(filter);
                     let selected = if dialog.run_future().await == gtk::ResponseType::Accept {
-                        dialog.filename()
+                        if multiple { dialog.filenames() }
+                        else { dialog.filename().into_iter().collect() }
                     } else {
-                        None
+                        Vec::new()
                     };
                     dialog.destroy();
                     Ok::<_, String>(selected)
@@ -385,14 +402,15 @@ pub(crate) async fn choose(
     rx.await.map_err(|e| e.to_string())?
 }
 #[cfg(not(target_os = "linux"))]
-pub(crate) async fn choose(
+pub(crate) async fn choose_paths(
     _: tauri::WebviewWindow,
     _: bool,
     _: &str,
     _: &str,
     _: &[&str],
     language: DialogLanguage,
-) -> Result<Option<PathBuf>, String> {
+    _: bool,
+) -> Result<Vec<PathBuf>, String> {
     Err(language.text("此平台暂不支持原生文件选择器", "The native file chooser is unavailable on this platform").into())
 }
 
@@ -416,15 +434,15 @@ pub async fn px4_log_begin(
     crate::run_blocking(move || begin(path, size).map(Some)).await
 }
 #[tauri::command]
-pub async fn px4_log_begin_managed(app:tauri::AppHandle, log_id:u16, size:u64, time:u32, session_id:u64, system:u8, component:u8, hardware_uid:String)->Result<u64,String>{
-    if log_id==65535 || session_id==0 || system==0 || component==0 || hardware_uid.is_empty() || hardware_uid.len()>32 || !hardware_uid.bytes().all(|b|b.is_ascii_hexdigit()) {return Err("日志来源无效".into());}
+pub async fn px4_log_begin_managed(app:tauri::AppHandle, log_id:u16, size:u64, time:u32, session_id:Option<u64>, system:u8, component:u8, hardware_uid:String)->Result<u64,String>{
+    if log_id==65535 || session_id==Some(0) || system==0 || component==0 || hardware_uid.is_empty() || hardware_uid.len()>32 || !hardware_uid.bytes().all(|b|b.is_ascii_hexdigit()) {return Err("日志来源无效".into());}
     let dir=app.path().app_data_dir().map_err(|e|e.to_string())?.join("px4-logs");
     crate::run_blocking(move||{
         if crate::mcp_logs::active(){return Err("已有日志下载正在进行".into());}
         std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
         // Create a unique owned directory; no caller-controlled destination or overwrite.
         let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();
-        let dir=dir.join(format!("{stamp}-{}-{session_id}",std::process::id()));
+        let dir=dir.join(format!("{stamp}-{}-{}",std::process::id(),session_id.unwrap_or(0)));
         std::fs::create_dir(&dir).map_err(|e|e.to_string())?;
         let id=begin(dir.join(format!("px4_log_{log_id}.ulg")),size)?;
         let receipt=crate::mcp_logs::Transfer{job_id:id,log_id,size,time,session_id,system,component,hardware_uid,started_at_unix_ms:crate::mcp_logs::now(),updated_at_unix_ms:crate::mcp_logs::now(),elapsed_seconds:0.,bytes_per_second:0.,remaining_seconds:None,status:"downloading".into(),received:0,saved_bytes:0,path:None,error:None};

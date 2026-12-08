@@ -41,13 +41,14 @@ import ExpressionEditor from './ExpressionEditor';
 import LutTablePreview from './LutTablePreview';
 import FormulaNotebook from './FormulaNotebook';
 import AeroModuleCanvas from './AeroModuleCanvas';
-import { aeroAxisChannels, aeroAxisInfo, aeroAxisLayout, findAeroAxisSource } from '../../utils/aeroCanvas';
+import { aeroAxisChannels, aeroAxisInfo, aeroAxisLayout, editSharedAeroFunction, findAeroFunctionSource } from '../../utils/aeroCanvas';
 import SignalPathInput from '../SignalPathInput';
 import NodeContextMenu from '../NodeContextMenu';
 import ComponentHelpDialog from '../help/ComponentHelpDialog';
 import { helpTopicForNode, helpTopicTitle, type HelpTopic } from '../help/helpTopics';
 import { moduleIsDisabled } from '../../utils/disabledXml';
 import { disabledGraph } from '../../utils/disabledGraph';
+import { accelerometerErrorModel } from '../../utils/sensorPrecision';
 
 const nodeTypes = {
   ...monitorNodeTypes,
@@ -374,26 +375,79 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
   const { isZh } = useLanguage();
   if (!props.aero) return <ModuleExpressionEditor {...props} />;
   const channels = props.channels ?? [];
+  const [shared] = aeroAxisChannels(channels, '');
+  const createSharedFunction = () => {
+    const names = new Set(channels.flatMap(channel => channel.items.map((item: { name: string }) => item.name)));
+    let sequence = 1;
+    while (names.has(`aero/function/shared-${sequence}`)) sequence++;
+    const index = shared.items.length;
+    props.onChannelsChange?.([editSharedAeroFunction(shared, index, {
+      name: `aero/function/shared-${sequence}`, type: 'function', expression: { kind: 'value', value: 0 },
+    })], '');
+    return index;
+  };
   return <AeroModuleCanvas channels={channels} title={props.title} disabled={props.moduleDisabled} onBack={props.onBack}
+    onCreateSharedFunction={props.onChannelsChange ? createSharedFunction : undefined}
     renderCanvas={(navigation, view, openAxis) => {
-      if (!view) return <ModuleExpressionEditor key="full" {...props} navigation={navigation} />;
-      const { axis, selectedId } = view;
-      const axisInfo = aeroAxisInfo(axis, isZh);
-      const producer = (signal: string) => findAeroAxisSource(channels, axis, signal);
-      return <ModuleExpressionEditor key={`axis:${axis}`} {...props} navigation={navigation} aeroAxis={axis}
-        title={`${props.title || (isZh ? '气动系数数据流' : 'Aerodynamic Coefficient Diagram')} · ${axisInfo.label}`}
-        modelId={`${props.modelId || 'aero'}/axis/${encodeURIComponent(axis)}`}
-        channels={aeroAxisChannels(channels, axis)}
-        baselineChannels={props.baselineChannels ? aeroAxisChannels(props.baselineChannels, axis) : props.baselineChannels}
-        initialLayout={aeroAxisLayout(props.initialLayout, axis)}
-        initialSelectedNodeId={selectedId}
+      const axis = view?.axis;
+      const functionIndex = view?.functionIndex;
+      const item = axis === '' && functionIndex !== undefined ? shared.items[functionIndex] : undefined;
+      const occurrence = item ? shared.items.slice(0, functionIndex).filter(entry => entry.name === item.name).length : 0;
+      const visibleChannels = item ? [{ ...shared, items: [item] }]
+        : axis !== undefined ? aeroAxisChannels(channels, axis) : channels.filter(channel => channel.name !== '');
+      let baseline = props.baselineChannels;
+      if (baseline) {
+        if (item) {
+          const [baselineShared] = aeroAxisChannels(baseline, '');
+          const baselineItem = baselineShared.items.filter(entry => entry.name === item.name)[occurrence];
+          baseline = [{ ...baselineShared, items: baselineItem ? [baselineItem] : [] }];
+        } else {
+          baseline = axis !== undefined ? aeroAxisChannels(baseline, axis) : baseline.filter(channel => channel.name !== '');
+        }
+      }
+      const title = item?.name ?? (axis === undefined ? props.title
+        : `${props.title || (isZh ? '气动系数数据流' : 'Aerodynamic Coefficient Diagram')} · ${aeroAxisInfo(axis, isZh).label}`);
+      const layoutKey = item ? `shared-function:${item.name}:${occurrence}`
+        : axis ?? (shared.items.length ? 'all-aerodynamic-axes' : undefined);
+      const producer = (signal: string) => {
+        const source = findAeroFunctionSource(channels, signal);
+        if (!source) return undefined;
+        const visible = item ? source.axis === '' && source.index === functionIndex
+          : axis === undefined ? source.axis !== '' : source.axis === axis;
+        return visible ? undefined : source;
+      };
+      return <ModuleExpressionEditor key={item ? `shared:${functionIndex}` : `axis:${axis ?? 'all'}`} {...props}
+        navigation={navigation} aeroAxis={axis} singleFunction={!!item} title={title}
+        onBack={item ? () => openAxis('') : props.onBack}
+        backLabel={item ? (isZh ? '← 返回目录' : '← Back to Function List') : undefined}
+        modelId={layoutKey === undefined ? props.modelId : `${props.modelId || 'aero'}/axis/${encodeURIComponent(layoutKey)}`}
+        channels={visibleChannels.length ? visibleChannels : [{ name: 'LIFT', items: [] }]}
+        baselineChannels={baseline}
+        initialLayout={layoutKey === undefined ? props.initialLayout : aeroAxisLayout(props.initialLayout, layoutKey)}
+        onLayoutChange={props.onLayoutChange && ((layout) => props.onLayoutChange?.(layout, layoutKey))}
+        onChannelsChange={props.onChannelsChange && ((edited) => {
+          if (item && functionIndex !== undefined) {
+            const [next] = edited[0]?.items ?? [];
+            if (next && !next.name) return;
+            props.onChannelsChange?.([editSharedAeroFunction(shared, functionIndex, next)], '');
+            if (!next) openAxis('');
+          } else if (axis === undefined && shared.items.length) {
+            const merged = [...edited];
+            merged.splice(channels.findIndex(channel => channel.name === ''), 0, shared);
+            props.onChannelsChange?.(merged);
+          } else {
+            props.onChannelsChange?.(edited, axis);
+          }
+        })}
+        initialSelectedNodeId={item ? 'c-0-0' : functionIndex === undefined ? undefined : `c-0-${functionIndex}`}
         findPropertySource={signal => {
           const source = producer(signal);
-          return source ? { label: aeroAxisInfo(source.axis, isZh).label } : props.findPropertySource?.(signal) ?? null;
+          return source ? { label: source.axis ? aeroAxisInfo(source.axis, isZh).label : shared.items[source.index].name }
+            : props.findPropertySource?.(signal) ?? null;
         }}
         onOpenPropertySource={signal => {
           const source = producer(signal);
-          if (source) openAxis(source.axis, source.id);
+          if (source) openAxis(source.axis, source.index);
           else props.onOpenPropertySource?.(signal);
         }} />;
     }} />;
@@ -402,6 +456,8 @@ export default function ModuleExpressionCanvas(props: ModuleExpressionCanvasProp
 function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
   navigation?: ReactNode;
   aeroAxis?: string;
+  singleFunction?: boolean;
+  backLabel?: string;
   initialSelectedNodeId?: string;
 }) {
   const { isZh } = useLanguage();
@@ -1184,6 +1240,7 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
   const handleAddComponent = useCallback((type: string, dropPosition?: { x: number; y: number }) => {
     if (props.moduleDisabled) return;
     if (type === 'scope') { addScopeInView(props.modelId || props.title || 'module', rfInstance.current, rfWrapper.current, dropPosition); return; }
+    if (props.singleFunction) return;
     if (aeroAxis !== undefined && type !== 'function') return;
     const meta = COMPONENT_META[type] || { label: type, icon: '•', color: '#64748b' };
     const id = `c-new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1223,10 +1280,10 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
     };
     commitSignal([...nodesRef.current, newNode]);
     setSelectedNodeId(id);
-  }, [commitSignal, props.moduleDisabled, props.modelId, props.title, aeroAxis]);
+  }, [commitSignal, props.moduleDisabled, props.singleFunction, props.modelId, props.title, aeroAxis]);
 
   const createFormula = useCallback((name: string, expression: ExprNode) => {
-    if (props.moduleDisabled) return;
+    if (props.moduleDisabled || props.singleFunction) return;
     const id = `c-formula-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const existing = nodesRef.current.find(node => node.data?.kind === 'component' &&
       (node.data as any).chName === '__JSBSIM_SYSTEM_TOP_LEVEL_FUNCTIONS__') ||
@@ -1244,7 +1301,7 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
     };
     commitSignal([...nodesRef.current, node]);
     setSelectedNodeId(id);
-  }, [commitSignal, props.moduleDisabled, aeroAxis]);
+  }, [commitSignal, props.moduleDisabled, props.singleFunction, aeroAxis]);
 
   const handleDelete = useCallback(() => {
     if (props.moduleDisabled) return;
@@ -1349,17 +1406,23 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
   const disabledSignals = selectedNode ? disabledView.edges.filter(edge => edge.source === selectedNode.id && edge.data?.moduleDisabled &&
     !moduleIsDisabled(disabledView.nodes.find(node => node.id === edge.target)?.data)).map(edge => String(edge.data?.signal || edge.label || '')).filter(Boolean) : [];
   const missingInputs = disabledView.nodes.find(node => node.id === selectedNodeId)?.data.disabledInputs as string[] | undefined;
-  const selectedInput = aeroAxis !== undefined && selectedNode?.data.signalRole === 'source'
+  const selectedInput = props.aero && selectedNode?.data.signalRole === 'source'
     ? String(selectedNode.data.signalName || '') : '';
   const inputSource = selectedInput ? props.findPropertySource?.(selectedInput) : null;
   const selectedExpr = selectedNode?.data?.exprNode as ExprNode | undefined;
   const selectedIsRoot = !!(selectedNode?.data as any)?.isExprRoot;
   const hasExprs = !isSignal && expressions.some(e => e.expression && e.expression.kind);
+  const errorModel = accelerometerErrorModel(nodes, selectedNode?.data);
+  const linkedSensor = errorModel ? {
+    data: errorModel.data,
+    onChange: selectedDisabled || props.moduleDisabled || moduleIsDisabled(errorModel.data)
+      ? undefined : (patch: any) => updateComponent(errorModel.id, patch),
+  } : undefined;
 
   const editorInner = (
     <>
       <div className="expr-editor-topbar">
-        <button className="expr-back-btn" onClick={handleBack}>{embedded ? uiText("← 返回主模型", "← Back to Model") : uiText("← 返回", "← Back")}</button>
+        <button className="expr-back-btn" onClick={handleBack}>{props.backLabel ?? (embedded ? uiText("← 返回主模型", "← Back to Model") : uiText("← 返回", "← Back"))}</button>
         <span className="expr-editor-title">
           {embedded
             ? uiText("🛩️ 主模型 › {0}", "The main model {0}", isSignal ? (title || uiText("模块信号流", "Modular Signal Stream")) : (title || uiText("模块表达式", "Module Expression")))
@@ -1397,7 +1460,7 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
           expandedFnId ? (
             <ExpressionPalette onAddBlock={handleAddExprBlock} />
           ) : (
-            <SignalPalette onAdd={handleAddComponent} functionOnly={aeroAxis !== undefined} />
+            <SignalPalette onAdd={handleAddComponent} functionOnly={aeroAxis !== undefined} scopeOnly={props.singleFunction} />
           )
         ) : (
           <ExpressionPalette onAddBlock={handleAddBlock} />
@@ -1471,7 +1534,8 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
           {selectedDisabled ? <div className="module-disabled-panel">
             <span className="module-status-badge">{tr('已注释 · 不参与计算', 'Commented Out')}</span>
             {selectedNode?.data.kind === 'component' ? <fieldset disabled className="module-readonly-fields">
-              <ComponentPropertyPanel data={selectedNode.data} onChange={() => {}} onDelete={() => {}} />
+              <ComponentPropertyPanel key={selectedNode.id} data={selectedNode.data}
+                linkedSensor={linkedSensor} onChange={() => {}} onDelete={() => {}} />
             </fieldset> : <p>{String(selectedNode?.data.name || selectedNode?.data.itemType || tr('模块', 'Module'))}</p>}
             <p>{tr('位置、参数与连线已保留。', 'Position, parameters and connections are retained.')}</p>
             <p>{tr('保存并重新加载模型后生效。', 'Save and reload the model to apply changes.')}</p>
@@ -1509,7 +1573,9 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
             />
           ) : selectedNode.data.kind === 'component' ? (
             <ComponentPropertyPanel
+              key={selectedNode.id}
               data={selectedNode.data as any}
+              linkedSensor={linkedSensor}
               onChange={(patch) => updateComponent(selectedNode.id, patch)}
               onDelete={handleDelete}
               onConstantChange={(index, value) => updateFunctionConstant(selectedNode.id, index, value)}
@@ -1565,7 +1631,7 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
           onUpdate={(id, expression) => updateComponent(id, {
             expression, inputs: collectPropertyNodes(expression).map(property => property.name),
           })}
-          onCreate={createFormula} />}
+          onCreate={props.singleFunction ? undefined : createFormula} />}
       </div>
       )}
       {contextMenu && (contextTarget || menuTopic) && <NodeContextMenu {...contextMenu}

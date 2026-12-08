@@ -10,6 +10,7 @@ import { XMLParser } from 'fast-xml-parser';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const work = await mkdtemp(join(tmpdir(), 'jsbsim-aero-canvas-'));
 const model = new URL('../../jsbsim_realtime/data/aviation/aircraft/c172x/c172x.xml', import.meta.url);
+const voliroDrag = new URL('../../jsbsim_realtime/data/aviation/aircraft/voliro_t/VoliroTBodyDrag.xml', import.meta.url);
 const asArray = value => Array.isArray(value) ? value : value === undefined ? [] : [value];
 
 // Reconstruct the property and LUT references from the same model as the preview.
@@ -54,19 +55,20 @@ try {
       setup(bundler) {
         bundler.onResolve({ filter: /^\.\.\/i18n$/ }, () => ({ path: 'language', namespace: 'test' }));
         bundler.onLoad({ filter: /^language$/, namespace: 'test' }, () => ({
-          contents: 'export const useLanguage = () => ({ isZh: true });',
+          contents: 'export const useLanguage = () => ({ isZh: true }); export const uiText = zh => zh;',
         }));
       },
     }],
   });
   const {
-    buildSignalGraph, graphToChannels, groupAeroChannels, aeroAxisChannels, aeroCoefficientsToChannels,
-    channelsToAeroCoefficients, findAeroAxisSource, replaceAeroAxisCoefficients, aeroAxisLayout,
+    buildSignalGraph, graphToChannels, groupAeroChannels, groupVoliroSharedFunctions, aeroAxisChannels, aeroCoefficientsToChannels,
+    channelsToAeroCoefficients, editSharedAeroFunction, findAeroFunctionSource, replaceAeroAxisCoefficients, aeroAxisLayout,
     mergeAeroLayout, serializeEditorLayout, parseEditorLayout, applyEditorLayout, renderNode,
     layoutAeroAxis, savedAeroRoutesAreClear, buildInlineFunctionDiagram, portCenterFraction, estimateSignalEndpointSize,
     canvasLayoutNeedsRepair, measureSignalLayout,
   } = createRequire(import.meta.url)(bundle);
-  const { fdm_config: { aerodynamics } } = new XMLParser({ ignoreAttributes: false }).parse(await readFile(model, 'utf8'));
+  const parser = new XMLParser({ ignoreAttributes: false });
+  const { fdm_config: { aerodynamics } } = parser.parse(await readFile(model, 'utf8'));
   const makeCoefficient = (fn, axis) => ({
     axis, name: fn['@_name'], description: fn.description || '',
     expression: { kind: 'product', children: references(fn) },
@@ -79,6 +81,25 @@ try {
   assert.deepEqual(groupAeroChannels(channels).map(group => [group.axis, group.count]), [
     ['LIFT', 6], ['DRAG', 5], ['SIDE', 5], ['ROLL', 5], ['PITCH', 6], ['YAW', 5], ['', 3],
   ]);
+  assert.deepEqual(groupVoliroSharedFunctions(channels, true), []);
+
+  const { aerodynamics: bodyDrag } = parser.parse(await readFile(voliroDrag, 'utf8'));
+  const voliroChannels = aeroCoefficientsToChannels([
+    ...bodyDrag.function.map(fn => makeCoefficient(fn, '')),
+    ...bodyDrag.axis.flatMap(axis => asArray(axis.function).map(fn => makeCoefficient(fn, axis['@_name']))),
+  ]);
+  const originalChannels = structuredClone(voliroChannels);
+  const voliroGroups = groupVoliroSharedFunctions(voliroChannels, true);
+  assert.deepEqual(voliroGroups.map(group => [group.label, group.count]), [
+    ['本级', 14], ['机身', 11], ['横杆', 48], ['尾管', 30], ['电机', 46], ['起落架', 54],
+  ]);
+  assert.ok(voliroGroups[0].sections[0].functions.some(fn => fn.label === 'mz-nm'));
+  assert.deepEqual(voliroGroups[1].sections.map(section => section.station), ['fuselage', 'gps_and_electronics']);
+  assert.ok(voliroGroups[4].sections.some(section => section.station === 'tail_motor'));
+  const commonFunctions = voliroGroups.flatMap(group => group.sections.flatMap(section => section.functions));
+  assert.equal(new Set(commonFunctions.map(fn => fn.index)).size, 203);
+  for (const fn of commonFunctions) assert.equal(voliroChannels[0].items[fn.index].name, fn.name);
+  assert.deepEqual(voliroChannels, originalChannels);
   const lift = aeroAxisChannels(channels, 'LIFT');
   const graph = buildSignalGraph(lift, [], { layout: false, inlineTables: true });
   const functions = graph.nodes.filter(node => node.data.kind === 'component');
@@ -155,11 +176,25 @@ try {
   assert.deepEqual(inputEdges.map(edge => edge.data.signal).sort(), [
     'aero/alpha-rad', 'aero/function/ground-effect-factor-lift', 'aero/qbar-area', 'aero/stall-hyst-norm',
   ]);
-  const sharedSource = findAeroAxisSource(channels, 'LIFT', 'aero/function/ground-effect-factor-lift');
+  const sharedSource = findAeroFunctionSource(channels, 'aero/function/ground-effect-factor-lift');
   assert.equal(sharedSource.axis, '');
-  const sharedGraph = buildSignalGraph(aeroAxisChannels(channels, ''), [], { layout: false });
-  assert.equal(sharedGraph.nodes.find(node => node.id === sharedSource.id).data.name, 'aero/function/ground-effect-factor-lift');
-  assert.equal(findAeroAxisSource(channels, '', 'aero/function/ground-effect-factor-lift'), undefined);
+  const [sharedChannel] = aeroAxisChannels(channels, '');
+  const sharedFunction = sharedChannel.items[sharedSource.index];
+  assert.equal(sharedFunction.name, 'aero/function/ground-effect-factor-lift');
+  const single = [{ ...sharedChannel, items: [sharedFunction] }];
+  const sharedGraph = buildSignalGraph(single, [], { layout: false });
+  assert.deepEqual(sharedGraph.nodes.filter(node => node.data.kind === 'component').map(node => node.data.name), [sharedFunction.name]);
+  assert.deepEqual(graphToChannels(sharedGraph.nodes, sharedGraph.edges, single), single);
+  const updatedFunction = { ...sharedFunction, expression: { kind: 'value', value: 4 } };
+  const updatedShared = editSharedAeroFunction(sharedChannel, sharedSource.index, updatedFunction);
+  assert.deepEqual(updatedShared.items, sharedChannel.items.map((item, index) => index === sharedSource.index ? updatedFunction : item));
+  const updatedCoefficients = replaceAeroAxisCoefficients(coefficients, '', updatedShared.items);
+  assert.deepEqual(updatedCoefficients.filter(item => item.name !== sharedFunction.name),
+    coefficients.filter(item => item.name !== sharedFunction.name));
+  assert.deepEqual(editSharedAeroFunction(sharedChannel, sharedSource.index).items,
+    sharedChannel.items.filter((_, index) => index !== sharedSource.index));
+  assert.deepEqual(editSharedAeroFunction(sharedChannel, sharedChannel.items.length, updatedFunction).items,
+    [...sharedChannel.items, updatedFunction]);
   const html = renderNode(liftNode);
   assert.match(html, /inline-function-block/);
   assert.match(html, /inline-function-table/);
@@ -204,7 +239,7 @@ try {
     ...liftLayout, 'c-0-0': { x: 123.46, y: 60 },
   });
   assert.deepEqual(aeroAxisLayout(restored, ''), sharedLayout);
-  console.log('PASS: classified aero column, straight terminals, shared trunks, internal dependencies, inline LUTs and saved layouts.');
+  console.log('PASS: Voliro shared functions, classified aero layout, shared trunks, internal dependencies, inline LUTs and saved layouts.');
 } finally {
   await rm(work, { recursive: true, force: true });
 }

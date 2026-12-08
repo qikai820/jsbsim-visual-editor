@@ -5,6 +5,10 @@ where T: Send + 'static, F: FnOnce() -> Result<T, String> + Send + 'static {
 }
 #[path = "../src/px4_files.rs"]
 mod px4_files;
+#[path = "../src/dialog_language.rs"]
+mod dialog_language;
+#[path = "../src/model_identification/mod.rs"]
+mod model_identification;
 #[path = "../src/px4_log_relay_wire.rs"]
 mod px4_log_relay_wire;
 #[path = "../src/mcp_logs.rs"]

@@ -14,6 +14,9 @@ use crate::model_read::{ReadControl, CHANNEL_WAIT};
 use crate::transport::{self, TransportMode};
 use crate::usb_file;
 
+#[path = "model_parameter_sets.rs"]
+pub(crate) mod model_parameter_sets;
+
 // NuttX ftpd and its small TCP pool are easily exhausted by several curl
 // processes connecting at once.  Serialize every FTP transaction in this
 // module and leave a short interval for the server to reclaim the socket.
@@ -629,6 +632,56 @@ fn list_network_ftp_relative(path: &str) -> Result<Vec<String>, String> {
         .filter(|name| !name.is_empty() && safe_component(name.trim_end_matches('/')).is_ok())
         .map(|name| name.trim_end_matches('/').to_string())
         .collect())
+}
+
+pub(crate) fn px4_backup_listing(host: std::net::Ipv4Addr) -> Result<String, String> {
+    let url = format!("ftp://{host}/px4-logs/");
+    match curl_output(&["--user", &credentials(), &url]) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        // Older firmware has no backup directory until its first log download.
+        Err(error) if error.starts_with("curl: (9)") => Ok(String::new()),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn read_px4_backup(
+    host: std::net::Ipv4Addr,
+    name: &str,
+    size: u32,
+    read: impl FnOnce(&mut dyn Read) -> Result<(), String>,
+) -> Result<(), String> {
+    if !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.')) {
+        return Err("仿真机 PX4 日志文件名无效".into());
+    }
+    let _guard = ReadControl::default().lock(&FTP_LOCK, CHANNEL_WAIT, "FTP")?;
+    let url = format!("ftp://{host}/px4-logs/{name}");
+    let mut child = Command::new("curl")
+        .args([
+            "--fail", "--silent", "--show-error", "--noproxy", "*", "--disable-epsv",
+            "--connect-timeout", "3", "--speed-limit", "1024", "--speed-time", "8",
+            "--max-filesize", &size.to_string(), "--user", &credentials(), &url,
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("无法打开仿真机 PX4 日志：{error}"))?;
+    let result = child.stdout.take().map_or_else(
+        || Err("无法读取仿真机 PX4 日志".into()),
+        |mut stream| read(&mut stream),
+    );
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    let output = child.wait_with_output().map_err(|error| error.to_string())?;
+    std::thread::sleep(Duration::from_millis(80));
+    if !output.status.success() && !output.stderr.is_empty() {
+        return Err(format!("读取仿真机 PX4 日志失败：{}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    result?;
+    if !output.status.success() {
+        return Err("仿真机 PX4 日志传输未正常结束".into());
+    }
+    Ok(())
 }
 
 fn log_ftp_host() -> Result<std::net::Ipv4Addr, String> {
@@ -1537,6 +1590,7 @@ pub(crate) fn validate_editor_layout(path: &str, content: &str) -> Result<(), St
 fn safe_config_path(path: &str) -> Result<&str, String> {
     let path = safe_relative_path(path)?.trim_matches('/');
     let valid = path == "config/global.json" || editor_layout_model(path).is_some()
+        || model_parameter_sets::model_from_path(path).is_some()
         || (path.starts_with("config/models/")
             && path.ends_with(".json")
             && safe_component(
@@ -1556,6 +1610,9 @@ pub fn download_config(path: &str) -> Result<String, String> {
     if editor_layout_model(path).is_some() {
         return read_editor_layout(path)?.ok_or_else(|| format!("布局文件不存在：{path}"));
     }
+    if model_parameter_sets::model_from_path(path).is_some() {
+        return model_parameter_sets::read(path)?.ok_or_else(|| format!("参数集文件不存在：{path}"));
+    }
     if use_usb() {
         return read_usb_library(path, false);
     }
@@ -1568,8 +1625,11 @@ pub fn download_config(path: &str) -> Result<String, String> {
 pub fn upload_config(path: &str, content: &str) -> Result<(), String> {
     let path = safe_config_path(path)?;
     let is_layout = editor_layout_model(path).is_some();
+    let parameter_model = model_parameter_sets::model_from_path(path);
     if is_layout {
         validate_editor_layout(path, content)?;
+    } else if let Some(model) = parameter_model {
+        model_parameter_sets::Document::decode(model, content)?;
     } else {
         serde_json::from_str::<serde_json::Value>(content)
             .map_err(|e| format!("invalid config JSON: {e}"))?;
@@ -1585,7 +1645,7 @@ pub fn upload_config(path: &str, content: &str) -> Result<(), String> {
     let backup = format!("{remote}.bak");
     let auth = credentials();
     let temp_url = format!("{}{}", endpoint()?, temporary);
-    if is_layout {
+    if is_layout || parameter_model.is_some() {
         upload_ftp_temporary_paced(&auth, &temp_url, content.as_bytes(), 1024, Duration::from_millis(5), |_, _| {})?;
     } else {
         upload_ftp_temporary(&auth, &temp_url, content.as_bytes())?;

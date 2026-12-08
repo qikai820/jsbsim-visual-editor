@@ -6,7 +6,13 @@ import { parseMetadata, type MetadataCatalog } from './metadata';
 import { cacheLocalText } from '../utils/browserCache';
 export type Parameter = { name: string; value: number; type: number; index: number };
 export type LogEntry = { id: number; time: number; size: number };
+export type SimulatorLogBackup = LogEntry & { name: string; hardwareUid: string };
 export type LogDownloadPhase = 'direct' | 'staging' | 'copying';
+type LogTarget = { system: number; component: number; hardwareUid: string };
+type LogRelayRequest = LogTarget & { simulator: string; sessionId: number | null; logId: number; time: number; size: number; usb?: true };
+type ManagedLog = { onBegin: (id: number) => void };
+type LogProgress = (bytes: number, phase: LogDownloadPhase, cachedOnSimulator?: boolean) => void;
+export type UsbLogList = LogTarget & { logs: LogEntry[] };
 export type UlogSummary = { path: string; name: string; size: number; version: number; duration: number | null; topics: Array<{ name: string; multiId: number; samples: number; frequency: number | null }>; parameters: Record<string, number | string>; info: Record<string, string>; dropoutCount: number; dropoutMs: number; truncated: boolean };
 
 export async function readParameter(link: Px4Connection, name: string, signal: AbortSignal): Promise<Parameter> {
@@ -168,12 +174,88 @@ export async function readLogWindow(link: Px4Connection, id: number, offset: num
     if(error)throw Error(error);return bytes;
   }finally{unsubscribe();}
 }
+export const readUsbLogs = (simulator: string) => invoke<UsbLogList>('px4_log_usb_list', { simulator });
+export const readSimulatorLogBackups = (simulator: string) => invoke<SimulatorLogBackup[]>('px4_log_backups', { simulator });
+
+const chooseLogDestination = (log: LogEntry) => invoke<number | null>('px4_log_begin', {
+  name: `px4_log_${log.id}.ulg`, size: log.size, language: getLanguage(),
+});
+
+function beginLog(log: LogEntry, sessionId: number | null, target: LogTarget, managed?: ManagedLog) {
+  return managed
+    ? invoke<number>('px4_log_begin_managed', { logId: log.id, size: log.size, time: log.time, sessionId, ...target })
+    : chooseLogDestination(log);
+}
+
+async function logFailed(id: number, error: unknown, signal: AbortSignal, managed?: ManagedLog) {
+  await invoke('px4_log_cancel', { id }).catch(() => {});
+  if (managed) await invoke('px4_log_transfer_error', { id, error: String(error), cancelled: signal.aborted }).catch(() => {});
+}
+
+async function transferSimulatorLog(id: number, start: () => Promise<unknown>, progress: LogProgress, ...signals: AbortSignal[]) {
+  aborted(...signals);
+  const cancel = () => { void invoke('px4_log_cancel', { id }).catch(() => {}); };
+  signals.forEach(signal => signal.addEventListener('abort', cancel, { once: true }));
+  let reporting = true;
+  const timer = setInterval(() => {
+    void invoke<{ staged: number; saved: number; copying: boolean } | null>('px4_log_relay_progress', { id })
+      .then(value => {
+        if (reporting && value && !signals.some(signal => signal.aborted))
+          progress(value.copying ? value.saved : value.staged, value.copying ? 'copying' : 'staging', value.staged > 0);
+      }).catch(() => {});
+  }, 250);
+  try { await start(); }
+  finally {
+    reporting = false;
+    clearInterval(timer);
+    signals.forEach(signal => signal.removeEventListener('abort', cancel));
+  }
+}
+
+function transferRelayedLog(id: number, request: LogRelayRequest, progress: LogProgress, ...signals: AbortSignal[]) {
+  return transferSimulatorLog(id, () => invoke('px4_log_relay', { id, request }), progress, ...signals);
+}
+
+export async function downloadSimulatorLogBackup(simulator: string, backup: SimulatorLogBackup,
+  signal: AbortSignal, progress: LogProgress, managed?: ManagedLog & { target: LogTarget }) {
+  aborted(signal);
+  const id = await (managed ? beginLog(backup, null, managed.target, managed) : chooseLogDestination(backup));
+  if (id === null) return null;
+  try {
+    managed?.onBegin(id);
+    await transferSimulatorLog(id, () => invoke('px4_log_copy_backup', { id, simulator, name: backup.name }),
+      bytes => progress(bytes, 'copying', true), signal);
+    aborted(signal);
+    progress(backup.size, 'copying', true);
+    return await invoke<UlogSummary>('px4_log_finish', { id });
+  } catch (error) {
+    await logFailed(id, error, signal, managed);
+    throw error;
+  }
+}
+
+export async function downloadUsbLog(simulator: string, target: LogTarget, log: LogEntry, signal: AbortSignal, progress: LogProgress, managed?: ManagedLog) {
+  aborted(signal);
+  const id = await beginLog(log, null, target, managed);
+  if (id === null) return null;
+  try {
+    managed?.onBegin(id);
+    await transferRelayedLog(id, { ...target, simulator, sessionId: null, usb: true, logId: log.id, time: log.time, size: log.size }, progress, signal);
+    aborted(signal);
+    progress(log.size, 'copying');
+    return await invoke<UlogSummary>('px4_log_finish', { id });
+  } catch (error) {
+    await logFailed(id, error, signal, managed);
+    throw error;
+  }
+}
+
 export async function downloadLog(
   link: Px4Connection,
   log: LogEntry,
   signal: AbortSignal,
-  progress: (bytes: number, phase: LogDownloadPhase) => void,
-  managed?: { onBegin: (id: number) => void },
+  progress: LogProgress,
+  managed?: ManagedLog,
   simulator?: string,
 ): Promise<UlogSummary | null> {
   aborted(signal,link.signal);
@@ -182,34 +264,16 @@ export async function downloadLog(
   if (simulator && (link.expectedHost !== simulator || link.armed !== false || !identity.uid || identity.uid === '0')) {
     throw Error(uiText("经任务机下载需要确认飞控已上锁且已识别 UID", "Check that the flight control is locked and identified by downloading a task engine"));
   }
-  const id = managed ? await invoke<number>('px4_log_begin_managed',{logId:log.id,size:log.size,time:log.time,sessionId:identity.session,system:identity.system,component:identity.component,hardwareUid:identity.uid}) : await invoke<number | null>('px4_log_begin', { name: `px4_log_${log.id}.ulg`, size: log.size, language: getLanguage() }); if (id === null) return null;
+  const target = { system: identity.system, component: identity.component, hardwareUid: identity.uid };
+  const id = await beginLog(log, identity.session, target, managed); if (id === null) return null;
   try {
     managed?.onBegin(id);
     if (simulator) {
       checkIdentity();
       await link.ready;
       checkIdentity();
-      const cancel = () => { void invoke('px4_log_cancel', { id }).catch(() => {}); };
-      signal.addEventListener('abort', cancel, { once: true });
-      link.signal.addEventListener('abort', cancel, { once: true });
-      let reporting = true;
-      const timer = setInterval(() => {
-        void invoke<{ staged: number; saved: number; copying: boolean } | null>('px4_log_relay_progress', { id })
-          .then(value => { if (reporting && value && !signal.aborted && !link.signal.aborted) {
-            progress(value.copying ? value.saved : value.staged, value.copying ? 'copying' : 'staging');
-          } }).catch(() => {});
-      }, 250);
-      try {
-        await invoke('px4_log_relay', { id, request: {
-          simulator, sessionId: identity.session, system: identity.system, component: identity.component,
-          hardwareUid: identity.uid, logId: log.id, time: log.time, size: log.size,
-        } });
-      } finally {
-        reporting = false;
-        clearInterval(timer);
-        signal.removeEventListener('abort', cancel);
-        link.signal.removeEventListener('abort', cancel);
-      }
+      await transferRelayedLog(id, { ...target, simulator, sessionId: identity.session,
+        logId: log.id, time: log.time, size: log.size }, progress, signal, link.signal);
       checkIdentity();
       if (link.armed !== false) throw Error(uiText("飞控解锁状态已变化，未保存日志", "Flying unlocked changed, log not saved"));
       progress(log.size, 'copying');
@@ -223,7 +287,7 @@ export async function downloadLog(
     aborted(signal, link.signal);
     if(managed){checkIdentity();const current=(await readLogs(link,()=>{},signal)).find(item=>item.id===log.id);if(!current||current.size!==log.size||current.time!==log.time)throw Error(uiText("机载日志在下载期间发生变化，未保存为完整文件", "The onboard log changed during downloading and was not saved as a complete file"));}
     if(managed)checkIdentity();else aborted(signal,link.signal); const summary = await invoke<UlogSummary>('px4_log_finish', { id }); return summary;
-  } catch (e) { await invoke('px4_log_cancel', { id }).catch(() => {}); if(managed)await invoke('px4_log_transfer_error',{id,error:String(e),cancelled:signal.aborted}).catch(()=>{}); throw e; }
+  } catch (e) { await logFailed(id, e, signal, managed); throw e; }
   finally { if (!simulator) await link.send(122, Uint8Array.of(link.target.system, link.target.component)).catch(() => {}); }
 }
 

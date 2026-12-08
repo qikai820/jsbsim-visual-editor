@@ -2,11 +2,12 @@ import { useState, type InputHTMLAttributes } from 'react';
 import { displayNumber } from '../utils/displayNumber';
 
 /** Preserve property references; live scalar fields commit only on Enter/blur. */
-export default function DisplayNumberInput({ value, commitOnBlur = false, onChange, onFocus, onBlur, onKeyDown, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'value'> & { value: string; commitOnBlur?: boolean }) {
+export default function DisplayNumberInput({ value, commitOnBlur = false, exactValue = false, onChange, onFocus, onBlur, onKeyDown, ...props }:
+Omit<InputHTMLAttributes<HTMLInputElement>, 'value'> & { value: string; commitOnBlur?: boolean; exactValue?: boolean }) {
   const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
-  return <input {...props} type="text" value={draft ?? (focused ? value : displayNumber(value))}
+  return <input {...props} type="text" value={draft ?? (focused || exactValue ? value : displayNumber(value))}
     aria-invalid={invalid || undefined}
     onChange={event => { if (commitOnBlur) { setDraft(event.target.value); setInvalid(false); } else onChange?.(event); }}
     onFocus={event => { setFocused(true); onFocus?.(event); }}

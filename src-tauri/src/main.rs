@@ -1263,6 +1263,16 @@ async fn model_editor_layout_save(model: String, paths: Vec<String>, content: St
 }
 
 #[tauri::command]
+async fn model_parameter_sets_read(model: String) -> Result<model_versions::ParameterSets, String> {
+    run_blocking(move || model_versions::read_parameter_sets(&model)).await
+}
+
+#[tauri::command]
+async fn model_parameter_sets_save(model: String, document: ftp_sync::model_parameter_sets::Document, expected: String, note: String) -> Result<model_versions::ParameterSets, String> {
+    run_blocking(move || model_versions::save_parameter_sets(&model, document, &expected, &note)).await
+}
+
+#[tauri::command]
 async fn usb_file_status() -> Result<usb_file::UsbStatus, String> {
     run_blocking(|| Ok(usb_file::status())).await
 }
@@ -1818,6 +1828,8 @@ fn main() {
             model_versions_note,
             model_versions_preview,
             model_versions_restore,
+            model_parameter_sets_read,
+            model_parameter_sets_save,
             ftp_upload_file,
             scene_upload_collision,
             ftp_upload_model_assets,
@@ -1892,6 +1904,9 @@ fn main() {
             px4_files::px4_log_transfer_received,
             px4_files::px4_log_write,
             px4_log_relay::px4_log_relay,
+            px4_log_relay::px4_log_backups,
+            px4_log_relay::px4_log_copy_backup,
+            px4_log_relay::px4_log_usb_list,
             px4_log_relay::px4_log_relay_progress,
             px4_files::px4_log_finish,
             px4_files::px4_log_cancel,
@@ -1904,6 +1919,8 @@ fn main() {
             px4_files::px4_log_pick,
             px4_files::px4_log_inspect,
             model_identification::identify_flight_model,
+            model_identification::identify_flight_inertia,
+            model_identification::identify_flight_ground_effect,
             model_identification::save_flight_model_identification,
             px4_files::px4_parameters_save,
             px4_files::px4_metadata_decode,

@@ -4,6 +4,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { requestToolboxIdentificationEdit } from '../flight-test/windowBridge';
 import { editIdentificationModel, type IdentificationEditResponse } from '../utils/modelIdentificationEditor';
 import type { Identification, IdentificationChangePreview, IdentificationRange } from '../utils/modelIdentificationApply';
+import Px4InertiaIdentification from './Px4InertiaIdentification';
+import Px4GroundEffectIdentification from './Px4GroundEffectIdentification';
 import './Px4ModelIdentification.css';
 
 const rangeText = (range: IdentificationRange, digits: number) =>
@@ -51,6 +53,26 @@ function ChangePreview({ overview, busy, applied, confirm, cancel }: {
 }
 
 export default function Px4ModelIdentification({ nativeWindow = false }: { nativeWindow?: boolean }) {
+  const [method, setMethod] = useState<'thrust' | 'inertia' | 'ground'>('thrust');
+  return <div className="px4-identification">
+    <div className="px4-identification-methods" role="group" aria-label={uiText('辨识项目', 'Identification method')}>
+      <button type="button" aria-pressed={method === 'thrust'} onClick={() => setMethod('thrust')}>
+        {uiText('近悬停推力', 'Near-hover thrust')}
+      </button>
+      <button type="button" aria-pressed={method === 'inertia'} onClick={() => setMethod('inertia')}>
+        {uiText('惯量估计', 'Inertia estimation')}
+      </button>
+      <button type="button" aria-pressed={method === 'ground'} onClick={() => setMethod('ground')}>
+        {uiText('地效辨识', 'Ground-effect identification')}
+      </button>
+    </div>
+    <div hidden={method !== 'thrust'}><ThrustIdentification nativeWindow={nativeWindow} /></div>
+    <div hidden={method !== 'inertia'}><Px4InertiaIdentification /></div>
+    <div hidden={method !== 'ground'}><Px4GroundEffectIdentification /></div>
+  </div>;
+}
+
+function ThrustIdentification({ nativeWindow }: { nativeWindow: boolean }) {
   const [address, setAddress] = useState('');
   const [mass, setMass] = useState('');
   const [result, setResult] = useState<Identification | null>(null);
@@ -139,7 +161,7 @@ export default function Px4ModelIdentification({ nativeWindow = false }: { nativ
   };
 
   const model = result?.vertical_model;
-  return <div className="px4-identification">
+  return <>
     <form className="px4-identification-card" onSubmit={identify} aria-busy={running}>
       <h3>{uiText("MorphQuad2 模型辨识", "MorphQuad2 model recognition")}</h3>
       <p>{uiText("从机架 19002 的实飞日志修正近悬停推力。", "Fix near-suspension thrust from the actual flight log of the shelf 19002.")}</p>
@@ -199,5 +221,5 @@ export default function Px4ModelIdentification({ nativeWindow = false }: { nativ
         applied={applied} confirm={() => void applyModel()} cancel={() => setPreview(null)} />}
       {saved && <p role="status">{uiText("已导出到 ", "Exported to ")}{saved}</p>}
     </section>}
-  </div>;
+  </>;
 }

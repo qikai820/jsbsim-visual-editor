@@ -13,6 +13,8 @@ try {
   const check=(value,sourceUnit,displayUnit,expected)=>assert.ok(Math.abs(convertScopeValue(value,{key:'x',label:'x',sourceUnit,displayUnit})-expected)<1e-8,`${sourceUnit} → ${displayUnit}`);
   check(1,'ft','m',.3048);check(1,'kn','km/h',1.852);check(Math.PI,'rad','deg',180);
   check(1,'lbf','N',4.4482216152605);check(1,'lb','kg',.45359237);
+  check(60,'ft/min','m/s',.3048);check(18,'s','min',.3);
+  check(1,'V','mV',1000);check(60,'rpm','rad/s',2*Math.PI);
   check(32,'F','C',0);check(100,'C','F',212);check(0,'C','K',273.15);check(32.1740485564,'ft/s²','g',1);
   assert.equal(convertScopeValue(32,{key:'x',label:'x',sourceUnit:'F',displayUnit:'F'}),32,'retaining the same unit does not round-trip through an offset');
   assert.equal(inferredScopeUnit({key:'fcs/voliro_t/thrust-lbf[1]',label:'x'}),'lbf');

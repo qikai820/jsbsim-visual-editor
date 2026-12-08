@@ -6,7 +6,7 @@ use std::sync::{Mutex, OnceLock};
 #[serde(rename_all="camelCase")]
 pub struct Transfer {
     pub job_id:u64, pub log_id:u16, pub size:u64, pub time:u32,
-    pub session_id:u64, pub system:u8, pub component:u8, pub hardware_uid:String,
+    pub session_id:Option<u64>, pub system:u8, pub component:u8, pub hardware_uid:String,
     pub started_at_unix_ms:u64, pub updated_at_unix_ms:u64,
     pub elapsed_seconds:f64, pub bytes_per_second:f64, pub remaining_seconds:Option<f64>,
     pub status:String, pub received:u64, pub saved_bytes:u64, pub path:Option<String>, pub error:Option<String>,

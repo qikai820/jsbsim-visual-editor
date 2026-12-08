@@ -3,6 +3,7 @@ import { getLanguage, uiText } from '../i18n';
 import { validateXmlSource } from './xmlDiagnostics';
 import { compareXmlContent, parseXmlSemantics } from './xmlContentEqual';
 import { tryStoreLocalText } from './browserCache';
+import type { ModelParameterDocument } from '../px4/modelParameterSets';
 
 // Detect Tauri runtime
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -702,6 +703,23 @@ export async function saveSimulatorEditorLayout(model: string, paths: string[], 
   const revision = await call('model_editor_layout_save', { model, paths, content, expected, note });
   announceModelCommit();
   return revision;
+}
+
+export interface ModelParameterSets {
+  document: ModelParameterDocument;
+  token: string;
+  revision: ModelRevision | null;
+}
+
+export function readModelParameterSets(model: string): Promise<ModelParameterSets> {
+  return call('model_parameter_sets_read', { model });
+}
+
+export async function saveModelParameterSets(document: ModelParameterDocument, expected: string, note: string): Promise<ModelParameterSets> {
+  if (!isRemoteUploadEnabled()) throw new Error(uiText("请在本地配置中开启“允许写入仿真机模型”。", "Enable simulator model writes in Local Settings."));
+  const saved = await call('model_parameter_sets_save', { model: document.model, document, expected, note });
+  announceModelCommit();
+  return saved;
 }
 
 export function readModelVersionNote(model: string, id: string): Promise<string> {

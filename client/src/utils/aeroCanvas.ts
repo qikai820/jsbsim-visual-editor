@@ -55,6 +55,51 @@ export function groupAeroChannels(channels: AeroChannel[], isZh = true): AeroGro
   })).sort((a, b) => priority(a.axis) - priority(b.axis));
 }
 
+const voliroBodyDragPrefix = 'aero/voliro_t/body-drag/';
+const voliroParts = [
+  { id: 'fuselage', zh: '机身', en: 'Fuselage', station: /^(fuselage|gps_and_electronics)$/ },
+  { id: 'cross-tube', zh: '横杆', en: 'Cross Tube', station: /^cross_(left|right)_\d+$/ },
+  { id: 'tail-tube', zh: '尾管', en: 'Tail Tube', station: /^tail_tube_\d+$/ },
+  { id: 'motors', zh: '电机', en: 'Motors', station: /^(motor_(left|right)_(upper|lower)|tail_motor)$/ },
+  { id: 'gear', zh: '起落架', en: 'Landing Gear', station: /^leg_\d+_\d+$/ },
+];
+const voliroTopLevel = { id: 'common', zh: '本级', en: 'Top Level' };
+
+export interface VoliroSharedFunctionGroup {
+  id: string;
+  label: string;
+  count: number;
+  sections: { station: string; functions: SharedFunctionEntry[] }[];
+}
+
+export type SharedFunctionEntry = { name: string; label: string; index: number };
+
+/** A view of the existing shared axis. Indices still refer to that axis's original order. */
+export function groupVoliroSharedFunctions(channels: AeroChannel[], isZh: boolean): VoliroSharedFunctionGroup[] {
+  const items = channels.find(channel => channel.name === '')?.items ?? [];
+  if (!items.some(item => item.name.startsWith(voliroBodyDragPrefix))) return [];
+
+  const groups = [voliroTopLevel, ...voliroParts].map(({ id, zh, en }) => ({
+    id, label: isZh ? zh : en, count: 0, sections: [] as VoliroSharedFunctionGroup['sections'],
+  }));
+  items.forEach(({ name }, index) => {
+    const relative = name.startsWith(voliroBodyDragPrefix) ? name.slice(voliroBodyDragPrefix.length) : '';
+    const separator = relative.indexOf('/');
+    const station = separator < 0 ? '' : relative.slice(0, separator);
+    const partIndex = voliroParts.findIndex(part => part.station.test(station));
+    const group = groups[partIndex + 1];
+    const sectionId = partIndex < 0 ? '' : station;
+    let section = group.sections.find(item => item.station === sectionId);
+    if (!section) {
+      section = { station: sectionId, functions: [] };
+      group.sections.push(section);
+    }
+    section.functions.push({ name, label: sectionId ? relative.slice(separator + 1) : relative || name, index });
+    group.count++;
+  });
+  return groups.filter((group, index) => index === 0 || group.count > 0);
+}
+
 // The complete editor retains document channel ordering for saved node positions.
 export function aeroCoefficientsToChannels(coefficients: StoredAeroCoefficient[]): AeroChannel[] {
   const channels = new Map<string, AeroChannelItem[]>();
@@ -101,10 +146,16 @@ export function aeroAxisChannels(channels: AeroChannel[], axis: string): AeroCha
   return [channels.find(channel => channel.name === axis) ?? { name: axis, items: [] }];
 }
 
-export function findAeroAxisSource(channels: AeroChannel[], axis: string, signal: string) {
+export function findAeroFunctionSource(channels: AeroChannel[], signal: string) {
   const matches = channels.flatMap(channel => channel.items.flatMap((item, index) =>
-    extractOutputSignal(item) === signal ? [{ axis: channel.name, id: `c-0-${index}` }] : []));
-  return matches.length === 1 && matches[0].axis !== axis ? matches[0] : undefined;
+    extractOutputSignal(item) === signal ? [{ axis: channel.name, index }] : []));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function editSharedAeroFunction(shared: AeroChannel, index: number, item?: AeroChannelItem): AeroChannel {
+  const items = [...shared.items];
+  items.splice(index, 1, ...(item ? [item] : []));
+  return { ...shared, items };
 }
 
 /** Replace just this axis, including when the last function is deleted. */

@@ -1,5 +1,6 @@
 import { uiText } from '../i18n';
 import type { HilEndpoints } from './hilEndpoints';
+import { modelStorage } from './modelStorage';
 
 export const MAX_FLEET_SLOTS = 32;
 export const DEFAULT_FLEET_SLOT_COUNT = 8;
@@ -18,6 +19,7 @@ export function nextFleetSlotId(slots: Record<string, string>): string | undefin
 }
 
 const STORAGE_KEY = 'jsbsim-fleet-model-groups-v1';
+export const FLEET_SLOT_BINDINGS_KEY = 'jsbsim-multi-model-slots-v1';
 
 export interface FleetModelGroup {
   id: string;
@@ -129,6 +131,18 @@ export function normalizeFleetSlots(value: unknown): Record<string, string> {
     ? value as Record<string, unknown> : {};
   return Object.fromEntries(FLEET_INSTANCE_IDS.flatMap(id => Object.prototype.hasOwnProperty.call(slots, id)
     ? [[id, typeof slots[id] === 'string' ? (slots[id] as string).trim() : '']] : []));
+}
+
+export function readFleetSlotBindings(): Record<string, string> {
+  try {
+    const stored = modelStorage.getItem(FLEET_SLOT_BINDINGS_KEY);
+    const slots = stored ? normalizeFleetSlots(JSON.parse(stored)) : defaultFleetSlots();
+    if (!fleetSlotIds(slots).length) return defaultFleetSlots();
+    if (!stored) slots['01'] = modelStorage.getItem('jsbsim-remote-model') || '';
+    return slots;
+  } catch {
+    return defaultFleetSlots();
+  }
 }
 
 export function readFleetModelGroups(): FleetModelGroup[] {

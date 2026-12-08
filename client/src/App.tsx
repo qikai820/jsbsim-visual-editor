@@ -17,6 +17,7 @@ import FlightHud from './components/FlightHud';
 import LogCenter from './components/LogCenter';
 import MultiSimPanel from './components/MultiSimPanel';
 import { useSimSocket, type Telemetry } from './sim/useSimSocket';
+import { decodeHudLayout, decodeHudPosition, HUD_LAYOUT_KEY, hudMonitorKeys, loadHudLayout, loadHudPosition } from './sim/flightHud';
 import { resolveNodeOwnedPath, useFlowStore } from './store/flowStore';
 import { cachedEditBaseline } from './utils/modelChanges';
 import type { ComponentType } from './types';
@@ -32,10 +33,11 @@ import { useSignalMonitorStore } from './store/signalMonitorStore';
 import { initializeSimulatorTransport, isTauri, listenJsbsimLog, simInstanceControl, simInstanceSnapshot, simSyncTime, usbConsoleRead, type SimInstanceSummary } from './utils/tauriApi';
 import { systemCanvasChannels, splitSystemCanvasChannels } from './utils/systemSignalCanvas';
 import { extractOutputSignal, type ChannelItem } from './utils/signalGraph';
+import { systemPropertyDefinitions } from './utils/sensorPrecision';
 import { aeroCoefficientsToChannels, channelsToAeroCoefficients, mergeAeroLayout, replaceAeroAxisCoefficients,
   type StoredAeroCoefficient } from './utils/aeroCanvas';
 import { installDialogDragging } from './utils/dialogDragging';
-import { defaultFleetSlots, fleetSlotIds, normalizeFleetInitialOverrides, normalizeFleetNetworkOverrides, normalizeFleetSlots, type FleetInitialOverrides, type FleetNetworkOverrides, type FleetModelGroup } from './utils/fleetModelGroups';
+import { defaultFleetSlots, fleetSlotIds, FLEET_SLOT_BINDINGS_KEY, normalizeFleetInitialOverrides, normalizeFleetNetworkOverrides, normalizeFleetSlots, readFleetSlotBindings, type FleetInitialOverrides, type FleetNetworkOverrides, type FleetModelGroup } from './utils/fleetModelGroups';
 
 const FlightScene = lazy(() => import('./components/flight-scene/FlightScene'));
 
@@ -175,7 +177,6 @@ class Viewer3DSafety extends Component<{ children: ReactNode; onClose: () => voi
   }
 }
 
-const SLOT_KEY = 'jsbsim-multi-model-slots-v1';
 const INITIAL_OVERRIDE_KEY = 'jsbsim-multi-initial-overrides-v1';
 const NETWORK_OVERRIDE_KEY = 'jsbsim-multi-network-overrides-v1';
 function savedInitialOverrides(): FleetInitialOverrides {
@@ -186,23 +187,14 @@ function savedNetworkOverrides(): FleetNetworkOverrides {
   try { return normalizeFleetNetworkOverrides(JSON.parse(modelStorage.getItem(NETWORK_OVERRIDE_KEY) || '{}')); }
   catch { return {}; }
 }
-function savedInstanceSlots(): Record<string, string> {
-  try {
-    const stored = modelStorage.getItem(SLOT_KEY);
-    const slots = stored ? normalizeFleetSlots(JSON.parse(stored)) : defaultFleetSlots();
-    if (!fleetSlotIds(slots).length) return defaultFleetSlots();
-    if (!stored && !slots['01']) slots['01'] = modelStorage.getItem('jsbsim-remote-model') || '';
-    return slots;
-  } catch {
-    return defaultFleetSlots();
-  }
-}
-
 function AppContent() {
   const { isZh } = useLanguage();
   useEffect(installDialogDragging, []);
   const selectedNodeId = useFlowStore(state => state.selectedNodeId);
   const modelNodes = useFlowStore(state => state.nodes);
+  const modelName = useFlowStore(state => state.aircraft.name);
+  const focusedNode = useFlowStore(s => s.nodes.find(node => node.id === s.focusedNodeId));
+  const focusedModule = focusedNode && ['system', 'flight_control', 'aero_coefficients'].includes(focusedNode.data.componentType) ? focusedNode : null;
   const moduleDependencies = useMemo(() => disabledDependencies(modelNodes), [modelNodes]);
   const editingSubFileId = useFlowStore(state => state.editingSubFileId);
   const [showJsbsimLog, setShowJsbsimLog] = useState(false);
@@ -215,6 +207,10 @@ function AppContent() {
   const paletteResize = useRef<{ x: number; width: number } | null>(null);
   const [show3D, setShow3D] = useState(false);
   const [showLogCenter, setShowLogCenter] = useState(false);
+  const [hudPos, setHudPos] = useState(loadHudPosition);
+  const [hudLayout, setHudLayout] = useState(loadHudLayout);
+  const [hudEditing, setHudEditing] = useState(false);
+  const [hudVisible, setHudVisible] = useState(() => modelStorage.getItem('jsbsim-hud-visible') !== 'false');
   const [workspace, setWorkspace] = useState<'editor' | 'multi' | 'scene'>(() => {
     const requested = new URLSearchParams(window.location.search).get('workspace');
     return requested === 'multi' || requested === 'scene' ? requested : 'editor';
@@ -225,7 +221,7 @@ function AppContent() {
   const [fleetBusy, setFleetBusy] = useState(false);
   const [fleetError, setFleetError] = useState('');
   const [fleetState, setFleetState] = useState({ running: 0, paused: 0 });
-  const [instanceSlots, setInstanceSlots] = useState(savedInstanceSlots);
+  const [instanceSlots, setInstanceSlots] = useState(readFleetSlotBindings);
   const instanceIds = fleetSlotIds(instanceSlots);
   const [activeInstance, setActiveInstance] = useState(() => instanceIds[0]);
   const [multiSelectedInstance, setMultiSelectedInstance] = useState(() => instanceIds[0]);
@@ -250,7 +246,9 @@ function AppContent() {
   const monitorInstance = testKeys.length && testInstance !== null ? String(testInstance).padStart(2, '0') : sceneMonitorTarget?.instance ?? activeInstance;
   const monitorTarget = sceneMonitorTarget?.instance === monitorInstance ? sceneMonitorTarget : null;
   const monitorPlan = sceneMonitorPlan(monitorTarget, testKeys);
-  const monitorKeys = useSignalMonitor(monitorInstance, monitorPlan.keys, monitorPlan.reserved);
+  const showHud = hudVisible && workspace === 'editor' && !focusedModule && !show3D && !showLogCenter;
+  const hudKeys = showHud && monitorInstance === activeInstance ? hudMonitorKeys(hudLayout) : [];
+  const monitorKeys = useSignalMonitor(monitorInstance, [...monitorPlan.keys, ...hudKeys], monitorPlan.reserved);
   const armedScope = useSignalMonitorStore(state => state.armedScope);
   const monitorWindow = useSignalMonitorStore(state => state.openScope);
   const monitorError = useSignalMonitorStore(state => state.error);
@@ -279,19 +277,19 @@ function AppContent() {
     const timer = window.setInterval(refresh, 750);
     return () => { active = false; window.clearInterval(timer); };
   }, [workspace, activeInstance]);
-  const hudTelemetry: Telemetry | null = activeInstance === '01' ? telemetry : editorSnapshot && editorSnapshot.instance_id === activeInstance
-    ? { ...editorSnapshot.properties, t: editorSnapshot.timestamp, model: editorSnapshot.model,
-        altitude_m: editorSnapshot.altitude_m, airspeed_mps: editorSnapshot.airspeed_mps,
-        groundspeed_mps: editorSnapshot.groundspeed_mps } : null;
+  const hudTelemetry = useMemo<Telemetry | null>(() => activeInstance === '01'
+    ? (telemetry?.instance_id == null || Number(telemetry.instance_id) === 1 ? telemetry : null)
+    : editorSnapshot && editorSnapshot.instance_id === activeInstance
+      ? { ...editorSnapshot.properties, t: editorSnapshot.timestamp, model: editorSnapshot.model, state: editorSnapshot.state,
+          altitude_m: editorSnapshot.altitude_m, latitude_deg: editorSnapshot.latitude_deg, longitude_deg: editorSnapshot.longitude_deg,
+          roll_deg: editorSnapshot.roll_deg, pitch_deg: editorSnapshot.pitch_deg, yaw_deg: editorSnapshot.yaw_deg,
+          airspeed_mps: editorSnapshot.airspeed_mps, groundspeed_mps: editorSnapshot.groundspeed_mps, age_ms: editorSnapshot.age_ms }
+      : null, [activeInstance, editorSnapshot, telemetry]);
   const hudConnected = activeInstance === '01' ? connected : connected && !!editorSnapshot &&
     editorSnapshot.instance_id === activeInstance && (editorSnapshot.age_ms ?? Infinity) < 2000;
   const [logPos, setLogPos] = useState<{ x: number; y: number }>(() => JSON.parse(modelStorage.getItem('jsbsim-log-position') || '{"x":0,"y":0}'));
   const logDrag = useRef({ x: 0, y: 0, left: 0, top: 0 });
   const [draggingLog, setDraggingLog] = useState(false);
-  const [hudPos, setHudPos] = useState<{ x: number; y: number }>(() => JSON.parse(modelStorage.getItem('jsbsim-hud-position') || '{"x":0,"y":0}'));
-  const [hudVisible, setHudVisible] = useState(() => modelStorage.getItem('jsbsim-hud-visible') !== 'false');
-  const [draggingHud, setDraggingHud] = useState(false);
-  const hudDrag = useRef({ x: 0, y: 0, left: 0, top: 0 });
   const undoStack = useRef<any[]>([]);
   const redoStack = useRef<any[]>([]);
   const historyCurrent = useRef<any>(null);
@@ -299,13 +297,15 @@ function AppContent() {
   const applyingHistory = useRef(false);
   const copiedNode = useRef<any>(null);
 
-  useEffect(() => { modelStorage.setItem(SLOT_KEY, JSON.stringify(instanceSlots)); }, [instanceSlots]);
+  useEffect(() => { modelStorage.setItem(FLEET_SLOT_BINDINGS_KEY, JSON.stringify(instanceSlots)); }, [instanceSlots]);
   useEffect(() => { modelStorage.setItem(INITIAL_OVERRIDE_KEY, JSON.stringify(initialOverrides)); }, [initialOverrides]);
   useEffect(() => { modelStorage.setItem(NETWORK_OVERRIDE_KEY, JSON.stringify(networkOverrides)); }, [networkOverrides]);
   useEffect(() => { modelStorage.setItem('jsbsim-palette-collapsed', String(paletteCollapsed)); }, [paletteCollapsed]);
   useEffect(() => { modelStorage.setItem('jsbsim-palette-width', String(paletteWidth)); }, [paletteWidth]);
   useEffect(() => { modelStorage.setItem('jsbsim-hud-position', JSON.stringify(hudPos)); }, [hudPos]);
+  useEffect(() => { modelStorage.setItem(HUD_LAYOUT_KEY, JSON.stringify(hudLayout)); }, [hudLayout]);
   useEffect(() => { modelStorage.setItem('jsbsim-hud-visible', String(hudVisible)); }, [hudVisible]);
+  useEffect(() => { if (!showHud) setHudEditing(false); }, [showHud]);
   useEffect(() => { modelStorage.setItem('jsbsim-log-position', JSON.stringify(logPos)); }, [logPos]);
   useEffect(() => {
     void initializeSimulatorTransport().catch(error => {
@@ -332,7 +332,8 @@ function AppContent() {
       const settings = (event as CustomEvent).detail || {};
       setPaletteCollapsed(!!settings.paletteCollapsed);
       setPaletteWidth(Number(settings.paletteWidth || 250));
-      setHudPos(settings.hudPosition || { x: 0, y: 0 });
+      setHudPos(decodeHudPosition(settings.hudPosition));
+      if (settings.hudLayout !== undefined) setHudLayout(decodeHudLayout(settings.hudLayout));
       setLogPos(settings.logPosition || { x: 0, y: 0 });
     };
     window.addEventListener('jsbsim-project-settings-loaded', restore);
@@ -462,17 +463,6 @@ function AppContent() {
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
     return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
   }, [draggingLog]);
-  useEffect(() => {
-    if (!draggingHud) return;
-    const move = (e: PointerEvent) => setHudPos({ x: hudDrag.current.left + e.clientX - hudDrag.current.x, y: hudDrag.current.top + e.clientY - hudDrag.current.y });
-    const up = () => {
-      setHudPos(pos => ({ x: Math.abs(pos.x) < 18 ? 0 : pos.x, y: Math.abs(pos.y) < 18 ? 0 : pos.y }));
-      setDraggingHud(false);
-    };
-    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
-    return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-  }, [draggingHud]);
-
   useEffect(() => {
     let active = true;
     let dispose: (() => void) | undefined;
@@ -610,16 +600,8 @@ function AppContent() {
     window.addEventListener('jsbsim-remote-baseline-changed', refresh);
     return () => window.removeEventListener('jsbsim-remote-baseline-changed', refresh);
   }, []);
-  const focusedNode = useFlowStore((s) => s.nodes.find((n) => n.id === s.focusedNodeId) || null);
   const setFocusedNodeId = useFlowStore((s) => s.setFocusedNodeId);
   const updateNodeParams = useFlowStore((s) => s.updateNodeParams);
-  const focusedModule =
-    focusedNode &&
-    (focusedNode.data.componentType === 'system' ||
-      focusedNode.data.componentType === 'flight_control' ||
-      focusedNode.data.componentType === 'aero_coefficients')
-      ? focusedNode
-      : null;
   const focusedAero = focusedModule?.data.componentType === 'aero_coefficients';
   const rawFocusedCoefficients = focusedAero ? focusedModule?.data.params.coefficients || '[]' : '[]';
   const focusedCoefficients = useMemo(() => parseAeroCoefficients(rawFocusedCoefficients), [rawFocusedCoefficients]);
@@ -630,7 +612,8 @@ function AppContent() {
   })();
   let focusedChannels: any[] = [];
   let focusedTopLevelItems: any[] = [];
-  let focusedPropertyDefinitions: { name: string; attrs?: Record<string, string> }[] = [];
+  const focusedPropertyDefinitions = focusedModule?.data.componentType === 'system'
+    ? systemPropertyDefinitions(focusedModule.data.params.propertyDefinitions) : [];
   let focusedLayout: Record<string, { x: number; y: number }> | undefined;
   if (focusedModule) {
     try {
@@ -644,10 +627,6 @@ function AppContent() {
       try {
         const parsed = JSON.parse(focusedModule.data.params.topLevelItems || '[]');
         if (Array.isArray(parsed)) focusedTopLevelItems = parsed;
-      } catch { /* ignore malformed */ }
-      try {
-        const parsed = JSON.parse(focusedModule.data.params.propertyDefinitions || '[]');
-        if (Array.isArray(parsed)) focusedPropertyDefinitions = parsed;
       } catch { /* ignore malformed */ }
     }
     try {
@@ -771,6 +750,8 @@ function AppContent() {
         onToggleJsbsimLog={() => setShowJsbsimLog(value => !value)}
         hudVisible={hudVisible}
         onToggleHud={() => setHudVisible(value => !value)}
+        onEditHud={workspace === 'editor' && !focusedModule && !show3D && !showLogCenter
+          ? () => { setHudVisible(true); setHudEditing(true); } : undefined}
         onLog={(line) => setJsbsimLogs(lines => [...lines, line].slice(-200))} />
       {workspace === 'editor' && moduleDependencies.length > 0 && <details className="module-structure-notice module-project-dependencies">
         <summary>⚠ {moduleDependencies.length}{uiText(" 处信号引用来自已注释模块，请检查下游输入", " signal references point to commented-out modules. Check their downstream inputs.")}</summary>
@@ -888,16 +869,10 @@ function AppContent() {
           </>
         )}
         <div className="right-workspace-dock">
-          {hudVisible && workspace === 'editor' && !focusedModule && !show3D && !showLogCenter && (
-            <div className="jsbsim-hud-window" style={floatingWindowStyle(hudPos)}>
-              <div className="jsbsim-hud-window-head" onPointerDown={e => {
-                if ((e.target as HTMLElement).closest('button')) return;
-                hudDrag.current = { x: e.clientX, y: e.clientY, left: hudPos.x, top: hudPos.y };
-                setDraggingHud(true);
-              }}><span>HUD · {activeInstance} · FLIGHT DISPLAY</span><span className="hud-window-actions"><span>{uiText("↕ 拖动", "↕ Drag")}</span><button onClick={() => setHudVisible(false)} title={uiText("隐藏 HUD", "Hide HUD")} aria-label={uiText("隐藏 HUD", "Hide HUD")}>×</button></span></div>
-              <FlightHud telemetry={hudTelemetry} connected={hudConnected} />
-            </div>
-          )}
+          {showHud && <FlightHud instance={activeInstance} telemetry={hudTelemetry} connected={hudConnected}
+            model={typeof hudTelemetry?.model === 'string' && hudTelemetry.model ? hudTelemetry.model : instanceSlots[activeInstance] || modelName}
+            layout={hudLayout} position={hudPos} editing={hudEditing}
+            onLayoutChange={setHudLayout} onPositionChange={setHudPos} onEditChange={setHudEditing} onHide={() => setHudVisible(false)} />}
           <div className="right-dock-panels">
             {showJsbsimLog && (
               <div className="jsbsim-log-sidebar jsbsim-log-detached" style={floatingWindowStyle(logPos)}>

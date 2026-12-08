@@ -90,9 +90,11 @@ quick-xml={version="0.41",features=["serialize","overlapped-lists","escape-html"
     import React from 'react';
     import { createRoot } from 'react-dom/client';
     import PropertyPanel from './src/components/PropertyPanel';
+    import { setLanguage } from './src/i18n';
     import { useFlowStore } from './src/store/flowStore';
     import { prepareModelXml } from './src/utils/modelXmlSync';
     import './src/App.css';
+    import './src/appTheme.css';
     const call = async (command, args) => {
       const response = await fetch('http://127.0.0.1:${server.address().port}', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({command,args})
@@ -101,6 +103,7 @@ quick-xml={version="0.41",features=["serialize","overlapped-lists","escape-html"
       return response;
     };
     window.flow = useFlowStore;
+    window.setLanguage = setLanguage;
     window.prepare = () => {
       const state = window.flow.getState();
       return prepareModelXml(state, state.xmlEditBaseline, '${model}', {
@@ -111,15 +114,41 @@ quick-xml={version="0.41",features=["serialize","overlapped-lists","escape-html"
     window.flow.getState().loadProject(${JSON.stringify(initial)});
     createRoot(document.getElementById('root')).render(<div className="right-sidebar" style={{width:360,height:'100vh'}}><PropertyPanel/></div>);
   `, { port: 5198, setup: "localStorage.setItem('jsbsim-language','zh-CN')" });
-  await ui.until('window.flow && document.querySelector(\'.property-panel\')');
+  await ui.until('window.flow');
 
   const choose = id => ui.ev(`window.flow.getState().setSelectedNode(${JSON.stringify(id)})`);
   const click = selector => ui.ev(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const pointerClick = async selector => {
+    const target = `document.querySelector(${JSON.stringify(selector)})`;
+    await ui.ev(`${target}.scrollIntoView({block:'center'})`);
+    await ui.click(target);
+  };
   const button = text => ui.ev(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(text)}).click()`);
   const input = async (selector, value) => {
     await ui.ev(`document.querySelector(${JSON.stringify(selector)}).focus()`);
     await ui.send('Input.insertText', { text: value });
     await ui.ev(`document.querySelector(${JSON.stringify(selector)}).blur()`);
+  };
+  const assertActionLayout = async (selector, width, singleLine = false) => {
+    const result = await ui.ev(`(() => {
+      document.querySelector('.right-sidebar').style.width = '${width}px';
+      const panel = document.querySelector(${JSON.stringify(selector)});
+      const rows = [...panel.querySelectorAll('.propeller-aero-heading, .propeller-factor-row')];
+      const problems = rows.flatMap(row => {
+        const elements = [row.firstElementChild, ...row.querySelectorAll('button')];
+        const [label, ...buttons] = elements.map(element => element.getBoundingClientRect());
+        const bounds = row.getBoundingClientRect();
+        const lineHeight = parseFloat(getComputedStyle(elements[0]).lineHeight);
+        const overlaps = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+        const spills = rect => rect.width < 1 || rect.left < bounds.left - 1 || rect.right > bounds.right + 1;
+        if ([label, ...buttons].some(spills) || buttons.some((box, i) => overlaps(box, i ? buttons[i - 1] : label)) ||
+            (${singleLine} && label.height > lineHeight + 1)) return [row.textContent.trim()];
+        return [];
+      });
+      return { rows: rows.length, problems };
+    })()`);
+    assert.ok(result.rows > 1, `Expected the action rows in ${selector}`);
+    assert.deepEqual(result.problems, [], `${selector} at ${width}px`);
   };
   const engineId = name => initial.nodes.find(node => node.data.componentType === 'engine' && node.data.params.name === name).id;
   const lower = initial.nodes.find(node => node.data.params._runtime_index === 1);
@@ -128,7 +157,11 @@ quick-xml={version="0.41",features=["serialize","overlapped-lists","escape-html"
   await click('.propeller-aero summary');
   await input('.propeller-aero input', '0.031');
   await button('按安装位置覆盖');
-  await click('[aria-label="打开推力修正"]');
+  await assertActionLayout('.propeller-aero', 360, true);
+  await pointerClick('[aria-label="添加轴扭矩修正"]');
+  await pointerClick('[aria-label="移除轴扭矩修正"]');
+  await ui.until(`document.querySelector('[aria-label="添加轴扭矩修正"]')`);
+  await pointerClick('[aria-label="打开推力修正"]');
   await ui.until("document.querySelector('[data-lut-cell=\"0-0\"]')");
   await input('[data-lut-cell="1-0"]', '1.4');
   await ui.until("document.querySelector('.lut-apply-button').disabled");
@@ -148,6 +181,12 @@ quick-xml={version="0.41",features=["serialize","overlapped-lists","escape-html"
     select.dispatchEvent(new Event('change', {bubbles:true}));
   })()`);
   await button('添加实测表');
+  await ui.ev(`window.setLanguage('en-US'); document.documentElement.dataset.theme = 'dark'`);
+  await ui.until(`document.querySelector('.coaxial-aero summary').textContent === 'Coaxial Pair'`);
+  await assertActionLayout('.coaxial-aero', 210);
+  await ui.ev(`window.setLanguage('zh-CN'); delete document.documentElement.dataset.theme;
+    document.querySelector('.right-sidebar').style.width = '360px'`);
+  await ui.until(`document.querySelector('[aria-label="打开第二桨推力修正"]')`);
   await click('[aria-label="打开第二桨推力修正"]');
   await ui.until("document.querySelector('[data-lut-cell=\"1-1\"]')");
   await input('[data-lut-cell="1-1"]', '0.87');

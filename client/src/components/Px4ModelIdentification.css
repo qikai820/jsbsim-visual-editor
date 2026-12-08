@@ -16,6 +16,32 @@
   background: var(--pt-panel);
 }
 
+.px4-identification-methods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.px4-identification-methods button[aria-pressed="true"] {
+  background: var(--pt-tint);
+  color: var(--pt-blue);
+}
+
+.px4-identification-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.px4-identification-range .px4-identification-inputs {
+  margin: 8px 0;
+}
+
+.px4-identification-range .px4-identification-inputs label {
+  flex: 0 1 180px;
+}
+
 .px4-identification h3,
 .px4-identification p {
   margin: 0;
@@ -45,12 +71,34 @@
   flex-grow: 4;
 }
 
-.px4-identification-inputs input {
+.px4-identification-inputs input,
+.px4-identification-inputs select,
+.px4-identification-log-list textarea {
   min-height: 33px;
+  min-width: 0;
   padding: 5px 8px;
   border: 1px solid var(--pt-line);
   border-radius: 6px;
   background: var(--pt-bg);
+}
+
+.px4-identification-log-list {
+  display: grid;
+  gap: 5px;
+}
+
+.px4-identification-log-list textarea {
+  resize: vertical;
+  font: inherit;
+  color: inherit;
+}
+
+.px4-identification-factor-preview {
+  margin: 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--pt-bg);
+  overflow: auto;
 }
 
 .px4-identification header {

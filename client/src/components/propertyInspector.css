@@ -264,32 +264,82 @@
 .inspector-disclosure[open] > summary { margin-bottom: 8px; }
 .inspector-disclosure[open] > summary::after { transform: rotate(225deg); }
 .inspector-disclosure > .field-row:last-child { margin-bottom: 0; }
+.linked-sensor-parameters { min-width: 0; margin: 0; padding: 0; border: 0; }
+.linked-sensor-parameters:disabled { opacity: .65; }
 
+.propeller-aero .inspector-inline-field { grid-template-columns: minmax(0, 1fr) minmax(0, 44%); }
+.propeller-aero-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.property-inspector .propeller-aero-section > .field-row { margin: 0; }
 .propeller-aero-heading,
 .propeller-factor-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px 10px;
   min-width: 0;
+  font-size: 12px;
+  line-height: 1.35;
 }
-.propeller-aero-heading { justify-content: space-between; }
-.propeller-aero-heading b,
-.propeller-factor-row,
-.propeller-pair-details { font-size: 11px; }
-.propeller-factor-tables { display: grid; gap: 5px; margin: 7px 0; }
-.propeller-factor-row > span { flex: 1; min-width: 0; }
-.propeller-factor-row button { flex: 0 0 auto; }
-.propeller-factor-remove {
-  border: 0;
-  border-radius: 4px;
-  min-width: 22px;
-  min-height: 22px;
-  background: transparent;
-  color: var(--inspector-label);
+.propeller-aero-heading > strong,
+.propeller-factor-row > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.propeller-aero-heading > button,
+.propeller-factor-actions { margin-inline-start: auto; }
+.propeller-factor-tables {
+  --factor-remove-size: 28px;
+  --factor-action-gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+}
+.propeller-factor-row { padding: 4px 6px 4px 8px; }
+.propeller-factor-row + .propeller-factor-row { border-top: 1px solid var(--border); }
+.propeller-factor-row > span { color: var(--inspector-label); font-weight: 600; }
+.propeller-factor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--factor-action-gap);
+  max-width: 100%;
+}
+.propeller-factor-tables:has(.propeller-factor-remove) .propeller-factor-actions:not(:has(.propeller-factor-remove)) {
+  padding-inline-end: calc(var(--factor-remove-size) + var(--factor-action-gap));
+}
+.propeller-aero-action {
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
-.propeller-factor-remove:hover { background: var(--bg-secondary); color: var(--text-primary); }
-.propeller-pair-details { display: grid; gap: 3px; }
+.propeller-aero-action:hover { border-color: var(--accent); background: var(--accent-light); color: var(--accent-hover); }
+.propeller-aero-action.is-destructive:hover {
+  border-color: var(--danger);
+  background: var(--danger-light);
+  color: color-mix(in srgb, var(--danger) 65%, var(--text-primary));
+}
+.propeller-factor-remove {
+  width: var(--factor-remove-size);
+  padding-inline: 0;
+  border-color: transparent;
+  color: var(--inspector-label);
+  font-size: 15px;
+}
+.propeller-aero-footer { display: flex; justify-content: flex-end; margin-top: 8px; }
+.propeller-pair-details { display: grid; gap: 3px; font-size: 11px; }
 .propeller-pair-details > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .propeller-aero [role="alert"] { color: var(--theme-error, #b91c1c); }
 

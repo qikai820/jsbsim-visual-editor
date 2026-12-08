@@ -1,12 +1,13 @@
 import DisplayNumberInput from '../DisplayNumberInput';
 import FloatInput from '../FloatInput';
-import { type ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import SignalPathInput from '../SignalPathInput';
 import PropertyPanelHeader from '../PropertyPanelHeader';
 import { useLanguage } from '../../i18n';
 import type { ExprNode } from '../../types';
 import { expressionBlockName } from '../../utils/expressionConverter';
 import { signalComponentName } from '../../utils/signalGraph';
+import { sensorComponentKind } from '../../utils/sensorPrecision';
 import { functionConstants } from './InlineFunctionBlock';
 
 interface ComponentPropertyPanelProps {
@@ -15,9 +16,11 @@ interface ComponentPropertyPanelProps {
   onDelete: () => void;
   onEditExpression?: () => void;
   onConstantChange?: (index: number, value: number) => void;
+  linkedSensor?: { data: any; onChange?: (patch: any) => void };
 }
 
 const interchangeableOperations = ['product', 'sum', 'min', 'max', 'avg', 'and', 'or'] as const;
+const sensorTypes = new Set(['sensor', 'accelerometer', 'gyro', 'magnetometer']);
 
 // Fields that are represented elsewhere (ports / name) and should not be shown
 // as generic scalar params.
@@ -37,11 +40,35 @@ const PARAM_LABELS: Record<string, [string, string]> = {
   zero_centered: ['零点居中', 'Zero-Centered'],
 };
 
-export default function ComponentPropertyPanel({ data, onChange, onDelete, onEditExpression, onConstantChange }: ComponentPropertyPanelProps) {
+function parameterFields(data: any) {
+  const selectedType = data.compProps?.type?.value;
+  return Object.entries(data.compProps || {}).filter(([key, value]) => {
+    if (EXCLUDED.has(key) || !value || typeof value !== 'object' || !('value' in value)) return false;
+    if (data.itemType === 'constant' && key === 'constant') return false;
+    if (data.itemType === 'aerosurface_scale' && (key === 'domain' || key === 'range')) return false;
+    // HIL output configuration fields belong to the selected protocol.
+    if (selectedType === 'HIL_SENSOR') return !key.startsWith('hil_gps_');
+    if (selectedType === 'HIL_GPS') return !key.startsWith('hil_imu_');
+    return !key.startsWith('hil_');
+  });
+}
+
+function scalarPatch(data: any, field: string, value: string, attrs = data.compProps?.[field]?.attrs || {}) {
+  return {
+    ...(field === 'gain' ? { gains: [value, ...(data.gains || []).slice(1)] } : {}),
+    compProps: {
+      ...(data.compProps || {}),
+      [field]: { ...data.compProps?.[field], value, attrs },
+    },
+  };
+}
+
+export default function ComponentPropertyPanel({ data, onChange, onDelete, onEditExpression, onConstantChange,
+  linkedSensor }: ComponentPropertyPanelProps) {
   const { isZh } = useLanguage();
   const tr = (zh: string, en: string) => isZh ? zh : en;
   const meta = data.meta || { icon: '•', color: '#64748b' };
-  const componentTitle = signalComponentName(data.itemType, isZh);
+  const componentTitle = signalComponentName(sensorComponentKind(data) ?? data.itemType, isZh);
   const lowerLimit = tr('下限', 'Minimum');
   const upperLimit = tr('上限', 'Maximum');
   const isFunction = data.itemType === 'function' || data.itemType === 'fcs_function';
@@ -50,17 +77,6 @@ export default function ComponentPropertyPanel({ data, onChange, onDelete, onEdi
   const canChangeOperation = expression && 'children' in expression &&
     interchangeableOperations.some(kind => kind === expression.kind);
   const isConstant = data.itemType === 'constant' || expression?.kind === 'value';
-
-  const setParam = (field: string, value: string) => {
-    const cur = data.compProps?.[field] || {};
-    onChange({
-      ...(field === 'gain' ? { gains: [value, ...(data.gains || []).slice(1)] } : {}),
-      compProps: {
-        ...(data.compProps || {}),
-        [field]: { ...cur, value, attrs: cur.attrs || {} },
-      },
-    });
-  };
 
   const nestedValue = (field: string, child: string): string =>
     String(data.compProps?.[field]?.children?.find((entry: any) => entry.name === child)?.value ?? '');
@@ -98,41 +114,72 @@ export default function ComponentPropertyPanel({ data, onChange, onDelete, onEdi
     onChange({ [which]: value === '' ? undefined : value });
   };
 
-  const selectedType = data.compProps?.type?.value;
-  const paramFields = Object.entries(data.compProps || {}).filter(
-    ([k, v]) => {
-      if (EXCLUDED.has(k) || (data.itemType === 'constant' && k === 'constant') || (data.itemType === 'aerosurface_scale' && (k === 'domain' || k === 'range')) || !v || typeof v !== 'object' || !('value' in v)) return false;
-      // HIL output configuration is protocol-specific: never show the IMU
-      // mapping while GPS is selected, or vice versa.
-      if (selectedType === 'HIL_SENSOR' && k.startsWith('hil_gps_')) return false;
-      if (selectedType === 'HIL_GPS' && k.startsWith('hil_imu_')) return false;
-      if (selectedType !== 'HIL_SENSOR' && selectedType !== 'HIL_GPS' && k.startsWith('hil_')) return false;
-      return true;
-    }
-  );
-  type Path = Array<['children'|'repeated',number]>;
-  const setStructured = (field:string,path:Path,value:string,attribute=false) => {
-    const props=JSON.parse(JSON.stringify(data.compProps || {}));
-    let target=props[field];for(const [kind,index] of path) target=target[kind][index];
-    if(attribute) target.attrs={...target.attrs,value};else target.value=value;
-    onChange({compProps:props});
-  };
-  const structuredField = (field:string,entry:any,path:Path,label:string):ReactNode => {
+  const paramFields = parameterFields(data);
+  const linkedFields = linkedSensor ? parameterFields(linkedSensor.data) : [];
+  type Path = Array<['children' | 'repeated', number]>;
+  type Patch = (patch: any) => void;
+  const structuredField = (entry: any, path: Path, label: string,
+    change: (path: Path, value: string, attribute: boolean) => void): ReactNode => {
     const value=String(entry.value ?? ''),hasOutput=entry.attrs && 'value' in entry.attrs;
     const children=entry.children || [],repeated=entry.repeated || [];
     const row=(text:string,current:string,attribute=false)=> <div className="field-row" key={`${text}:${path.map(part=>part.join(':')).join('/')}`}>
       <label>{text}{entry.attrs?.sense ? ` (${entry.attrs.sense})` : ''}</label>
       {/[\r\n\s]/.test(current.trim()) || entry.name==='tableData'
-        ? <textarea key={text+current} aria-label={text} defaultValue={current} rows={4} onBlur={event=>setStructured(field,path,event.target.value,attribute)} />
-        : entry.name==='independentVar' ? <SignalPathInput value={current} onChange={value=>setStructured(field,path,value,attribute)} />
-        : <DisplayNumberInput commitOnBlur aria-label={text} value={current} onChange={event=>setStructured(field,path,event.target.value,attribute)} />}
+        ? <textarea key={text+current} aria-label={text} defaultValue={current} rows={4} onBlur={event=>change(path,event.target.value,attribute)} />
+        : entry.name==='independentVar' ? <SignalPathInput value={current} onChange={value=>change(path,value,attribute)} />
+        : <DisplayNumberInput commitOnBlur aria-label={text} value={current} onChange={event=>change(path,event.target.value,attribute)} />}
     </div>;
     return <div key={label}>
       {hasOutput && row(label+'.value',String(entry.attrs.value),true)}
       {(!hasOutput && !children.length || value.trim()) && row(label,value)}
-      {children.map((child:any,i:number)=>structuredField(field,child,[...path,['children',i]],label+'.'+(child.name || i)))}
-      {repeated.map((child:any,i:number)=>structuredField(field,child,[...path,['repeated',i]],label+`[${i+1}]`))}
+      {children.map((child:any,i:number)=>structuredField(child,[...path,['children',i]],label+'.'+(child.name || i),change))}
+      {repeated.map((child:any,i:number)=>structuredField(child,[...path,['repeated',i]],label+`[${i+1}]`,change))}
     </div>;
+  };
+
+  const renderParameter = (component: any, apply: Patch | undefined, [field, entry]: [string, any]) => {
+    if (entry.children || entry.repeated || entry.attrs && 'value' in entry.attrs) {
+      return structuredField(entry, [], field, (path, value, attribute) => {
+        const compProps = structuredClone(component.compProps);
+        let target = compProps[field];
+        for (const [kind, index] of path) target = target[kind][index];
+        if (attribute) target.attrs = { ...target.attrs, value };
+        else target.value = value;
+        apply?.({ compProps });
+      });
+    }
+
+    const label = PARAM_LABELS[field]?.[isZh ? 0 : 1] || field;
+    const value = String(entry.value ?? '');
+    const setValue = (value: string) => apply?.(scalarPatch(component, field, value));
+    return <Fragment key={field}>
+      <div className="field-row" data-parameter={field}>
+        <label>{label}</label>
+        {field === 'axis' ? <select aria-label={label} value={(value || 'X').toUpperCase()} onChange={event=>setValue(event.target.value)}>
+          {['X','Y','Z'].map(axis=><option key={axis}>{axis}</option>)}
+        </select> : field === 'zero_centered' ? <select aria-label={label} value={['false','0'].includes(value.toLowerCase()) ? '0' : '1'} onChange={event=>setValue(event.target.value)}>
+          <option value="1">{tr('启用', 'Enabled')}</option><option value="0">{tr('关闭', 'Disabled')}</option>
+        </select> : field === 'property' || field.startsWith('hil_')
+          ? <SignalPathInput value={value} onChange={setValue} inputLabel={label} />
+          : <DisplayNumberInput commitOnBlur exactValue={sensorTypes.has(component.itemType)}
+              aria-label={label} value={value} onChange={event=>setValue(event.target.value)} />}
+      </div>
+      {field === 'noise' && ([
+        ['distribution', tr('噪声分布', 'Noise Distribution'), [['GAUSSIAN', tr('高斯', 'Gaussian')], ['UNIFORM', tr('均匀', 'Uniform')]]],
+        ['variation', tr('噪声幅值类型', 'Noise Magnitude Type'), [['ABSOLUTE', tr('绝对值', 'Absolute')], ['PERCENT', tr('百分比', 'Percent')]]],
+      ] as const).map(([attribute, title, choices]) => {
+        const current = entry.attrs?.[attribute];
+        if (current === undefined) return null;
+        return <div className="field-row" key={attribute} data-parameter={`noise-${attribute}`}>
+          <label>{title}</label>
+          <select aria-label={title} value={current} onChange={event=>apply?.(scalarPatch(component, field, value,
+            { ...entry.attrs, [attribute]: event.target.value }))}>
+            {!choices.some(([key]) => key === current) && <option value={current}>{current}</option>}
+            {choices.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+          </select>
+        </div>;
+      })}
+    </Fragment>;
   };
 
   return (
@@ -154,7 +201,7 @@ export default function ComponentPropertyPanel({ data, onChange, onDelete, onEdi
           <label>{tr('常数值', 'Constant Value')}</label>
           <DisplayNumberInput commitOnBlur
             value={String(data.compProps?.constant?.value ?? '0')}
-            onChange={event => setParam('constant', event.target.value)} />
+            onChange={event => onChange(scalarPatch(data, 'constant', event.target.value))} />
         </div>
       )}
 
@@ -259,19 +306,16 @@ export default function ComponentPropertyPanel({ data, onChange, onDelete, onEdi
         </>
       )}
 
-      {paramFields.length > 0 && (
+      {(paramFields.length > 0 || linkedFields.length > 0) && (
         <details className="inspector-disclosure" open>
           <summary>{tr('参数', 'Parameters')}</summary>
-          {paramFields.map(([field, v]: [string, any]) => (
-            v.children || v.repeated || v.attrs && 'value' in v.attrs ? structuredField(field,v,[],field) : <div className="field-row" key={field} data-parameter={field}>
-              <label>{PARAM_LABELS[field]?.[isZh ? 0 : 1] || field}</label>
-              {field==='axis' ? <select value={String(v.value || 'X').toUpperCase()} onChange={event=>setParam(field,event.target.value)}>{['X','Y','Z'].map(axis=><option key={axis}>{axis}</option>)}</select>
-                : field==='zero_centered' ? <select value={String(['false','0'].includes(String(v.value).toLowerCase())?0:1)} onChange={event=>setParam(field,event.target.value)}><option value="1">{tr('启用', 'Enabled')}</option><option value="0">{tr('关闭', 'Disabled')}</option></select>
-                : field === 'property' || field === 'properties' || field === 'input' || field === 'output' || field.startsWith('hil_')
-                ? <SignalPathInput value={String(v.value ?? '')} onChange={value => setParam(field, value)} multiple={field === 'properties'} />
-                : <DisplayNumberInput commitOnBlur value={String(v.value ?? '')} onChange={e => setParam(field, e.target.value)} />}
-            </div>
-          ))}
+          {linkedSensor && linkedFields.length > 0 && (
+            <fieldset className="linked-sensor-parameters" disabled={!linkedSensor.onChange}>
+              <legend className="comp-prop-subtitle">{tr('误差模型', 'Error Model')} · {linkedSensor.data.name}</legend>
+              {linkedFields.map(field => renderParameter(linkedSensor.data, linkedSensor.onChange, field))}
+            </fieldset>
+          )}
+          {paramFields.map(field => renderParameter(data, onChange, field))}
         </details>
       )}
     </div>

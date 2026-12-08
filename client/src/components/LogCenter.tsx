@@ -259,6 +259,7 @@ export default function LogCenter({ onClose }: { onClose: () => void }) {
     return [...byDay.entries()].sort(([a], [b]) => b.localeCompare(a));
   }, [tab, remoteLogs, localLogs]);
   const current = items.find(item => item.key === selected);
+  const logLocation = tab === 'remote' ? uiText('仿真机', 'Simulator') : uiText('本地电脑', 'This computer');
   const mcapInfo = tab === 'remote' && infoResult?.file === selected ? infoResult.value : null;
   const channelInstanceIds = [...new Set((mcapInfo?.channels || [])
     .map(channel => channel.topic.match(/^\/(0[1-8])\/jsbsim(?:\/|$)/)?.[1])
@@ -308,7 +309,7 @@ export default function LogCenter({ onClose }: { onClose: () => void }) {
           <button className="log-day-title" onClick={() => toggleDay(day)} aria-expanded={expandedDays.has(day)}><span className="log-day-arrow">{expandedDays.has(day) ? '▼' : '▶'}</span><span>{expandedDays.has(day) ? '📂' : '📁'}</span><strong>{day}</strong><small>{files.length}</small></button>
           {expandedDays.has(day) && files.map(file => <button key={file.key} className={selected === file.key ? 'selected' : ''}
             onClick={() => setSelected(file.key)} onDoubleClick={() => { if (tab === 'remote') void downloadRemote(file.key, true); else void viewLocal(file.key); }}
-            title={uiText("双击用 PlotJuggler 查看", "Double-click to view with Plot Juggler")}><span>◫</span><div><strong>{file.name.split('/').pop()}</strong><small>{formatDate(file.modified)} · {formatSize(file.size)}</small></div></button>)}
+            title={uiText("双击用 PlotJuggler 查看", "Double-click to view with Plot Juggler")}><span>◫</span><div><strong>{file.name.split('/').pop()}</strong><small><b>{logLocation}</b> · {formatSize(file.size)} · {formatDate(file.modified)}</small></div></button>)}
         </div>)}
       </aside>
       <section className="log-plot-panel">
@@ -348,7 +349,7 @@ export default function LogCenter({ onClose }: { onClose: () => void }) {
       </section>
       <aside className="log-detail-panel">
         <div className="log-panel-title">{uiText("日志信息", "Log Information")}</div>
-        <dl><dt>{uiText("来源", "Source")}</dt><dd>{current ? tab === 'remote' ? uiText("NuttX 仿真机", "NuttX simulator") : uiText("本地文件", "Local File") : '—'}</dd>
+        <dl><dt>{uiText("存储位置", "Storage location")}</dt><dd>{current ? logLocation : '—'}</dd>
           <dt>{uiText("格式", "Format")}</dt><dd>{current ? 'MCAP' : '—'}</dd>
           <dt>{uiText("文件", "File")}</dt><dd>{current?.name || '—'}</dd>
           {current && <><dt>{uiText("日期", "Date")}</dt><dd>{formatDate(current.modified)}</dd><dt>{uiText("大小", "Size")}</dt><dd>{formatSize(current.size)}</dd></>}

@@ -12,12 +12,14 @@ interface Props {
   className?: string;
   title?: string;
   inputLabel?: string;
+  autoFocus?: boolean;
+  invalid?: boolean;
   multiple?: boolean;
   readOnly?: boolean;
   preferTail?: boolean;
 }
 
-export default function SignalPathInput({ value, onChange, placeholder, style, className, title, inputLabel, multiple, readOnly, preferTail }: Props) {
+export default function SignalPathInput({ value, onChange, placeholder, style, className, title, inputLabel, autoFocus, invalid, multiple, readOnly, preferTail }: Props) {
   const { isZh } = useLanguage();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -77,7 +79,7 @@ export default function SignalPathInput({ value, onChange, placeholder, style, c
     input.current?.focus();
   };
 
-  const field = <input ref={input} type="text" value={value ?? ''} aria-label={inputLabel}
+  const field = <input ref={input} type="text" value={value ?? ''} aria-label={inputLabel} aria-invalid={invalid} autoFocus={autoFocus}
     title={title ?? (preferTail && value ? value : undefined)} placeholder={placeholder}
     className={preferTail && value ? 'signal-path-tail-value' : undefined}
     readOnly={readOnly} onChange={event => onChange(event.target.value)}

@@ -21,9 +21,10 @@ const groups = [
     types: ['sensor', 'gyro', 'accelerometer', 'magnetometer', 'waypoint_distance', 'waypoint_heading'] },
 ];
 
-export default function SignalPalette({ onAdd, functionOnly }: {
+export default function SignalPalette({ onAdd, functionOnly, scopeOnly }: {
   onAdd: (type: string) => void;
   functionOnly?: boolean;
+  scopeOnly?: boolean;
 }) {
   const { isZh } = useLanguage();
   const { openHelpMenu, componentHelp } = useComponentHelpMenu();
@@ -57,12 +58,12 @@ export default function SignalPalette({ onAdd, functionOnly }: {
       onDragStart={event => startDrag(event, 'scope')} onClick={() => onAdd('scope')}>
       <AviationIcon type="scope" size={15} />{uiText('示波器', 'Scope')}
     </button>}>
-    {functionOnly ? renderButton('function') : groups.map(({ name, englishName, types }) => (
+    {!scopeOnly && (functionOnly ? renderButton('function') : groups.map(({ name, englishName, types }) => (
       <details key={name} open>
         <summary>{isZh ? name : englishName}</summary>
         <div className="palette-frame-items">{types.map(renderButton)}</div>
       </details>
-    ))}
+    )))}
     {componentHelp}
   </PaletteFrame>;
 }

@@ -160,8 +160,8 @@ threading.Event().wait()
     let old = token(&first.id);
     assert_eq!(old["note"], "标定前");
     assert_eq!(
-        old["count"], 6,
-        "unreferenced initialization XML is part of the version"
+        old["count"], 8,
+        "the version includes initialization XML, the layout, and the parameter-set sidecar"
     );
     assert_eq!(old["changes"].as_array().unwrap().len(), 2);
     put(shared, "<system name=\"concurrent\"/>");
@@ -264,10 +264,78 @@ threading.Event().wait()
     let desired = token(&layout_version.id);
     restore(model, &layout_version.id, desired["token"].as_str().unwrap()).unwrap();
     assert_eq!(fs::read_to_string(library.join(layout)).unwrap(), content);
+
+    use model_versions::{read_parameter_sets, save_parameter_sets};
+    let read_sets = |model| serde_json::to_value(read_parameter_sets(model).unwrap()).unwrap();
+    let empty = read_sets(model);
+    assert_eq!(empty["document"]["profiles"], serde_json::json!([]));
+    let mut sets = serde_json::json!({
+        "version": 1, "model": model, "defaultId": "hil", "profiles": [
+            {"id": "hil", "name": "基础 HIL", "source": "file", "parameters": [{"name": "MPC_XY_VEL_MAX", "type": 9, "value": 8.0}]},
+            {"id": "test", "name": "跟踪测试", "source": "controller", "parameters": [{"name": "MPC_XY_VEL_MAX", "type": 9, "value": 4.0}]}
+        ]
+    });
+    let save_sets = |document: &serde_json::Value, state: &serde_json::Value| {
+        save_parameter_sets(model, serde_json::from_value(document.clone()).unwrap(),
+            state["token"].as_str().unwrap(), "维护 PX4 参数集")
+    };
+    let first_sets = serde_json::to_value(save_sets(&sets, &empty).unwrap()).unwrap();
+    let original_times: Vec<_> = first_sets["document"]["profiles"].as_array().unwrap().iter()
+        .map(|profile| profile["updatedAtMs"].as_u64().unwrap()).collect();
+    assert!(original_times.iter().all(|time| *time > 0));
+    for (profile, time) in sets["profiles"].as_array_mut().unwrap().iter_mut().zip(&original_times) {
+        profile["updatedAtMs"] = (*time).into();
+    }
+    assert_eq!(read_sets(model)["document"], sets);
+    assert_eq!(read_sets("Other")["document"]["profiles"], serde_json::json!([]));
+    sets["defaultId"] = "test".into();
+    sets["profiles"][1]["parameters"][0]["value"] = 5.0.into();
+    assert!(save_sets(&sets, &empty).is_err(), "stale writers cannot overwrite the model");
+    let second_sets = serde_json::to_value(save_sets(&sets, &first_sets).unwrap()).unwrap();
+    let updated_at = second_sets["document"]["profiles"][1]["updatedAtMs"].as_u64().unwrap();
+    assert!(updated_at > original_times[1]);
+    sets["profiles"][1]["updatedAtMs"] = updated_at.into();
+    assert_eq!(read_sets(model)["document"], sets);
+    assert_eq!(second_sets["revision"]["number"].as_u64(), first_sets["revision"]["number"].as_u64().map(|n| n + 1));
+    let saved_id = first_sets["revision"]["id"].as_str().unwrap();
+    let diff = token(saved_id);
+    assert_eq!(diff["changes"][0]["path"], "aircraft/Plane/px4.params.json");
+    restore(model, saved_id, diff["token"].as_str().unwrap()).unwrap();
+    assert_eq!(read_sets(model)["document"], first_sets["document"]);
+    sets["profiles"][1]["id"] = "hil".into();
+    assert!(save_sets(&sets, &read_sets(model)).is_err(), "duplicate candidate IDs are rejected");
+
     let archive = library.join(format!("versions/{model}/{}.gz", first.id));
     let bytes = fs::read(&archive).unwrap();
     fs::write(archive, &bytes[..bytes.len() / 2]).unwrap();
     assert!(preview(model, &first.id).is_err());
+}
+
+#[test]
+fn only_changed_parameter_sets_receive_a_new_timestamp() {
+    use ftp_sync::model_parameter_sets::Document;
+    let original = serde_json::json!({
+        "version":1, "model":"Plane", "defaultId":"legacy", "profiles":[
+            {"id":"legacy","name":"Old","source":"file","parameters":[{"name":"TEST_P","value":1,"type":6}]},
+            {"id":"tracked","name":"Tracked","source":"file","updatedAtMs":100,"parameters":[{"name":"TEST_P","value":1,"type":6}]}
+        ]
+    });
+    let previous = Document::decode("Plane", &original.to_string()).unwrap();
+    let mut incoming = original;
+    incoming["defaultId"] = "tracked".into();
+    incoming["profiles"][1]["updatedAtMs"] = 999.into();
+    let mut document = Document::decode("Plane", &incoming.to_string()).unwrap();
+    document.record_profile_changes(&previous, 200);
+    let unchanged = serde_json::to_value(&document).unwrap();
+    assert!(unchanged["profiles"][0].get("updatedAtMs").is_none());
+    assert_eq!(unchanged["profiles"][1]["updatedAtMs"], 100);
+    assert_eq!(unchanged["defaultId"], "tracked");
+    incoming["profiles"][0]["parameters"][0]["value"] = 2.into();
+    let mut document = Document::decode("Plane", &incoming.to_string()).unwrap();
+    document.record_profile_changes(&previous, 200);
+    let changed = serde_json::to_value(&document).unwrap();
+    assert_eq!(changed["profiles"][0]["updatedAtMs"], 200);
+    assert_eq!(changed["profiles"][1]["updatedAtMs"], 100);
 }
 
 #[test]

@@ -181,7 +181,19 @@ export default function FlightScene({ onClose, active = true, slots = {}, initia
   const platformProbe = !!selectedModel && pose?.platformAvailable !== false && pose?.platformEnabled === undefined;
   const monitorExtras = useMemo(() => [...customKeys, ...(platformEnabled ? PLATFORM_SIGNAL_KEYS : platformProbe ? ['moving-platform/enabled'] : [])], [platformEnabled, platformProbe, customSignature]);
   const monitorSignature = monitorExtras.join('\n');
-  const modelOrigin = useSceneModelOrigin(selectedModel, active && !demo, editor.applyModelOrigin, captureGroundOrigin(entry, now));
+  const runtimeOrigin = captureGroundOrigin(entry, now);
+  const modelOrigin = useSceneModelOrigin(selectedModel, active && !demo, editor.applyModelOrigin, runtimeOrigin);
+  const checkedStarts = useRef(new WeakSet<NonNullable<typeof entry>>());
+  const startupTerrain = modelOrigin.origin?.altitude ?? groundAltitude;
+  // Wait for an automatically assigned datum to reach the renderer.
+  const datumPending = modelOrigin.origin && editor.document.georeference !== modelOrigin.origin
+    && editor.document.georeference === editor.automaticGeoreference;
+  const startupGround = !demo && entry && startupTerrain !== null && !datumPending && !checkedStarts.current.has(entry)
+    ? { altitude: startupTerrain, complete(offset?: number) {
+      if (feed.aircraft.get(selected) !== entry || checkedStarts.current.has(entry)) return;
+      checkedStarts.current.add(entry);
+      if (offset !== undefined) editor.updateDocument({ visualGroundOffsetM: offset });
+    } } : undefined;
   useEffect(() => {
     if (!active) return;
     onMonitorTargetChange?.(demo ? null : { instance: selected, model: selectedModel, platformEnabled, extraKeys: monitorSignature ? monitorSignature.split('\n') : [] });
@@ -315,7 +327,7 @@ export default function FlightScene({ onClose, active = true, slots = {}, initia
         </div>
       </aside>
       <main className="scene-main"><div className="scene-viewport">
-        <SceneBoundary resetKey={cameraVersion}>{visible && <FlightSceneCanvas feed={feed} revision={revision} selected={selected} onSelect={setSelected} mode={viewMode} layers={layers} onFps={setFps} groundAltitude={groundPlane.current.altitude} cameraVersion={cameraVersion} editor={editor} />}</SceneBoundary>
+        <SceneBoundary resetKey={cameraVersion}>{visible && <FlightSceneCanvas feed={feed} revision={revision} selected={selected} onSelect={setSelected} mode={viewMode} layers={layers} onFps={setFps} groundAltitude={groundPlane.current.altitude} startupGround={startupGround} cameraVersion={cameraVersion} editor={editor} />}</SceneBoundary>
         {platformEnabled && <div style={{ position: 'absolute', left: 12, top: 48, color: '#d4e9ed', background: '#17303cdd', padding: '6px 10px', borderRadius: 5, fontSize: 12 }} role="status">{uiText("移动平台 · ", "Mobile platform ")}{!platformChannelsAvailable ? uiText("订阅通道不足，请减少观察信号", "Insufficient subscription channel, reduce observation signal") : pose?.platform ? (propertyAgeMs(pose.platform.sampleAt, now) ?? Infinity) < STALE_MS ? uiText("仿真遥测", "Simulation of telemetry") : uiText("数据已过期 · 保持最后位姿", "The data is out of date. Keep the last position.") : uiText("等待完整位姿和尺寸", "Waiting for full position and size")} · Kenney CC0</div>}
         <div className="scene-viewport-caption">◉ {editor.enabled ? uiText("场景编辑", "Scene Edit") : uiText("{0}视角", "{0} Perspective", cameraLabel(mode))} <span>{selected} · {pose?.model || slots[selected] || uiText("等待数据", "Waiting for data")}</span></div>
         <div className="scene-viewport-tools"><span>N ↑</span><button title={uiText("重新定位相机", "Reposition camera")} aria-label={uiText("重新定位相机", "Reposition camera")} onClick={() => setCameraVersion(v => v + 1)}>◎</button></div>

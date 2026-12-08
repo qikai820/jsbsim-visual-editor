@@ -34,7 +34,7 @@ export async function executeMcpRequest(request: Request) {
     } finally {modelControlBusy=false;}
   }
   if(['upper_list_logs','upper_download_log','upper_cancel_log_download'].includes(request.name)){
-    openTestToolbox();const deadline=performance.now()+5000;while(!hasLogHandler()||!useFlightTestStore.getState().context?.link?.alive){if(performance.now()>=deadline)throw Error('工具箱日志拥有者未就绪，未执行');await new Promise(r=>setTimeout(r,50));}
+    openTestToolbox();const deadline=performance.now()+5000;while(!hasLogHandler()){if(performance.now()>=deadline)throw Error('工具箱日志拥有者未就绪，未执行');await new Promise(r=>setTimeout(r,50));}
     const args=request.arguments as Record<string,any>;const logRequest:LogRequest=request.name==='upper_list_logs'?{action:'list'}:request.name==='upper_cancel_log_download'?{action:'cancel',jobId:args.jobId}:{action:'download',id:args.id,expectedSize:args.expectedSize,expectedTime:args.expectedTime};return requestMcpLog(logRequest);
   }
   if (request.name === 'upper_nsh_command') {

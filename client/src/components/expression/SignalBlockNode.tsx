@@ -6,6 +6,7 @@ import OperatorBlock from './OperatorBlock';
 import type { ExprTable } from '../../types';
 import { BLOCK_DEFS } from '../../utils/expressionConverter';
 import { signalComponentName } from '../../utils/signalGraph';
+import { sensorComponentKind } from '../../utils/sensorPrecision';
 import { buildInlineFunctionDiagram } from '../../utils/inlineFunctionDiagram';
 import InlineFunctionBlock from './InlineFunctionBlock';
 
@@ -21,7 +22,8 @@ function SignalBlockNode(node: NodeProps) {
     ? buildInlineFunctionDiagram(d.expression, indices, d.inlineTables) : undefined, [functional, d.expression, indices, d.inlineTables]);
   if (diagram) return <InlineFunctionBlock node={node} diagram={diagram}
     title={d.inlineTables ? d.name : undefined} caption={d.inlineTables ? d.name?.split('/').pop() : undefined} />;
-  const kind = functional ? d.expression?.kind || 'function' : d.itemType;
+  const kind = functional ? d.expression?.kind || 'function' : sensorComponentKind(d) ?? d.itemType;
+  const magnetometer = kind === 'magnetometer';
   const actuator = kind === 'actuator';
   const gain = kind === 'pure_gain' || kind === 'scheduled_gain';
   const scalar = (v: any) => v && typeof v === 'object' ? v.value ?? v['#text'] : v;
@@ -53,6 +55,7 @@ function SignalBlockNode(node: NodeProps) {
     ? [name, d.outputSignal !== name && d.outputSignal, clip].filter(Boolean).join('\n')
     : gain
     ? [name, uiText('增益 {0}', 'Gain {0}', value), clip].filter(Boolean).join('\n')
+    : magnetometer ? `${signalComponentName(kind, isZh)} · ${name}`
     : symbolOnly && clip ? `${name}\n${clip}` : name;
   const caption = actuator ? d.actuatorNumber : symbolOnly ? undefined : name?.split('/').pop();
   const inputIndices: number[] = kind === 'constant' ? [] : indices;

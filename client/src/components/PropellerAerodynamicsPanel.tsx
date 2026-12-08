@@ -56,16 +56,20 @@ function FactorTables({ names, tables, dimension, onChange }: {
       const table = tables.find(entry => entry.name === name);
       const required = dimension === '2D' && name.endsWith('_THRUST_FACTOR');
       if (!table && !onChange) return null;
+      const tableLabel = label(name);
+      const removeLabel = `${tr('移除', 'Remove ')}${tableLabel}`;
       return <div className="propeller-factor-row" key={name}>
-        <span>{label(name)}</span>
-        {table ? <>
-          <button type="button" className="ae-open-expr-btn" aria-label={`${tr('打开', 'Open ')}${label(name)}`}
-            onClick={() => setActive(name)}>{onChange ? tr('编辑表', 'Edit table') : tr('查看表', 'View table')}</button>
-          {onChange && !required && <button type="button" className="propeller-factor-remove"
-            aria-label={`${tr('移除', 'Remove ')}${label(name)}`}
-            onClick={() => onChange(tables.filter(item => item.name !== name))}>×</button>}
-        </> : <button type="button" className="ae-open-expr-btn" aria-label={`${tr('添加', 'Add ')}${label(name)}`}
-          onClick={() => onChange?.([...tables, neutralFactorTable(name, dimension)])}>{tr('添加表', 'Add table')}</button>}
+        <span>{tableLabel}</span>
+        <div className="propeller-factor-actions">
+          {table ? <>
+            <button type="button" className="propeller-aero-action" aria-label={`${tr('打开', 'Open ')}${tableLabel}`}
+              onClick={() => setActive(name)}>{onChange ? tr('编辑表', 'Edit table') : tr('查看表', 'View table')}</button>
+            {onChange && !required && <button type="button" className="propeller-aero-action propeller-factor-remove is-destructive"
+              aria-label={removeLabel} title={removeLabel}
+              onClick={() => onChange(tables.filter(item => item.name !== name))}>×</button>}
+          </> : <button type="button" className="propeller-aero-action" aria-label={`${tr('添加', 'Add ')}${tableLabel}`}
+            onClick={() => onChange?.([...tables, neutralFactorTable(name, dimension)])}>{tr('添加表', 'Add table')}</button>}
+        </div>
       </div>;
     })}
     {selected && <LutTablePreview key={selected.name} title={label(selected.name)} fixedVariables
@@ -96,21 +100,25 @@ export function PropellerAerodynamicsPanel({ value, defaults, onChange }: {
         : `${defaults.diskDragCoefficient} · ${tr('桨文件', 'Propeller file')}`}
       onValueChange={diskDragCoefficient => setValue({ diskDragCoefficient })}
       onClear={() => setValue({ diskDragCoefficient: undefined })} />
-    <div className="propeller-aero-heading"><b>{tr('下洗地效', 'Ground effect')}</b>
-      <button type="button" className="ae-open-expr-btn" onClick={() => setValue({
-        groundEffect: ground ? undefined : defaults?.groundEffect ?? { tables: [neutralFactorTable('THRUST_FACTOR', '1D')] },
-      })}>{ground ? defaults?.groundEffect ? tr('恢复桨文件', 'Use file settings') : tr('移除地效', 'Remove ground effect')
-        : defaults?.groundEffect ? tr('按安装位置覆盖', 'Override for this mount') : tr('添加地效', 'Add ground effect')}</button>
+    <div className="propeller-aero-section">
+      <div className="propeller-aero-heading">
+        <strong>{tr('下洗地效', 'Ground effect')}</strong>
+        <button type="button" className={`propeller-aero-action${ground && !defaults?.groundEffect ? ' is-destructive' : ''}`}
+          onClick={() => setValue({
+            groundEffect: ground ? undefined : defaults?.groundEffect ?? { tables: [neutralFactorTable('THRUST_FACTOR', '1D')] },
+          })}>{ground ? defaults?.groundEffect ? tr('恢复桨文件', 'Use file settings') : tr('移除地效', 'Remove ground effect')
+            : defaults?.groundEffect ? tr('按安装位置覆盖', 'Override for this mount') : tr('添加地效', 'Add ground effect')}</button>
+      </div>
+      {ground && <>
+        <NumberField key="ground-ratio" label={tr('最大横流比', 'Max crossflow ratio')} value={ground.maxCrossflowRatio ?? 0.15}
+          title={tr('桨盘内空速 ÷ 桨尖速度', 'Disk-plane airspeed ÷ tip speed')}
+          positive onValueChange={maxCrossflowRatio => setValue({ groundEffect: { ...ground, maxCrossflowRatio } })} />
+        <FactorTables names={groundFactorNames} tables={ground.tables} dimension="1D"
+          onChange={tables => setValue({ groundEffect: tables.length ? { ...ground, tables } : undefined })} />
+      </>}
+      {!ground && defaults?.groundEffect && <FactorTables names={groundFactorNames}
+        tables={defaults.groundEffect.tables} dimension="1D" />}
     </div>
-    {ground && <>
-      <NumberField key="ground-ratio" label={tr('最大横流比', 'Max crossflow ratio')} value={ground.maxCrossflowRatio ?? 0.15}
-        title={tr('桨盘内空速 ÷ 桨尖速度', 'Disk-plane airspeed ÷ tip speed')}
-        positive onValueChange={maxCrossflowRatio => setValue({ groundEffect: { ...ground, maxCrossflowRatio } })} />
-      <FactorTables names={groundFactorNames} tables={ground.tables} dimension="1D"
-        onChange={tables => setValue({ groundEffect: tables.length ? { ...ground, tables } : undefined })} />
-    </>}
-    {!ground && defaults?.groundEffect && <FactorTables names={groundFactorNames}
-      tables={defaults.groundEffect.tables} dimension="1D" />}
   </details>;
 }
 
@@ -174,14 +182,20 @@ export function CoaxialPairPanel({ nodeId }: { nodeId: string }) {
       <NumberField label={tr('最大来流比', 'Max flow ratio')} value={pair.maxFlowRatio ?? 0.15} positive
         title={tr('局部空速 ÷ 桨尖速度', 'Local airspeed ÷ tip speed')}
         onValueChange={maxFlowRatio => update({ ...pair, maxFlowRatio })} />
-      <div className="propeller-aero-heading"><b>{tables.length ? tr('实测表', 'Calibrated tables') : tr('入流估算', 'Estimated inflow')}</b>
-        <button type="button" className="ae-open-expr-btn" onClick={() => update({ ...pair,
-          tables: tables.length ? [] : coaxialFactorNames.slice(0, 2).map(name => neutralFactorTable(name, '2D')),
-        })}>{tables.length ? tr('移除实测表', 'Remove calibrated tables') : tr('添加实测表', 'Add calibrated tables')}</button>
+      <div className="propeller-aero-section">
+        <div className="propeller-aero-heading">
+          <strong>{tables.length ? tr('实测表', 'Calibrated tables') : tr('入流估算', 'Estimated inflow')}</strong>
+          <button type="button" className={`propeller-aero-action${tables.length ? ' is-destructive' : ''}`}
+            onClick={() => update({ ...pair,
+              tables: tables.length ? [] : coaxialFactorNames.slice(0, 2).map(name => neutralFactorTable(name, '2D')),
+            })}>{tables.length ? tr('移除实测表', 'Remove calibrated tables') : tr('添加实测表', 'Add calibrated tables')}</button>
+        </div>
+        {!!tables.length && <FactorTables names={coaxialFactorNames} tables={tables} dimension="2D"
+          onChange={tables => update({ ...pair, tables })} />}
       </div>
-      {!!tables.length && <FactorTables names={coaxialFactorNames} tables={tables} dimension="2D"
-        onChange={tables => update({ ...pair, tables })} />}
-      <button type="button" className="ae-open-expr-btn" onClick={() => update()}>{tr('移除配对', 'Remove pair')}</button>
+      <div className="propeller-aero-footer">
+        <button type="button" className="propeller-aero-action is-destructive" onClick={() => update()}>{tr('移除配对', 'Remove pair')}</button>
+      </div>
     </>}
   </details>;
 }

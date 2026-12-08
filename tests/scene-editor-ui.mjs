@@ -35,6 +35,7 @@ try {
   await send('Runtime.enable'); await send('Page.enable');
   await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: profile });
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    localStorage.setItem('jsbsim-language','zh-CN');
     window.__events=new Map();window.__emit=(event,payload)=>{for(const[eventId,callback]of window.__events.get(event)||[])callback({event,id:eventId,payload})};const callbacks=new Map();let id=0;
     window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}};
     window.__TAURI_INTERNALS__={transformCallback(callback){callbacks.set(++id,callback);return id},unregisterCallback(n){callbacks.delete(n)},invoke:async(command,args)=>{
@@ -96,6 +97,7 @@ try {
   const objectState = `(()=>{const s=${rootState},id=document.querySelector('[data-scene-object][aria-pressed=true]')?.dataset.sceneObject,o=s.scene.getObjectByName('scene-object-'+id);return o?{id,p:o.position.toArray(),r:[o.rotation.x,o.rotation.y,o.rotation.z],s:o.scale.toArray(),visible:o.visible}:null})()`;
   const setNumber = (label, value) => evaluate(`(()=>{const i=document.querySelector('input[aria-label="${label}"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'${value}');i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}))})()`);
   const geoFields = `['原点纬度','原点经度','基准海拔'].map(label=>document.querySelector('input[aria-label="'+label+'"]').value)`;
+  const viewGroundOffset = `document.querySelector('input[aria-label="视景地面高度偏移"]').valueAsNumber`;
   // A display preference survives reopening without exporting a scene file.
   await setNumber('视景地面高度偏移',-.15);
   await new Promise(resolve=>setTimeout(resolve,100));
@@ -123,19 +125,39 @@ try {
   await evaluate(`document.querySelector('[data-aircraft="05"]').click()`);
   await until(`document.body.innerText.includes('已从 XCD20_FlightIdentified 的初始状态自动获取')`);
   assert.equal((await evaluate(geoFields))[2], '582.57');
-  await evaluate(`window.__xcdGround={instance_id:'05',model:'XCD20_FlightIdentified',tree_generation:2,scene_epoch:1,timestamp:1,state:'running',latitude_deg:0,longitude_deg:0,altitude_m:.248,roll_deg:0,pitch_deg:0,yaw_deg:0,properties:{'position/terrain-elevation-asl-ft':0},scene_property_age_ms:{'position/terrain-elevation-asl-ft':0}};window.__emit('scene-frames',[window.__xcdGround])`);
+  await evaluate(`window.__xcdGround={instance_id:'05',model:'XCD20_FlightIdentified',tree_generation:2,scene_epoch:1,timestamp:1,state:'running',latitude_deg:0,longitude_deg:0,altitude_m:.32,roll_deg:0,pitch_deg:0,yaw_deg:0,properties:{'position/terrain-elevation-asl-ft':0},scene_property_age_ms:{'position/terrain-elevation-asl-ft':0}};window.__emit('scene-frames',[window.__xcdGround])`);
   await until(`document.body.innerText.includes('已使用本次仿真首次测得的地面和位置')`);
   assert.deepEqual(await evaluate(geoFields), ['0','0','0']);
-  await until(`(()=>{const scene=(${rootState}).scene,aircraft=scene.getObjectByName('scene-aircraft-05'),shade=scene.getObjectByName('scene-ground-shade-05');return aircraft && shade?.visible && Math.abs(aircraft.position.y-.248)<1e-6 && Math.abs(shade.position.y-.05)<1e-6})()`);
+  await until(`${viewGroundOffset}===.07`);
+  const xcdPosition = `(${rootState}).scene.getObjectByName('scene-aircraft-05').position.y`;
+  const fieldHeight = `(${rootState}).scene.getObjectByName('scene-object-builtin-runway').parent.position.y`;
+  await until(`Math.abs(${xcdPosition}-.32)<1e-6 && Math.abs(${fieldHeight}-.07)<1e-6`);
+  await until(`(()=>{const shade=(${rootState}).scene.getObjectByName('scene-ground-shade-05');return shade.visible && Math.abs(shade.position.y-.12)<1e-6})()`);
+  await setNumber('视景地面高度偏移',.18);
+  await evaluate(`window.__emit('scene-frames',[{...window.__xcdGround,timestamp:1.5,state:'paused',altitude_m:.4}])`);
+  await until(`Math.abs(${xcdPosition}-.4)<1e-6`);
+  assert.equal(await evaluate(viewGroundOffset),.18,'subsequent startup samples leave a manual adjustment in place');
   await evaluate(`window.__emit('scene-frames',[{...window.__xcdGround,timestamp:2,altitude_m:12}])`);
-  await until(`(${rootState}).scene.getObjectByName('scene-aircraft-05').position.y>1`);
+  await until(`${xcdPosition}>1`);
+  assert.equal(await evaluate(viewGroundOffset),.18,'the offset stays fixed during climb');
   assert.deepEqual(await evaluate(geoFields), ['0','0','0'], 'climbing does not move the automatic map datum');
   await setNumber('基准海拔',12);
-  await evaluate(`window.__emit('scene-frames',[{...window.__xcdGround,scene_epoch:2,altitude_m:2.248,properties:{'position/terrain-elevation-asl-ft':2/.3048}}])`);
+  await evaluate(`window.__xcdRestart={...window.__xcdGround,scene_epoch:2,altitude_m:2.2,properties:{'position/terrain-elevation-asl-ft':2/.3048}};window.__emit('scene-frames',[window.__xcdRestart])`);
   await until(`document.body.innerText.includes('当前使用场景保存或手动设置的基准')`);
   assert.equal((await evaluate(geoFields))[2], '12', 'manual datum survives an instance restart');
+  await until(`${viewGroundOffset}===-10.05`);
+  await until(`Math.abs((${xcdPosition}-.25)-${fieldHeight})<1e-6`);
   await clickText('使用本次仿真的地图基准');
   await until(`(${geoFields})[2]==='2'`);
+  await setNumber('视景地面高度偏移',0);
+  await evaluate(`window.__emit('scene-frames',[{...window.__xcdRestart,scene_epoch:3,altitude_m:14}])`);
+  await until(`${xcdPosition}>10`);
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal(await evaluate(viewGroundOffset),0,'an airborne start leaves the surface in place');
+  await evaluate(`window.__emit('scene-frames',[{...window.__xcdRestart,scene_epoch:3,timestamp:3,state:'paused',altitude_m:2.35}])`);
+  await until(`Math.abs(${xcdPosition}-.35)<1e-6`);
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal(await evaluate(viewGroundOffset),0,'landing later in the run does not trigger startup alignment');
   await evaluate(`document.querySelector('[data-aircraft="03"]').click()`);
   await until(`window.__releaseConfig && document.body.innerText.includes('正在从 slow 读取初始位置')`);
   assert.deepEqual(await evaluate(geoFields),['','',''],'pending config is never represented by zero coordinates');

@@ -1,5 +1,6 @@
 use serde::Serialize;
 use std::{
+    collections::BTreeMap,
     io::{ErrorKind, Read},
     time::{Duration, Instant},
 };
@@ -18,6 +19,22 @@ pub struct Progress {
     pub(super) staged: u32,
     pub(super) saved: u32,
     pub(super) copying: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbLogList {
+    pub system: u8,
+    pub component: u8,
+    pub hardware_uid: String,
+    pub logs: Vec<LogEntry>,
+}
+
+#[derive(Serialize)]
+pub struct LogEntry {
+    id: u16,
+    time: u32,
+    size: u32,
 }
 
 fn read_exact(
@@ -50,6 +67,71 @@ fn read_exact(
     Ok(())
 }
 
+fn record(
+    reader: &mut impl Read,
+    check: &impl Fn() -> Result<(), String>,
+) -> Result<(u8, u32), String> {
+    let mut header = [0; 5];
+    read_exact(reader, &mut header, check)?;
+    let value = u32::from_le_bytes(header[1..].try_into().unwrap());
+    if header[0] == b'E' && (1..=256).contains(&value) {
+        let mut error = vec![0; value as usize];
+        read_exact(reader, &mut error, check)?;
+        return Err(format!(
+            "任务机日志操作失败：{}",
+            String::from_utf8_lossy(&error)
+        ));
+    }
+    Ok((header[0], value))
+}
+
+pub(super) fn read_usb_list(
+    reader: &mut impl Read,
+    check: impl Fn() -> Result<(), String>,
+) -> Result<UsbLogList, String> {
+    let mut kind = [0];
+    read_exact(reader, &mut kind, &check)?;
+    if kind[0] != b'I' {
+        record(&mut kind.as_slice().chain(reader), &check)?;
+        return Err("USB 日志列表缺少飞控标识".into());
+    }
+    let mut identity = [0; 10];
+    read_exact(reader, &mut identity, &check)?;
+    let [system, component, ..] = identity;
+    let uid = u64::from_le_bytes(identity[2..].try_into().unwrap());
+    if system == 0 || component != 1 || uid == 0 {
+        return Err("USB 日志列表飞控标识无效".into());
+    }
+    let mut logs = BTreeMap::new();
+    loop {
+        match record(reader, &check)? {
+            (b'L', id) if id < u16::MAX.into() && logs.len() < 10000 => {
+                let (b'T', time) = record(reader, &check)? else {
+                    break;
+                };
+                let (b'Z', size) = record(reader, &check)? else {
+                    break;
+                };
+                let id = id as u16;
+                if logs.insert(id, LogEntry { id, time, size }).is_some() {
+                    break;
+                }
+            }
+            (b'D', count) if count as usize == logs.len() => {
+                check()?;
+                return Ok(UsbLogList {
+                    system,
+                    component,
+                    hardware_uid: format!("{uid:x}"),
+                    logs: logs.into_values().rev().collect(),
+                });
+            }
+            _ => break,
+        }
+    }
+    Err("USB 日志列表格式或数量不匹配".into())
+}
+
 pub(super) fn receive(
     reader: &mut impl Read,
     expected: u32,
@@ -58,27 +140,17 @@ pub(super) fn receive(
     report: impl Fn(Progress),
 ) -> Result<(), String> {
     let mut progress = Progress::default();
-    loop {
-        let mut header = [0; 5];
-        read_exact(reader, &mut header, &check)?;
-        let value = u32::from_le_bytes(header[1..].try_into().unwrap());
-        match header[0] {
-            b'P' if (progress.staged..=expected).contains(&value) => {
+    let streaming = loop {
+        match record(reader, &check)? {
+            (b'P', value) if (progress.staged..=expected).contains(&value) => {
                 progress.staged = value;
                 report(progress);
             }
-            b'E' if (1..=256).contains(&value) => {
-                let mut error = vec![0; value as usize];
-                read_exact(reader, &mut error, &check)?;
-                return Err(format!(
-                    "任务机日志下载失败：{}",
-                    String::from_utf8_lossy(&error)
-                ));
-            }
-            b'D' if value == expected && progress.staged == expected => break,
+            (b'D', value) if value == expected && progress.staged == expected => break false,
+            (b'S', value) if value == expected && progress.staged == 0 => break true,
             _ => return Err("任务机日志响应格式或文件大小不匹配".into()),
         }
-    }
+    };
     progress.copying = true;
     report(progress);
     let mut buffer = vec![0; 65536];
@@ -88,6 +160,9 @@ pub(super) fn receive(
         write(progress.saved, &buffer[..count])?;
         progress.saved += count as u32;
         report(progress);
+    }
+    if streaming && record(reader, &check)? != (b'D', expected) {
+        return Err("USB 日志完整性确认失败".into());
     }
     check()
 }
@@ -116,6 +191,43 @@ mod tests {
     fn record(bytes: &mut Vec<u8>, kind: u8, value: u32) {
         bytes.push(kind);
         bytes.extend(value.to_le_bytes());
+    }
+
+    #[test]
+    fn usb_stream_requires_confirmation_after_the_last_byte() {
+        let mut stream = Vec::new();
+        record(&mut stream, b'S', 4);
+        stream.extend(b"ulog");
+        assert!(receive(&mut stream.as_slice(), 4, || Ok(()), |_, _| Ok(()), |_| {}).is_err());
+        record(&mut stream, b'D', 4);
+        receive(
+            &mut stream.as_slice(),
+            4,
+            || Ok(()),
+            |offset, data| {
+                assert_eq!((offset, data), (0, b"ulog".as_slice()));
+                Ok(())
+            },
+            |_| {},
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn usb_list_carries_the_usb_flight_controller_identity() {
+        let mut stream = vec![b'I', 7, 1];
+        stream.extend(0xabcd_u64.to_le_bytes());
+        for (kind, value) in [(b'L', 6), (b'T', 1720000000), (b'Z', 24000), (b'D', 1)] {
+            record(&mut stream, kind, value);
+        }
+        let list = read_usb_list(&mut stream.as_slice(), || Ok(())).unwrap();
+        assert_eq!(
+            (list.system, list.component, list.hardware_uid.as_str()),
+            (7, 1, "abcd")
+        );
+        assert_eq!(list.logs.len(), 1);
+        assert_eq!((list.logs[0].id, list.logs[0].size), (6, 24000));
+        assert!(read_usb_list(&mut &stream[..stream.len() - 1], || Ok(())).is_err());
     }
 
     #[test]

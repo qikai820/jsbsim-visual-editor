@@ -44,6 +44,7 @@ import { uiText, useLanguage } from '../i18n';
 import { validateXmlSource, showXmlDiagnostic } from '../utils/xmlDiagnostics';
 import { getToolbarAppearance, saveToolbarAppearance, toolbarBackground, type ToolbarAppearance } from '../utils/toolbarAppearance';
 import { useAppTheme } from '../utils/appTheme';
+import { loadHudLayout } from '../sim/flightHud';
 
 interface ToolbarProps {
   sceneToolbarRef?: (element: HTMLDivElement | null) => void;
@@ -53,6 +54,7 @@ interface ToolbarProps {
   onLog?: (message: string) => void;
   onToggleJsbsimLog?: () => void;
   onToggleHud?: () => void;
+  onEditHud?: () => void;
   hudVisible?: boolean;
   onShowLogCenter?: () => void;
   fleetControls?: FleetControls;
@@ -292,7 +294,7 @@ function importCategoryLabel(category: ImportFileCategory | 'main', isZh: boolea
   return (isZh ? zh : en)[category];
 }
 
-export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbsimLog, onToggleHud, hudVisible = true, onShowLogCenter, fleetControls, workspace = 'editor', onSelectWorkspace, activeInstance = '01', instanceSlots = {}, editorSwitchRequest,
+export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbsimLog, onToggleHud, onEditHud, hudVisible = true, onShowLogCenter, fleetControls, workspace = 'editor', onSelectWorkspace, activeInstance = '01', instanceSlots = {}, editorSwitchRequest,
   onEditorSwitchHandled, onSelectInstance, onSelectMultiInstance, onAssignInstanceModel, initialOverrides, networkOverrides, onLoadFleetGroup, onModelContextChange, onUndo, onRedo, onCopy, onPaste, sceneToolbarRef, scenePx4StatusHost }: ToolbarProps) {
   const { isZh } = useLanguage();
   const { aircraft, setAircraft, nodes, edges, subFiles, xmlFiles, xmlEditBaseline, loadProject, clearAll } = useFlowStore();
@@ -664,6 +666,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
           paletteCollapsed: modelStorage.getItem('jsbsim-palette-collapsed') === 'true',
           paletteWidth: Number(modelStorage.getItem('jsbsim-palette-width') || 250),
           hudPosition: JSON.parse(modelStorage.getItem('jsbsim-hud-position') || '{"x":0,"y":0}'),
+          hudLayout: loadHudLayout(),
           logPosition: JSON.parse(modelStorage.getItem('jsbsim-log-position') || '{"x":0,"y":0}'),
         },
       };
@@ -1300,6 +1303,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
     ]],
     view: [[{items:[
       {icon:'hud', label:tr('平视显示器 HUD','Heads-up display (HUD)'), checked:hudVisible, run:() => onToggleHud?.()},
+      {icon:'settings', label:tr('编辑 HUD','Edit HUD'), disabled:!onEditHud, run:() => onEditHud?.()},
       {icon:'cube', label:tr('3D 模型','3D Model'), run:() => onShow3D?.()},
       {icon:'console', label:tr('JSBSim 信息','JSBSim Console') + (jsbsimLogs.length ? ' (' + jsbsimLogs.length + ')' : ''), run:() => onToggleJsbsimLog?.()},
     ]}]],

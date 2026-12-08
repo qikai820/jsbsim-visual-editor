@@ -24,6 +24,7 @@ import SimulationConfigDialog from './src/components/SimulationConfigDialog';imp
 window.native=async(command,args)=>{window.__calls.push({command,args});
  if(command==='get_sim_status')return{connected:true,latest:{model:'MorphQuad','/attitude/phi-deg':12}};
  if(command==='sim_instance_snapshot')return{instance_id:args.instanceId,model:args.instanceId==='01'?'MorphQuad':'voliro_t',properties:window.snapshotProperties||{}};
+ if(command==='ftp_download_sim_config' && args.path==='config/global.json')return{content:JSON.stringify({safety:{preflightRebootTimeoutSec:window.globalTimeout}})};
  if(command==='ftp_download_sim_config')return{content:window.savedConfig||JSON.stringify({version:1,mcap:{selectedVariables:['/fcs/selected'],criticalVariables:['/fcs/selected']}})};
  if(command==='ftp_upload_sim_config'){window.savedConfig=args.content;return{path:args.path,saved:true}};
  if(command==='ftp_get_simulator_version')return{version:{product:'JSBSim Realtime',version:'quota-test'}};
@@ -61,11 +62,21 @@ try {
   await until(`document.querySelector('.sim-config-version-manager [role=status]')?.textContent.includes('Snapshot not saved')`);
   assert.ok(await ev(`document.querySelector('.sim-config-version-list').textContent.includes('No version snapshots')`), 'failed snapshots are never reported as saved');
   await click(`document.querySelector('.sim-config-version-manager header button')`);
+  await click(tab('Performance & Safety'));
+  const timeout = `[...document.querySelectorAll('.sim-config-field')].find(el=>el.textContent.includes('preflight reboot timeout')).querySelector('input')`;
+  const setTimeoutValue = seconds => ev(`(()=>{const input=${timeout};Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'${seconds}');input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  assert.equal(await ev(`${timeout}.value`), '10'); // Older configuration lacks the key.
+  await setTimeoutValue(-1);
+  await click(`document.querySelector('.sim-config-dialog footer .primary')`);
+  await until(`document.querySelector('.sim-config-dialog footer').textContent.includes('nonnegative timeout')`);
+  assert.equal(await ev('window.savedConfig'), undefined);
+  await setTimeoutValue(0);
   await click(tab('MCAP Logging'));
   const rate = `[...document.querySelectorAll('.sim-config-field')].find(el=>el.textContent.includes('State and critical field rate')).querySelector('input')`;
   await ev(`(()=>{const input=${rate};Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'40');input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
   await click(`document.querySelector('.sim-config-dialog footer .primary')`);
   await until(`document.querySelector('.sim-config-dialog footer').textContent.includes('Saved and verified')`);
+  assert.equal(await ev('JSON.parse(window.savedConfig).safety.preflightRebootTimeoutSec'), 0);
   assert.equal(await ev('JSON.parse(window.savedConfig).mcap.rateHz'), 40);
   assert.deepEqual(await ev('JSON.parse(window.savedConfig).mcap.selectedVariables'), ['/fcs/selected']);
   await click(`document.querySelector('.sim-config-dialog > header > button')`);
@@ -73,10 +84,23 @@ try {
   await until(`document.querySelector('.sim-config-dialog')`);
   await click(tab('MCAP Logging'));
   await until(`${rate}.value==='40'`);
+  await click(tab('Performance & Safety'));
+  assert.equal(await ev(`${timeout}.value`), '0');
   await ev(`window.snapshotProperties={'/02/jsbsim/propulsion/engine/rpm':123};const select=document.querySelector('.sim-config-instance-picker select');select.value='02';select.dispatchEvent(new Event('change',{bubbles:true}))`);
   await until(`document.querySelector('.sim-config-instance-picker select').value==='02'`);
   await click(tab('MCAP Logging'));
   await until(`${variables}?.includes('/propulsion/engine/rpm')`);
+  // A model without this key inherits the simulator-wide value, including when saving other edits.
+  await ev(`delete window.savedConfig;window.globalTimeout=25`);
+  await click(`document.querySelector('.sim-config-dialog > header > button')`);
+  await click(`document.getElementById('open')`);
+  await click(tab('Performance & Safety'));
+  await until(`${timeout}.value==='25'`);
+  await click(tab('MCAP Logging'));
+  await ev(`(()=>{const input=${rate};Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'45');input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  await click(`document.querySelector('.sim-config-dialog footer .primary')`);
+  await until(`document.querySelector('.sim-config-dialog footer').textContent.includes('Saved and verified')`);
+  assert.equal(await ev('JSON.parse(window.savedConfig).safety.preflightRebootTimeoutSec'), undefined);
   assert.equal(await ev(`document.getElementById('fatal')?.textContent||''`), '');
   assert.equal(await ev(`localStorage.getItem('jsbsim-project')`), 'preserved project');
   assert.equal(await ev(`localStorage.getItem('jsbsim-remote-baseline:MorphQuad')`), 'preserved baseline');

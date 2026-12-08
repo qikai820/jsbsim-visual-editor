@@ -29,6 +29,7 @@ import PropulsionBatteryPanel from './PropulsionBatteryPanel';
 import { SERIAL_DEVICE_LABELS } from '../utils/serialDevices';
 import { hilActuatorMappings } from '../utils/hilLatencyProbe';
 import { supportsPropellerAero } from '../utils/propellerAero';
+import { EARTH_FIELD_PROPERTIES, earthFieldSetting } from '../utils/sensorPrecision';
 
 const isSignalField = (key: string) =>
   key === 'property' || key === 'properties' || key === 'input' || key === 'output' ||
@@ -118,6 +119,44 @@ function PropertyUnit({ unit, label, onChange }: {
         title={isZh ? option.label : undefined}>{option.value}</option>)}
     </select>
   ) : <span className="unit-label" title={displayUnit}>{displayUnit}</span>;
+}
+
+function EnvironmentEarthFields() {
+  const { isZh } = useLanguage();
+  const labelId = useId();
+  const nodes = useFlowStore(state => state.nodes);
+  const fields = [
+    { key: 'gravity', label: isZh ? '重力模型' : 'Gravity Model', standard: 'WGS84/J2', high: 'EGM2008' },
+    { key: 'magnetic', label: isZh ? '地磁模型' : 'Geomagnetic Model', standard: 'WMM2025', high: 'WMMHR2025' },
+  ] as const;
+  const controls = fields.flatMap(field => {
+    const property = EARTH_FIELD_PROPERTIES[field.key];
+    const setting = earthFieldSetting(nodes, property);
+    if (!setting) return [];
+    const id = `${labelId}-${field.key}`;
+    return <div className="field-row" data-parameter={`${field.key}-field-model`} key={field.key}>
+      <label htmlFor={id}>{field.label}</label>
+      <select id={id} value={setting.enabled ? '1' : '0'} disabled={!!setting.node.data.params.disabled}
+        onChange={event => {
+          const { nodes, updateNodeParams } = useFlowStore.getState();
+          const current = earthFieldSetting(nodes, property);
+          const enabled = event.target.value === '1';
+          if (!current || current.node.data.params.disabled || current.enabled === enabled) return;
+          const definitions = current.definitions.map(entry => entry.name === property
+            ? { ...entry, attrs: { ...entry.attrs, value: enabled ? '1' : '0' } } : entry);
+          updateNodeParams(current.node.id, { propertyDefinitions: JSON.stringify(definitions) });
+        }}>
+        <option value="0">{field.standard} · {isZh ? '标准' : 'Standard'}</option>
+        <option value="1">{field.high} · {isZh ? '高精度' : 'High Precision'}</option>
+      </select>
+    </div>;
+  });
+  if (!controls.length) return null;
+  return <details className="inspector-disclosure" open
+    title={isZh ? '保存到仿真机并重新加载模型后生效。' : 'Save to the simulator and reload the model to apply changes.'}>
+    <summary>{isZh ? '重力与地磁' : 'Gravity and Geomagnetism'}</summary>
+    {controls}
+  </details>;
 }
 
 export default memo(function PropertyPanel() {
@@ -615,6 +654,7 @@ export default memo(function PropertyPanel() {
       {identityFields}
       {node.data.componentType === 'engine' && (node.data.params.engine_type === 'brushless_dc' || hasBattery) &&
         <PropulsionBatteryPanel />}
+      {node.data.componentType === 'environment' && <EnvironmentEarthFields />}
       {node.data.componentType === 'environment' && <WindProfileEditor
         value={profileFromEnvironment(environmentFromProject({ nodes: [node] }) || {})}
         onChange={profile => {

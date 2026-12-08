@@ -10,7 +10,7 @@ import './formulaNotebook.css';
 export default function FormulaNotebook({ nodes, onUpdate, onCreate }: {
   nodes: Node[];
   onUpdate: (id: string, expression: ExprNode) => void;
-  onCreate: (name: string, expression: ExprNode) => void;
+  onCreate?: (name: string, expression: ExprNode) => void;
 }) {
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
@@ -43,7 +43,7 @@ export default function FormulaNotebook({ nodes, onUpdate, onCreate }: {
   return <section className="formula-notebook" aria-label={uiText("多行公式视图", "Multiline Formula View")}>
     <aside className="formula-index">
       <div className="formula-index-heading">{uiText("公式目录 ", "Formula Directory ")}<span>{sheets.length}</span></div>
-      <button type="button" className="formula-create" onClick={() => { setCreating(true); setEditing(null); }}>{uiText("＋ 新建公式", "+ New Formula")}</button>
+      {onCreate && <button type="button" className="formula-create" onClick={() => { setCreating(true); setEditing(null); }}>{uiText("＋ 新建公式", "+ New Formula")}</button>}
       <div className="formula-index-count" aria-live="polite">{uiText("显示 ", "Show ")}{visible.length} / {sheets.length}{uiText(" 条公式", " Bar Formula")}</div>
       <nav aria-label={uiText("公式索引", "Formula Index")}>
         {visible.map(sheet => <a key={sheet.id} href={`#formula-${sheet.id}`} title={sheet.name} onClick={() => setSelectedId(sheet.id)}>
@@ -99,7 +99,7 @@ export default function FormulaNotebook({ nodes, onUpdate, onCreate }: {
           </div>
         </div>
       </div>}
-      {creating && <section className="formula-edit-card">
+      {creating && onCreate && <section className="formula-edit-card">
         <h3>{uiText("新建公式", "New Formula")}</h3>
         <label>{uiText("输出信号名", "Output signal name")}</label>
         <SignalPathInput value={newName} onChange={setNewName} placeholder={uiText("如 fcs/new-output", "For example fcs/new-output")} />

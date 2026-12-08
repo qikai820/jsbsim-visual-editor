@@ -27,6 +27,9 @@ const variableCategory = (path: string): VariableCategory => {
   if (/^(simulation|metrics|jsbsim)\//.test(value)) return 'simulation';
   return 'other';
 };
+const defaultPreflightRebootTimeout = 10;
+const validPreflightTimeout = (seconds: unknown): seconds is number =>
+  typeof seconds === 'number' && Number.isInteger(seconds) && seconds >= 0 && seconds <= 0xffffffff;
 const defaults = {
   version: 1,
   runtime: { dt: 0.002, iterationsPerCycle: 1, catchupIterations: 4, realtimeFactor: 1, displayRateHz: 25, endBehavior: 'stop' },
@@ -116,6 +119,9 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
     (['address', 'netmask', 'gateway'] as const).some(key => networkInput[key] !== networkBaseline[key]);
   const [config, setConfig] = useState<any>(defaults);
   const [baseline, setBaseline] = useState('');
+  const [globalPreflightTimeout, setGlobalPreflightTimeout] = useState(defaultPreflightRebootTimeout);
+  // Keep an inherited value absent from the model JSON until the user edits it.
+  const preflightTimeout = config.safety.preflightRebootTimeoutSec ?? globalPreflightTimeout;
   const [status, setStatus] = useState(tr('正在读取仿真机配置…', 'Reading simulator configuration…'));
   const [saving, setSaving] = useState(false);
   const [commitNote, setCommitNote] = useState('');
@@ -301,7 +307,10 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
     setSimulatorPositionMessage(tr('正在读取仿真机默认位置…', 'Reading simulator default position…'));
     ftpDownloadSimConfig('config/global.json').then(result => {
       if (!active) return;
-      const position = defaultPosition(JSON.parse(result.content));
+      const globalConfig = JSON.parse(result.content);
+      const timeout = globalConfig.safety?.preflightRebootTimeoutSec;
+      setGlobalPreflightTimeout(validPreflightTimeout(timeout) ? timeout : defaultPreflightRebootTimeout);
+      const position = defaultPosition(globalConfig);
       setSimulatorPosition(position); setSimulatorPositionBaseline(JSON.stringify(position));
       setSimulatorPositionMessage('');
     }).catch(error => { if (active) setSimulatorPositionMessage(`${tr('读取失败', 'Read failed')}: ${error}`); });
@@ -523,6 +532,10 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
       setStatus(tr('显示频率请输入 1～100 Hz 的整数。', 'Display rate must be an integer from 1 to 100 Hz.'));
       return;
     }
+    if (!validPreflightTimeout(preflightTimeout)) {
+      setStatus(tr('请输入有效的非负整数秒数，0 表示关闭预检超时重启。', 'Enter a valid nonnegative timeout in whole seconds. Use 0 to disable preflight reboots.'));
+      return;
+    }
     if (!Number.isFinite(config.mcap.writeThresholdMb) || config.mcap.writeThresholdMb < 1 / 16 ||
         config.mcap.writeThresholdMb > config.mcap.bufferMb - 1 / 16) {
       setStatus(tr('写入阈值至少为 0.0625 MiB，并须比日志缓存容量小至少 0.0625 MiB。',
@@ -702,6 +715,8 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
           {tab === '性能与安全' && <section><h3>{tr('性能与安全','Performance & Safety')}</h3><div className="sim-config-grid">
             <NumberField label={tr('CPU核心','CPU core')} value={config.safety.cpuCore} min={0} onChange={(v:any)=>set('safety','cpuCore',v)} /><NumberField label={tr('任务优先级','Task priority')} value={config.safety.taskPriority} min={1} onChange={(v:any)=>set('safety','taskPriority',v)} /><NumberField label={tr('任务栈','Task stack')} value={config.safety.stackKb} min={64} unit="KiB" onChange={(v:any)=>set('safety','stackKb',v)} />
             <NumberField label={tr('FDM超时阈值','FDM timeout')} value={config.safety.fdmTimeoutMs} step={0.1} unit="ms" onChange={(v:any)=>set('safety','fdmTimeoutMs',v)} /><NumberField label={tr('CPU告警','CPU warning')} value={config.safety.cpuWarningPercent} unit="%" onChange={(v:any)=>set('safety','cpuWarningPercent',v)} /><NumberField label={tr('RAM告警','RAM warning')} value={config.safety.ramWarningPercent} unit="%" onChange={(v:any)=>set('safety','ramWarningPercent',v)} />
+            <NumberField label={tr('飞控预检重启超时','Flight controller preflight reboot timeout')} value={preflightTimeout} min={0} unit="s" onChange={(v: number) => set('safety', 'preflightRebootTimeoutSec', v)} />
+            <p className="sim-config-readonly">{tr('模型运行时，若 HIL 飞控持续报告预检未通过，仿真机将请求重启飞控。每次加载模型最多一次。设为 0 可关闭。', 'While the model runs, the simulator requests a reboot if the HIL flight controller keeps reporting failed preflight checks. Limited to once per model load. Set to 0 to disable.')}</p>
             <label className="sim-config-check"><input type="checkbox" checked={config.safety.nanCheck} onChange={e=>set('safety','nanCheck',e.target.checked)} />{tr('NaN/Inf检测','NaN/Inf detection')}</label><SelectField label={tr('异常处理','Fault action')} value={config.safety.faultAction} onChange={(v:any)=>set('safety','faultAction',v)}><option value="stop">{tr('停止仿真','Stop simulation')}</option><option value="pause">{tr('暂停','Pause')}</option><option value="restart">{tr('重新加载','Reload')}</option></SelectField>
             <label className="sim-config-check"><input type="checkbox" checked={config.diagnostics.usbDebugPrint} onChange={e=>set('diagnostics','usbDebugPrint',e.target.checked)} />{tr('USB 调试打印','USB debug prints')}</label>
             <p className="sim-config-readonly">{tr('默认关闭 USB 状态和收发统计打印。保存后重新加载模型生效；开启可用于排查通信问题。', 'USB status and transfer statistics are off by default. Save and reload the model to apply; enable when diagnosing communication issues.')}</p>

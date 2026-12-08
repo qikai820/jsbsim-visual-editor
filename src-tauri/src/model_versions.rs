@@ -1,5 +1,6 @@
 //! Immutable snapshots of the source files used by a simulator model.
-use crate::{ftp_sync as ftp, remote_model};
+use crate::{ftp_sync as ftp, remote_model, transport};
+use ftp::model_parameter_sets;
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -126,7 +127,8 @@ fn validate_path(model: &str, path: &str) -> Result<(), String> {
             || path.starts_with("engine/"));
     if path.len() > 206
         || !path.split('/').all(component)
-        || !(xml || config_paths(model).iter().any(|p| p == path) || path == ftp::editor_layout_path(model))
+        || !(xml || config_paths(model).iter().any(|p| p == path) || path == ftp::editor_layout_path(model)
+            || path == model_parameter_sets::path(model))
     {
         return Err(format!("不支持的模型版本路径 {path}"));
     }
@@ -192,6 +194,9 @@ pub fn catalog() -> Result<BTreeMap<String, Revision>, String> {
 fn read_file(path: &str) -> Result<Option<String>, String> {
     if path.ends_with("/editor.layout.json") {
         return ftp::read_editor_layout(path);
+    }
+    if model_parameter_sets::model_from_path(path).is_some() {
+        return model_parameter_sets::read(path);
     }
     let (parent, name) = path.rsplit_once('/').ok_or("模型文件路径无效")?;
     match ftp::read_sd_bytes(path, LIMIT) {
@@ -336,6 +341,7 @@ fn sources(model: &str, extras: Vec<String>, resolve: bool) -> Result<Files, Str
     directory(model)?;
     let mut paths: BTreeSet<_> = extras.into_iter().chain(config_paths(model)).collect();
     paths.insert(ftp::editor_layout_path(model));
+    paths.insert(model_parameter_sets::path(model));
     let listed: BTreeSet<_> = aircraft_xml(model)?.into_iter().collect();
     paths.extend(listed.iter().cloned());
     if paths.len() > MAX_FILES {
@@ -562,6 +568,76 @@ pub fn save_editor_layout(
         .map_err(|error| format!("画布布局已回读，版本提交失败。再次保存可重试：{error}"))
 }
 
+#[derive(Serialize)]
+pub struct ParameterSets {
+    document: model_parameter_sets::Document,
+    token: String,
+    revision: Option<Revision>,
+}
+
+fn parameter_sets_token(model: &str, content: Option<&str>) -> Result<String, String> {
+    digest(&(model, ftp::transport_source(), transport::network_host(), content))
+}
+
+pub fn read_parameter_sets(model: &str) -> Result<ParameterSets, String> {
+    directory(model)?;
+    let _lock = MODEL_WRITE.lock().map_err(|e| e.to_string())?;
+    let content = model_parameter_sets::read(&model_parameter_sets::path(model))?;
+    let document = match content.as_deref() {
+        Some(content) => model_parameter_sets::Document::decode(model, content)?,
+        None => model_parameter_sets::Document::empty(model),
+    };
+    let token = parameter_sets_token(model, content.as_deref())?;
+    Ok(ParameterSets { document, token, revision: None })
+}
+
+pub fn save_parameter_sets(
+    model: &str,
+    mut document: model_parameter_sets::Document,
+    expected: &str,
+    note: &str,
+) -> Result<ParameterSets, String> {
+    directory(model)?;
+    let note = commit_note(note, "更新模型 PX4 参数集")?;
+    let path = model_parameter_sets::path(model);
+    let _lock = MODEL_WRITE.lock().map_err(|e| e.to_string())?;
+    let current = model_parameter_sets::read(&path)?;
+    let changed = || "仿真机或模型参数集已变化，请重新加载".to_owned();
+    if parameter_sets_token(model, current.as_deref())? != expected {
+        return Err(changed());
+    }
+    let previous = match current.as_deref() {
+        Some(content) => model_parameter_sets::Document::decode(model, content)?,
+        None => model_parameter_sets::Document::empty(model),
+    };
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_millis() as u64;
+    document.record_profile_changes(&previous, now_ms);
+    let content = document.encode(model)?;
+    let mut files = sources(model, Vec::new(), true)?;
+    if files[&main_path(model)].is_none() {
+        return Err("仿真机模型已不存在，请重新加载模型库".into());
+    }
+    if files[&path] != current {
+        return Err(changed());
+    }
+    if current.as_deref() != Some(content.as_str()) {
+        store(model, "参数集保存前备份".into(), files.clone(), Phase::Before)?;
+        let fresh = model_parameter_sets::read(&path)?;
+        if parameter_sets_token(model, fresh.as_deref())? != expected {
+            return Err(changed());
+        }
+        ftp::upload_config(&path, &content)?;
+        files.insert(path, Some(content.clone()));
+    }
+    let revision = store(model, note, files, Phase::Saved)
+        .map_err(|error| format!("参数集已回读，版本提交失败。可通过模型版本历史补提交：{error}"))?;
+    let token = parameter_sets_token(model, Some(&content))?;
+    Ok(ParameterSets { document, token, revision: Some(revision) })
+}
+
 fn current_files(snapshot: &Snapshot) -> Result<Files, String> {
     snapshot
         .files
@@ -647,6 +723,8 @@ pub fn restore(model: &str, id: &str, token: &str) -> Result<RestoreResult, Stri
         {
             if change.path == ftp::editor_layout_path(model) {
                 ftp::validate_editor_layout(&change.path, json)?;
+            } else if change.path == model_parameter_sets::path(model) {
+                model_parameter_sets::Document::decode(model, json)?;
             } else {
                 serde_json::from_str::<serde_json::Value>(json)
                     .map_err(|e| format!("{} 的版本配置无效：{e}", change.path))?;

@@ -1,4 +1,4 @@
-use super::ulog::{Flight, Sample};
+use super::ulog::{held, Flight, Sample};
 use serde::Serialize;
 
 const REFERENCE_V: f64 = 20.5;
@@ -55,13 +55,13 @@ pub(super) struct Fit {
     pub(super) bus_voltage_v: Range,
 }
 
-struct Curve {
+pub(super) struct Curve {
     tmax: f64,
     measured: bool,
 }
 
 impl Curve {
-    fn force(&self, command: f64) -> f64 {
+    pub(super) fn force(&self, command: f64) -> f64 {
         if !self.measured {
             return self.tmax * command * command;
         }
@@ -82,13 +82,7 @@ struct Observation {
     voltage: f64,
 }
 
-fn held<T>(samples: &[Sample<T>], time: u64, max_age: u64) -> Option<&T> {
-    let at = samples.partition_point(|sample| sample.time_us <= time);
-    let value = samples.get(at.checked_sub(1)?)?;
-    (time - value.time_us <= max_age).then_some(&value.value)
-}
-
-fn voltage_at(samples: &[Sample<f64>], time: u64) -> Option<f64> {
+pub(super) fn voltage_at(samples: &[Sample<f64>], time: u64) -> Option<f64> {
     let at = samples.partition_point(|sample| sample.time_us <= time);
     let before = samples.get(at.checked_sub(1)?)?;
     let after = samples.get(at)?;
@@ -180,7 +174,10 @@ fn range(mut values: Vec<f64>) -> Range {
     }
 }
 
-pub(super) fn identify(flight: &Flight, mass: f64) -> Result<Fit, String> {
+pub(super) fn propulsion_setup(
+    flight: &Flight,
+    legacy_servo_range: Option<[f64; 2]>,
+) -> Result<(Curve, [f64; 2]), String> {
     let params = &flight.parameters;
     let parameter = |name: &str| {
         params
@@ -188,22 +185,36 @@ pub(super) fn identify(flight: &Flight, mass: f64) -> Result<Fit, String> {
             .copied()
             .ok_or_else(|| format!("ULog 缺少参数 {name}"))
     };
-    if parameter("SYS_AUTOSTART")? != 19002. || parameter("SYS_HITL")? != 0. {
+    if parameter("SYS_AUTOSTART")? != 19002. || parameter("SYS_HITL")? != 0. || flight.sitl {
         return Err("请选择 MorphQuad2（机架 19002）的实飞日志".into());
     }
     let tmax = parameter("CA_MQ_TMAX")?;
     let curve_type = parameter("CA_MQ_TCURVE")?;
-    let angles = [parameter("CA_MQ_ARANGE")?, parameter("CA_MQ_BRANGE")?];
+    let angles = match legacy_servo_range {
+        Some(legacy)
+            if !params.contains_key("CA_MQ_ARANGE") && !params.contains_key("CA_MQ_BRANGE") =>
+        {
+            legacy
+        }
+        _ => [parameter("CA_MQ_ARANGE")?, parameter("CA_MQ_BRANGE")?],
+    };
     if ![0., 1.].contains(&curve_type)
         || !(0.1..=1_000.0).contains(&tmax)
         || !angles.iter().all(|value| (1.0..=180.0).contains(value))
     {
         return Err("日志中的 MorphQuad 推力曲线或舵机范围无效".into());
     }
-    let curve = Curve {
-        tmax,
-        measured: curve_type == 1.,
-    };
+    Ok((
+        Curve {
+            tmax,
+            measured: curve_type == 1.,
+        },
+        angles,
+    ))
+}
+
+pub(super) fn identify(flight: &Flight, mass: f64) -> Result<Fit, String> {
+    let (curve, angles) = propulsion_setup(flight, None)?;
     let mut rows = Vec::new();
     let mut observations = Vec::new();
     for block in flight
@@ -282,8 +293,8 @@ pub(super) fn identify(flight: &Flight, mass: f64) -> Result<Fit, String> {
             voltage_exponent: VOLTAGE_EXPONENT,
             nominal_pair_curve_cmd: COMMAND,
             nominal_pair_curve_n: COMMAND.map(|command| curve.force(command)),
-            nominal_curve_type: curve_type as u8,
-            nominal_pair_tmax_n: tmax,
+            nominal_curve_type: u8::from(curve.measured),
+            nominal_pair_tmax_n: curve.tmax,
             servo_range_deg: angles,
             corrected_pair_curve_near_hover,
         }
