@@ -4,6 +4,7 @@ import type { KeyboardEvent } from 'react';
 import type { SimInstanceSummary } from '../utils/tauriApi';
 import { isTauri, simInstanceFields } from '../utils/tauriApi';
 import { fleetSlotIds, MAX_FLEET_SLOTS } from '../utils/fleetModelGroups';
+import { fleetInstanceStatus } from '../utils/fleetInstanceStatus';
 import {
   BUILTIN_FLEET_FIELDS, DEFAULT_FLEET_COLUMN_GAP, DEFAULT_FLEET_LIST_FIELDS,
   FLEET_LIST_DISPLAY_KEY, MAX_FLEET_COLUMN_GAP,
@@ -12,9 +13,6 @@ import {
   readFleetListDisplay, type FleetListField,
 } from '../utils/fleetListDisplay';
 import './FleetInstanceList.css';
-
-const FRESH_MS = 2000;
-const DISCONNECTED_MS = 10000;
 
 type IconName = 'up' | 'right' | 'time' | 'unlock';
 
@@ -72,18 +70,6 @@ function MiniHud({ id, item, fresh }: { id: string; item: SimInstanceSummary | n
     </g>
     <rect x="1" y="1" width="54" height="54" rx="7" fill="none" stroke="#8ab9d4" strokeWidth="1.5" />
   </svg>;
-}
-
-function instanceState(item: SimInstanceSummary | null, connected: boolean) {
-  const age = item?.age_ms ?? Infinity;
-  if (!item) return { name: uiText('待接入', 'Awaiting Connection'), dot: 'offline', fresh: false };
-  if (!connected || age >= DISCONNECTED_MS) return { name: uiText('未连接', 'Disconnected'), dot: 'offline', fresh: false };
-  if (age >= FRESH_MS) return { name: uiText('遥测延迟', 'Telemetry Delayed'), dot: 'delayed', fresh: false };
-  if (item.state === 'fault') return { name: uiText('故障', 'Fault'), dot: 'fault', fresh: true };
-  if (item.state === 'paused') return { name: uiText('已暂停', 'Paused'), dot: 'paused', fresh: true };
-  if (item.state === 'stopped') return { name: uiText('已停止', 'Stopped'), dot: 'offline', fresh: true };
-  if (item.state === 'running') return { name: uiText('运行中', 'Running'), dot: 'running', fresh: true };
-  return { name: item.state || uiText('待更新', "Awaiting update"), dot: 'offline', fresh: true };
 }
 
 function Metric({ field, item, values, fresh }: {
@@ -239,7 +225,7 @@ export default function FleetInstanceList({ slots, summaries, fallback, connecte
     closeEditor();
   };
   const renderCardContents = (id: string, item: SimInstanceSummary | null, preview = false) => {
-    const state = instanceState(item, connected);
+    const state = fleetInstanceStatus(item, connected);
     const values = valuesFor(id, item);
     return <>
       <MiniHud id={id} item={item} fresh={state.fresh} />
@@ -287,7 +273,7 @@ export default function FleetInstanceList({ slots, summaries, fallback, connecte
     {actionMessage && <p className="fleet-list-action-message" role="status">{actionMessage}</p>}
     <div className="fleet-list-cards">{ids.map(id => {
       const item = itemFor(id);
-      const state = instanceState(item, connected);
+      const state = fleetInstanceStatus(item, connected);
       return <button key={id} type="button"
         className={`fleet-list-card${selected === id ? ' selected' : ''}`}
         onClick={() => onSelect(id)} aria-pressed={selected === id}

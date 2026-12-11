@@ -68,6 +68,7 @@ try {
   await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', {source: `
     localStorage.clear();
+    localStorage.setItem('jsbsim-language','zh-CN');
     localStorage.setItem('jsbsim-simulator-transport','network');
     window.__calls=[]; window.__alerts=[]; window.__failure=true; window.__releases={}; window.__catalogNumber=4;
     const revision=()=>({id:'v'+window.__catalogNumber+'-1a23b507f1a-63928abc',number:window.__catalogNumber,createdAtMs:Date.now()});
@@ -84,7 +85,16 @@ try {
         if(command==='sim_list_tests')return {tests:[{name:'hover',file:'hover.xml',path:'scripts/hover.xml'}]};
         if(command==='ftp_download_script')return {xml:'<runscript><use aircraft="voliro_t"/></runscript>'};
         if(command==='sim_list_instances')return {instances:[]};
-        if(command==='get_aircraft_library')return {library:[{id:'voliro_t',name:'voliro_t',type:'fixed_wing',size:0,subFiles:[],remote:true}]};
+        if(command==='get_aircraft_library')return {library:['voliro_t','F450','F450_PX4','DHC6','incomplete'].map(
+          id=>({id,name:id,type:null,size:0,subFiles:[],remote:true})
+        )};
+        if(command==='get_aircraft_type'){
+          if(args.aircraftId==='voliro_t' && !window.__releasedTypes)await new Promise(resolve=>{
+            window.__releaseTypes=()=>{window.__releasedTypes=true;resolve()};
+          });
+          if(args.aircraftId==='incomplete')throw 'missing model XML';
+          return args.aircraftId==='DHC6'?'fixed_wing':'multirotor';
+        }
         if(command==='model_versions_models')return ['voliro_t'];
         if(command==='model_versions_catalog')return {voliro_t:revision()};
         if(command==='model_versions_list')return args.model==='voliro_t'?[revision()]:[];
@@ -122,6 +132,20 @@ try {
   const target = ()=>evaluate('localStorage.getItem("jsbsim-remote-model")');
   const start = ()=>evaluate('document.querySelector(".library-load-btn").click()');
   await openLibrary();
+  assert.match(await evaluate('document.querySelector(".library-detail-grid").textContent'), /类型待识别/);
+  await until('typeof window.__releaseTypes === "function"');
+  await evaluate('window.__releaseTypes()');
+  await until('document.querySelector(".library-detail-grid")?.textContent.includes("类型多旋翼")');
+  await until('[...document.querySelectorAll(".library-item-meta")].some(meta=>meta.textContent.includes("未识别"))');
+  const filter = name => evaluate(`[...document.querySelectorAll(".library-filter-btn")].find(b=>b.textContent.includes(${JSON.stringify(name)})).click()`);
+  const names = () => evaluate('[...document.querySelectorAll(".library-item-name")].map(item=>item.textContent)');
+  await filter('多旋翼 (3)');
+  assert.deepEqual(await names(), ['voliro_t','F450','F450_PX4']);
+  await filter('固定翼 (1)');
+  assert.deepEqual(await names(), ['DHC6']);
+  await filter('未识别 (1)');
+  assert.deepEqual(await names(), ['incomplete']);
+  await filter('全部 (5)');
   await until('document.querySelector(".library-item .library-version-badge")?.textContent==="v4"');
   assert.match(await evaluate('document.querySelector(".library-detail-grid").textContent'), /最新提交版本v4/);
   await evaluate('[...document.querySelectorAll(".library-detail button")].find(b=>b.textContent==="模型版本历史").click()');
@@ -196,7 +220,7 @@ try {
   await until('!document.querySelector(".library-modal")');
   assert.equal(await target(),'voliro_t');
   assert.deepEqual(await evaluate('window.__alerts'),[]);
-  console.log('PASS: model and script library show model versions, history displays the commit note, and version labels refresh after a commit. Load errors, cancel, timeout and retry remain covered. Desktop IPC mocked.');
+  console.log('PASS: pending and resolved model types, category filters, model versions, and model load recovery. Desktop IPC mocked.');
 } finally {
   ws?.close();
   const stopped = new Promise(resolve => chrome.once('exit', resolve));

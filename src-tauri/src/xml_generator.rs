@@ -1653,7 +1653,7 @@ fn build_propulsion(
         if source_projection && battery["inline"].as_bool() == Some(true) {
             attrs.push(("_editor_inline", "1"));
         }
-        let fields: Vec<_> = [
+        let mut fields: Vec<_> = [
             ("capacity-ah", "capacityAh"),
             ("empty-voltage-v", "emptyVoltageV"),
             ("full-voltage-v", "fullVoltageV"),
@@ -1662,6 +1662,9 @@ fn build_propulsion(
             ("discharge-c-rate", "dischargeCRate"),
         ].into_iter().filter_map(|(tag, key)| battery[key].as_f64()
             .map(|value| xml_element(tag, &[], Some(&fmt_num(value)), 2))).collect();
+        if let Some(enabled) = battery["unlimitedEndurance"].as_bool() {
+            fields.push(xml_element("unlimited-endurance", &[], Some(if enabled { "true" } else { "false" }), 2));
+        }
         lines.push(xml_element_raw("battery", &attrs, Some(&fields.join("\n")), 1));
     }
 

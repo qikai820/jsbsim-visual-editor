@@ -5,6 +5,7 @@ import { disabledDependencies } from './utils/disabledGraph';
 import { ReactFlowProvider } from '@xyflow/react';
 import { shallow } from 'zustand/shallow';
 import Toolbar from './components/Toolbar';
+import type { SceneRuntimeStatus } from './components/SimMenu';
 import RuntimeTuningPanel from './components/RuntimeTuningPanel';
 import XmlDiagnosticDialog from './components/XmlDiagnosticDialog';
 import Palette from './components/Palette';
@@ -38,6 +39,8 @@ import { aeroCoefficientsToChannels, channelsToAeroCoefficients, mergeAeroLayout
   type StoredAeroCoefficient } from './utils/aeroCanvas';
 import { installDialogDragging } from './utils/dialogDragging';
 import { defaultFleetSlots, fleetSlotIds, FLEET_SLOT_BINDINGS_KEY, normalizeFleetInitialOverrides, normalizeFleetNetworkOverrides, normalizeFleetSlots, readFleetSlotBindings, type FleetInitialOverrides, type FleetNetworkOverrides, type FleetModelGroup } from './utils/fleetModelGroups';
+import { INSTANCE_FRESH_MS } from './utils/fleetInstanceStatus';
+import { readCanvasClipboard, writeCanvasClipboard, type CanvasClipboardCommands } from './utils/canvasClipboard';
 
 const FlightScene = lazy(() => import('./components/flight-scene/FlightScene'));
 
@@ -179,6 +182,7 @@ class Viewer3DSafety extends Component<{ children: ReactNode; onClose: () => voi
 
 const INITIAL_OVERRIDE_KEY = 'jsbsim-multi-initial-overrides-v1';
 const NETWORK_OVERRIDE_KEY = 'jsbsim-multi-network-overrides-v1';
+const EDITOR_INSTANCE_KEY = 'jsbsim-editor-instance';
 function savedInitialOverrides(): FleetInitialOverrides {
   try { return normalizeFleetInitialOverrides(JSON.parse(modelStorage.getItem(INITIAL_OVERRIDE_KEY) || '{}')); }
   catch { return {}; }
@@ -223,11 +227,21 @@ function AppContent() {
   const [fleetState, setFleetState] = useState({ running: 0, paused: 0 });
   const [instanceSlots, setInstanceSlots] = useState(readFleetSlotBindings);
   const instanceIds = fleetSlotIds(instanceSlots);
-  const [activeInstance, setActiveInstance] = useState(() => instanceIds[0]);
-  const [multiSelectedInstance, setMultiSelectedInstance] = useState(() => instanceIds[0]);
+  const [activeInstance, setActiveInstance] = useState(() => {
+    const saved = modelStorage.getItem(EDITOR_INSTANCE_KEY);
+    if (saved && instanceIds.includes(saved)) return saved;
+    const model = modelStorage.getItem('jsbsim-remote-model');
+    return instanceIds.find(id => model && instanceSlots[id] === model) ?? instanceIds[0];
+  });
+  const [multiSelectedInstance, setMultiSelectedInstance] = useState(activeInstance);
+  const [sceneInstance, setSceneInstance] = useState(activeInstance);
+  const [sceneRuntime, setSceneRuntime] = useState<SceneRuntimeStatus | null>(null);
+  const statusInstance = workspace === 'scene' ? sceneInstance : activeInstance;
+  const scopedStatusEnabled = workspace !== 'multi' && statusInstance !== '01';
   const [initialOverrides, setInitialOverrides] = useState(savedInitialOverrides);
   const [networkOverrides, setNetworkOverrides] = useState(savedNetworkOverrides);
   const [editorSwitchRequest, setEditorSwitchRequest] = useState<string | null>(null);
+  const [canvasRevision, setCanvasRevision] = useState(0);
   const [sourceJump, setSourceJump] = useState<{ moduleId: string; componentId: string } | null>(null);
   const [webglFail, setWebglFail] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -265,18 +279,28 @@ function AppContent() {
     return () => { stop(); clearTimeout(timer); };
   }, []);
   useEffect(() => { const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') useSignalMonitorStore.setState({ armedScope: null, openScope: null }); }; window.addEventListener('keydown', cancel); return () => window.removeEventListener('keydown', cancel); }, []);
-  const [editorSnapshot, setEditorSnapshot] = useState<SimInstanceSummary | null>(null);
+  const [instanceSnapshot, setInstanceSnapshot] = useState<SimInstanceSummary | null>(null);
   useEffect(() => {
-    if (!isTauri || workspace !== 'editor' || activeInstance === '01') { setEditorSnapshot(null); return; }
+    if (!isTauri || !scopedStatusEnabled) { setInstanceSnapshot(null); return; }
     let active = true;
-    setEditorSnapshot(null);
-    const refresh = () => { void simInstanceSnapshot(activeInstance)
-      .then(value => { if (active) setEditorSnapshot(value); })
-      .catch(() => { if (active) setEditorSnapshot(null); }); };
-    refresh();
+    let pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const value = await simInstanceSnapshot(statusInstance);
+        if (active) setInstanceSnapshot(value?.instance_id === statusInstance ? value : null);
+      } catch {
+        if (active) setInstanceSnapshot(null);
+      } finally {
+        pending = false;
+      }
+    };
+    void refresh();
     const timer = window.setInterval(refresh, 750);
     return () => { active = false; window.clearInterval(timer); };
-  }, [workspace, activeInstance]);
+  }, [scopedStatusEnabled, statusInstance]);
+  const editorSnapshot = instanceSnapshot?.instance_id === activeInstance ? instanceSnapshot : null;
   const hudTelemetry = useMemo<Telemetry | null>(() => activeInstance === '01'
     ? (telemetry?.instance_id == null || Number(telemetry.instance_id) === 1 ? telemetry : null)
     : editorSnapshot && editorSnapshot.instance_id === activeInstance
@@ -286,7 +310,7 @@ function AppContent() {
           airspeed_mps: editorSnapshot.airspeed_mps, groundspeed_mps: editorSnapshot.groundspeed_mps, age_ms: editorSnapshot.age_ms }
       : null, [activeInstance, editorSnapshot, telemetry]);
   const hudConnected = activeInstance === '01' ? connected : connected && !!editorSnapshot &&
-    editorSnapshot.instance_id === activeInstance && (editorSnapshot.age_ms ?? Infinity) < 2000;
+    editorSnapshot.instance_id === activeInstance && (editorSnapshot.age_ms ?? Infinity) < INSTANCE_FRESH_MS;
   const [logPos, setLogPos] = useState<{ x: number; y: number }>(() => JSON.parse(modelStorage.getItem('jsbsim-log-position') || '{"x":0,"y":0}'));
   const logDrag = useRef({ x: 0, y: 0, left: 0, top: 0 });
   const [draggingLog, setDraggingLog] = useState(false);
@@ -295,9 +319,13 @@ function AppContent() {
   const historyCurrent = useRef<any>(null);
   const historyBurst = useRef<ReturnType<typeof setTimeout> | null>(null);
   const applyingHistory = useRef(false);
-  const copiedNode = useRef<any>(null);
+  const canvasClipboard = useRef<CanvasClipboardCommands | null>(null);
+  const clipboardInstance = useRef(activeInstance);
+  clipboardInstance.current = activeInstance;
+  const [clipboardError, setClipboardError] = useState('');
 
   useEffect(() => { modelStorage.setItem(FLEET_SLOT_BINDINGS_KEY, JSON.stringify(instanceSlots)); }, [instanceSlots]);
+  useEffect(() => { modelStorage.setItem(EDITOR_INSTANCE_KEY, activeInstance); }, [activeInstance]);
   useEffect(() => { modelStorage.setItem(INITIAL_OVERRIDE_KEY, JSON.stringify(initialOverrides)); }, [initialOverrides]);
   useEffect(() => { modelStorage.setItem(NETWORK_OVERRIDE_KEY, JSON.stringify(networkOverrides)); }, [networkOverrides]);
   useEffect(() => { modelStorage.setItem('jsbsim-palette-collapsed', String(paletteCollapsed)); }, [paletteCollapsed]);
@@ -427,28 +455,37 @@ function AppContent() {
     applySnapshot(next);
   }, [applySnapshot, snapshotProject]);
   const handleCopy = useCallback(() => {
-    const state = useFlowStore.getState();
-    copiedNode.current = state.nodes.find(node => node.id === state.selectedNodeId && node.data.componentType !== 'battery') || null;
+    const text = canvasClipboard.current?.copy();
+    if (!text) return;
+    setClipboardError('');
+    void writeCanvasClipboard(text).catch(() => setClipboardError(uiText('无法写入系统剪贴板。', 'Unable to write to the system clipboard.')));
   }, []);
   const handlePaste = useCallback(() => {
-    if (!copiedNode.current) return;
-    const source = copiedNode.current;
-    const id = `node-copy-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-    const clone = { ...source, id, selected: false, position: { x: source.position.x + 35, y: source.position.y + 35 }, data: JSON.parse(JSON.stringify(source.data)) };
-    useFlowStore.setState(state => ({ nodes: [...state.nodes, clone], selectedNodeId: id }));
+    const destination = canvasClipboard.current;
+    if (!destination) return;
+    const instance = clipboardInstance.current;
+    const project = useFlowStore.getState().aircraft;
+    setClipboardError('');
+    void readCanvasClipboard().then(text => {
+      if (canvasClipboard.current !== destination || clipboardInstance.current !== instance || useFlowStore.getState().aircraft !== project) return;
+      if (historyBurst.current) clearTimeout(historyBurst.current);
+      historyBurst.current = null;
+      destination.paste(text);
+    }).catch(() => setClipboardError(uiText('无法从系统剪贴板粘贴。', 'Unable to paste from the system clipboard.')));
   }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement;
-      if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (!(event.ctrlKey || event.metaKey)) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), math-field')) return;
+      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === 'z' && event.shiftKey) { event.preventDefault(); handleRedo(); }
       else if (key === 'z') { event.preventDefault(); handleUndo(); }
       else if (key === 'y') { event.preventDefault(); handleRedo(); }
-      else if (key === 'c') { event.preventDefault(); handleCopy(); }
-      else if (key === 'v') { event.preventDefault(); handlePaste(); }
+      else if (target instanceof Element && target.closest('[role="dialog"]')) return;
+      else if (key === 'c' && canvasClipboard.current && !window.getSelection()?.toString()) { event.preventDefault(); handleCopy(); }
+      else if (key === 'v' && canvasClipboard.current) { event.preventDefault(); handlePaste(); }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -697,25 +734,45 @@ function AppContent() {
     saveTimer.current = null;
     undoStack.current = [];
     redoStack.current = [];
+    if (historyBurst.current) clearTimeout(historyBurst.current);
+    historyBurst.current = null;
     historyCurrent.current = snapshotProject();
+    setSourceJump(null);
+    setCanvasRevision(revision => revision + 1);
+  };
+
+  const selectWorkspace = (next: typeof workspace) => {
+    if (next === workspace || editorSwitchRequest) return;
+    if (workspace === 'multi' && multiConfigEdited &&
+        !window.confirm(uiText("当前模型配置尚未保存，离开后会丢失本页修改。继续吗？", "The current model configuration has not yet been saved, and changes to this page will be lost when you leave. Continue?"))) return;
+    setShow3D(false);
+    const target = workspace === 'multi' ? multiSelectedInstance : workspace === 'scene' ? sceneInstance : activeInstance;
+    const instance = instanceIds.includes(target) ? target : instanceIds[0];
+    if (next === 'editor') {
+      setEditorSwitchRequest(instance);
+      return;
+    }
+    if (next === 'scene') setSceneInstance(instance);
+    setWorkspace(next);
   };
 
   return (
     <div className="app">
       <Toolbar onShow3D={handleShow3D} sceneToolbarRef={setSceneToolbarHost} scenePx4StatusHost={scenePx4StatusHost}
         onShowLogCenter={() => setShowLogCenter(true)}
-        workspace={workspace} onSelectWorkspace={next => {
-          if (workspace === 'multi' && next !== 'multi' && multiConfigEdited &&
-              !window.confirm(uiText("当前模型配置尚未保存，离开后会丢失本页修改。继续吗？", "The current model configuration has not yet been saved, and changes to this page will be lost when you leave. Continue?"))) return;
-          setShow3D(false);
-          if (workspace === 'multi' && next === 'editor') setEditorSwitchRequest(multiSelectedInstance);
-          setWorkspace(next);
-        }}
+        workspace={workspace} onSelectWorkspace={selectWorkspace}
         fleetControls={{ connected, configuredCount: instanceIds.filter(id => !!instanceSlots[id]).length,
           runningCount: fleetState.running, pausedCount: fleetState.paused,
           busy: fleetBusy, error: fleetError, onCommand: action => void runFleetCommand(action) }}
         activeInstance={workspace === 'multi' ? multiSelectedInstance : activeInstance} instanceSlots={instanceSlots}
-        editorSwitchRequest={editorSwitchRequest} onEditorSwitchHandled={() => setEditorSwitchRequest(null)}
+        simConnected={connected}
+        instanceSnapshot={instanceSnapshot}
+        sceneInstance={sceneInstance} onSelectSceneInstance={setSceneInstance}
+        onSceneRuntimeChange={setSceneRuntime}
+        editorSwitchRequest={editorSwitchRequest} onEditorSwitchHandled={switched => {
+          setEditorSwitchRequest(null);
+          if (switched) setWorkspace('editor');
+        }}
         onSelectInstance={id => { setActiveInstance(id); setMultiSelectedInstance(id); }}
         onSelectMultiInstance={selectMultiInstanceFromToolbar}
         onAssignInstanceModel={(id, model) => {
@@ -730,8 +787,8 @@ function AppContent() {
           });
           setInstanceSlots(current => ({ ...current, [id]: model }));
         }}
-        initialOverrides={initialOverrides}
-        networkOverrides={networkOverrides}
+        initialOverrides={initialOverrides} onInitialOverridesChange={setInitialOverrides}
+        networkOverrides={networkOverrides} onNetworkOverridesChange={setNetworkOverrides}
         onLoadFleetGroup={(group: FleetModelGroup) => {
           if (workspace === 'multi' && multiConfigEdited &&
               !window.confirm(uiText("当前模型配置尚未保存，加载模型组会丢失本页修改。继续吗？", "The current model configuration has not been saved, and loading the model group will lose this page. Continue?"))) return false;
@@ -739,7 +796,6 @@ function AppContent() {
           const first = fleetSlotIds(next)[0] || '01';
           setInstanceSlots(fleetSlotIds(next).length ? next : defaultFleetSlots());
           if (!next[multiSelectedInstance] && !Object.prototype.hasOwnProperty.call(next, multiSelectedInstance)) setMultiSelectedInstance(first);
-          if (!next[activeInstance] && !Object.prototype.hasOwnProperty.call(next, activeInstance)) setActiveInstance(first);
           setInitialOverrides(group.initialOverrides);
           setNetworkOverrides(group.networkOverrides);
           return true;
@@ -761,10 +817,11 @@ function AppContent() {
       <div className="main-content">
         {(workspace === 'scene' || sceneOpened) && (
           <Suspense fallback={workspace === 'scene' ? <div style={{ padding: 24, paddingInlineStart: 'calc(var(--workspace-menu-size) + 8px)' }}>{uiText("加载飞行视景…", "Loading Flight Scene…")}</div> : null}>
-            <FlightScene active={workspace === 'scene'} slots={instanceSlots} initialSelected={multiSelectedInstance}
+            <FlightScene active={workspace === 'scene'} slots={instanceSlots} liveInstance={sceneInstance} onSelectLiveInstance={setSceneInstance}
+              runtimeStatus={isTauri ? sceneRuntime : undefined}
               toolbarHost={sceneToolbarHost} px4StatusRef={setScenePx4StatusHost} monitorKeys={monitorTarget ? monitorKeys : []}
               onMonitorTargetChange={setSceneMonitorTarget}
-              onClose={() => setWorkspace('editor')} />
+              onClose={() => selectWorkspace('editor')} />
           </Suspense>
         )}
         {workspace === 'scene' ? null : workspace === 'multi' ? (
@@ -784,20 +841,18 @@ function AppContent() {
                 return updated;
               });
               const first = fleetSlotIds(next)[0];
-              if (!Object.prototype.hasOwnProperty.call(next, activeInstance)) setActiveInstance(first);
               if (!Object.prototype.hasOwnProperty.call(next, multiSelectedInstance)) setMultiSelectedInstance(first);
               setInstanceSlots(next);
             }}
             initialOverrides={initialOverrides} onInitialOverridesChange={setInitialOverrides}
             networkOverrides={networkOverrides} onNetworkOverridesChange={setNetworkOverrides}
             onPendingChange={setMultiConfigEdited}
-            onOpenLogCenter={() => setShowLogCenter(true)} onOpenEditor={() => {
-              setEditorSwitchRequest(multiSelectedInstance);
-              setWorkspace('editor');
-            }} />
+            onOpenLogCenter={() => setShowLogCenter(true)}
+            onOpenEditor={() => setEditorSwitchRequest(request => request ?? multiSelectedInstance)} />
         ) : focusedModule ? (
           <ModuleExpressionCanvas
             key={focusedModule.id}
+            clipboard={canvasClipboard}
             embedded
             mode="signal"
             moduleDisabled={!!focusedModule.data.params.disabled}
@@ -865,7 +920,9 @@ function AppContent() {
           <>
             <Palette onDragStart={handleDragStart} collapsed={paletteCollapsed} onToggle={() => setPaletteCollapsed(value => !value)} width={paletteWidth}
               onResizeStart={e => { e.preventDefault(); paletteResize.current = { x: e.clientX, width: paletteWidth }; }} />
-            <Canvas dragType={dragType} onDragStart={handleDragStart} statusHost={canvasStatusHost} />
+            <ReactFlowProvider key={`${activeInstance}:${canvasRevision}`}>
+              <Canvas dragType={dragType} onDragStart={handleDragStart} statusHost={canvasStatusHost} clipboard={canvasClipboard} />
+            </ReactFlowProvider>
           </>
         )}
         <div className="right-workspace-dock">
@@ -899,6 +956,7 @@ function AppContent() {
         <div className="canvas-status-host" ref={setCanvasStatusHost} />
       </footer>}
       {monitorWindow && <ScopeWindow key={monitorWindow} />}
+      {clipboardError && <div className="monitor-connection-hint" role="status">{clipboardError}<button onClick={() => setClipboardError('')}>{uiText('关闭', 'Close')}</button></div>}
       {monitorError && <div className="monitor-connection-hint" style={{ bottom: 80 }}>{monitorError}<button onClick={() => useSignalMonitorStore.setState({ error: '' })}>{uiText("关闭", "Close")}</button></div>}
       {armedScope && <div className="monitor-connection-hint">{uiText("点击任意信号线，接入示波器通道", "Select a signal wire to add it to the scope. ")}<button onClick={() => useSignalMonitorStore.setState({ armedScope: null })}>{uiText("取消 / Esc", "Cancel / Esc")}</button></div>}
       {/* WebGL not available dialog */}

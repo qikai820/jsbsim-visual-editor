@@ -22,6 +22,8 @@ import { useSimSocket } from '../sim/useSimSocket';
 import { useFlowStore } from '../store/flowStore';
 import { validateXmlSource, showXmlDiagnostic } from '../utils/xmlDiagnostics';
 import { MAX_PERFORMANCE_PERIOD_SECONDS, readPerformancePeriod } from '../utils/performanceSettings';
+import { fleetInstanceStatus, type InstanceModel } from '../utils/fleetInstanceStatus';
+import type { EditorInstanceAction, EditorSimInstance } from '../sim/useEditorInstanceControl';
 
 import StatusHistoryChart, { type BoardHistory, type HistoryTab } from './StatusHistoryChart';
 import StatusPopover from './StatusPopover';
@@ -39,11 +41,33 @@ export interface FleetControls {
   onCommand: (action: 'start' | 'pause' | 'resume' | 'stop') => void;
 }
 
+export interface SceneRuntimeStatus {
+  id: string;
+  label: string;
+  active: boolean;
+  paused: boolean;
+  togglePause: (() => void) | null;
+}
+
 interface SimMenuProps {
   inFlightScene?: boolean;
   scenePx4StatusHost?: HTMLDivElement | null;
+  onSceneRuntimeChange?: (status: SceneRuntimeStatus | null) => void;
   fleetControls?: FleetControls;
   statusOnly?: boolean;
+  selectedInstance?: EditorSimInstance;
+  onOpenInstanceHil?: () => void;
+  instanceCommand?: { action?: EditorInstanceAction; error?: string };
+  onInstanceCommand?: (instance: EditorSimInstance, action: EditorInstanceAction, prepare?: () => Promise<void>) => Promise<boolean>;
+  checkingStartupInstance?: boolean;
+  startupInstanceSync?: {
+    simulator: InstanceModel;
+    desktop: EditorSimInstance & InstanceModel;
+    useSimulator: () => Promise<void>;
+    prepareDesktop: () => Promise<void>;
+    verifySimulator: () => Promise<void>;
+    confirmDesktop: () => void;
+  };
   loading?: boolean;
   onLog?: (message: string) => void;
   onOpenRemoteModel?: (model: string) => Promise<void>;
@@ -337,6 +361,9 @@ function splitCondition(condition: string): [string, string, string] {
 
 type Submenu = 'model' | 'script' | null;
 type SimPhase = 'idle' | 'starting' | 'running' | 'stopping' | 'restarting' | 'pausing' | 'paused' | 'resuming' | 'loading';
+const COMMAND_PHASE: Record<EditorInstanceAction, SimPhase> = {
+  start: 'starting', stop: 'stopping', pause: 'pausing', resume: 'resuming', restart: 'restarting',
+};
 type NetworkCounter = { at: number; rxBytes: number; txBytes: number };
 type NetworkRate = { rx: number; tx: number };
 type NetworkPort = 'eth0' | 'eth1';
@@ -356,9 +383,12 @@ function formatNetworkRate(bytesPerSecond: number): string {
   return `${(bytesPerSecond / 1024).toFixed(1)} KiB/s`;
 }
 
-export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, statusOnly = false, loading: parentLoading = false, onLog, fleetControls, onOpenRemoteModel, onSyncRemoteModel, selectedModelFromLibrary = '' }: SimMenuProps) {
+export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onSceneRuntimeChange, statusOnly = false, selectedInstance, onOpenInstanceHil, instanceCommand, onInstanceCommand, checkingStartupInstance, startupInstanceSync, loading: parentLoading = false, onLog, fleetControls, onOpenRemoteModel, onSyncRemoteModel, selectedModelFromLibrary = '' }: SimMenuProps) {
   const { isZh } = useLanguage();
   const tr = (zh: string, en: string) => isZh ? zh : en;
+  const scopedInstance = selectedInstance && selectedInstance.id !== '01' ? selectedInstance : undefined;
+  const usesInstanceFdm = !!scopedInstance;
+  const usesPrimaryRuntime = !statusOnly && !scopedInstance;
   const { telemetry } = useSimSocket();
   const savedTargetRef = useRef(readSavedSimulationTarget());
   const [open, setOpen] = useState(false);
@@ -369,6 +399,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
   const [builtinSession, setBuiltinSession] = useState(false);
   const builtinSelected = useRef(false), builtinCanvasLoaded = useRef(false);
   const [connected, setConnected] = useState(false);
+  const [statusReceived, setStatusReceived] = useState(false);
   const [cpuLoad, setCpuLoad] = useState<number | null>(null);
   const [cpuCores, setCpuCores] = useState<number[]>([]);
   const [flightController, setFlightController] = useState<FlightControllerStatus | null>(null);
@@ -409,13 +440,18 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
     });
   }, []);
   const [memory, setMemory] = useState<{ total: number; used: number; free: number; percent: number } | null>(null);
-  const [fdmRunMs, setFdmRunMs] = useState<number | null>(null);
+  const [primaryFdmRunMs, setPrimaryFdmRunMs] = useState<number | null>(null);
   const [fdmIsWindow, setFdmIsWindow] = useState(false);
   const [fdmDetails, setFdmDetails] = useState<FdmWindowStats | null>(null);
   const fdmSampleKeyRef = useRef<string | null>(null);
   const fdmSampleSourceRef = useRef<string | null>(null);
   const [simulationDt, setSimulationDt] = useState<number | null>(null);
   const [fdmHistory, setFdmHistory] = useState<{ at: number; value: number; peak: number; samples: number }[]>([]);
+  const appendFdmSample = useCallback((value: number, peak: number, samples: number) => {
+    const at = Date.now();
+    setFdmHistory(history => [...history, { at, value, peak, samples }]
+      .filter(sample => at - sample.at <= MAX_PERFORMANCE_PERIOD_SECONDS * 4 * 1000));
+  }, []);
   const performancePopupOpen = panel?.overview === true;
   const [hiddenPerformanceSeries, setHiddenPerformanceSeries] = useState<Record<string, boolean>>({});
   const togglePerformanceSeries = (series: string) => {
@@ -455,14 +491,14 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
   ])));
 
   useEffect(() => {
-    if (statusOnly || builtinSession) return;
+    if (!usesPrimaryRuntime || builtinSession) return;
     if (selectedTest || selectedModel || preparedTarget.script || preparedTarget.model) {
       saveSimulationTarget(
         selectedTest || preparedTarget.script,
         selectedModel || preparedTarget.model,
       );
     }
-  }, [statusOnly, builtinSession, selectedTest, selectedModel, preparedTarget]);
+  }, [usesPrimaryRuntime, builtinSession, selectedTest, selectedModel, preparedTarget]);
 
   useEffect(() => {
     const updatePeriod = () => setPerformancePeriod(readPerformancePeriod());
@@ -494,7 +530,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
   }, []);
 
   useEffect(() => {
-    if (statusOnly || builtinSession) return;
+    if (!usesPrimaryRuntime || builtinSession) return;
     const path = savedTargetRef.current.script;
     if (!path) return;
     let cancelled = false;
@@ -511,10 +547,10 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
     return () => { cancelled = true; };
     // Restore once at startup; parent log callback identity is not stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [builtinSession]);
+  }, [builtinSession, usesPrimaryRuntime]);
 
   useEffect(() => {
-    if (statusOnly) return;
+    if (!usesPrimaryRuntime) return;
     let disposed = false, polling = false;
     const detect = async () => {
       if (polling) return; polling = true;
@@ -546,7 +582,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
     return () => { disposed = true; clearInterval(timer); };
     // Bind only to the owning menu; toolbar callbacks change every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statusOnly]);
+  }, [usesPrimaryRuntime]);
 
   const loadLists = useCallback(async () => {
     try {
@@ -569,6 +605,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
       const status = await simGetStatus();
       if (!active()) return;
       setExternal(!!status.external);
+      setStatusReceived(true);
       setLocalRuntime(!!status.local);
       setConnected(!!status.connected);
       setCpuLoad(typeof status.cpu === 'number' ? status.cpu : null);
@@ -655,36 +692,34 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
       setMemory(validMemory);
       const bytes = mcap && Number.isSafeInteger(mcap.recordedBytes) && mcap.recordedBytes >= 0 ? mcap.recordedBytes : null;
       recordResources(fresh && validMemory ? validMemory.percent : null, bytes, fresh);
-      const window = status.fdmWindow;
-      const hasWindow = !!window && window.samples > 0 && Number.isFinite(window.averageMs) && Number.isFinite(window.maxMs);
-      const remoteFdmRunMs = hasWindow ? window!.averageMs
-        : typeof status.fdmRunMs === 'number' ? status.fdmRunMs : null;
-      const peak = hasWindow ? window!.maxMs : remoteFdmRunMs;
-      setFdmDetails(fresh && status.state === 'running' && hasWindow ? window! : null);
-      const sampleSource = `${status.model || ''}:${hasWindow ? 'window' : 'sample'}`;
-      if (!fresh || status.state !== 'running') {
-        fdmSampleKeyRef.current = null;
-        if (status.state !== 'running') fdmSampleSourceRef.current = null;
-      } else {
-        setFdmIsWindow(hasWindow);
-        if (sampleSource !== fdmSampleSourceRef.current) {
+      if (!usesInstanceFdm) {
+        const window = status.fdmWindow;
+        const validWindow = window && window.samples > 0 && Number.isFinite(window.averageMs) && Number.isFinite(window.maxMs)
+          ? window : null;
+        const value = validWindow?.averageMs ?? status.fdmRunMs;
+        const usableValue = typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+        setPrimaryFdmRunMs(fresh ? usableValue : null);
+        const running = status.state === 'running';
+        setFdmDetails(fresh && running ? validWindow : null);
+        if (!fresh || !running) {
           fdmSampleKeyRef.current = null;
-          setFdmHistory([]);
+          if (!running) fdmSampleSourceRef.current = null;
+        } else {
+          setFdmIsWindow(!!validWindow);
+          const sampleSource = `${status.model || ''}:${validWindow ? 'window' : 'sample'}`;
+          if (sampleSource !== fdmSampleSourceRef.current) {
+            fdmSampleSourceRef.current = sampleSource;
+            fdmSampleKeyRef.current = null;
+            setFdmHistory([]);
+          }
+          const sampleKey = validWindow?.sequence != null ? `${sampleSource}:${validWindow.sequence}` : null;
+          if (usableValue != null && !launchInProgressRef.current &&
+              (sampleKey === null || sampleKey !== fdmSampleKeyRef.current)) {
+            fdmSampleKeyRef.current = sampleKey;
+            appendFdmSample(usableValue, validWindow?.maxMs ?? usableValue, validWindow?.samples ?? 1);
+          }
         }
-        fdmSampleSourceRef.current = sampleSource;
       }
-      if (remoteFdmRunMs != null && Number.isFinite(remoteFdmRunMs) && remoteFdmRunMs >= 0) {
-        setFdmRunMs(remoteFdmRunMs);
-        const sampleKey = hasWindow && window!.sequence != null ? `${sampleSource}:${window!.sequence}` : null;
-        if (fresh && status.state === 'running' && !launchInProgressRef.current &&
-            (sampleKey === null || sampleKey !== fdmSampleKeyRef.current)) {
-          fdmSampleKeyRef.current = sampleKey;
-          const now = Date.now();
-          setFdmHistory(history => [...history, { at: now, value: remoteFdmRunMs, peak: peak ?? remoteFdmRunMs, samples: hasWindow ? window!.samples : 1 }]
-            .filter(sample => now - sample.at <= MAX_PERFORMANCE_PERIOD_SECONDS * 4 * 1000));
-        }
-      }
-      if (!fresh || remoteFdmRunMs == null || !Number.isFinite(remoteFdmRunMs) || remoteFdmRunMs < 0) setFdmRunMs(null);
       const remoteSimulationDt = Number(status.simulationDt);
       setSimulationDt(Number.isFinite(remoteSimulationDt) && remoteSimulationDt > 0
         ? remoteSimulationDt : null);
@@ -711,8 +746,8 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
         setRunning(status.running);
         setPaused(!!status.paused);
         setPhase(status.state === 'loading' ? 'loading' :
-          status.state === 'paused' ? 'paused' :
-          status.state === 'running' ? 'running' : 'idle');
+          status.paused || status.state === 'paused' ? 'paused' :
+          status.running || status.state === 'running' ? 'running' : 'idle');
       }
       if (!launchInProgressRef.current && remoteCrashed) {
         if (!crashReportedRef.current) {
@@ -732,7 +767,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
       setHealthFresh(false);
       recordResources(null, null, false);
       setMcapStatus(null);
-      setFdmRunMs(null);
+      setPrimaryFdmRunMs(null);
       setFlightController(previous => previous && !previous.status_stale ? {...previous, status_stale: true} : previous);
       mcapCounterRef.current = null;
       networkCounterRef.current = {};
@@ -740,7 +775,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
       setNetworkRates({});
       recordTemperatures({ cpuC: null, ssdC: null });
     }
-  }, [appendLog, recordTemperatures, recordResources]);
+  }, [appendLog, recordTemperatures, recordResources, usesInstanceFdm, appendFdmSample]);
 
   // Refresh the remote lists only when the menu is opened.
   useEffect(() => {
@@ -811,35 +846,53 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
     return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
 
-  const runBusy = parentLoading || loading ||
-    (external && connected && remoteState === 'loading');
+  const startupDialog = useRef<HTMLDialogElement>(null);
+  const startupActionInFlight = useRef(false);
+  const [startupChoice, setStartupChoice] = useState<'simulator' | 'desktop' | null>(null);
+  const [startupDeferred, setStartupDeferred] = useState(false);
+  const [startupError, setStartupError] = useState('');
+  const showStartupDialog = !!startupInstanceSync && !startupDeferred && startupChoice !== 'desktop';
+  useEffect(() => {
+    if (showStartupDialog) startupDialog.current?.showModal();
+  }, [showStartupDialog]);
+  const startupBlocked = checkingStartupInstance || !!startupInstanceSync;
+  const runBusy = parentLoading || loading || !!instanceCommand?.action || !!startupChoice ||
+    (!scopedInstance && external && connected && remoteState === 'loading');
   const phaseText: Record<SimPhase, string> = {
     idle: uiText("已停止", "Stopped"), starting: uiText("正在启动", "Starting"), running: uiText("运行中", "Running"), stopping: uiText("正在停止", "Stopping"),
     restarting: uiText("正在重新运行", "Restarting"), pausing: uiText("正在暂停", "Pausing"), paused: uiText("已暂停", "Paused"), resuming: uiText("正在继续", "Resuming"), loading: uiText("正在加载模型", "Loading Model"),
   };
-  // Prefer the user's current selection. The bridge status can still report
-  // the previously running aircraft while a new script/model is selected.
-  const activeName = selectedTest || selectedModel || preparedTarget.script ||
-    preparedTarget.model || currentScript || currentModel || '';
+  const savedScript = selectedTest || preparedTarget.script || undefined;
+  const scriptModel = scriptEditor.aircraft.trim() || preparedTarget.model || selectedModel;
+  const boundTarget = selectedInstance && !(inFlightScene && selectedInstance.id === '01' && !selectedInstance.model);
+  const launchModel = (boundTarget ? selectedInstance.model : selectedModel || preparedTarget.model) || undefined;
+  const launchScript = usesPrimaryRuntime && (!boundTarget || (launchModel && scriptModel === launchModel))
+    ? savedScript : undefined;
+  const instanceLaunchTarget = scopedInstance ??
+    (external && selectedInstance?.id === '01' && selectedInstance.network && !launchScript &&
+      launchModel !== 'F450_PX4' ? selectedInstance : undefined);
+  const visibleModel = boundTarget ? selectedInstance.model || '' : selectedModel;
+  const activeName = launchScript || launchModel || (!scopedInstance && (currentScript || currentModel)) || '';
   const displayName = activeName.split('/').pop()?.replace(/\.xml$/i, '') || '';
   const scriptStart = Number.parseFloat(scriptEditor.start);
   const scriptEnd = Number.parseFloat(scriptEditor.end);
   const totalSimulationTime = Number.isFinite(scriptStart) && Number.isFinite(scriptEnd) && scriptEnd >= scriptStart
     ? scriptEnd - scriptStart
     : null;
-  const elapsedSimulationTime = typeof telemetry?.t === 'number' && Number.isFinite(telemetry.t)
-    ? Math.max(0, telemetry.t - (Number.isFinite(scriptStart) ? scriptStart : 0))
+  const simulationTime = scopedInstance ? scopedInstance.snapshot?.timestamp : telemetry?.t;
+  const elapsedSimulationTime = typeof simulationTime === 'number' && Number.isFinite(simulationTime)
+    ? Math.max(0, simulationTime - (!scopedInstance && Number.isFinite(scriptStart) ? scriptStart : 0))
     : null;
 
-  const handleRunSelected = useCallback(async () => {
-    const script = selectedTest || preparedTarget.script || undefined;
-    const model = !script ? (selectedModel || preparedTarget.model || undefined) : undefined;
-    const modelToSync = selectedModel || preparedTarget.model || undefined;
+  const handleRunSelected = useCallback(async (startup?: { model: string; verifySimulator: () => Promise<void> }) => {
+    const modelToSync = startup?.model || launchModel;
+    const script = startup ? (scriptModel === startup.model ? savedScript : undefined) : launchScript;
+    const model = !script ? modelToSync : undefined;
     if (!script && !model) return;
     launchInProgressRef.current = true;
     setLoading(true);
     setPhase('starting');
-    appendLog(uiText("启动请求: {0}", "Request for commencement: {0}", selectedModel || selectedTest || uiText("当前选择", "Current Selection")));
+    appendLog(uiText("启动请求: {0}", "Request for commencement: {0}", script || model || uiText("当前选择", "Current Selection")));
     setError('');
     try {
       if (script && modelToSync && scriptEditor.aircraft.trim() && scriptEditor.aircraft.trim() !== modelToSync) {
@@ -855,13 +908,14 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
           if (synced) appendLog(uiText("检测到本地修改，已同步模型到 NuttX: {0}", "Local changes detected, synchronized model to NuttX: {0}", modelToSync));
           else appendLog(uiText("未上传本地修改，直接运行 NuttX 现有模型: {0}", "Do not upload local changes, run the NuttX current model: {0}", modelToSync));
         } catch (syncErr: any) {
-          if (!confirmRunExistingModel(modelToSync, syncErr, 'start')) {
+          if (startup || !confirmRunExistingModel(modelToSync, syncErr, 'start')) {
             appendLog(uiText("模型同步失败，未启动 {0}: {1}", "Model sync failed, not started {0}: {1}", modelToSync, syncErr?.message || syncErr));
             throw syncErr;
           }
           appendLog(uiText("模型未同步，按用户选择启动仿真机现有模型: {0}", "Models are not synchronized, starting the existing model of the simulator by user selection: {0}", modelToSync));
         }
       }
+      await startup?.verifySimulator();
       localLifecycleControlUntilRef.current = Date.now() + 35000;
       const res = await simStart({ script, model: script ? modelToSync : model });
       setPreparedTarget({ script: script || '', model: modelToSync || '' });
@@ -879,11 +933,42 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
       setPhase('idle');
       setOpen(true);
       setSubmenu(null);
+      if (startup) throw err;
       if (/xml|:\d+:\d+:/i.test(message)) showXmlDiagnostic(message, uiText("仿真机加载诊断", "Simulator Load Diagnosis"));
+    } finally {
+      launchInProgressRef.current = false;
+      setLoading(false);
     }
-    launchInProgressRef.current = false;
-    setLoading(false);
-  }, [selectedTest, selectedModel, preparedTarget, scriptEditor.aircraft, onSyncRemoteModel]);
+  }, [launchScript, launchModel, scriptModel, savedScript, scriptEditor.aircraft, onSyncRemoteModel, appendLog]);
+
+  async function synchronizeStartupInstance(choice: 'simulator' | 'desktop') {
+    if (!startupInstanceSync || startupActionInFlight.current || runBusy) return;
+    const { desktop, useSimulator, prepareDesktop, verifySimulator, confirmDesktop } = startupInstanceSync;
+    startupActionInFlight.current = true;
+    setStartupChoice(choice);
+    setStartupError('');
+    try {
+      if (choice === 'simulator') {
+        await useSimulator();
+      } else {
+        if (!desktop.model || !onSyncRemoteModel) return;
+        await prepareDesktop();
+        const launchesScript = scriptModel === desktop.model && !!savedScript;
+        if (desktop.id === '01' && (!external || !desktop.network || launchesScript || desktop.model === 'F450_PX4')) {
+          await handleRunSelected({ model: desktop.model, verifySimulator });
+        } else if (!await onInstanceCommand?.(desktop, 'start', async () => {
+          await onSyncRemoteModel(desktop.model);
+          await verifySimulator();
+        })) return;
+        confirmDesktop();
+      }
+    } catch (reason) {
+      setStartupError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      startupActionInFlight.current = false;
+      setStartupChoice(null);
+    }
+  }
 
   const handleRunScript = useCallback(async (path: string) => {
     setSubmenu(null);
@@ -966,7 +1051,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
   }, [appendLog, loadLists]);
 
   useEffect(() => {
-    if (statusOnly) return;
+    if (!usesPrimaryRuntime) return;
     const selectScript = (event: Event) => {
       const detail = (event as CustomEvent<{ path?: string; openEditor?: boolean }>).detail;
       const path = String(typeof detail === 'string' ? detail : detail?.path || '').trim();
@@ -978,7 +1063,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
     };
     window.addEventListener('jsbsim-library-script-selected', selectScript);
     return () => window.removeEventListener('jsbsim-library-script-selected', selectScript);
-  }, [handleRunScript, statusOnly]);
+  }, [handleRunScript, usesPrimaryRuntime]);
 
   const handleSelectModel = useCallback(async (path: string) => {
     setSubmenu(null);
@@ -991,7 +1076,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
       // the previous script mini-flow floating over the canvas.
       setScriptEditor({ name: '', aircraft: '', initialize: '', start: '', end: '', dt: '', events: [] });
       setScriptEditorExpanded(false);
-      if (running) {
+      if (usesPrimaryRuntime && running) {
         appendLog(uiText("切换模型，先停止当前仿真", "Switch the model, stop current simulations first"));
         setPhase('stopping');
         await simStop();
@@ -1001,12 +1086,14 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
         setCurrentModel(null);
         setPhase('loading');
       }
-      setSelectedModel(path);
-      setSelectedTest('');
-      setPreparedTarget({ script: '', model: path });
-      saveSimulationTarget('', path);
       if (!onOpenRemoteModel) throw new Error(uiText("编辑器模型加载接口不可用", "Editor Model Loading Interface Not Available"));
       await onOpenRemoteModel(path);
+      if (usesPrimaryRuntime) {
+        setSelectedModel(path);
+        setSelectedTest('');
+        setPreparedTarget({ script: '', model: path });
+        saveSimulationTarget('', path);
+      }
       appendLog(uiText("已选择仿真模型: {0}", "Selected simulation model: {0}", path));
       setPhase('idle');
     } catch (err: any) {
@@ -1017,7 +1104,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
       setPhase('idle');
     }
     setLoading(false);
-  }, [onOpenRemoteModel, running, paused, appendLog]);
+  }, [onOpenRemoteModel, running, usesPrimaryRuntime, appendLog]);
 
   const handleStop = useCallback(async () => {
     setLoading(true);
@@ -1137,8 +1224,10 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
     return () => window.clearTimeout(id);
   }, [submenu, selectedTest, selectedModel]);
 
-  const statusText = external
-    ? (!connected ? uiText("等待连接", "Waiting for connection") : remoteState === 'waiting' ? uiText("已连接 · 等待开始", "Connected · Ready to start") : phaseText[phase])
+  const primaryStatusText = external
+    ? (!connected ? uiText("等待连接", "Waiting for connection")
+      : remoteState === 'waiting' ? uiText("已连接 · 等待开始", "Connected · Ready to start")
+      : remoteState === 'crashed' ? uiText(...UNEXPECTED_EXIT) : phaseText[phase])
     : phaseText[phase];
   /* Reload creates a new bridge/UDP task.  It can legitimately take longer
    * than the two-second packet timeout, so distinguish that expected gap from
@@ -1149,15 +1238,57 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
     (awaitingReloadTelemetry ? 'syncing' : 'offline');
   const connectionLabel = connected ? uiText("已连接", "Connected") :
     (awaitingReloadTelemetry ? uiText("重载中", "Reloading") : uiText("等待连接", "Waiting for connection"));
-  const connectionDescription = tr(`仿真机${connected ? '在线' : connectionLabel}，仿真目标 ${activeName || '未选择'}`,
+  const instanceSnapshot = scopedInstance?.snapshot ?? null;
+  const instanceStatus = scopedInstance ? fleetInstanceStatus(instanceSnapshot, connected) : null;
+  const instanceFdmSample = instanceSnapshot?.fdm_run_ms;
+  const instanceFdmRunMs = instanceStatus?.fresh && instanceSnapshot?.state === 'running' &&
+    typeof instanceFdmSample === 'number' && Number.isFinite(instanceFdmSample) && instanceFdmSample >= 0
+    ? instanceFdmSample : null;
+  const fdmRunMs = usesInstanceFdm ? instanceFdmRunMs : primaryFdmRunMs;
+  const instanceFdmSource = instanceSnapshot
+    ? `${instanceSnapshot.instance_id}:${instanceSnapshot.model ?? ''}:${instanceSnapshot.tree_generation ?? ''}` : null;
+  const instanceFdmTime = instanceSnapshot?.timestamp;
+  useEffect(() => {
+    if (!instanceFdmSource) return;
+    if (instanceFdmSource !== fdmSampleSourceRef.current) {
+      fdmSampleSourceRef.current = instanceFdmSource;
+      fdmSampleKeyRef.current = null;
+      setFdmHistory([]);
+    }
+    if (instanceFdmRunMs == null || instanceFdmTime == null) return;
+    const sampleKey = String(instanceFdmTime);
+    if (sampleKey !== fdmSampleKeyRef.current) {
+      fdmSampleKeyRef.current = sampleKey;
+      appendFdmSample(instanceFdmRunMs, instanceFdmRunMs, 1);
+    }
+  }, [instanceFdmSource, instanceFdmTime, instanceFdmRunMs, appendFdmSample]);
+  const isPaused = scopedInstance ? instanceSnapshot?.state === 'paused' : paused;
+  const isRunning = scopedInstance ? instanceSnapshot?.state === 'running' || isPaused : running;
+  const displayPhase = instanceCommand?.action ? COMMAND_PHASE[instanceCommand.action]
+    : scopedInstance ? (loading ? 'loading' : isPaused ? 'paused' : isRunning ? 'running' : 'idle') : phase;
+  const statusText = instanceCommand?.action ? phaseText[displayPhase] : instanceStatus?.name ?? primaryStatusText;
+  const statusTarget = instanceStatus?.fresh && instanceSnapshot?.model || activeName;
+  const instanceCanControl = !instanceLaunchTarget || (external && connected);
+  const canUseInstanceState = !scopedInstance || !instanceSnapshot || !!instanceStatus?.fresh;
+  const stopWithStaleState = isRunning && !canUseInstanceState;
+  const canTogglePause = isRunning && (!isPaused || !startupBlocked) && !runBusy && instanceCanControl && canUseInstanceState && (!external || connected);
+  // The board can accept START even when an idle slot has no current telemetry.
+  const waitingForConnection = !instanceCanControl && (isRunning || !!launchModel);
+  const awaitingInstanceSync = startupBlocked && (!isRunning || (isPaused && !stopWithStaleState));
+  const primaryActionDisabled = runBusy || waitingForConnection || awaitingInstanceSync;
+  const connectionDescription = selectedInstance
+    ? uiText('实例 {0} · {1}，仿真目标 {2}', 'Instance {0} · {1}. Target {2}',
+        selectedInstance.id, statusText, statusTarget || uiText('未选择', 'unselected'))
+    : tr(`仿真机${connected ? '在线' : connectionLabel}，仿真目标 ${activeName || '未选择'}`,
     `Simulator ${connected ? 'online' : awaitingReloadTelemetry ? 'reloading' : 'waiting for connection'}. Target ${activeName || 'unselected'}`);
   // On an external NuttX target this is a simulator/system status bar rather
   // than a model-only indicator.  Keep connection, CPU, RAM and the latest FDM
   // timing visible while the model is stopped so board health remains
   // observable between runs and reloads.
   const showRuntimeStatus = external || running || phase !== 'idle';
-  const showBoardStatus = statusOnly || inFlightScene || (showRuntimeStatus && external);
-  const fdmLoading = external && (launchInProgressRef.current || remoteState === 'loading');
+  const showBoardStatus = !!selectedInstance || statusOnly || inFlightScene || (showRuntimeStatus && external);
+  const fdmLoading = usesInstanceFdm ? instanceCommand?.action === 'start' || instanceCommand?.action === 'restart'
+    : external && (launchInProgressRef.current || remoteState === 'loading');
   const chartNow = Date.now();
   const fdmVisibleHistory = performancePopupOpen ? fdmHistory.filter(sample => chartNow - sample.at <= fdmWindow * 1000) : [];
   const cpuVisibleHistory = performancePopupOpen ? cpuHistory.filter(sample => chartNow - sample.at <= fdmWindow * 1000) : [];
@@ -1233,14 +1364,62 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
     return path;
   };
 
+  const runInstanceAction = (action: EditorInstanceAction) => {
+    if (!instanceLaunchTarget || runBusy || !instanceCanControl) return;
+    const model = instanceLaunchTarget.model;
+    const prepare = model && onSyncRemoteModel && (action === 'start' || action === 'restart')
+      ? async () => {
+          try { await onSyncRemoteModel(model); }
+          catch (error) {
+            if (!confirmRunExistingModel(model, error, action)) throw error;
+          }
+        }
+      : undefined;
+    void onInstanceCommand?.(instanceLaunchTarget, action, prepare);
+  };
+
+  const togglePause = () => {
+    if (!canTogglePause) return;
+    if (scopedInstance) runInstanceAction(isPaused ? 'resume' : 'pause');
+    else void handlePauseToggle();
+  };
+  const scenePause = useRef(togglePause);
+  useEffect(() => { scenePause.current = togglePause; });
+  const toggleScenePause = useCallback(() => scenePause.current(), []);
+  const sceneRuntimeId = inFlightScene ? selectedInstance?.id : undefined;
+  const sceneStatusLabel = statusReceived ? statusText : uiText('等待状态', 'Awaiting status');
+  const sceneStatusActive = statusReceived && isRunning && canUseInstanceState && (!external || connected);
+  useEffect(() => {
+    if (!sceneRuntimeId || !onSceneRuntimeChange) return;
+    return () => onSceneRuntimeChange(null);
+  }, [sceneRuntimeId, onSceneRuntimeChange]);
+  useEffect(() => {
+    if (!sceneRuntimeId) return;
+    onSceneRuntimeChange?.({ id: sceneRuntimeId, label: sceneStatusLabel, active: sceneStatusActive,
+      paused: isPaused, togglePause: canTogglePause ? toggleScenePause : null });
+  }, [sceneRuntimeId, onSceneRuntimeChange, sceneStatusLabel, sceneStatusActive, isPaused, canTogglePause, toggleScenePause]);
+
+  useEffect(() => {
+    if (instanceCommand?.error) setOpen(true);
+  }, [instanceCommand?.error]);
+
   const handlePrimaryAction = () => {
+    if (primaryActionDisabled) return;
+    if (scopedInstance) {
+      if (isRunning) runInstanceAction(isPaused && !stopWithStaleState ? 'resume' : 'stop');
+      else if (launchModel) runInstanceAction('start');
+      else setOpen(true);
+      return;
+    }
     if (running) {
       if (paused) {
         void handlePauseToggle();
       } else {
         void handleStop();
       }
-    } else if (selectedTest || selectedModel || preparedTarget.script || preparedTarget.model) {
+    } else if (instanceLaunchTarget) {
+      runInstanceAction('start');
+    } else if (launchScript || launchModel) {
       void handleRunSelected();
     } else {
       setOpen(true);
@@ -1265,7 +1444,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
   const cpuPeak = healthFresh && cpuCores.length > 0 ? Math.max(...cpuCores) : null;
   const cpuSummary = cpuPeak == null ? '--' : `${cpuPeak.toFixed(1)}%`;
   const memorySummary = healthFresh && memory ? `${memory.percent.toFixed(1)}%` : '--';
-  const fdmSummary = fdmLoading ? '…' : !healthFresh || fdmRunMs == null ? '--' : `${fdmRunMs.toFixed(3)} ms`;
+  const fdmSummary = fdmLoading ? '…' : fdmRunMs == null ? '--' : `${fdmRunMs.toFixed(3)} ms`;
   const unavailable = tr('不可用', 'Unavailable');
   const cpuTemperature = healthFresh && temperatures.cpuC != null ? `${temperatures.cpuC.toFixed(1)}°C` : unavailable;
   const ssdTemperature = healthFresh && temperatures.ssdC != null ? `${temperatures.ssdC.toFixed(1)}°C` : unavailable;
@@ -1422,20 +1601,54 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
 
   return (
     <div className="sim-menu-wrap" ref={wrapRef}>
+      {startupInstanceSync && startupDeferred && <button type="button" className="instance-sync-trigger" onClick={() => setStartupDeferred(false)}>
+        {uiText('同步实例', 'Sync Instances')}
+      </button>}
+      {showStartupDialog && startupInstanceSync && <dialog ref={startupDialog} className="model-discard-dialog instance-sync-dialog"
+        aria-labelledby="instance-sync-title" onCancel={event => {
+          event.preventDefault();
+          if (!startupChoice) setStartupDeferred(true);
+        }}>
+        <header><h2 id="instance-sync-title">{uiText('上位机与仿真机实例不一致', 'Desktop and simulator instances differ')}</h2></header>
+        <div className="model-discard-body">
+          <dl>
+            <dt>{uiText('上位机画布', 'Desktop Canvas')}</dt>
+            <dd>{uiText('实例 {0}', 'Instance {0}', startupInstanceSync.desktop.id)} · <b>{startupInstanceSync.desktop.model || uiText('未选择模型', 'No model selected')}</b></dd>
+            <dt>{uiText('仿真机', 'Simulator')}</dt>
+            <dd>{uiText('实例 {0}', 'Instance {0}', startupInstanceSync.simulator.id)} · <b>{startupInstanceSync.simulator.model}</b></dd>
+          </dl>
+          <p>{uiText('以仿真机为准会切换画布。以上位机为准会同步模型并运行所选实例。', 'Use the simulator to switch the canvas. Use the desktop to sync its model and run the selected instance.')}</p>
+          {(startupError || instanceCommand?.error) && <p className="model-discard-error" role="alert">{startupError || instanceCommand?.error}</p>}
+        </div>
+        <footer>
+          <button type="button" disabled={!!startupChoice} onClick={() => setStartupDeferred(true)}>{uiText('稍后处理', 'Decide Later')}</button>
+          <button type="button" disabled={runBusy} onClick={() => void synchronizeStartupInstance('simulator')}>
+            {startupChoice === 'simulator' ? uiText('正在加载画布…', 'Loading Canvas…') : uiText('以仿真机为准', 'Use Simulator Instance')}
+          </button>
+          <button type="button" disabled={runBusy || !startupInstanceSync.desktop.model} onClick={() => void synchronizeStartupInstance('desktop')}>
+            {uiText('以上位机为准并运行', 'Use Desktop Instance and Run')}
+          </button>
+        </footer>
+      </dialog>}
       {inFlightScene && scenePx4StatusHost && createPortal(<ScenePx4Status controller={flightController} />, scenePx4StatusHost)}
-      {!statusOnly && <div className={`sim-split-trigger ${running ? 'active' : ''}`} role="group"
-        aria-label={tr('主实例 01 仿真控制', 'Simulation Controls for Instance 01')}>
+      {!statusOnly && <div className={`sim-split-trigger ${isRunning && canUseInstanceState ? 'active' : ''}`} role="group"
+        aria-label={selectedInstance ? uiText('实例 {0} 仿真控制', 'Simulation Controls for Instance {0}', selectedInstance.id)
+          : tr('主实例 01 仿真控制', 'Simulation Controls for Instance 01')}>
         <button
           className="sim-primary-action"
           onClick={handlePrimaryAction}
-          disabled={runBusy}
-          title={(inFlightScene ? tr('主实例 01 · ', 'Instance 01 · ') : '') + (running
-            ? (paused ? tr('继续当前仿真', 'Resume Simulation') : tr('停止当前仿真', 'Stop Simulation'))
-            : (selectedTest || selectedModel || preparedTarget.script || preparedTarget.model ? tr('启动当前选择', 'Start Selected Target') : tr('选择脚本或模型', 'Select a Script or Model')))}
+          disabled={primaryActionDisabled}
+          title={(inFlightScene ? uiText('实例 {0} · ', 'Instance {0} · ', selectedInstance?.id ?? '01') : '') + (awaitingInstanceSync
+            ? checkingStartupInstance ? tr('正在核对仿真实例', 'Checking simulator instances') : tr('请先同步实例', 'Sync instances first') : waitingForConnection
+            ? tr('等待仿真机连接', 'Waiting for simulator connection') : stopWithStaleState
+            ? tr('实例遥测未更新，发送停止请求', 'Instance telemetry is stale. Send a stop request.') : isRunning
+            ? (isPaused ? tr('继续当前仿真', 'Resume Simulation') : tr('停止当前仿真', 'Stop Simulation'))
+            : (launchScript || launchModel ? tr('启动当前选择', 'Start Selected Target') : tr('选择脚本或模型', 'Select a Script or Model')))}
         >
-          {phase === 'starting' || phase === 'loading' ? tr('⏳ 加载中', '⏳ Loading') :
-           phase === 'stopping' ? tr('⏳ 停止中', '⏳ Stopping') :
-           running ? (paused ? tr('▶ 继续', '▶ Resume') : tr('⏹ 停止', '⏹ Stop')) : tr('▶ 开始', '▶ Start')}
+          {startupChoice === 'desktop' ? tr('⏳ 同步中', '⏳ Syncing') :
+           displayPhase === 'starting' || displayPhase === 'loading' ? tr('⏳ 加载中', '⏳ Loading') :
+           displayPhase === 'stopping' ? tr('⏳ 停止中', '⏳ Stopping') : stopWithStaleState ? tr('发送停止', 'Send Stop') :
+           isRunning ? (isPaused ? tr('▶ 继续', '▶ Resume') : tr('⏹ 停止', '⏹ Stop')) : tr('▶ 开始', '▶ Start')}
         </button>
         <button
           className="sim-dropdown-toggle"
@@ -1496,7 +1709,8 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
         label={performancePopupOpen ? uiText("性能总览", "Performance Overview") : panel.tab ? uiText("状态曲线", "Status Curve") : {board:'仿真机状态',performance:'性能监控',link:'飞控详细状态',log:'MCAP 日志状态'}[panel.source]}
         onClose={() => setPanel(null)} onEscape={performancePopupOpen ? () => setPanel({...panel, overview:false}) : panel.tab ? returnToStatus : closeStatus}>
         {performancePopupOpen ? overview : panel.tab ? <StatusHistoryChart tab={panel.tab} onTab={tab => setPanel({...panel,tab})}
-          onBack={returnToStatus} onOverview={() => setPanel({...panel, overview: true})} now={chartNow} fresh={healthFresh}
+          onBack={returnToStatus} onOverview={() => setPanel({...panel, overview: true})} now={chartNow}
+          fresh={usesInstanceFdm && panel.tab === 'fdm' ? instanceFdmRunMs != null : healthFresh}
           windowStats={fdmIsWindow} history={{fdm:fdmHistory,cpu:cpuHistory,temperature:temperatureHistory,network:networkHistory,resources:resourceHistory}}/>
         : panel.source === 'link' ? (
             <div id="sim-flight-controller-popover" className="sim-flight-controller-popover" role="region" aria-label={uiText("飞控详细状态", "Flying Detail Status")}>
@@ -1559,7 +1773,16 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
             </div>
         ) : <>
           <header className="status-heading"><strong>{panel.source === 'board' ? uiText("仿真机状态", "Simulator State") : uiText("性能监控", "Performance monitoring")}</strong><small>{healthFresh ? uiText("实时遥测", "Real-time telemetry") : uiText("等待更新", "Waiting for update")}</small></header>
-          {panel.source === 'board' && <dl className="status-fields"><dt>{uiText("仿真目标", "Simulate Target")}</dt><dd>{activeName || uiText("未选择", "None selected")}</dd><dt>{uiText("仿真机", "Simulator")}</dt><dd>{connectionLabel}</dd></dl>}
+          {panel.source === 'board' && <dl className="status-fields">
+            {selectedInstance && <>
+              <dt>{uiText("实例 {0}", "Instance {0}", selectedInstance.id)}</dt><dd>{statusText}</dd>
+              {instanceStatus?.fresh && instanceSnapshot?.state === 'fault' && instanceSnapshot.error && <>
+                <dt>{uiText("故障信息", "Fault details")}</dt><dd>{instanceSnapshot.error}</dd>
+              </>}
+            </>}
+            <dt>{uiText("仿真目标", "Simulate Target")}</dt><dd>{statusTarget || uiText("未选择", "None selected")}</dd>
+            <dt>{uiText("仿真机", "Simulator")}</dt><dd>{connectionLabel}</dd>
+          </dl>}
           <div className="status-fdm"><span>{uiText("FDM 耗时", "FDM time-consuming")}</span><b>{fdmSummary}</b></div>
           <div className="status-meter"><span>{uiText("CPU 最高核心", "CPU Top Core")}</span><b>{cpuSummary}</b><meter min="0" max="100" value={cpuPeak ?? 0} hidden={cpuPeak == null}/></div>
           <div className="status-meter"><span>{uiText("内存占用", "Memory Occupancy")}</span><b>{memorySummary}</b><meter min="0" max="100" value={memory?.percent ?? 0} hidden={!healthFresh || !memory}/></div>
@@ -1571,20 +1794,20 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
       {!statusOnly && open && (
         <div className="sim-dropdown">
           <div className="sim-dropdown-header">
-            <span className={`sim-status-dot ${phase === 'paused' ? 'paused' : phase === 'idle' ? 'stopped' : 'running'}`} />
+            <span className={`sim-status-dot ${displayPhase === 'paused' ? 'paused' : displayPhase === 'idle' ? 'stopped' : 'running'}`} />
             <div className="sim-status-info">
               <span className="sim-status-text">{statusText}</span>
               {displayName && <span className="sim-status-target" title={activeName}>{displayName}</span>}
-              {phase !== 'idle' && (
+              {displayPhase !== 'idle' && (
                 <span className="sim-status-target sim-runtime-time">{uiText("⏱ 已运行 ", "Elapsed ")}{elapsedSimulationTime == null ? '--' : `${elapsedSimulationTime.toFixed(1)} s`}
                   {uiText(" / 总计 ", " Total ")}
-                  {totalSimulationTime == null ? uiText("未设置", "Not set") : `${totalSimulationTime.toFixed(1)} s`}
+                  {scopedInstance || totalSimulationTime == null ? uiText("未设置", "Not set") : `${totalSimulationTime.toFixed(1)} s`}
                 </span>
               )}
               {external && cpuLoad !== null && (
                 <span className="sim-status-target">
                   CPU {cpuLoad.toFixed(1)}%
-                  {simulationDt != null && uiText(" · 步长 {0} s · {1} Hz", " · Time step {0} s · {1} Hz", simulationDt.toFixed(4), (1 / simulationDt).toFixed(0))}
+                  {!scopedInstance && simulationDt != null && uiText(" · 步长 {0} s · {1} Hz", " · Time step {0} s · {1} Hz", simulationDt.toFixed(4), (1 / simulationDt).toFixed(0))}
                 </span>
               )}
             </div>
@@ -1598,15 +1821,22 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
 
           <div className="sim-menu-list">
             <div className="sim-menu-section-title">{uiText("🎮 仿真", "♪ The simulations ♪")}</div>
-            {running && (
+            {isRunning && (
               <>
-                <button className="sim-menu-item" onClick={handleRestart} disabled={runBusy || (external ? !connected : !running)}>
-                  {phase === 'restarting' ? uiText("⏳ 重新运行中…", "⏳ Restarting…") : uiText("🔄 重新运行", "Rerun")}
+                <button className="sim-menu-item" onClick={() => instanceLaunchTarget ? runInstanceAction('restart') : void handleRestart()}
+                  disabled={startupBlocked || runBusy || (instanceLaunchTarget ? !instanceCanControl || !canUseInstanceState || !launchModel : external && !connected)}>
+                  {displayPhase === 'restarting' ? uiText("⏳ 重新运行中…", "⏳ Restarting…") : uiText("🔄 重新运行", "Rerun")}
                 </button>
-                <button className="sim-menu-item" onClick={handlePauseToggle} disabled={runBusy}>
-                  {phase === 'pausing' ? uiText("⏳ 暂停中…", "⏳ Pausing…") : phase === 'resuming' ? uiText("⏳ 继续中…", "⏳ Resuming…") : paused ? uiText("▶ 继续", "▶ Resume") : uiText("⏸ 暂停", "⏸ Pause")}
+                <button className="sim-menu-item" onClick={togglePause} disabled={!canTogglePause}>
+                  {displayPhase === 'pausing' ? uiText("⏳ 暂停中…", "⏳ Pausing…") : displayPhase === 'resuming' ? uiText("⏳ 继续中…", "⏳ Resuming…") : isPaused ? uiText("▶ 继续", "▶ Resume") : uiText("⏸ 暂停", "⏸ Pause")}
                 </button>
               </>
+            )}
+            {selectedInstance?.model && onOpenInstanceHil && (
+              <button type="button" className="sim-menu-item" disabled={runBusy}
+                onClick={() => { setOpen(false); onOpenInstanceHil(); }}>
+                {uiText('实例 {0} HIL 端口', 'Instance {0} HIL ports', selectedInstance.id)}
+              </button>
             )}
 
             <div className="sim-menu-divider" />
@@ -1614,8 +1844,10 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
             <div className="sim-submenu">
               <button
                 className={`sim-menu-item sim-menu-parent ${submenu === 'script' ? 'open' : ''}`}
+                disabled={!!scopedInstance}
+                title={scopedInstance ? uiText('脚本运行由主实例 01 支持', 'Scripts run on instance 01') : undefined}
                 onClick={() => toggleSubmenu('script')}
-              >{uiText("📋 脚本选择", "Script Selection ")}{selectedTest && ` · ${selectedTest.split('/').pop()?.replace(/\.xml$/i, '')}`} <span className="sim-caret">▸</span>
+              >{uiText("📋 脚本选择", "Script Selection ")}{launchScript && ` · ${launchScript.split('/').pop()?.replace(/\.xml$/i, '')}`} <span className="sim-caret">▸</span>
               </button>
               {submenu === 'script' && (
                 <div className="sim-submenu-list">
@@ -1646,7 +1878,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
               <button
                 className={`sim-menu-item sim-menu-parent ${submenu === 'model' ? 'open' : ''}`}
                 onClick={() => toggleSubmenu('model')}
-              >{uiText("🛩️ 模型", "Models ")}{selectedModel && ` · ${selectedModel.split('/').pop()?.replace(/\.xml$/i, '')}`} <span className="sim-caret">▸</span>
+              >{uiText("🛩️ 模型", "Models ")}{visibleModel && ` · ${visibleModel.split('/').pop()?.replace(/\.xml$/i, '')}`} <span className="sim-caret">▸</span>
               </button>
               {submenu === 'model' && (
                 <div className="sim-submenu-list">
@@ -1655,8 +1887,8 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
                     <button
                       key={m.path}
                       data-submenu="model"
-                      data-selected={selectedModel === m.path ? 'true' : 'false'}
-                      className={`sim-submenu-item ${selectedModel === m.path ? 'selected' : ''}`}
+                      data-selected={visibleModel === m.path ? 'true' : 'false'}
+                      className={`sim-submenu-item ${visibleModel === m.path ? 'selected' : ''}`}
                       onClick={() => handleSelectModel(m.path)}
                       disabled={runBusy}
                       title={uiText("选择仿真模型 {0}", "Select simulation model {0}", m.name)}
@@ -1670,10 +1902,10 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
 
           </div>
 
-          {error && <div className="sim-error">{error}</div>}
+          {(instanceCommand?.error || error) && <div className="sim-error">{instanceCommand?.error || error}</div>}
         </div>
       )}
-      {!statusOnly && !inFlightScene && scriptEditor.name && !scriptEditorExpanded && createPortal(
+      {usesPrimaryRuntime && !inFlightScene && scriptEditor.name && !scriptEditorExpanded && createPortal(
         <button className="script-flow-mini" onClick={() => setScriptEditorExpanded(true)} title={uiText("点击查看完整脚本逻辑", "Click to see full script logic")}>
           <span className="script-flow-mini-head">📋 {scriptEditor.name}</span>
           <span className="script-flow-mini-meta">
@@ -1685,7 +1917,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, sta
           <span className="script-flow-mini-hint">{uiText("点击展开完整逻辑", "Click to expand full logic")}</span>
         </button>, document.body
       )}
-      {!statusOnly && scriptEditor.name && scriptEditorExpanded && <ScriptEditorDialog value={scriptEditor} variables={globalVariables} onChange={setScriptEditor} onSave={handleSaveScript} onClose={() => setScriptEditorExpanded(false)} />}
+      {usesPrimaryRuntime && scriptEditor.name && scriptEditorExpanded && <ScriptEditorDialog value={scriptEditor} variables={globalVariables} onChange={setScriptEditor} onSave={handleSaveScript} onClose={() => setScriptEditorExpanded(false)} />}
     </div>
   );
 }

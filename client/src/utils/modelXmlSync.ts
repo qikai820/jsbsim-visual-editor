@@ -131,7 +131,8 @@ export async function prepareModelXml(current: ModelProject, baseline: ModelProj
     const updates: string[] = [];
     const patches = owners.length ? owners.map(node => ({ node, params: node.data.params })) : [{ node: null, params: subFile.data }];
     for (const { node, params } of patches) {
-      const old = node ? baseline.nodes.find(item => item.id === node.id) : null;
+      const old = node ? baseline.nodes.find(item => item.id === node.id) ?? baseline.nodes.find(item =>
+        item.data.componentType === node.data.componentType && nodeXmlPath(item, baseline, model) === path) : null;
       if (old && nodeXmlFingerprint(old) === nodeXmlFingerprint(node)) continue;
       const type = node ? ['system', 'flight_control'].includes(node.data.componentType) ? 'system'
         : node.data.componentType === 'propeller' ? 'thruster' : 'engine' : subFile.fileType;

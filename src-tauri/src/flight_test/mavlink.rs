@@ -331,6 +331,7 @@ impl Telemetry {
                     "VEC_REF_EN",
                     "VEC_ATT_MAX",
                     "VEC_ATT_RATE",
+                    "CA_AIRFRAME",
                     "CA_MQ_ARANGE",
                     "CA_MQ_BRANGE",
                     "COM_RC_IN_MODE",

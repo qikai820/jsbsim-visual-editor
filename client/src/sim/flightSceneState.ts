@@ -3,6 +3,7 @@ import { SCENE_POSE_KEYS, sceneSignalKeys } from './sceneSignals';
 import { rotorCount, rotorRpmKey } from './sceneRotors';
 import { ScenePlaybackClock } from './scenePlayback';
 import { gimbalKey, isMorphQuad, MORPHQUAD_ARMS } from './sceneMorphQuad';
+import { isRadialVectorQuad, RADIAL_VECTOR_ARMS } from './sceneRadialVectorQuad';
 import { SCENE_WIND_KEYS, type SceneWind } from './sceneWind';
 import { PLATFORM_SIGNAL_KEYS, readMovingPlatform, type PlatformReading } from './sceneMovingPlatform';
 import { ScenePlatformTimeline, type PlatformFrame } from './scenePlatformPlayback';
@@ -28,6 +29,8 @@ export type ScenePose = {
   platformAvailable?: boolean; platformEnabled?: boolean; platformEnabledAt?: number | null; platform?: PlatformReading | null;
 };
 type SceneAircraft = { latest: ScenePose; samples: ScenePose[]; trail: ScenePose[]; history: ScenePose[]; groundOrigin?: SceneOrigin;
+  visualGroundCorrectionM?: number | null;
+  visualPlatformLiftM?: number;
   retired: string[]; source: 'scene' | 'fallback'; telemetryTime?: number; playback: ScenePlaybackClock;
   platformTimeline: ScenePlatformTimeline;
   platformWorld: (PlatformFrame & { anchor: SceneOrigin; offset: Vector3; quaternion: Quaternion })[];
@@ -142,12 +145,13 @@ export function decodeScenePose(packet: ScenePacket, now: number): ScenePose | n
   const model = typeof packet.model === 'string' ? packet.model : '未知机型';
   const rpm = Array.from({ length: rotorCount(model) }, (_, i) => scenePropertyReading(packet, rotorRpmKey(model, i)));
   const rpmSense = rpm.map((_, i) => scenePropertyReading(packet, `propulsion/engine[${i}]/propeller-sense`));
-  const gimbals = isMorphQuad(model) ? MORPHQUAD_ARMS.map((_, i) => {
+  const arms = isRadialVectorQuad(model) ? RADIAL_VECTOR_ARMS : isMorphQuad(model) ? MORPHQUAD_ARMS : [];
+  const gimbals = arms.map((_, i) => {
     const outer = scenePropertyReading(packet, gimbalKey(i, 'outer'));
     const inner = scenePropertyReading(packet, gimbalKey(i, 'inner'));
     return { outer: outer?.value ?? null, inner: inner?.value ?? null,
       outerSampleAt: outer ? now - outer.age : null, innerSampleAt: inner ? now - inner.age : null };
-  }) : [];
+  });
   return {
     id: String(idNumber).padStart(2, '0'), model,
     platformAvailable: scenePropertyReading(packet, 'moving-platform/enabled') ? true : undefined,
@@ -273,7 +277,7 @@ export class FlightSceneFeed {
   private withMonitor(pose: ScenePose, now: number): ScenePose {
     const cache = this.monitor.get(pose.id);
     if (!cache || cache.generation !== `${pose.model}:${pose.generation}`) return pose;
-    pose = { ...pose, platformAvailable: cache.platformAvailable ?? pose.platformAvailable };
+    pose = { ...pose, platformAvailable: pose.platformAvailable === true ? true : cache.platformAvailable ?? pose.platformAvailable };
     if (!cache.values.size) return pose;
     const properties = Object.fromEntries([...cache.values].map(([key, sample]) => [key, sample.value]));
     const fast = decodeScenePose({ instance_id: pose.id, model: pose.model, tree_generation: pose.generation,
@@ -400,6 +404,7 @@ export class FlightSceneFeed {
   private observePlatform(entry: SceneAircraft, now: number) {
     if (entry.latest.platformEnabled === false) {
       entry.platformTimeline.reset(); entry.platformWorld = []; entry.renderedPlatform = undefined;
+      entry.visualPlatformLiftM = undefined;
     } else if (entry.latest.platform) {
       const epoch = entry.platformTimeline.epoch;
       entry.platformTimeline.observe(entry.latest.platform, entry.latest.time, now);
@@ -428,6 +433,10 @@ export class FlightSceneFeed {
       altitude: pose.ground ?? (pose.agl === null ? pose.altitude : pose.altitude - pose.agl) };
   }
   clearTrails() { for (const item of this.aircraft.values()) item.trail = []; }
+  platformDisplayLift(id: string) {
+    const entry = this.aircraft.get(id);
+    return entry?.latest.platformEnabled === false ? 0 : entry?.visualPlatformLiftM ?? 0;
+  }
   sample(id: string, now = performance.now()) {
     const entry = this.aircraft.get(id);
     if (!entry || !this.origin) return null;
@@ -476,15 +485,21 @@ export function demoPackets(time: number): ScenePacket[] {
       properties['/fcs/voliro_t/pitch-rad'] = (18 + Math.sin(time * .3) * 4) * rad;
       for (let m = 0; m < 5; m++) { properties[`/fcs/esc-out[${m}]`] = m === 4 ? -.08 : .5 + Math.sin(time + m) * .04; properties[`/fcs/voliro_t/thrust-lbf[${m}]`] = m === 4 ? -.1 : 2.9; }
     }
-    const model = i === 0 ? 'voliro_t' : i === 7 ? 'MorphQuad' : 'F450';
+    const model = i === 0 ? 'voliro_t' : i === 7 ? 'MorphQuad' : i === 6 ? 'RadialVectorQuad' : 'F450';
     if (isMorphQuad(model)) MORPHQUAD_ARMS.forEach((_, arm) => {
       properties[gimbalKey(arm, 'outer')] = Math.sin(time * .45 + arm) * .6;
       properties[gimbalKey(arm, 'inner')] = Math.cos(time * .35 + arm) * .35;
     });
+    if (isRadialVectorQuad(model)) RADIAL_VECTOR_ARMS.forEach((arm, index) => {
+      // Separate A and B sweeps with stationary blades so both movements are legible.
+      const sweep = Math.sin(time * 1.3 + index * .18);
+      properties[gimbalKey(index, 'outer')] = Math.max(0, sweep) * 1.9 * arm.sense;
+      properties[gimbalKey(index, 'inner')] = Math.min(0, sweep) * 1.25 * arm.sense;
+    });
     for (let m = 0; m < rotorCount(model); m++) {
-      properties[rotorRpmKey(model, m)] = i === 0 && m === 4 ? -4200 : 2800 + Math.sin(time + m) * 200;
+      properties[rotorRpmKey(model, m)] = isRadialVectorQuad(model) ? 0 : i === 0 && m === 4 ? -4200 : 2800 + Math.sin(time + m) * 200;
       if (i !== 0) properties[`/propulsion/engine[${m}]/propeller-sense`] = isMorphQuad(model)
-        ? MORPHQUAD_ARMS[Math.floor(m / 2)].senses[m % 2] : [1, -1, -1, 1][m];
+        ? MORPHQUAD_ARMS[Math.floor(m / 2)].senses[m % 2] : isRadialVectorQuad(model) ? RADIAL_VECTOR_ARMS[m].sense : [1, -1, -1, 1][m];
     }
     return { instance_id: String(i + 1).padStart(2, '0'), model, tree_generation: 'demo',
       timestamp: time, capture_monotonic_us: time * 1e6, state: 'running', latitude_deg: 34.07189 + north / 110_900,

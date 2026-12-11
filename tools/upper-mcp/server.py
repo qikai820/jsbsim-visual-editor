@@ -33,6 +33,8 @@ TOOLS = [
     tool("upper_download_log", "异步下载选定机载日志到应用数据目录 px4-logs；id/expectedSize/expectedTime 必须来自当前列表。复用唯一飞控连接，不弹保存框、不覆盖文件。通过 upper_get_status.logDownload 查看进度；失败不自动重启下载。", {"id":{"type":"integer","minimum":0,"maximum":65534},"expectedSize":{"type":"integer","minimum":16,"maximum":536870912},"expectedTime":{"type":"integer","minimum":0,"maximum":4294967295}}, ("id","expectedSize","expectedTime"), False),
     tool("upper_cancel_log_download", "取消指定 jobId 的日志下载，清理未完成文件；不影响飞控解锁状态或仿真。", {"jobId":{"type":"integer","minimum":1}}, ("jobId",), False),
     tool("upper_get_status", "读取上位机已有飞控/视景缓存、数据年龄、共享测试状态和 MCP 调用记录；不向飞控追加遥测请求。"),
+    tool("upper_select_rc_source", "通过当前 PX4 工具箱切换遥控器来源并等待飞控确认。physical 选择实体遥控器，toolbox 启用工具箱模拟和零油门待机。需要双向 HIL 连接、飞控上锁且测试空闲。返回选择及反馈状态；超时不自动重试。",
+         {"source": {"type": "string", "enum": ["physical", "toolbox"]}}, ("source",), False),
     tool("upper_list_scripts", "列出当前上位机构建内置的测试脚本。"),
     tool("upper_get_script", "读取内置脚本 XML。", {"script": BUILTIN}, ("script",)),
     tool("upper_validate_script", "解析脚本，不向飞控发送指令。source 或 script 二选一。",

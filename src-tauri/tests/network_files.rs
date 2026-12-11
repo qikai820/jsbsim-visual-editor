@@ -7,6 +7,7 @@
 #[allow(dead_code)] #[path = "../src/network_discovery.rs"] mod network_discovery;
 #[allow(dead_code)] #[path = "../src/usb_file.rs"] mod usb_file;
 #[allow(dead_code)] #[path = "../src/sim_files.rs"] mod sim_files;
+#[allow(dead_code)] #[path = "../src/dialog_language.rs"] mod dialog_language;
 #[allow(dead_code)] #[path = "../src/usb_file_editor.rs"] mod usb_file_editor;
 fn download_usb_file(_: &str, _: &str) -> Result<(std::path::PathBuf, u64, u32), String> {
     Err("native computer editor is outside this network regression".into())

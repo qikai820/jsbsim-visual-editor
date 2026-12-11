@@ -787,6 +787,13 @@ fn parse_propulsion(
                 config[key] = json!(value);
             }
         }
+        if let Some(flag) = find_child(battery, "unlimited-endurance") {
+            match get_text(flag).trim() {
+                "true" | "1" => config["unlimitedEndurance"] = json!(true),
+                "false" | "0" => config["unlimitedEndurance"] = json!(false),
+                _ => (),
+            }
+        }
         aircraft["battery"] = config;
     }
 

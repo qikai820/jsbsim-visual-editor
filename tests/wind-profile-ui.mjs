@@ -27,7 +27,7 @@ window.native=async(command,args)=>{window.calls.push({command,args});
  if(command==='plugin:event|listen')return 1;
  return null;
 };
-function Harness(){const[open,setOpen]=useState(true);window.openDialog=()=>setOpen(true);window.closeDialog=()=>setOpen(false);return <><RuntimeTuningPanel/>{open&&<SimulationConfigDialog model="MorphQuad" instanceId="01" slots={{'01':'MorphQuad'}} onSelectInstance={()=>{}} onClose={()=>setOpen(false)}/>}</>};
+function Harness(){const[open,setOpen]=useState(true);window.openDialog=()=>setOpen(true);window.closeDialog=()=>setOpen(false);return <><RuntimeTuningPanel/>{open&&<SimulationConfigDialog initialOverrides={{}} networkOverrides={{}} onInitialOverridesChange={()=>{}} onNetworkOverridesChange={()=>{}} model="MorphQuad" instanceId="01" slots={{'01':'MorphQuad'}} onSelectInstance={()=>{}} onClose={()=>setOpen(false)}/>}</>};
 createRoot(document.getElementById('root')).render(<Harness/>);`;
 const ui = await uiBrowser(source,{setup,port:5199,width:1280,height:1100});
 const {ev,until,click,send}=ui;

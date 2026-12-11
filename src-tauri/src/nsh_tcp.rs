@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 pub fn execute_at(host: Ipv4Addr, command: &str) -> Result<String, String> {
     let log_info = command.starts_with("jsbsim --mcap-info ");
-    let network_command = matches!(command.split_whitespace().next(), Some("ifconfig" | "ifup" | "ifdown"));
+    let network_command = matches!(command.split_whitespace().next(), Some("ifconfig" | "ifup" | "ifdown")) ||
+        command == "jsbsim --netlinks";
     let timeout = if command.starts_with("ifup ") || command.starts_with("ifdown ") { 15 }
                   else if log_info { 6 } else { 2 };
     let _guard = crate::model_read::ReadControl::default().lock(

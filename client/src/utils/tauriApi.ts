@@ -256,7 +256,7 @@ export async function getAircraftLibrary(): Promise<any[]> {
 }
 
 let modelReadSequence = 0;
-export async function loadAircraft(aircraftId: string, signal?: AbortSignal): Promise<any> {
+async function readAircraft(command: 'load_aircraft' | 'get_aircraft_type', aircraftId: string, signal?: AbortSignal): Promise<any> {
   if (signal?.aborted) throw new DOMException('已取消加载', 'AbortError');
   const requestId = `model-${Date.now()}-${++modelReadSequence}-${Math.random().toString(36).slice(2)}`;
   const cancel = () => {
@@ -266,7 +266,7 @@ export async function loadAircraft(aircraftId: string, signal?: AbortSignal): Pr
   };
   signal?.addEventListener('abort', cancel, { once: true });
   try {
-    const result = await call('load_aircraft', { aircraftId, requestId });
+    const result = await call(command, { aircraftId, requestId });
     if (signal?.aborted) throw new DOMException('已取消加载', 'AbortError');
     // Tauri commands throw on Err, but check for error field just in case
     if (result && typeof result === 'object' && 'error' in result && result.error) {
@@ -276,6 +276,32 @@ export async function loadAircraft(aircraftId: string, signal?: AbortSignal): Pr
   } finally {
     signal?.removeEventListener('abort', cancel);
   }
+}
+
+export function loadAircraft(aircraftId: string, signal?: AbortSignal): Promise<any> {
+  return readAircraft('load_aircraft', aircraftId, signal);
+}
+
+export interface CheckedEditorModel {
+  status: 'cached' | 'updated' | 'loaded' | 'offline';
+  data: any;
+  fingerprint: string;
+  revision: ModelRevision | null;
+  serial: string | null;
+  pwm: string | null;
+  environment: string | null;
+  changed: string[];
+  downloaded: string[];
+}
+
+export async function openCheckedEditorModel(model: string): Promise<CheckedEditorModel | null> {
+  const requestId = `editor-${Date.now()}-${++modelReadSequence}-${Math.random().toString(36).slice(2)}`;
+  const result = await call('open_checked_editor_model', { model, requestId });
+  return result?.status && result.status !== 'unsupported' ? result : null;
+}
+
+export function getAircraftType(aircraftId: string, signal: AbortSignal): Promise<string | null> {
+  return readAircraft('get_aircraft_type', aircraftId, signal);
 }
 
 export async function sendControl(override: boolean, channels: number[]): Promise<void> {
@@ -321,6 +347,8 @@ export interface SimulatorNetworkInterface {
   address: string;
   netmask: string;
   gateway: string;
+  linkState?: 'running' | 'disconnected' | 'disabled' | null;
+  linkSpeedMbps?: number | null;
 }
 
 export async function readSimulatorNetwork(): Promise<SimulatorNetworkInterface[]> {
@@ -328,8 +356,9 @@ export async function readSimulatorNetwork(): Promise<SimulatorNetworkInterface[
 }
 
 export async function setSimulatorNetwork(config: SimulatorNetworkInterface): Promise<SimulatorNetworkInterface & { transport: 'usb' | 'network' }> {
-  const { name, address, netmask, gateway } = config;
-  return call('sim_network_set', { name, address, netmask, gateway });
+  return call('sim_network_set', {
+    name: config.name, address: config.address.trim(), netmask: config.netmask.trim(), gateway: config.gateway.trim(),
+  });
 }
 
 export async function simPause(): Promise<any> {
@@ -414,6 +443,8 @@ export interface SimInstanceSummary {
   state?: string;
   error?: string;
   timestamp?: number;
+  tree_generation?: number;
+  fdm_run_ms?: number | null;
   realtime_factor?: number;
   altitude_m?: number;
   latitude_deg?: number;
@@ -429,6 +460,11 @@ export interface SimInstanceSummary {
 
 export async function simInstanceSnapshot(instanceId: string): Promise<SimInstanceSummary | null> {
   return call('sim_instance_snapshot', { instanceId });
+}
+
+export async function simListInstances(): Promise<SimInstanceSummary[]> {
+  const instances = await call('sim_list_instances');
+  return Array.isArray(instances) ? instances : [];
 }
 
 export interface SimInstanceFieldValues {
@@ -687,9 +723,10 @@ export function modelVersionCatalog(): Promise<Record<string, ModelRevision>> {
   return call('model_versions_catalog');
 }
 
-export async function captureModelVersion(model: string, paths: string[], note: string, phase: 'before' | 'saved' | 'manual' = 'manual'): Promise<ModelRevision> {
+export async function captureModelVersion(model: string, paths: string[], note: string,
+                                          phase: 'before' | 'saved' | 'manual' = 'manual', verified?: Record<string, string>): Promise<ModelRevision> {
   if (!isRemoteUploadEnabled()) throw new Error(uiText("请在本地配置中开启“允许写入仿真机模型”。", "Enable simulator model writes in Local Settings."));
-  const revision = await call('model_versions_capture', { model, paths, note, phase });
+  const revision = await call('model_versions_capture', { model, paths, note, phase, verified });
   if (phase !== 'before') announceModelCommit();
   return revision;
 }

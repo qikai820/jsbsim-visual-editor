@@ -2,16 +2,19 @@ import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { runOwnerLog, setRemoteLogHandler, type LogRequest } from './mcpLogs';
 import type { Px4Connection } from '../px4/connection';
 import { useSignalMonitorStore } from '../store/signalMonitorStore';
-import { hideTestToolbox, latestTestSnapshot, setRemoteTestController, startFlightTest, startSuppliedTest, stopFlightTest, useFlightTestStore, type SessionState, type TestSnapshot } from './session';
+import { hideTestToolbox, latestTestSnapshot, selectRcSource, setRemoteTestController, startFlightTest, startSuppliedTest, stopFlightTest, useFlightTestStore, type RcSource, type RcSourceStatus, type SessionState, type TestSnapshot } from './session';
 import { runOwnerNsh, setRemoteNshHandler, type NshRequest, type NshResult } from './mcpNsh';
 import { runOwnerPx4VoiceParameter, setRemotePx4VoiceParameters, type Px4VoiceParameterRequest, type Px4VoiceParameterResult } from '../px4/voiceParameters';
 import { editIdentificationModel, type IdentificationEditRequest, type IdentificationEditResponse } from '../utils/modelIdentificationEditor';
 
 export const TOOLBOX_WINDOW = 'px4-toolbox';
 const EVENT = 'px4-toolbox-bridge';
-type ContextSummary = { instance: number; disabled: boolean; bidirectional: boolean; link: { alive: boolean; hilEnabled: boolean | undefined; target: { system: number; component: number }; transport: { sessionId: number | null }; expectedHost?: string; uid: string; version: string } | null };
+type ContextSummary = { instance: number; disabled: boolean; bidirectional: boolean; link: { alive: boolean; hilEnabled: boolean | undefined; armed: boolean | undefined; target: { system: number; component: number }; transport: { sessionId: number | null }; expectedHost?: string; uid: string; version: string } | null };
 export type SessionMirror = Pick<SessionState, 'snapshot'|'starting'|'stopping'|'error'|'statusError'|'runInstance'|'runOrigin'|'rcSource'|'rcSourceSwitching'|'rcSourceError'|'rcSourceStatusError'> & Partial<Pick<SessionState,'workspace'|'runDocument'|'runProgress'|'timingHistory'|'allocatorAb'>> & { context: ContextSummary | null };
 type WindowView = { visible: boolean; instance: string; display: SessionState['display']; testingRequest: number };
+type ToolboxCommand = { action: 'start'; dryRun: boolean; source?: string; origin?: 'ui' | 'mcp' } |
+  { action: 'stop' } | { action: 'select-rc-source'; source: RcSource };
+type ToolboxResult = TestSnapshot | RcSourceStatus | undefined;
 type Message = {kind:'log-command';id:string;deadline:number;request:LogRequest}|{kind:'log-result';id:string;result?:unknown;error?:string}|{ kind: 'ready'|'hidden'|'scene' } | { kind: 'view'; view: WindowView } | { kind: 'state'; state: SessionMirror } |
   { kind: 'voice-open' } |
   { kind: 'voice-parameter-command'; id: string; deadline: number; request: Px4VoiceParameterRequest } |
@@ -20,8 +23,8 @@ type Message = {kind:'log-command';id:string;deadline:number;request:LogRequest}
   { kind: 'nsh-result'; id: string; result?: NshResult; error?: string } |
   { kind: 'model-identification-command'; id: string; deadline: number; request: IdentificationEditRequest } |
   { kind: 'model-identification-result'; id: string; result?: IdentificationEditResponse; error?: string } |
-  { kind: 'command'; id: string; deadline: number; action: 'start'|'stop'; dryRun?: boolean; source?: string; origin?: 'ui' | 'mcp' } |
-  { kind: 'result'; id: string; state: SessionMirror; result?: TestSnapshot; error?: string };
+  ({ kind: 'command'; id: string; deadline: number } & ToolboxCommand) |
+  { kind: 'result'; id: string; state: SessionMirror; result?: ToolboxResult; error?: string };
 
 export function sessionMirror(): SessionMirror {
   const s = useFlightTestStore.getState(), c = s.context;
@@ -30,7 +33,7 @@ export function sessionMirror(): SessionMirror {
     workspace:s.workspace, runDocument:s.runDocument, runInstance:s.runInstance, runOrigin:s.runOrigin, allocatorAb:s.allocatorAb,
     runProgress:s.runProgress, timingHistory:s.timingHistory,
     context:c ? { instance:c.instance, disabled:c.disabled, bidirectional:c.bidirectional,
-      link:c.link ? { alive:c.link.alive, hilEnabled:c.link.hilEnabled, target:c.link.target, transport:{sessionId:c.link.transport.sessionId},
+      link:c.link ? { alive:c.link.alive, hilEnabled:c.link.hilEnabled, armed:c.link.armed, target:c.link.target, transport:{sessionId:c.link.transport.sessionId},
         expectedHost:c.link.expectedHost, uid:c.link.uid, version:c.link.version } : null } : null };
 }
 function applyMirror(s: SessionMirror) {
@@ -73,13 +76,13 @@ export async function installToolboxHost(onReady: () => void, onScene: () => voi
       const pending=nshPending.get(id);if(pending){nshPending.delete(id);clearTimeout(pending.timer);reject(error);}
     });
   });
-  const pending = new Map<string, { resolve:(value:TestSnapshot|undefined)=>void; reject:(error:Error)=>void; timer:ReturnType<typeof setTimeout> }>();
-  const command = (action:'start'|'stop', dryRun?:boolean, source?:string, origin?:'ui' | 'mcp') => new Promise<TestSnapshot|undefined>((resolve,reject) => {
+  const pending = new Map<string, { resolve:(value:ToolboxResult)=>void; reject:(error:Error)=>void; timer:ReturnType<typeof setTimeout> }>();
+  const command = (request: ToolboxCommand) => new Promise<ToolboxResult>((resolve,reject) => {
     const id = crypto.randomUUID();
     const timer = setTimeout(() => { pending.delete(id); reject(Error('工具箱未及时完成操作，请先查询当前状态')); }, 150000);
     pending.set(id,{resolve,reject,timer});
-    // No retries. A queued start expires before it can execute in a suspended window.
-    void send(TOOLBOX_WINDOW,{kind:'command',id,deadline:Date.now()+5000,action,dryRun,source,origin}).catch(error=>{
+    // A queued command expires before it can execute in a suspended window.
+    void send(TOOLBOX_WINDOW,{kind:'command',id,deadline:Date.now()+5000,...request}).catch(error=>{
       const item=pending.get(id);if(item){pending.delete(id);clearTimeout(timer);reject(error);}
     });
   });
@@ -88,7 +91,19 @@ export async function installToolboxHost(onReady: () => void, onScene: () => voi
     if(m.kind==='ready'||m.kind==='state') {
       setRemoteNshHandler(nsh);setRemoteLogHandler(log);
       setRemotePx4VoiceParameters(voiceParameter);
-      setRemoteTestController({start:async(dryRun,source,origin)=>{const result=await command('start',dryRun,source,origin);if(!result)throw Error('工具箱未返回测试状态');return result;},stop:async()=>{await command('stop');}});
+      setRemoteTestController({
+        start: async (dryRun, source, origin) => {
+          const result = await command({ action: 'start', dryRun, source, origin });
+          if (!result || !('id' in result)) throw Error('工具箱未返回测试状态');
+          return result;
+        },
+        stop: async () => { await command({ action: 'stop' }); },
+        selectRcSource: async source => {
+          const result = await command({ action: 'select-rc-source', source });
+          if (!result || !('selected' in result)) throw Error('工具箱未返回遥控器来源状态');
+          return result;
+        },
+      });
       if(m.kind==='ready'){onReady();void sendToolboxView();}
     }
     if(m.kind==='state')applyMirror(m.state);
@@ -171,15 +186,18 @@ export async function installToolboxOwner(onView:(view:WindowView)=>void) {
     if(m.kind==='command'){
       if(seen.has(m.id))return;
       seen.add(m.id);if(seen.size>256)seen.delete(seen.values().next().value!);
-      let result:TestSnapshot|undefined,error:string|undefined;
+      let result:ToolboxResult,error:string|undefined;
       try{
-        if(Date.now()>m.deadline)throw Error('操作请求已过期，未执行，请先查询当前状态');
+        if(!Number.isFinite(m.deadline)||Date.now()>=m.deadline)throw Error('操作请求已过期，未执行，请先查询当前状态');
         if(m.action==='start'){
           if(typeof m.dryRun!=='boolean')throw Error('测试请求无效');
           result=m.source===undefined?await startFlightTest(m.dryRun):await startSuppliedTest(m.source,m.dryRun,m.origin??'mcp');
-        }else{
+        }else if(m.action==='stop'){
           await stopFlightTest();const state=useFlightTestStore.getState();if(state.error)throw Error(state.error);
-        }
+        }else if(m.action==='select-rc-source'){
+          if(m.source!==0&&m.source!==1)throw Error('遥控器来源请求无效');
+          result=await selectRcSource(m.source);
+        }else throw Error('工具箱操作请求无效');
       }catch(e){error=String(e);}
       await send('main',{kind:'result',id:m.id,state:sessionMirror(),result,error}).catch(()=>{});
     }

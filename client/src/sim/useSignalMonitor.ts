@@ -28,7 +28,9 @@ export function useSignalMonitor(instance: string, sceneKeys: string[] = [], res
   const userKeys = [...Object.values(project.labels).flatMap(label => label.bindings), ...project.scopes.flatMap(scope => scope.channels)].map(binding => binding.key);
   const keys = mergeSceneMonitorKeys(userKeys, sceneKeys, reserved);
   const omitted = new Set(userKeys.filter(key => !keys.includes(key))).size;
-  const notice = omitted ? `XCD20 移动平台与电机转速已保留快速通道，${omitted} 项数值标签或示波器信号暂未订阅。` : '';
+  const reservation = reserved.some(key => key.startsWith('moving-platform/'))
+    ? 'XCD20 移动平台与电机转速' : '视景舵机';
+  const notice = omitted ? `${reservation}已保留快速通道，${omitted} 项数值标签或示波器信号暂未订阅。` : '';
   useEffect(() => {
     let cancelled = false; let stop: (() => void) | undefined;
     const pending: any[] = [];

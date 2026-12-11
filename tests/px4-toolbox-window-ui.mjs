@@ -32,6 +32,7 @@ if(window.label==='main'){
  window.calls=[];window.opens=0;window.sceneCalls=0;window.nshCommands=[];let nshLine='';const parser=new Parser();window.geometry={x:2100,y:100,width:1000,height:750};let channel,seq=0;
  window.px4Request=requestPx4VoiceParameter;window.parameterValue=Math.fround(.15);window.parameterPackets=[];window.voiceId=0;window.armed=false;
  window.snapshot={id:0,status:'idle',dryRun:true,name:'',elapsed:0,realElapsed:0,activeBlocks:[],values:{},rc:[0,0,0,.5],logs:[],exitResult:''};
+ window.rcSourceState={mode:3,selected:null,actual:null,ready:false,supported:true,switching:false,idleSending:false,feedbackAgeMs:null,reason:'当前为自动／混合输入'};
  const rx=(id,p)=>channel?.onmessage({kind:'data',sessionId:99,direction:'rx',peer:'127.0.0.1:40000',datagram:true,bytes:Array.from(encode(id,p,seq++,7,1))});
  const heartbeat=()=>rx(0,new Uint8Array([0,0,0,0,2,12,32|(window.armed?128:0),3,3]));
  window.heartbeat=heartbeat;setInterval(heartbeat,500);
@@ -85,7 +86,12 @@ if(window.label==='main'){
   if(command==='tool_transport_pin_peer')return new Promise(resolve=>{window.finishPeerPin=()=>{window.peerReady=true;resolve();};});
   if(command==='flight_test_rc_source_status'){
    if(!window.peerReady||args.options.sessionId!==99||args.options.system!==7||args.options.component!==1)throw Error('仿真机转发会话、来源或固定回传目标已失效');
-   return{mode:3,selected:null,actual:null,ready:false,supported:true,switching:false,idleSending:false,feedbackAgeMs:null,reason:'当前为自动／混合输入'};
+   return window.rcSourceState;
+  }
+  if(command==='flight_test_rc_source_select'){
+   if(window.holdRcSelection)await new Promise(resolve=>{window.finishRcSelection=resolve;});
+   window.rcSourceState={mode:args.source,selected:args.source,actual:args.source,ready:true,supported:true,switching:false,idleSending:args.source===1,feedbackAgeMs:20,reason:'主输入选择与反馈已确认'};
+   return window.rcSourceState;
   }
   if(command==='flight_test_status')return structuredClone(window.snapshot);
   if(command==='flight_test_start'){window.snapshot={...window.snapshot,id:window.snapshot.id+1,status:'running',name:'独立窗口测试',elapsed:10,runElapsed:3,dryRun:args.options.dryRun,progress:args.progressRoots?.length?{total:args.progressRoots.length,completedAt:[1],activeNodes:[],scriptStartedAt:0,scriptFinishedAt:null}:null};return structuredClone(window.snapshot);}
@@ -239,6 +245,27 @@ try{
  await ev(`window.px4Print('Printed while toolbox was hidden')`);
  await ev('window.stopFromMain()');await until('window.store.getState().snapshot?.status==="stopped"');
  assert.equal(await count('flight_test_stop'),1,'scene stop executes once in the owner window');
+ const selectRc=source=>`window.mcp({name:'upper_select_rc_source',arguments:{source:${JSON.stringify(source)}}})`;
+ await ev('window.armed=true;window.heartbeat()');
+ await until('document.querySelector("iframe").contentWindow.store.getState().context?.link?.armed===true');
+ assert.match(await ev(`${selectRc('toolbox')}.then(()=>'',e=>String(e))`),/上锁/);
+ assert.equal(await count('flight_test_rc_source_select'),0);
+ await ev('window.armed=false;window.heartbeat()');
+ await until('document.querySelector("iframe").contentWindow.store.getState().context?.link?.armed===false');
+ await ev(`window.holdRcSelection=true; window.pendingRcSelection=${selectRc('toolbox')}; void 0`);
+ await until('window.finishRcSelection&&window.store.getState().rcSourceSwitching');
+ assert.match(await ev(`${selectRc('physical')}.then(()=>'',e=>String(e))`),/切换进行中/);
+ await ev('window.holdRcSelection=false;window.finishRcSelection()');
+ const toolboxRc=await ev('window.pendingRcSelection');
+ assert.deepEqual([toolboxRc.selected,toolboxRc.actual,toolboxRc.ready,toolboxRc.idleSending],[1,1,true,true]);
+ assert.equal((await ev(selectRc('toolbox'))).selected,1,'requesting the same source does not toggle');
+ const physicalRc=await ev(selectRc('physical'));
+ assert.deepEqual([physicalRc.selected,physicalRc.actual,physicalRc.ready,physicalRc.idleSending],[0,0,true,false]);
+ assert.equal(await ev('window.store.getState().rcSource.selected'),0,'the main window mirrors the confirmed selection');
+ assert.equal(await ev('document.querySelector("iframe").hidden'),true,'MCP switch also works with the toolbox hidden');
+ await child(`window.__emit('px4-toolbox-bridge',{kind:'command',id:'expired-rc-source',deadline:Date.now()-1,action:'select-rc-source',source:1})`);
+ assert.deepEqual(await ev(`window.calls.filter(c=>c.command==='flight_test_rc_source_select').map(c=>[c.label,c.args.options.sessionId,c.args.options.instance,c.args.source])`),
+   [['px4-toolbox',99,1,1],['px4-toolbox',99,1,1],['px4-toolbox',99,1,0]],'every accepted call uses the existing owner and the button command once');
  await ev('window.openTesting()');await until('!document.querySelector("iframe").hidden');assert.equal(await ev('window.opens'),1,'reopen reuses native window');
  await childClick('#px4-tab-messages');
  await until(`document.querySelector('iframe').contentDocument.querySelector('.px4-message-output').textContent.includes('Printed while toolbox was hidden')`);

@@ -11,12 +11,15 @@
 #[path = "../src/disabled_xml.rs"] mod disabled_xml;
 #[path = "../src/xml_diagnostics.rs"] mod xml_diagnostics;
 
+static TRANSPORT_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn config_load_uses_romfs_when_ftp_is_unavailable() {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::time::Duration;
 
+    let _transport = TRANSPORT_TEST.lock().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     std::env::set_var("NSH_TELNET_PORT", listener.local_addr().unwrap().port().to_string());
     std::env::set_var("SIM_UDP_HOST", "127.0.0.1");
@@ -48,6 +51,45 @@ fn config_load_uses_romfs_when_ftp_is_unavailable() {
     let error = ftp_sync::download_config("config/models/missing.json").unwrap_err();
     assert!(error.contains("FTP:") && error.contains("open failed: 2"), "{error}");
     assert!(ftp_sync::download_config("config/models/../private.json").is_err());
+    board.join().unwrap();
+    for key in ["NSH_TELNET_PORT", "SIM_UDP_HOST", "NUTTX_FTP_URL"] { std::env::remove_var(key); }
+}
+
+#[test]
+fn firmware_version_never_reads_storage_ftp() {
+    use std::io::{BufRead, BufReader, ErrorKind, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    let _transport = TRANSPORT_TEST.lock().unwrap();
+    let nsh = TcpListener::bind("127.0.0.1:0").unwrap();
+    let ftp = TcpListener::bind("127.0.0.1:0").unwrap();
+    ftp.set_nonblocking(true).unwrap();
+    std::env::set_var("NSH_TELNET_PORT", nsh.local_addr().unwrap().port().to_string());
+    std::env::set_var("SIM_UDP_HOST", "127.0.0.1");
+    std::env::set_var("NUTTX_FTP_URL", format!("ftp://{}", ftp.local_addr().unwrap()));
+    transport::set_mode("network").unwrap();
+    let version = r#"{"version":"0.1.53","build_time":"2026-12-08T03:46:50Z","git_short_hash":"a8c0e22b"}"#;
+    let board = std::thread::spawn(move || {
+        for reply in [version, "nsh: cat: open failed: 2"] {
+            let (mut stream, _) = nsh.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            stream.write_all(b"NuttShell (NSH)\n\rnsh> \x1b[K").unwrap();
+            let mut command = String::new();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "cat /romfs/jsbsim/VERSION.json\n");
+            write!(stream, "\x1b[K{reply}\n\rnsh> \x1b[K").unwrap();
+            command.clear();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "exit\n");
+        }
+    });
+    let (content, source) = ftp_sync::download_simulator_version().unwrap();
+    assert_eq!(source, "nsh-romfs");
+    assert_eq!(content.trim(), version);
+    assert!(ftp_sync::download_simulator_version().unwrap_err().contains("open failed: 2"));
+    assert_eq!(ftp.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
     board.join().unwrap();
     for key in ["NSH_TELNET_PORT", "SIM_UDP_HOST", "NUTTX_FTP_URL"] { std::env::remove_var(key); }
 }

@@ -71,11 +71,15 @@ try {
   await click('.voice-assistant button[aria-label^="Close"]');
 
   await open('workspace', 'Simulation', '.sim-config-dialog');
-  const configTabs = await ui.ev("[...document.querySelectorAll('.sim-config-layout nav button')].map(button => button.textContent)");
-  assert.equal(configTabs.length, 8);
-  for (const [index, name] of configTabs.entries()) {
-    await click(`.sim-config-layout nav button:nth-child(${index + 1})`);
-    await checkSurface(ui, '.sim-config-dialog', name);
+  for (const [scope, count] of [['System Parameters', 4], ['Instance Parameters', 8]]) {
+    await ui.ev(`[...document.querySelectorAll('.sim-config-scope-tabs button')]
+      .find(button => button.textContent.trim() === ${JSON.stringify(scope)}).click()`);
+    const configTabs = await ui.ev("[...document.querySelectorAll('.sim-config-layout nav button')].map(button => button.textContent.trim())");
+    assert.equal(configTabs.length, count);
+    for (const [index, name] of configTabs.entries()) {
+      await ui.ev(`document.querySelectorAll('.sim-config-layout nav button')[${index}].click()`);
+      await checkSurface(ui, '.sim-config-dialog', name);
+    }
   }
   await click('.sim-config-dialog header button:last-of-type');
 

@@ -57,9 +57,10 @@ export function parseMetadata(content: string, source: MetadataSource): Metadata
 }
 export const metadataLabel = (source: MetadataSource) => ({ bundled: uiText("内置参考库", "Bundled Reference"), vehicle: uiText("飞控元数据", "Vehicle Metadata"), cache: uiText("飞控匹配缓存", "Matched Vehicle Cache"), import: uiText("本地导入", "Local Import") })[source.kind];
 
-export function validateParameterEdit(value: number, type: number, bytewise: boolean, meta?: ParameterMeta) {
+export function validateParameterEdit(value: number, type: number, bytewise: boolean, meta?: ParameterMeta, options?: { skipMetadataRange?: boolean }) {
   if (meta?.readOnly) throw Error(uiText("固件标记为只读", "Solidware Mark as Read-only"));
   const normalized = normalizeParameterValue(value, type, bytewise);
+  if (options?.skipMetadataRange) return normalized;
   const comparable = (number: number) => type === 9 ? Math.fround(number) : number;
   const defined = (meta?.default !== undefined && comparable(meta.default) === normalized)
     || meta?.values.some(option => comparable(option.value) === normalized);

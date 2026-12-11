@@ -87,6 +87,7 @@ export function visibleMenuTrigger(bar: HTMLElement, id: ToolbarMenuId) {
 interface Props {
   id: ToolbarMenuId;
   label: string;
+  headingDetail?: string;
   icon: MenuIconName;
   columns?: MenuGroup[][];
   categories?: MenuCategory[];
@@ -95,7 +96,7 @@ interface Props {
   children?: ReactNode;
 }
 
-export default function ToolbarMenu({ id, label, icon, columns, categories, onCategory, onClose, children }: Props) {
+export default function ToolbarMenu({ id, label, headingDetail, icon, columns, categories, onCategory, onClose, children }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const panel = ref.current!;
@@ -151,7 +152,10 @@ export default function ToolbarMenu({ id, label, icon, columns, categories, onCa
   };
 
   return <div ref={ref} id={'toolbar-menu-' + id} data-toolbar-panel="" className={`file-menu-dropdown toolbar-dropdown menu-${id}${columns && columns.length > 1 ? ' menu-wide' : ''}`} onKeyDown={onKeyDown}>
-    <div className={'command-heading' + (categories ? ' with-categories' : '')}><MenuIcon name={icon}/><strong>{label}</strong></div>
+    <div className={'command-heading' + (categories ? ' with-categories' : '')}>
+      <MenuIcon name={icon}/><strong>{label}</strong>
+      {headingDetail && <small>{headingDetail}</small>}
+    </div>
     {categories && <div className="command-categories" role="group" aria-label={label}>{categories.map(category =>
       <button type="button" key={category.id} aria-pressed={id === category.id} disabled={category.disabled}
         onClick={() => onCategory?.(category.id)}>{category.label}</button>)}</div>}

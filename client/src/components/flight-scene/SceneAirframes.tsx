@@ -9,6 +9,8 @@ import { isXcd20, XCD20_ROTORS } from '../../sim/sceneXcd20';
 import { createXcd20Model } from '../../sim/sceneXcd20Visual';
 import { createVoliroTModel, VOLIRO_T_GEOMETRY } from '../../sim/sceneVoliroT';
 import { createPropellerBlade, createPropellerHub } from '../../sim/scenePropeller';
+import { isRadialVectorQuad, RADIAL_VECTOR_ARMS, RADIAL_VECTOR_GEOMETRY } from '../../sim/sceneRadialVectorQuad';
+import { createRadialVectorModel } from '../../sim/sceneRadialVectorVisual';
 
 const Rotor = memo(function Rotor({ x, y, z, radius = .28, feed, id, index, blades = 2, showMotor = true, bladeOffset = .029, pitch, handedness = 1, bladeColor, phase = 0 }: {
   x: number; y: number; z: number; radius?: number; feed: FlightSceneFeed; id: string; index: number; blades?: number; showMotor?: boolean; bladeOffset?: number; pitch?: number; handedness?: number; bladeColor?: string; phase?: number;
@@ -108,6 +110,42 @@ export function MorphQuadAirframe({ feed, id, color, showThrust }: {
   </group>;
 }
 
+export function RadialVectorQuadAirframe({ feed, id, color, showThrust }: {
+  feed: FlightSceneFeed; id: string; color: string; showThrust: boolean;
+}) {
+  const model = useMemo(() => createRadialVectorModel(color), [color]);
+  useEffect(() => () => model.dispose(), [model]);
+  const outer = useRef<(Group | null)[]>([]), inner = useRef<(Group | null)[]>([]);
+  const arrows = useRef<(Group | null)[]>([]);
+  useFrame(() => {
+    const gimbals = feed.aircraft.get(id)?.latest.gimbals;
+    gimbals?.forEach((gimbal, index) => {
+      const roll = outer.current[index], tilt = inner.current[index], arrow = arrows.current[index];
+      // The arm frame is radial/up/tangent. Rx(A) Rz(-B) gives exactly the
+      // thrust direction used in RadialGimbals.xml, including inverted poses.
+      if (roll && gimbal.outer !== null) roll.rotation.x = gimbal.outer;
+      if (tilt && gimbal.inner !== null) tilt.rotation.z = -gimbal.inner;
+      if (arrow) arrow.visible = (propertyAgeMs(gimbal.outerSampleAt) ?? Infinity) < STALE_MS
+        && (propertyAgeMs(gimbal.innerSampleAt) ?? Infinity) < STALE_MS;
+    });
+  });
+  return <group name={`scene-radial-vector-quad-${id}`}>
+    <mesh geometry={model.fixed} material={model.material} />
+    {RADIAL_VECTOR_ARMS.map((arm, index) => <group key={index} position={[arm.x, RADIAL_VECTOR_GEOMETRY.jointHeight, arm.z]} rotation={[0, arm.azimuth, 0]}>
+      <group ref={node => { outer.current[index] = node; }} name={`scene-radial-a-${id}-${index}`}>
+        <mesh geometry={model.outer} material={model.material} />
+        <group ref={node => { inner.current[index] = node; }} name={`scene-radial-b-${id}-${index}`}>
+          <mesh geometry={model.inner} material={model.material} />
+          <Rotor x={0} y={RADIAL_VECTOR_GEOMETRY.hubOffset} z={0} radius={RADIAL_VECTOR_GEOMETRY.rotorRadius}
+            pitch={RADIAL_VECTOR_GEOMETRY.rotorPitch} handedness={arm.sense} showMotor={false} bladeOffset={0}
+            feed={feed} id={id} index={index} bladeColor="#242e39" phase={Math.PI / 4} />
+          {showThrust && <group ref={node => { arrows.current[index] = node; }} visible={false} scale={.35}><ThrustArrow /></group>}
+        </group>
+      </group>
+    </group>)}
+  </group>;
+}
+
 export function Xcd20Airframe({ feed, id, color, showThrust }: {
   feed: FlightSceneFeed; id: string; color: string; showThrust: boolean;
 }) {
@@ -141,6 +179,7 @@ export function SceneAirframe({ model, color, feed, id, showThrust, showAxes }: 
   model: string; color: string; feed: FlightSceneFeed; id: string; showThrust: boolean; showAxes: boolean;
 }) {
   const voliro = /voliro/i.test(model);
+  const radialVector = isRadialVectorQuad(model);
   const photoModel = useMemo(() => voliro ? createVoliroTModel(color) : null, [voliro, color]);
   useEffect(() => () => photoModel?.dispose(), [photoModel]);
   const multirotor = /f450|quad|multi|h7|morph/i.test(model);
@@ -154,9 +193,10 @@ export function SceneAirframe({ model, color, feed, id, showThrust, showAxes }: 
     for (const pivot of pivots.current) if (pivot) pivot.rotation.x = -lastTilt.current;
   });
   return <group>
-    {!voliro && !isMorphQuad(model) && !isXcd20(model) && <><mesh><boxGeometry args={[.16, .09, .22]} /><meshStandardMaterial color="#d9e1e8" roughness={.65} /></mesh>
+    {!voliro && !radialVector && !isMorphQuad(model) && !isXcd20(model) && <><mesh><boxGeometry args={[.16, .09, .22]} /><meshStandardMaterial color="#d9e1e8" roughness={.65} /></mesh>
       <mesh position={[0, .048, -.065]}><boxGeometry args={[.12, .008, .04]} /><meshBasicMaterial color={color} /></mesh></>}
-    {isMorphQuad(model) ? <MorphQuadAirframe key={`${model}:${latest?.generation}`} feed={feed} id={id} color={color} showThrust={showThrust} /> : isXcd20(model) ? <Xcd20Airframe key={`${model}:${latest?.generation}`} feed={feed} id={id} color={color} showThrust={showThrust} /> : voliro ? <>
+    {radialVector ? <RadialVectorQuadAirframe key={`${model}:${latest?.generation}`} feed={feed} id={id} color={color} showThrust={showThrust} />
+      : isMorphQuad(model) ? <MorphQuadAirframe key={`${model}:${latest?.generation}`} feed={feed} id={id} color={color} showThrust={showThrust} /> : isXcd20(model) ? <Xcd20Airframe key={`${model}:${latest?.generation}`} feed={feed} id={id} color={color} showThrust={showThrust} /> : voliro ? <>
       {photoModel && <primitive object={photoModel.frame} />}
       {[-VOLIRO_T_GEOMETRY.halfSpan, VOLIRO_T_GEOMETRY.halfSpan].map((x, index) => <group key={x} name={`scene-tilt-${id}-${index}`} ref={node => { pivots.current[index] = node; }} position={[x, 0, -VOLIRO_T_GEOMETRY.frontBodyX]}>
         {photoModel && <primitive object={photoModel.pods[index]} />}

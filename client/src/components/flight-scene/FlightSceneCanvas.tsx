@@ -2,10 +2,11 @@ import { uiText } from '../../i18n';
 import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { Html, Line, OrbitControls } from '@react-three/drei';
-import { ArrowHelper, Box3, Group, Mesh, MeshBasicMaterial, Vector3 } from 'three';
-import { FlightSceneFeed, localPosition, propertyAgeMs, SCENE_COLORS, STALE_MS, type CameraMode } from '../../sim/flightSceneState';
-import { MAX_VISUAL_GROUND_OFFSET_M } from '../../sim/sceneDocument';
+import { ArrowHelper, Box3, Group, Mesh, MeshBasicMaterial, Quaternion, Vector3 } from 'three';
+import { captureGroundOrigin, FlightSceneFeed, localPosition, propertyAgeMs, SCENE_COLORS, STALE_MS, type CameraMode } from '../../sim/flightSceneState';
+import { isXcd20 } from '../../sim/sceneXcd20';
 import { SceneAirframe } from './SceneAirframes';
+import { isRadialVectorQuad } from '../../sim/sceneRadialVectorQuad';
 export { MorphQuadAirframe, Xcd20Airframe } from './SceneAirframes';
 import { Field, SCENE_FOG, SceneSky } from './FlightSceneEnvironment';
 import { createSceneSurfaceTextures, loadSceneSurfaceTextures, type SceneSurfaceTextures } from './sceneSurfaceTextures';
@@ -14,17 +15,19 @@ import type { SceneEditor } from './useSceneEditor';
 import MovingPlatformScene from './MovingPlatformScene';
 
 export type SceneLayers = { grid: boolean; trails: boolean; labels: boolean; thrust: boolean; axes: boolean };
-type StartupGround = { altitude: number; complete: (offset?: number) => void };
 type Props = {
-  feed: FlightSceneFeed; revision: number; selected: string; onSelect: (id: string) => void;
+  feed: FlightSceneFeed; selected: string; onSelect: (id: string) => void;
   mode: CameraMode; layers: SceneLayers; onFps: (fps: number) => void; groundAltitude: number | null;
   cameraVersion: number;
   editor: SceneEditor;
-  startupGround?: StartupGround;
+  alignGroundStarts: boolean;
+  selectedModelGround: number | undefined;
 };
 
 const STARTUP_WINDOW_S = 5;
 const GROUND_CLEARANCE_TOLERANCE_M = .3;
+const SETTLE_TIME_S = .25;
+const SETTLE_TOLERANCE_M = .01;
 
 function airframeBottom(airframe: Group): number {
   const bounds = new Box3();
@@ -37,41 +40,64 @@ function airframeBottom(airframe: Group): number {
   return bounds.min.y;
 }
 
-function Aircraft({ id, feed, layers, selected, onSelect, revision, groundY, groundKnown, baseAltitude, startupGround, maps }: {
-  id: string; feed: FlightSceneFeed; layers: SceneLayers; selected: boolean;
-  onSelect: (id: string) => void; revision: number; groundY: number; groundKnown: boolean; maps: SceneSurfaceTextures;
-  baseAltitude: number | null; startupGround?: StartupGround;
+function Aircraft({ id, feed, layers, onSelect, groundY, groundKnown, alignGroundStarts, modelGround, maps }: {
+  id: string; feed: FlightSceneFeed; layers: SceneLayers;
+  onSelect: (id: string) => void; groundY: number; groundKnown: boolean; maps: SceneSurfaceTextures;
+  alignGroundStarts: boolean; modelGround?: number;
 }) {
   const group = useRef<Group>(null);
   const airframe = useRef<Group>(null);
-  const alignmentRevision = useRef(-1);
+  const placement = useRef<Group>(null);
+  const entry = feed.aircraft.get(id)!;
+  const alignment = useMemo<{ sampledAt: number; stationary?: { since: number; correction: number } }>(
+    () => ({ sampledAt: -Infinity }), [entry]);
+  const inverseAttitude = useMemo(() => new Quaternion(), []);
   const shadow = useRef<Mesh>(null), shadowMaterial = useRef<MeshBasicMaterial>(null);
-  const latest = feed.aircraft.get(id)!.latest;
+  const latest = entry.latest;
   const color = SCENE_COLORS[(Number(id) - 1) % SCENE_COLORS.length];
   const stale = performance.now() - latest.receivedAt > 2000;
   const trail = feed.aircraft.get(id)!.trail, lastTrail = trail[trail.length - 1];
   const points = useMemo(() => feed.origin ? trail.map(point => localPosition(point, feed.origin!)) : [], [feed.origin, trail, lastTrail]);
   useFrame(({ clock }) => {
+    if (feed.aircraft.get(id) !== entry) return;
     const sample = feed.sample(id, clock.oldTime);
-    if (sample && group.current) { group.current.position.copy(sample.position); group.current.quaternion.copy(sample.quaternion); group.current.userData.displayTime = sample.time; }
-    if (startupGround && alignmentRevision.current !== revision && baseAltitude !== null && feed.origin
-      && sample && !sample.stale && sample.pose.time <= STARTUP_WINDOW_S
-      && (sample.pose.state === 'running' || sample.pose.state === 'paused') && airframe.current
-      && !sample.pose.platformEnabled && !sample.pose.platform) {
-      alignmentRevision.current = revision;
-      const bottomAltitude = airframeBottom(airframe.current) + feed.origin.altitude;
-      const offset = bottomAltitude - baseAltitude;
-      // Use the physical ground as the eligibility check even if display offsets
-      // or a loaded scene datum have already moved the scenery.
-      if (Math.abs(bottomAltitude - startupGround.altitude) > GROUND_CLEARANCE_TOLERANCE_M
-        || Math.abs(offset) > MAX_VISUAL_GROUND_OFFSET_M) {
-        startupGround.complete();
-      } else if (Math.abs(sample.pose.verticalSpeed ?? 0) <= .5 && Math.abs(sample.pose.speed ?? 0) <= 2) {
-        startupGround.complete(offset);
+    const platformLift = feed.platformDisplayLift(id);
+    if (placement.current) placement.current.position.y = platformLift;
+    if (sample && group.current && airframe.current && feed.origin) {
+      const { pose, time } = sample;
+      const onPlatform = pose.platformEnabled === true || !!pose.platform;
+      group.current.position.copy(sample.position);
+      group.current.quaternion.copy(sample.quaternion);
+      group.current.userData.displayTime = time;
+      // XCD20 can publish body pose before the platform probe is answered.
+      const platformPending = isXcd20(pose.model) && pose.platformEnabled === undefined && pose.platformAvailable !== false;
+      if (alignGroundStarts && entry.visualGroundCorrectionM === undefined && !onPlatform && !platformPending
+        && !sample.stale && pose.time <= STARTUP_WINDOW_S && (pose.state === 'running' || pose.state === 'paused')
+        && (pose.state === 'paused' || time >= alignment.sampledAt + .05)) {
+        const terrain = captureGroundOrigin(entry, clock.oldTime)?.altitude ?? modelGround;
+        if (terrain !== undefined) {
+          alignment.sampledAt = time;
+          const correction = terrain - (airframeBottom(airframe.current) + feed.origin.altitude);
+          if (!Number.isFinite(correction) || Math.abs(correction) > GROUND_CLEARANCE_TOLERANCE_M) {
+            entry.visualGroundCorrectionM = null;
+          } else if (Math.abs(pose.verticalSpeed ?? 0) > .5 || Math.abs(pose.speed ?? 0) > 2) {
+            alignment.stationary = undefined;
+          } else {
+            if (!alignment.stationary || Math.abs(correction - alignment.stationary.correction) > SETTLE_TOLERANCE_M) {
+              alignment.stationary = { since: time, correction };
+            }
+            if (pose.state === 'paused' || time - alignment.stationary.since >= SETTLE_TIME_S) {
+              entry.visualGroundCorrectionM = correction;
+            }
+          }
+        }
       }
+      // Keep the pose group, labels and track at their measured positions.
+      airframe.current.position.set(0, onPlatform ? 0 : entry.visualGroundCorrectionM ?? 0, 0)
+        .applyQuaternion(inverseAttitude.copy(sample.quaternion).invert());
     }
     if (shadow.current && shadowMaterial.current) {
-      const height = sample ? sample.position.y - groundY : -1;
+      const height = sample ? sample.position.y + platformLift - groundY : -1;
       shadow.current.visible = groundKnown && height >= 0 && height < 30;
       if (sample && shadow.current.visible) {
         // Soft reference-plane shade, aligned with the sun. No shadow-map pass.
@@ -87,16 +113,18 @@ function Aircraft({ id, feed, layers, selected, onSelect, revision, groundY, gro
     <mesh ref={shadow} name={`scene-ground-shade-${id}`} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
       <planeGeometry /><meshBasicMaterial ref={shadowMaterial} map={maps.shadow} color="#1b251d" transparent opacity={0} depthWrite={false} polygonOffset polygonOffsetFactor={-1} />
     </mesh>
-    {layers.trails && points.length > 1 && <Line points={points} color={stale ? '#82919e' : color} lineWidth={1.4} transparent opacity={.7} />}
-    <group ref={group} name={`scene-aircraft-${id}`} onClick={event => { event.stopPropagation(); onSelect(id); }}>
-      <group ref={airframe}>
-        <SceneAirframe model={latest.model} color={stale ? '#89949f' : color} feed={feed} id={id} showThrust={layers.thrust && !stale} showAxes={layers.axes} />
+    <group ref={placement}>
+      {layers.trails && points.length > 1 && <Line points={points} color={stale ? '#82919e' : color} lineWidth={1.4} transparent opacity={.7} />}
+      <group ref={group} name={`scene-aircraft-${id}`} onClick={event => { event.stopPropagation(); onSelect(id); }}>
+        <group ref={airframe} name={`scene-airframe-${id}`}>
+          <SceneAirframe model={latest.model} color={stale ? '#89949f' : color} feed={feed} id={id} showThrust={layers.thrust && !stale} showAxes={layers.axes} />
+        </group>
+        {layers.labels && <Html position={[0, .55, 0]} center zIndexRange={[20, 0]}>
+          <button className={`scene-aircraft-label ${stale ? 'stale' : ''}`} style={{ borderColor: color }} onClick={() => onSelect(id)}>
+            {id} · {latest.model}{stale ? uiText(" · 数据过期", " :: Expiry of data") : ''}
+          </button>
+        </Html>}
       </group>
-      {layers.labels && <Html position={[0, .55, 0]} center zIndexRange={[20, 0]}>
-        <button className={`scene-aircraft-label ${stale ? 'stale' : ''}`} style={{ borderColor: color }} onClick={() => onSelect(id)}>
-          {id} · {latest.model}{stale ? uiText(" · 数据过期", " :: Expiry of data") : ''}
-        </button>
-      </Html>}
     </group>
   </>;
 }
@@ -107,7 +135,8 @@ function Rig({ feed, selected, mode, onFps, cameraVersion, groundY, editor }: Pr
   const reset = useRef(true);
   const fps = useRef({ elapsed: 0, frames: 0 });
   const focus = useRef(-1);
-  useEffect(() => { reset.current = true; }, [selected, mode, cameraVersion, feed.origin]);
+  const radialVector = isRadialVectorQuad(feed.aircraft.get(selected)?.latest.model ?? '');
+  useEffect(() => { reset.current = true; }, [selected, mode, cameraVersion, feed.origin, radialVector]);
   useEffect(() => { if (mode === 'ground') reset.current = true; }, [mode, groundY]);
   useFrame(({ camera, clock, scene }, dt) => {
     fps.current.elapsed += dt; fps.current.frames++;
@@ -131,6 +160,7 @@ function Rig({ feed, selected, mode, onFps, cameraVersion, groundY, editor }: Pr
     }
     const sample = feed.sample(selected, clock.oldTime);
     const target = sample?.position ?? new Vector3(0, 1, 0);
+    target.y += feed.platformDisplayLift(selected);
     if (mode === 'cockpit' && sample) {
       camera.position.copy(new Vector3(0, .15, -.25).applyQuaternion(sample.quaternion).add(target));
       camera.up.copy(new Vector3(0, 1, 0).applyQuaternion(sample.quaternion));
@@ -139,10 +169,16 @@ function Rig({ feed, selected, mode, onFps, cameraVersion, groundY, editor }: Pr
       camera.up.set(0, 1, 0);
       if (reset.current) {
         let offset = new Vector3(2.5, 1.8, 3.8);
+        if (radialVector && (mode === 'follow' || mode === 'free')) offset.multiplyScalar(.30);
         if (sample && mode === 'follow') offset.applyAxisAngle(new Vector3(0, 1, 0), -sample.pose.yaw * Math.PI / 180);
         let focus = target;
         if (mode === 'fleet') {
-          const positions = [...feed.aircraft.keys()].map(id => feed.sample(id, clock.oldTime)?.position).filter((p): p is Vector3 => !!p);
+          const positions = [...feed.aircraft.keys()].flatMap(id => {
+            const position = feed.sample(id, clock.oldTime)?.position;
+            if (!position) return [];
+            position.y += feed.platformDisplayLift(id);
+            return [position];
+          });
           const center = positions.reduce((sum, p) => sum.add(p), new Vector3()).divideScalar(Math.max(1, positions.length));
           const extent = Math.max(12, ...positions.map(p => p.distanceTo(center)));
           focus = center; offset = new Vector3(extent * .5, extent * 1.3, extent * 1.7);
@@ -170,8 +206,9 @@ export default function FlightSceneCanvas(props: Props) {
     return () => { stop(); for (const map of Object.values(maps)) map.dispose(); };
   }, [maps]);
   const baseline = props.editor.document.georeference?.altitude ?? props.groundAltitude;
+  const visualOffset = props.editor.document.visualGroundOffsetM ?? 0;
   const groundY = (baseline !== null && props.feed.origin ? baseline - props.feed.origin.altitude : 0)
-    + (props.editor.document.visualGroundOffsetM ?? 0);
+    + visualOffset;
   return <Canvas className="flight-scene-webgl" dpr={[1, 1.5]} resize={{ offsetSize: true }} camera={{ position: [10, 8, 18], near: .05, far: 5000, fov: 55 }}
     gl={{ antialias: true, powerPreference: 'low-power' }}>
     <color attach="background" args={[SCENE_FOG.color]} /><fog attach="fog" args={[SCENE_FOG.color, SCENE_FOG.near, SCENE_FOG.far]} />
@@ -180,10 +217,11 @@ export default function FlightSceneCanvas(props: Props) {
     <Field grid={props.layers.grid} groundY={groundY} maps={maps} scenery={props.editor.document.showBase} />
     <SceneObjects editor={props.editor} groundY={groundY} maps={maps} feed={props.feed} instance={props.selected} />
     {[...props.feed.aircraft].filter(([, entry]) => entry.latest.platformEnabled !== false && entry.latest.platform).map(([id, entry]) =>
-      <MovingPlatformScene key={`${id}:${entry.latest.model}:${entry.latest.generation}`} feed={props.feed} id={id} reading={entry.latest.platform!} />)}
-    {[...props.feed.aircraft.keys()].map(id => <Aircraft key={id} id={id} {...props} selected={props.selected === id}
-      groundY={groundY} groundKnown={props.groundAltitude !== null} baseAltitude={baseline}
-      startupGround={props.selected === id ? props.startupGround : undefined} maps={maps} />)}
+      <MovingPlatformScene key={`${id}:${entry.latest.model}:${entry.latest.generation}`} feed={props.feed} id={id} reading={entry.latest.platform!}
+        surfaceAltitude={baseline === null ? null : baseline + visualOffset} />)}
+    {[...props.feed.aircraft].map(([id, entry]) => <Aircraft key={`${id}:${entry.latest.model}:${entry.latest.generation}:${entry.latest.epoch ?? ''}`}
+      id={id} {...props} groundY={groundY} groundKnown={props.groundAltitude !== null}
+      modelGround={props.selected === id ? props.selectedModelGround : undefined} maps={maps} />)}
     <Rig {...props} groundY={groundY} />
   </Canvas>;
 }

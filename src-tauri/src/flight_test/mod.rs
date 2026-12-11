@@ -705,30 +705,65 @@ impl Drop for TelemetryStreams<'_> {
     }
 }
 
+const VOLIRO_ATTITUDE: &str = "test/requirements/voliro-t-attitude";
+
+fn validate_attitude_model(engine: &Engine, model: &str) -> Result<(), String> {
+    if let Some(profile) = engine.value(VOLIRO_ATTITUDE) {
+        if profile != 1. || !model.eq_ignore_ascii_case("voliro_t") {
+            return Err("Voliro-T 姿态激励模板需要运行 voliro_t 仿真实例".into());
+        }
+        if engine.needs_vector_rates() || engine.needs_vector_switch() || engine.required_aux().into_iter().any(|needed| needed) {
+            return Err("Voliro-T 手动/定高姿态激励使用普通主杆输入".into());
+        }
+    } else if (engine.needs_attitude() || engine.needs_vector_rates())
+        && !model.eq_ignore_ascii_case("MorphQuad")
+        && !(engine.needs_vector_rates() && model.eq_ignore_ascii_case("RadialVectorQuad"))
+    {
+        return Err("姿态扫描支持 MorphQuad；RadialVectorQuad 使用矢量速率，Voliro-T 使用专用模板".into());
+    }
+    Ok(())
+}
+
+fn validate_voliro_start(engine: &Engine, telemetry: &Telemetry) -> Result<(), String> {
+    if engine.value(VOLIRO_ATTITUDE) != Some(1.) {
+        return Ok(());
+    }
+    let values = telemetry.values(Instant::now());
+    let landed = values.get("test/fc/landed").copied();
+    match (landed, telemetry.armed, engine.needs_manual_takeoff()) {
+        (Some(0.), true, _) | (Some(1.), false, true) => Ok(()),
+        (_, _, false) => Err("请先让 Voliro-T 仿真机起飞并稳定悬停，再开始姿态激励".into()),
+        _ => Err("Voliro-T 需要确认地面已上锁或空中已解锁，再开始测试".into()),
+    }
+}
+
 fn preflight(
     options: &Options,
     cancel: &AtomicBool,
     sequence: &mut u8,
-    angles: bool,
-    manual_takeoff: bool,
-    heading_test: bool,
-    recovery_test: bool,
+    engine: &Engine,
     extra_parameters: &[&str],
 ) -> Result<(Telemetry, SimulatorState), String> {
+    let vector_rates = engine.needs_vector_rates();
+    let angles = engine.needs_attitude() || vector_rates;
+    let manual_takeoff = engine.needs_manual_takeoff();
     let first = telemetry(options)?;
     if !first.fresh(Instant::now()) || !first.hil {
         return Err("飞控未确认 HIL 仿真模式或心跳已超时".into());
     }
     let scene = simulator(options.instance)?;
-    if angles && !scene.model.eq_ignore_ascii_case("MorphQuad") {
-        return Err("此姿态扫描适配当前 MorphQuad / 矢量 HIL 映射，请选择 MorphQuad 实例".into());
-    }
+    validate_attitude_model(engine, &scene.model)?;
+    let radial_vector_rates = vector_rates && scene.model.eq_ignore_ascii_case("RadialVectorQuad");
     // Legacy angle tests retain optional calibration reads. Heading templates
     // require fresh stick/rate/tilt calibration before any flight actions.
     let mut requested = preflight_parameter_names(angles);
     requested.extend_from_slice(extra_parameters);
-    let mut required_parameters = if heading_test { requested.clone() } else if recovery_test { vec!["MPC_MAN_TILT_MAX","MPC_TILTMAX_AIR"] } else { vec![] };
+    let mut required_parameters = if engine.needs_heading() { requested.clone() } else if engine.needs_recovery() { vec!["MPC_MAN_TILT_MAX","MPC_TILTMAX_AIR"] } else { vec![] };
     required_parameters.extend_from_slice(extra_parameters);
+    if radial_vector_rates {
+        requested.push("CA_AIRFRAME");
+        required_parameters.push("CA_AIRFRAME");
+    }
     let parameter_since = Instant::now();
     let bench = extra_parameters.contains(&hil_latency::PREFLIGHT_DISARM);
     for _ in 0..3 {
@@ -814,6 +849,9 @@ fn preflight(
             if required_parameters.iter().any(|name| !t.params.get(*name).is_some_and(|p| p.2 >= parameter_since)) {
                 thread::sleep(Duration::from_millis(10));
                 continue;
+            }
+            if radial_vector_rates && t.params.get("CA_AIRFRAME").map(|p| p.0) != Some(18.) {
+                return Err("RadialVectorQuad 姿态试验需要 PX4 分配器 CA_AIRFRAME=18".into());
             }
             let current = simulator(options.instance)?;
             if current.model != scene.model || current.epoch != scene.epoch {
@@ -930,6 +968,10 @@ fn validate_script_parameters(engine: &Engine, t: &Telemetry) -> Result<(),Strin
     if engine.needs_vector_rates() && !receiver::configured(t, 0) {
         return Err("矢量速率模板需要 RC 来源（COM_RC_IN_MODE=0）".into());
     }
+    let voliro_attitude = engine.value(VOLIRO_ATTITUDE) == Some(1.);
+    if voliro_attitude && !t.params.get("CA_AIRFRAME").is_some_and(|p| p.0 == 17. && p.2.elapsed() < Duration::from_secs(5)) {
+        return Err("Voliro-T 姿态激励需要回读确认 PX4 分配器 CA_AIRFRAME=17".into());
+    }
     if let Some(expected) = engine.value("test/requirements/morphquad-servo-range-deg") {
         let read = |name:&str| t.params.get(name).filter(|p| p.0.is_finite() && p.2.elapsed() < Duration::from_secs(5))
             .map(|p| p.0).ok_or_else(|| format!("缺少本次参数回读 {name}"));
@@ -954,6 +996,8 @@ fn validate_script_parameters(engine: &Engine, t: &Telemetry) -> Result<(),Strin
                 return Err(format!("航向/回位测试缺少本次参数回读 {name}，未开始测试"));
             }
         }
+    }
+    if engine.needs_heading() || voliro_attitude {
         for (key,param) in [("manual-tilt-deg","MPC_MAN_TILT_MAX"),("altitude-tilt-deg","MPC_TILTMAX_AIR"),("vector-tilt-deg","VEC_ATT_MAX")] {
             if let Some(required) = engine.value(&format!("test/requirements/{key}")) {
                 let actual = t.params.get(param).filter(|p| p.2.elapsed() < Duration::from_secs(5)).map(|p|p.0)
@@ -1324,6 +1368,9 @@ fn run(
     let mut extra_parameters = xcd20::parameters(&engine);
     if powered_bench { extra_parameters.push(hil_latency::PREFLIGHT_DISARM); }
     if vector_rates { extra_parameters.push("COM_RC_IN_MODE"); }
+    if engine.value(VOLIRO_ATTITUDE).is_some() {
+        extra_parameters.extend(["CA_AIRFRAME", "MPC_MAN_TILT_MAX", "MPC_TILTMAX_AIR"]);
+    }
     if engine.value("test/requirements/morphquad-servo-range-deg").is_some() {
         extra_parameters.extend(["CA_MQ_ARANGE", "CA_MQ_BRANGE", "VEC_ATT_RATE", "MAN_DEADZONE", "VEC_ATT_MAX"]);
     }
@@ -1355,16 +1402,14 @@ fn run(
             &options,
             &cancel,
             &mut sequence,
-            engine.needs_attitude() || vector_rates,
-            engine.needs_manual_takeoff(),
-            engine.needs_heading(),
-            engine.needs_recovery(),
+            &engine,
             &extra_parameters,
         ).and_then(|(t, scene)| {
             if is_hover_assessment { hover_hq::Assessment::preflight(&options, &t, &scene, &cancel, hover_preparation)?; }
             if powered_bench { hil_latency::bench_preflight(&options, &t, &scene)?; }
             else { scene.warn_hil_probe(snapshot, 0., &mut hil_probe_warned); }
             validate_script_parameters(&engine,&t)?;
+            validate_voliro_start(&engine, &t)?;
             if !options.rc_emulation { receiver::require_manual(&options,&t,&mut sequence,&cancel)?; }
             if options.rc_emulation {
                 rc_profile = Some(channel_profile(&options, &cancel, &mut sequence, &t, engine.needs_vector_switch(), engine.required_aux(), vector_rates)?);
@@ -1493,13 +1538,18 @@ fn run(
         ("test/fc/local-vx-mps".into(), 0.),
         ("test/fc/local-vy-mps".into(), 0.),
     ]);
-    if options.dry_run && engine.needs_manual_takeoff() {
+    let preview_voliro_takeoff =
+        options.dry_run && engine.value(VOLIRO_ATTITUDE) == Some(1.) && engine.needs_manual_takeoff();
+    if options.dry_run && engine.needs_manual_takeoff() && !preview_voliro_takeoff {
         engine.set("test/rc/throttle-norm", 0.5);
     }
-    if powered_bench {
+    if powered_bench || preview_voliro_takeoff {
         fake.insert("test/fc/armed".into(), 0.);
         fake.insert("test/fc/landed".into(), 1.);
         fake.insert("test/fc/relative-alt-m".into(), 0.);
+    }
+    if preview_voliro_takeoff {
+        fake.insert("test/fc/local-z-m".into(), 0.);
     }
     let mut bench = powered_bench.then(hil_latency::BenchCapture::default);
     let mut restore_disarm_timeout = None;
@@ -1658,6 +1708,15 @@ fn run(
                 bench.tick(&mut engine, bench_timing, time, now, t.as_ref(), &options, &mut sequence, snapshot)?;
             }
             engine.tick(time)?;
+            if preview_voliro_takeoff && engine.value("test/altitude/takeoff") == Some(1.) {
+                // Preview advances to the requested hover height using example feedback.
+                if let Some(height) = engine.value("test/altitude/target-m") {
+                    fake.insert("test/fc/landed".into(), 0.);
+                    fake.insert("test/fc/relative-alt-m".into(), height);
+                    fake.insert("test/fc/altitude-msl-m".into(), 100. + height);
+                    fake.insert("test/fc/local-z-m".into(), -height);
+                }
+            }
             if cancel.load(Ordering::Acquire) {
                 outcome = "stopped";
                 reason = "用户终止测试".into();
@@ -2137,5 +2196,47 @@ mod four_mode_parameter_tests {
         assert!(validate_script_parameters(&e,&t).unwrap_err().contains("COM_RC_IN_MODE"));
         t.params.get_mut("COM_RC_IN_MODE").unwrap().0=0.;t.params.get_mut("MAN_DEADZONE").unwrap().2=now-Duration::from_secs(6);assert!(validate_script_parameters(&e,&t).unwrap_err().contains("MAN_DEADZONE"));
         t.params.get_mut("MAN_DEADZONE").unwrap().2=now;t.params.get_mut("MPC_MAN_Y_MAX").unwrap().0=0.;assert!(validate_script_parameters(&e,&t).unwrap_err().contains("MPC_MAN_Y_MAX"));
+    }
+
+    #[test]
+    fn voliro_ground_start_requires_a_manual_takeoff_and_a_disarmed_aircraft() {
+        let mut engine = Engine::new(xml::parse(include_str!("../../../examples/flight-tests/voliro-t/VoliroT_ManualAltitudeAttitude.xml")).unwrap());
+        let now = Instant::now();
+        let mut telemetry = Telemetry::default();
+        validate_voliro_start(&engine, &telemetry).unwrap_err();
+        telemetry.samples.insert("test/fc/landed".into(), (1., now));
+        validate_voliro_start(&engine, &telemetry).unwrap();
+        telemetry.armed = true;
+        validate_voliro_start(&engine, &telemetry).unwrap_err();
+        telemetry.samples.insert("test/fc/landed".into(), (0., now));
+        validate_voliro_start(&engine, &telemetry).unwrap();
+
+        engine.properties.retain(|path, _| !path.ends_with("/height-climb-max-mps"));
+        validate_voliro_start(&engine, &telemetry).unwrap();
+        telemetry.armed = false;
+        telemetry.samples.insert("test/fc/landed".into(), (1., now));
+        assert!(validate_voliro_start(&engine, &telemetry).unwrap_err().contains("起飞并稳定悬停"));
+    }
+
+    #[test]
+    fn voliro_attitude_requires_the_matching_model_and_current_tilt_limits() {
+        let engine = Engine::new(xml::parse(include_str!("../../../examples/flight-tests/voliro-t/VoliroT_ManualAltitudeAttitude.xml")).unwrap());
+        assert!(engine.needs_attitude());
+        assert!(validate_attitude_model(&engine, "MorphQuad").is_err());
+        validate_attitude_model(&engine, "voliro_t").unwrap();
+        let now = Instant::now();
+        let mut telemetry = Telemetry::default();
+        for (name, value) in [("CA_AIRFRAME", 17.), ("MPC_MAN_TILT_MAX", 30.), ("MPC_TILTMAX_AIR", 89.)] {
+            telemetry.params.insert(name.into(), (value, 0, now));
+        }
+        validate_script_parameters(&engine, &telemetry).unwrap();
+        telemetry.params.get_mut("MPC_MAN_TILT_MAX").unwrap().0 = 20.;
+        assert!(validate_script_parameters(&engine, &telemetry).unwrap_err().contains("MPC_MAN_TILT_MAX"));
+        telemetry.params.get_mut("MPC_MAN_TILT_MAX").unwrap().0 = 30.;
+        telemetry.params.get_mut("MPC_TILTMAX_AIR").unwrap().0 = 20.;
+        assert!(validate_script_parameters(&engine, &telemetry).unwrap_err().contains("MPC_TILTMAX_AIR"));
+        telemetry.params.get_mut("MPC_TILTMAX_AIR").unwrap().0 = 89.;
+        telemetry.params.get_mut("CA_AIRFRAME").unwrap().2 = now - Duration::from_secs(6);
+        assert!(validate_script_parameters(&engine, &telemetry).unwrap_err().contains("CA_AIRFRAME"));
     }
 }

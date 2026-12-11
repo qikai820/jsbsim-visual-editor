@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState, useMemo, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo, type CSSProperties, type MutableRefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ReactFlow, Background, Controls, ControlButton, Panel, MiniMap, SelectionMode,
@@ -25,6 +25,8 @@ import { useLanguage } from '../i18n';
 import NodeContextMenu from './NodeContextMenu';
 import ComponentHelpDialog from './help/ComponentHelpDialog';
 import { helpTopicForNode, type HelpTopic } from './help/helpTopics';
+import { copyAircraftFragment, pasteAircraftFragment } from '../store/aircraftClipboard';
+import type { CanvasClipboardCommands } from '../utils/canvasClipboard';
 
 const nodeTypes = { aircraftComponent: AircraftNode, ...monitorNodeTypes };
 // Map the built-in 'smoothstep' edge type (used by onConnect) to the bendable
@@ -36,6 +38,7 @@ interface CanvasProps {
   onDragStart: (type: ComponentType) => void;
   dragType: ComponentType | null;
   statusHost?: HTMLDivElement | null;
+  clipboard?: MutableRefObject<CanvasClipboardCommands | null>;
 }
 
 // Node types that own an internal signal-flow "module canvas".
@@ -47,7 +50,7 @@ function minimapColor(node: Node) {
   return color ? color + '80' : '#bdc8d1';
 }
 
-export default memo(function Canvas({ dragType, statusHost }: CanvasProps) {
+export default memo(function Canvas({ dragType, statusHost, clipboard }: CanvasProps) {
   const { isZh } = useLanguage();
   const tr = (zh: string, en: string) => isZh ? zh : en;
   const { nodes, edges, selectedNodeId, onNodesChange, onEdgesChange, onConnect, addNode, removeNode, setSelectedNode, updateNodeParams, setFocusedNodeId, restoreLayout } = useFlowStore(useShallow(state => ({
@@ -116,8 +119,17 @@ export default memo(function Canvas({ dragType, statusHost }: CanvasProps) {
       direct: wires.filter(e => e.source === selectedNodeId || e.target === selectedNodeId).length };
   }, [monitor.nodes, monitor.edges, selectedNodeId]);
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
-  const rfInstance = useRef<ReactFlowInstance<any, any> | null>(null);
+  const rfInstance = useRef<ReactFlowInstance | null>(null);
   const fitInProgress = useRef(false);
+  useLayoutEffect(() => {
+    if (!clipboard) return;
+    const commands = {
+      copy: () => copyAircraftFragment(rfInstance.current?.getNodes() || []),
+      paste: (text: string) => pasteAircraftFragment(text, rfInstance.current, reactFlowWrapper.current),
+    };
+    clipboard.current = commands;
+    return () => { if (clipboard.current === commands) clipboard.current = null; };
+  }, [clipboard]);
 
   const onDragOver = useCallback((event: React.DragEvent) => {
     event.preventDefault();
@@ -286,6 +298,7 @@ export default memo(function Canvas({ dragType, statusHost }: CanvasProps) {
         }}
         onNodeDoubleClick={onNodeDoubleClick}
         onPaneClick={onPaneClick}
+        onSelectionStart={onPaneClick}
         onEdgeClick={(_, edge) => {
           if (!edge.data?.propertyPaths) onPaneClick();
         }}

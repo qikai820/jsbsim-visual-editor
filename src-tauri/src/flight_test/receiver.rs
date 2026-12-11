@@ -64,7 +64,7 @@ pub fn manual_ready(
             })
     })
 }
-fn describe(t: &Telemetry, options: &Options) -> SourceStatus {
+fn describe(t: &Telemetry, options: &Options, switching: bool) -> SourceStatus {
     let now = Instant::now();
     let mode = t
         .params
@@ -105,7 +105,7 @@ fn describe(t: &Telemetry, options: &Options) -> SourceStatus {
         "飞控心跳过期"
     } else if !t.hil {
         "仅在 HIL 仿真中切换主输入"
-    } else if busy() {
+    } else if switching {
         "正在切换主输入"
     } else if mode.is_none() {
         "等待 COM_RC_IN_MODE 回读"
@@ -125,7 +125,7 @@ fn describe(t: &Telemetry, options: &Options) -> SourceStatus {
         actual: ready.then_some(selected.unwrap_or(0)),
         ready,
         supported: mode.is_some(),
-        switching: busy(),
+        switching,
         idle_sending,
         feedback_age_ms,
         reason,
@@ -165,7 +165,7 @@ pub fn status(options: Options) -> Result<SourceStatus, String> {
     if due && t.fresh(now) && t.hil && !busy() {
         query(&options, &mut 0, true)?;
     }
-    Ok(describe(&t, &options))
+    Ok(describe(&t, &options, busy()))
 }
 pub fn require_manual(
     options: &Options,
@@ -315,9 +315,7 @@ pub fn select(options: Options, source: u8) -> Result<SourceStatus, String> {
             if source == 1 {
                 start_idle(options.clone(), expected, scene)?;
             }
-            let mut result = describe(&t, &options);
-            result.switching = false;
-            return Ok(result);
+            return Ok(describe(&t, &options, false));
         }
         if changed.elapsed() > Duration::from_secs(6) {
             return Err(

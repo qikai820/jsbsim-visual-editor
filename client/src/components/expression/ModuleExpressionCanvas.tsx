@@ -1,5 +1,5 @@
 import { uiText, useLanguage } from '../../i18n';
-import { useState, useCallback, useRef, useMemo, useEffect, Component, type ReactNode } from 'react';
+import { useState, useCallback, useRef, useMemo, useEffect, useLayoutEffect, Component, type ReactNode, type MutableRefObject } from 'react';
 import {
   ReactFlow, Background, Controls, MiniMap, SelectionMode,
   ReactFlowProvider, ConnectionMode,
@@ -49,6 +49,8 @@ import { helpTopicForNode, helpTopicTitle, type HelpTopic } from '../help/helpTo
 import { moduleIsDisabled } from '../../utils/disabledXml';
 import { disabledGraph } from '../../utils/disabledGraph';
 import { accelerometerErrorModel } from '../../utils/sensorPrecision';
+import { pasteOffset, type CanvasClipboardCommands } from '../../utils/canvasClipboard';
+import { cloneSignalFragment, copySignalFragment, readSignalFragment, signalPortKey } from '../../utils/signalClipboard';
 
 const nodeTypes = {
   ...monitorNodeTypes,
@@ -97,6 +99,7 @@ interface ModuleExpressionCanvasProps {
   findPropertySource?: (signal: string) => { label: string } | null;
   onOpenPropertySource?: (signal: string) => void;
   aero?: boolean;
+  clipboard?: MutableRefObject<CanvasClipboardCommands | null>;
 }
 
 function withInitialPropertyValues(nodes: Node[], definitions: ModuleExpressionCanvasProps['propertyDefinitions']): Node[] {
@@ -598,13 +601,14 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
   const onLayoutChangeRef = useRef(onLayoutChange);
   useEffect(() => { onLayoutChangeRef.current = onLayoutChange; }, [onLayoutChange]);
 
-  function layoutFromNodes(ns: any[]): Record<string, { x: number; y: number }> {
+  function layoutFromNodes(ns: any[], savedIds: Map<string, string>): Record<string, { x: number; y: number }> {
     const layout: Record<string, { x: number; y: number }> = {};
     const sizes: Record<string, unknown> = {};
     for (const n of ns) {
       if (n.type === 'signalBlock' || n.type === 'functionBlock' || n.type === 'signalEnd') {
-        layout[n.id] = { ...n.position };
-        if (n.data?.manualSize) sizes[n.id] = n.data.manualSize;
+        const id = savedIds.get(n.id) ?? n.id;
+        layout[id] = { ...n.position };
+        if (n.data?.manualSize) sizes[id] = n.data.manualSize;
       }
     }
     if (Object.keys(sizes).length) (layout as any).__sizes = sizes;
@@ -612,32 +616,51 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
   }
   const persistLayout = useCallback(() => {
     if (!onLayoutChangeRef.current) return;
-    const layout = layoutFromNodes(nodesRef.current);
-    // Bundle signal-edge waypoints into the layout JSON (opaque to App.tsx).
+    // The XML loader reconstructs component IDs from channel and item order.
+    const savedIds = new Map<string, string>();
+    if (isSignal) {
+      const counts = new Map<number, number>();
+      for (const node of nodesRef.current) if (node.data.kind === 'component') {
+        const channel = Number(node.data.ch) || 0;
+        const index = counts.get(channel) ?? 0;
+        counts.set(channel, index + 1);
+        savedIds.set(node.id, `c-${channel}-${index}`);
+      }
+      for (const node of nodesRef.current) if (node.data.kind === 'tablePreview') {
+        const owner = String(node.data.ownerId);
+        if (savedIds.has(owner)) savedIds.set(node.id, savedIds.get(owner) + node.id.slice(owner.length));
+      }
+    }
+    const layout = layoutFromNodes(nodesRef.current, savedIds);
     const bps: Record<string, Bendpoint[]> = {};
-    for (const e of edgesRef.current) {
-      const bp = e.data?.bendpoints as Bendpoint[] | undefined;
-      if (bp && bp.length) bps[e.id] = bp;
-    }
-    if (Object.keys(bps).length) (layout as any).__bendpoints = bps;
     const routes: Record<string, number> = {};
-    for (const e of edgesRef.current) {
-      const routeX = e.data?.routeX;
-      if (typeof routeX === 'number') routes[e.id] = routeX;
-    }
-    if (Object.keys(routes).length) (layout as any).__routes = routes;
     const elkRoutes: Record<string, unknown> = {};
     for (const e of edgesRef.current) {
-      if (e.data?.elkRoute) elkRoutes[e.id] = e.data.elkRoute;
+      const prefix = `e-${e.source}-${e.target}`;
+      const id = e.id.startsWith(prefix)
+        ? `e-${savedIds.get(e.source) ?? e.source}-${savedIds.get(e.target) ?? e.target}${e.id.slice(prefix.length)}` : e.id;
+      const bp = e.data?.bendpoints as Bendpoint[] | undefined;
+      if (bp?.length) bps[id] = bp;
+      if (typeof e.data?.routeX === 'number') routes[id] = e.data.routeX;
+      if (e.data?.elkRoute) elkRoutes[id] = e.data.elkRoute;
     }
+    if (Object.keys(bps).length) (layout as any).__bendpoints = bps;
+    if (Object.keys(routes).length) (layout as any).__routes = routes;
     if (Object.keys(elkRoutes).length) (layout as any).__elkRoutes = elkRoutes;
     onLayoutChangeRef.current(layout, aeroAxis);
-  }, [aeroAxis]);
+  }, [aeroAxis, isSignal]);
 
   // ── Signal-mode commit (recompute edges + report channel changes) ──
-  const commitSignal = useCallback((nextNodes: any[]) => {
+  const commitSignal = useCallback((nextNodes: any[], pastedLinks?: Edge[]) => {
     if (props.moduleDisabled) return;
     const { nodes: rn, edges: re } = recomputeGraph(nextNodes, edgesRef.current);
+    if (pastedLinks?.length) {
+      const links = new Map(pastedLinks.map(edge => [signalPortKey(edge), edge.data]));
+      for (const edge of re) {
+        const saved = links.get(signalPortKey(edge));
+        if (saved?.bendpoints || saved?.elkRoute) edge.data = { ...edge.data, bendpoints: saved.bendpoints, elkRoute: saved.elkRoute };
+      }
+    }
     const valuedNodes = withInitialPropertyValues(rn, props.propertyDefinitions);
     nodesRef.current = valuedNodes;
     edgesRef.current = re;
@@ -647,10 +670,39 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
     const serialized = JSON.stringify(ch);
     if (serialized !== committedChannelsRef.current) {
       committedChannelsRef.current = serialized;
+      sourceChannelsRef.current = ch;
       onChannelsChange?.(ch, aeroAxis);
     }
     persistLayout();
   }, [onChannelsChange, persistLayout, propertyValuesKey, props.moduleDisabled, aeroAxis]);
+
+  const clipboardSelection = useRef(selectedNodeId);
+  clipboardSelection.current = selectedNodeId;
+  const commitClipboard = useRef(commitSignal);
+  commitClipboard.current = commitSignal;
+  useLayoutEffect(() => {
+    const clipboard = props.clipboard;
+    if (!clipboard || !isSignal || formulaView) return;
+    const commands = {
+      copy: () => copySignalFragment(rfInstance.current?.getNodes() ?? nodesRef.current, edgesRef.current,
+        clipboardSelection.current, !!props.aero),
+      paste: (text: string) => {
+        if (props.moduleDisabled || props.singleFunction || expandedFnId) return;
+        const fragment = readSignalFragment(text, !!props.aero);
+        if (!fragment) return;
+        const current = nodesRef.current;
+        const instance = rfInstance.current;
+        const offset = pasteOffset(fragment.nodes, current, instance, rfWrapper.current);
+        const pasted = cloneSignalFragment(fragment, current, sourceChannelsRef.current, offset, aeroAxis !== undefined);
+        setInlineSelection(null);
+        setSelectedNodeId(fragment.components.length === 1 ? pasted.nodes[0].id : null);
+        commitClipboard.current([...current.map(node => node.selected ? { ...node, selected: false } : node), ...pasted.nodes], pasted.edges);
+        requestAnimationFrame(() => { if (instance === rfInstance.current) void instance?.fitView({ padding: .1, maxZoom: 1.4 }); });
+      },
+    };
+    clipboard.current = commands;
+    return () => { if (clipboard.current === commands) clipboard.current = null; };
+  }, [props.clipboard, props.aero, props.moduleDisabled, props.singleFunction, isSignal, formulaView, expandedFnId, aeroAxis]);
 
   const toggleDisabled = useCallback((id: string, channel = false) => {
     const target = nodesRef.current.find(node => node.id === id);
@@ -1500,6 +1552,7 @@ function ModuleExpressionEditor(props: ModuleExpressionCanvasProps & {
             }}
             onNodeDoubleClick={onNodeDoubleClick}
             onPaneClick={onPaneClick}
+            onSelectionStart={onPaneClick}
             fitView
             fitViewOptions={{ padding: 0.08, maxZoom: 1.4 }}
             minZoom={0.05}

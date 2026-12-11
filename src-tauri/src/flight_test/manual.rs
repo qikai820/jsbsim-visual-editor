@@ -46,6 +46,12 @@ fn bounded(value: [f64; 2], limit: f64) -> [f64; 2] {
     let scale = (limit / value[0].hypot(value[1]).max(1e-12)).min(1.);
     [value[0] * scale, value[1] * scale]
 }
+fn tilt_deg(q: attitude::Quaternion) -> f64 {
+    (1. - 2. * (q[1] * q[1] + q[2] * q[2]))
+        .clamp(-1., 1.)
+        .acos()
+        .to_degrees()
+}
 impl Controller {
     pub fn new() -> Self {
         Self {
@@ -190,10 +196,7 @@ impl Controller {
             .copied()
             .filter(|n| n.is_finite() && *n > 0.)
             .unwrap_or(45.);
-        let tilt = (1. - 2. * (q[1] * q[1] + q[2] * q[2]))
-            .clamp(-1., 1.)
-            .acos()
-            .to_degrees();
+        let tilt = tilt_deg(q);
         let angular_speed = ["roll-rate-rad-s", "pitch-rate-rad-s", "yaw-rate-rad-s"]
             .iter()
             .map(|key| required(v, &format!("test/fc/{key}")))
@@ -210,9 +213,24 @@ impl Controller {
         }
         let heading_ok = v.get("test/heading/target-rad").is_none_or(|target|
             super::heading::wrap(*target - yaw).to_degrees().abs() <= 3.);
+        // A steady hover can require a small tilt to balance wind or estimator
+        // bias. Compare with that bounded trim, excluding the braking demand.
+        let settling_tilt = if mode == 3. {
+            tilt
+        } else {
+            let [north, east] = self.velocity_integral;
+            let trim_forward = cy * north + sy * east;
+            let trim_right = -sy * north + cy * east;
+            let trim = attitude::target(
+                yaw,
+                (trim_right / 9.80665).atan().to_degrees(),
+                (-trim_forward / 9.80665).atan().to_degrees(),
+            );
+            tilt_deg(attitude::multiply([trim[0], -trim[1], -trim[2], -trim[3]], q))
+        };
         let stable = (reference == 3. || distance <= tolerance) && heading_ok
             && speed <= zero_speed
-            && tilt <= 3.
+            && settling_tilt <= 3.
             && angular_speed <= 3.
             && required(v, "test/altitude/error-m")?.abs() <= 0.5
             && required(v, "test/fc/climb-rate-mps")?.abs() <= 0.3;
@@ -261,7 +279,7 @@ mod tests {
             let mut rates = [0_f64; 2];
             // Without low-speed braking trim this bias creates a residual
             // speed above 0.3 m/s, so the return phase is never entered.
-            let bias = [1.2, -0.8];
+            let bias = [2.55, -1.61];
             let mut v = BTreeMap::new();
             for (key, value) in [("mode", 1.), ("armed", 1.), ("landed", 0.), ("climb-rate-mps", 0.), ("yaw-rate-rad-s", 0.)] {
                 v.insert(format!("test/fc/{key}"), value);

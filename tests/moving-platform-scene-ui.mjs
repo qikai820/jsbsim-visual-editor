@@ -9,9 +9,9 @@ const profile = await mkdtemp(path.join(tmpdir(), 'moving-platform-ui-'));
 const name = `.moving-platform-ui-${process.pid}`;
 const html = new URL(`../client/${name}.html`, import.meta.url), module = new URL(`../client/${name}.tsx`, import.meta.url);
 const rootsModule = new URL(`../client/${name}-roots.ts`, import.meta.url);
-await writeFile(rootsModule, `export{_roots}from'@react-three/fiber';export{GLTFExporter}from'three/examples/jsm/exporters/GLTFExporter.js';`);
+await writeFile(rootsModule, `export{_roots}from'@react-three/fiber';export{Box3,Vector3}from'three';export{GLTFExporter}from'three/examples/jsm/exporters/GLTFExporter.js';`);
 await writeFile(html, `<div id="root"></div><script type="module" src="/${name}.tsx"></script>`);
-await writeFile(module, `import React from 'react';import{createRoot}from'react-dom/client';import{_roots}from'@react-three/fiber';import FlightScene from './src/components/flight-scene/FlightScene';import './src/App.css';window.__roots=_roots;window.__target=null;function Harness(){const[visible,setVisible]=React.useState(true);window.__showScene=setVisible;return visible?<div style={{display:'flex',height:'100vh'}}><FlightScene slots={{'01':'XCD20'}} onClose={()=>{}} onMonitorTargetChange={target=>window.__target=target}/></div>:null}createRoot(document.getElementById('root')).render(<Harness/>);export{_roots};`);
+await writeFile(module, `import React from 'react';import{createRoot}from'react-dom/client';import{_roots}from'@react-three/fiber';import FlightScene from './src/components/flight-scene/FlightScene';import{mergeSceneMonitorKeys,sceneMonitorPlan}from'./src/sim/sceneSignals';import './src/App.css';window.__roots=_roots;window.__target=null;const userKeys=Array.from({length:32},(_,i)=>'user/'+i);function updateMonitor(target){window.__target=target;const plan=sceneMonitorPlan(target);window.__subscribed=mergeSceneMonitorKeys(userKeys,plan.keys,plan.reserved)}function Harness(){const[visible,setVisible]=React.useState(true);window.__showScene=setVisible;return visible?<div style={{display:'flex',height:'100vh'}}><FlightScene slots={{'01':'XCD20'}} onClose={()=>{}} onMonitorTargetChange={updateMonitor}/></div>:null}createRoot(document.getElementById('root')).render(<Harness/>);export{_roots};`);
 // Warm optional exporter dependencies before a page is open, so Vite's first
 // dependency optimization cannot reload the page between CDP assertions.
 assert((await fetch(`${base}/${name}-roots.ts`)).ok);
@@ -27,7 +27,7 @@ try {
   const evaluate = async expression => { const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw Error(JSON.stringify(r.exceptionDetails)); return r.result.value; };
   const until = async expression => { for (let i = 0; i < 150; i++) { if (await evaluate(`Boolean(${expression})`)) return; await new Promise(r => setTimeout(r, 100)); } throw Error('UI timeout: ' + expression + '\n' + await evaluate('document.body.innerText') + '\n' + errors.join('\n')); };
   await send('Runtime.enable'); await send('Page.enable');
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__vesselRequests=0;const originalFetch=window.fetch;window.fetch=(...args)=>{if(String(args[0]).includes('scenery/moving-platform/vessel.glb'))window.__vesselRequests++;return originalFetch(...args)};` });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('jsbsim-language','zh-CN');window.__vesselRequests=0;const originalFetch=window.fetch;window.fetch=(...args)=>{if(String(args[0]).includes('scenery/moving-platform/vessel.glb'))window.__vesselRequests++;return originalFetch(...args)};` });
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1080, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: base + '/moving-platform-preview.html' });
   await until(`document.querySelector('canvas') && !document.body.innerText.includes('正在读取船模')`);
@@ -68,6 +68,7 @@ try {
   await until(`window.__events?.get('scene-frames')?.size`);
   await until(`window.__roots?.get(document.querySelector('canvas'))?.store.getState().scene`);
   await until(`window.__target?.extraKeys.includes('moving-platform/enabled')`);
+  assert(await evaluate(`window.__subscribed.includes('moving-platform/enabled')`), 'platform discovery reserves a channel with 32 user observations');
   // Core telemetry deliberately omits EVERY platform property. Only the keys
   // actively requested by the scene are returned, four channels per 100 ms.
   // The original code waited indefinitely here for the slow full-tree cycle.
@@ -78,8 +79,9 @@ try {
   await evaluate(`clearInterval(window.__monitorTimer)`);
   assert.equal(await evaluate(`window.__vesselRequests`), 1, 'flight-scene preloading and platform mount share one request');
   await until(`window.__target?.extraKeys.includes('moving-platform/angles-rad[2]')`);
+  assert(await evaluate(`window.__target.extraKeys.every(key => window.__subscribed.includes(key))`), 'enabled platform retains all measured pose and geometry channels');
   const initial = await evaluate(`${scene}.getObjectByName('scene-moving-platform-01').position.toArray()`);
-  assert(Math.abs(initial[1] - 2.27) < 1e-6);
+  assert(Math.abs(initial[1] - 2.27) < 1e-6, `an already elevated ship retains its measured height, got ${initial[1]} m`);
   await evaluate(`(()=>{window.__packet={...window.__packet,timestamp:window.__packet.timestamp+.05,properties:{...window.__packet.properties,'/moving-platform/relative-position-m[1]':2,'/moving-platform/angles-rad[2]':Math.PI/2}};window.__emit('scene-frames',[window.__packet]);window.__steadyTimer=setInterval(()=>{window.__packet={...window.__packet,timestamp:window.__packet.timestamp+.05};window.__emit('scene-frames',[window.__packet])},50)})()`);
   await until(`Math.abs(${scene}.getObjectByName('scene-moving-platform-01').position.z+2)<.001`);
   await evaluate(`clearInterval(window.__steadyTimer)`);
@@ -93,9 +95,38 @@ try {
   await until(`!${scene}.getObjectByName('scene-moving-platform-01')`);
   await evaluate(`window.__showScene(false)`); await until(`!document.querySelector('canvas')`);
   await evaluate(`window.__showScene(true)`); await until(`window.__events?.get('scene-frames')?.size && window.__roots?.get(document.querySelector('canvas'))`);
-  await evaluate(`window.__emit('scene-frames',[{...window.__packet,timestamp:window.__packet.timestamp+3}])`);
+  // Capture from the reported XCD20 rail start. Its deck is only 20 mm above terrain.
+  await evaluate(`window.__launch={...window.__packet,timestamp:window.__packet.timestamp+3,altitude_m:500.269,properties:{...window.__packet.properties,'/moving-platform/contact-mode':1,'/moving-platform/angles-rad[2]':0,'/moving-platform/relative-position-m[0]':.000337,'/moving-platform/relative-position-m[1]':0,'/moving-platform/relative-position-m[2]':.001225}};window.__emit('scene-frames',[window.__launch])`);
   await until(`${scene}.getObjectByName('downloaded-kenney-vessel')`);
   assert.equal(await evaluate(`window.__vesselRequests`), 1, 'reentering the scene reuses the decoded vessel');
+  await evaluate(`(async()=>{const{Box3,Vector3}=await import('/${name}-roots.ts');window.__heights=()=>{const scene=${scene},aircraft=scene.getObjectByName('scene-aircraft-01');scene.updateMatrixWorld(true);return {
+    hull:new Box3().setFromObject(scene.getObjectByName('moving-platform-collision-wire'),true).min.y,
+    deck:new Box3().setFromObject(scene.getObjectByName('landing-deck'),true).max.y,
+    skid:new Box3().setFromObject(scene.getObjectByName('scene-airframe-01'),true).min.y,
+    ground:scene.getObjectByName('scene-object-builtin-runway').parent.position.y,
+    measured:aircraft.position.y,displayed:aircraft.getWorldPosition(new Vector3()).y,
+    deckDistance:aircraft.position.clone().setY(0).distanceTo(scene.getObjectByName('scene-moving-platform-01').position.clone().setY(0))
+  }}})()`);
+  await until(`Math.abs(window.__heights().hull-window.__heights().ground)<1e-5`);
+  const grounded = await evaluate(`window.__heights()`);
+  assert.equal(grounded.ground, 0, 'the ship does not move the shared field');
+  assert(Math.abs(grounded.measured - .269) < 1e-6, 'aircraft retains its measured position');
+  const lift = grounded.displayed - grounded.measured;
+  assert(lift > 1, 'the hull and aircraft are raised together above the terrain');
+  assert(Math.abs(grounded.skid - grounded.deck) < .003, 'skids retain their measured height relative to the deck');
+  assert(grounded.deckDistance < .001, 'the aircraft remains centered on the guide rails');
+  const groundStartImage = await send('Page.captureScreenshot', { format: 'png' });
+  await writeFile('/tmp/jsbsim-moving-platform-ground-start.png', Buffer.from(groundStartImage.data, 'base64'));
+
+  await evaluate(`window.__heave={...window.__launch,timestamp:window.__launch.timestamp+.2,state:'paused',altitude_m:500.419};window.__emit('scene-frames',[window.__heave])`);
+  await until(`Math.abs(window.__heights().deck-${grounded.deck + .15})<1e-5`);
+  const heaved = await evaluate(`window.__heights()`);
+  assert(Math.abs(heaved.hull - grounded.hull - .15) < 1e-5, 'measured heave is preserved after the initial lift');
+  assert(Math.abs(heaved.displayed - heaved.measured - lift) < 1e-6, 'heave does not change the shared visual lift');
+  await evaluate(`window.__emit('scene-frames',[{...window.__heave,timestamp:window.__launch.timestamp+.4,altitude_m:502.419,properties:{...window.__launch.properties,'/moving-platform/relative-position-m[2]':-1.998775}}])`);
+  await until(`Math.abs(window.__heights().measured-2.419)<1e-5 && Math.abs(window.__heights().deck-${heaved.deck})<1e-5`);
+  const airborne = await evaluate(`window.__heights()`);
+  assert(Math.abs(airborne.skid - heaved.skid - 2) < 1e-5, 'aircraft climb leaves the ship at its measured world position');
   await evaluate(`window.__emit('scene-frames',[{...window.__packet,tree_generation:2,timestamp:window.__packet.timestamp+4,properties:{},scene_property_age_ms:{}}])`);
   await until(`window.__target?.extraKeys.includes('moving-platform/enabled')`);
   await evaluate(`(async()=>{const{publishSceneMonitor}=await import('/src/sim/sceneSignals.ts');publishSceneMonitor({...window.__packet,tree_generation:2,timestamp:window.__packet.timestamp+4,monitor:{version:1,revision:2,sequence:1,samples:{'moving-platform/enabled':[null,null,false]}}})})()`);

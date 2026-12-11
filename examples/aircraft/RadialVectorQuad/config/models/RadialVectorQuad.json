@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "runtime": {
+    "dt": 0.0025,
+    "iterationsPerCycle": 1,
+    "catchupIterations": 4,
+    "realtimeFactor": 1,
+    "displayRateHz": 25,
+    "endBehavior": "stop"
+  },
+  "integrators": {
+    "rotationalRate": 1,
+    "translationalRate": 3,
+    "rotationalPosition": 1,
+    "translationalPosition": 4
+  },
+  "initial": {
+    "latitudeDeg": 33.8935374113,
+    "longitudeDeg": 108.9973385,
+    "altitudeM": 582.77,
+    "rollDeg": 0,
+    "pitchDeg": 0,
+    "yawDeg": 0,
+    "airspeedMps": 0,
+    "trim": false,
+    "terrainAltitudeM": 582.57
+  },
+  "environment": {
+    "pressureSlPsf": 2116.22,
+    "temperatureBiasR": 0,
+    "relativeHumidityPct": 0,
+    "windNorthFps": 0,
+    "windEastFps": 0,
+    "windDownFps": 0,
+    "turbulenceType": 0,
+    "turbulenceWindspeed20ftFps": 0,
+    "turbulenceSeverity": 0,
+    "windProfile": {
+      "version": 1,
+      "active": 1,
+      "speedWave": 0,
+      "speedMeanMps": 1,
+      "speedAmplitudeMps": 1,
+      "speedPeriodSec": 10,
+      "speedPhaseDeg": 0,
+      "speedDutyPct": 50,
+      "directionWave": 1,
+      "directionMeanDeg": 60,
+      "directionAmplitudeDeg": 180,
+      "directionPeriodSec": 120,
+      "directionPhaseDeg": 0,
+      "directionDutyPct": 50,
+      "downMps": 0
+    }
+  }
+}

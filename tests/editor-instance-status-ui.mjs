@@ -1,0 +1,379 @@
+import assert from 'node:assert/strict';
+import { uiBrowser } from './support/ui-browser.mjs';
+
+const setup = `
+  localStorage.setItem('jsbsim-language', 'zh-CN');
+  localStorage.setItem('jsbsim-display-scale', '1');
+  localStorage.setItem('jsbsim-hud-visible', 'false');
+  localStorage.setItem('jsbsim-multi-model-slots-v1', JSON.stringify({
+    '01': 'Primary', '02': 'F450', '03': '', '09': 'VoliroT',
+  }));
+  localStorage.setItem('jsbsim-last-simulation-target', JSON.stringify({ script: 'old.xml', model: 'OldModel' }));
+  localStorage.setItem('jsbsim-multi-initial-overrides-v1', JSON.stringify({
+    '02': { latitudeDeg: 34, longitudeDeg: 109, altitudeM: 100, rollDeg: 0, pitchDeg: 0, yawDeg: 12 },
+  }));
+  localStorage.setItem('jsbsim-multi-network-overrides-v1', JSON.stringify({
+    '02': { input: { ip: '192.0.2.5', port: '14600' }, sensor: null, gps: null },
+  }));
+  const primary = window.__primary = { instance_id: '01', state: 'running', model: 'Primary' };
+  window.__snapshots = {
+    '02': { instance_id: '02', state: 'stopped', model: 'F450', age_ms: 20, tree_generation: 1 },
+    '09': { instance_id: '09', state: 'fault', model: 'VoliroT', error: 'load_exception', age_ms: 20,
+      capture_monotonic_us: 100 },
+  };
+  window.__controls = [];
+  window.__boardConnected = true;
+  window.confirm = () => true;
+  const callbacks = new Map(), events = new Map();
+  let nextId = 0;
+  window.__emit = (event, payload) => {
+    for (const [id, handler] of events.get(event) || []) callbacks.get(handler)?.({ event, id, payload });
+  };
+  window.__events = events;
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+    transformCallback(callback) { callbacks.set(++nextId, callback); return nextId; },
+    unregisterCallback(id) { callbacks.delete(id); },
+    async invoke(command, args = {}) {
+      if (command === 'plugin:event|listen') {
+        if (!events.has(args.event)) events.set(args.event, new Map());
+        events.get(args.event).set(++nextId, args.handler);
+        return nextId;
+      }
+      if (command === 'plugin:event|unlisten') { events.get(args.event)?.delete(args.eventId); return; }
+      if (command === 'get_sim_status') return { connected: window.__boardConnected, latest: primary };
+      if (command === 'sim_status') {
+        return { external: true, connected: window.__boardConnected,
+          running: primary.state === 'running' || primary.state === 'paused', paused: primary.state === 'paused',
+          state: primary.state, model: primary.model, healthAgeMs: 20, fdmRunMs: primary.state === 'running' ? 1.25 : 0 };
+      }
+      if (command === 'sim_instance_snapshot') {
+        if (args.instanceId === '02' && window.__deferSnapshot) {
+          await new Promise(resolve => { window.__completeSnapshot = resolve; });
+        }
+        const snapshot = window.__snapshots[args.instanceId];
+        return snapshot ? { ...snapshot } : null;
+      }
+      if (command === 'load_aircraft') {
+        const name = args.aircraftId;
+        return { aircraft: { name }, nodes: [], edges: [], subFiles: [], xmlFiles: [],
+          sourceXml: '<fdm_config name="' + name + '"/>', referenceFiles: [] };
+      }
+      if (command === 'ftp_download_sim_config') return { content: '{}' };
+      if (command === 'ftp_download_model') return { model: args.model, xml:
+        '<fdm_config name="' + args.model + '">' +
+        '<input name="0.0.0.0" type="HIL_ACTUATOR_CONTROLS" port="14560"/>' +
+        '<output name="PX4" type="HIL_SENSOR" host="192.0.2.10" port="14560"/>' +
+        '<output name="PX4" type="HIL_GPS" host="192.0.2.10" port="14560"/>' +
+        '</fdm_config>', source: 'test' };
+      if (command === 'ftp_download_script') return {
+        xml: '<runscript name="Old"><use aircraft="OldModel"/></runscript>',
+      };
+      if (command === 'ftp_download_xml') return {
+        content: args.path.endsWith('.pwm.xml') ? '<pwm_inputs/>' : '<serial_outputs/>',
+      };
+      if (command === 'sim_list_models') return { models: [] };
+      if (command === 'sim_list_tests') return { tests: [] };
+      if (command === 'telemetry_record_status') return { recording: false, written: 0, dropped: 0 };
+      if (command === 'sim_instance_control') {
+        window.__controls.push({ command, args });
+        return { sent: true, instance_id: args.instanceId };
+      }
+      if (/^sim_(start|stop|pause|resume|restart)$/.test(command)) {
+        window.__controls.push({ command, args });
+        return { running: true, model: args.model };
+      }
+      if (command === 'plugin:window|is_maximized') return false;
+      if (command === 'plugin:window|inner_size') return { width: innerWidth, height: innerHeight };
+      if (command === 'plugin:window|scale_factor') return 1;
+      return null;
+    },
+  };
+`;
+
+const ui = await uiBrowser("import './src/main';", { port: 5398, setup });
+const { ev, until, click } = ui;
+const status = "document.querySelector('.sim-target-status')";
+const primaryControls = "document.querySelector('.sim-split-trigger[aria-label]')";
+const run = `${primaryControls}.querySelector('.sim-primary-action')`;
+const dropdown = `${primaryControls}.querySelector('.sim-dropdown-toggle')`;
+const details = "document.querySelector('#board-status-popover')";
+const fdm = "document.querySelector('.sim-metric-fdm b')";
+const menuButton = text => `[...document.querySelectorAll('.sim-dropdown button')]
+  .find(button => button.textContent.includes(${JSON.stringify(text)}))`;
+const toolbarShape = `[...document.querySelector('.sim-menu-wrap').children].map(el => el.classList[0])`;
+
+async function selectSlot(id) {
+  await click("document.querySelector('[data-menu-trigger=instance]')");
+  await click(`[...document.querySelectorAll('.editor-instance-dropdown [role=menuitem]')]
+    .find(button => button.querySelector('strong')?.textContent === '${id}')`);
+}
+
+async function expectStatus(id, state) {
+  await until(`${status}?.title.startsWith('实例 ${id} · ${state}，')`);
+}
+
+async function expectCommands(count) {
+  await until(`window.__controls.length === ${count}`);
+  return ev('window.__controls.at(-1)');
+}
+
+async function report02(state, generation = 2) {
+  await ev(`Object.assign(window.__snapshots['02'], { state: '${state}', tree_generation: ${generation} })`);
+}
+
+async function openScene() {
+  await ev("document.querySelector('.workspace-menu-trigger').click()");
+  const item = "[...document.querySelectorAll('#toolbar-menu-workspace button')].find(button => button.textContent.trim() === '飞行视景')";
+  await until(item);
+  await click(item);
+  await until("document.querySelector('.scene-aircraft-select') && window.__events.get('scene-frames')?.size");
+}
+
+async function configureHil(id, inherited, ports) {
+  if (!await ev("!!document.querySelector('.sim-dropdown')")) await click(dropdown);
+  const entry = menuButton(`实例 ${id} HIL 端口`);
+  await until(entry);
+  await click(entry);
+  const dialog = `document.querySelector('.sim-config-dialog')`;
+  await until(`${dialog}?.querySelector('.sim-config-override h3')?.textContent === 'HIL 输入与输出'`);
+  const inputs = `${dialog}.querySelectorAll('.multi-sim-hil-row input[inputmode=numeric]')`;
+  await until(`${inputs}.length === 3`);
+  assert.equal(await ev(`${dialog}.querySelector('.sim-config-instance-picker select').value`), id);
+  assert.deepEqual(await ev(`Array.from(${inputs}, field => field.value)`), [inherited, inherited, inherited]);
+  await click(`${dialog}.querySelector('.multi-sim-override-toggle input')`);
+  for (const [index, value] of ports.entries()) {
+    await ev(`(() => {
+      const field = ${inputs}[${index}];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, '${value}');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+  }
+  await click(`[...${dialog}.querySelectorAll('button')].find(button => button.textContent.trim() === '保存实例 ${id} 覆盖')`);
+  await until(`${dialog}.querySelector('.multi-sim-hil-success')?.textContent.includes('${id}')`);
+  const key = 'jsbsim-multi-network-overrides-v1';
+  const stored = await ev(`JSON.parse(localStorage.getItem('${key}'))`);
+  assert.deepEqual(stored[id], {
+    input: { ip: '0.0.0.0', port: ports[0] },
+    sensor: { ip: '192.0.2.10', port: ports[1] },
+    gps: { ip: '192.0.2.10', port: ports[2] },
+  });
+  assert.deepEqual(stored['02'], { input: { ip: '192.0.2.5', port: '14600' }, sensor: null, gps: null });
+  await click(`${dialog}.querySelector('button[aria-label="关闭"]')`);
+  await until(`!${dialog}`);
+  return stored[id];
+}
+
+try {
+  await until(`${primaryControls} && ${status}?.title.includes('Primary')`);
+  await until(`${fdm}?.textContent === '1.250 ms'`);
+  const shape = await ev(toolbarShape);
+  await selectSlot('02');
+  await expectStatus('02', '已停止');
+  assert.deepEqual(await ev(toolbarShape), shape);
+  assert.equal(await ev(`${status}.textContent.trim()`), '');
+  await click(status);
+  await until(`${details}?.textContent.includes('F450')`);
+  assert.equal(await ev(`${details}.textContent.includes('Primary')`), false);
+  assert.ok(await ev(`${details}.textContent.includes('已连接')`));
+  await click(status);
+
+  await ev("window.__snapshots['02'].age_ms = 3000");
+  await expectStatus('02', '遥测延迟');
+  assert.equal(await ev(`${run}.disabled`), false, 'an idle slot can start while board telemetry is online');
+  await ev("window.__snapshots['02'].age_ms = 11000");
+  await expectStatus('02', '未连接');
+  await ev('window.__boardConnected = false');
+  await until(`${run}.disabled && ${run}.title === '等待仿真机连接'`);
+  await ev('window.__boardConnected = true');
+  await until(`!${run}.disabled`);
+  await click(run);
+  const start02 = await expectCommands(1);
+  assert.deepEqual(start02, { command: 'sim_instance_control', args: {
+    instanceId: '02', action: 'start', model: 'F450',
+    initial: { latitudeDeg: 34, longitudeDeg: 109, altitudeM: 100, rollDeg: 0, pitchDeg: 0, yawDeg: 12 },
+    network: { input: { ip: '192.0.2.5', port: '14600' }, sensor: null, gps: null },
+  }});
+  await expectStatus('02', '正在启动');
+  assert.ok(await ev(`${run}.disabled`));
+  // Returning to the same slot keeps its outstanding command and cannot start it again.
+  await selectSlot('03');
+  await expectStatus('03', '待接入');
+  await selectSlot('02');
+  await expectStatus('02', '正在启动');
+  assert.ok(await ev(`${run}.disabled`));
+  await ev("window.__snapshots['02'].age_ms = 20");
+  await report02('running');
+  await expectStatus('02', '运行中');
+  await until(`${fdm}?.textContent === '--'`);
+  await ev(`window.__primary.state = 'stopped';
+    Object.assign(window.__snapshots['02'], { fdm_run_ms: 0.42, timestamp: 15.24 });`);
+  await until(`${fdm}?.textContent === '0.420 ms'`);
+  await click("document.querySelector('.sim-runtime-metrics')");
+  await until("document.querySelector('.status-fdm b')?.textContent === '0.420 ms'");
+  await click("document.querySelector('.status-curve-link')");
+  await until("document.querySelector('.history-line')?.getAttribute('d')?.includes('M')");
+  await click("document.querySelector('.sim-runtime-metrics')");
+  await ev("window.__primary.state = 'running'");
+  await ev("window.__snapshots['02'].age_ms = 3000");
+  await expectStatus('02', '遥测延迟');
+  await until(`${fdm}?.textContent === '--'`);
+  await ev("window.__snapshots['02'].age_ms = 20");
+  await expectStatus('02', '运行中');
+  await until(`${fdm}?.textContent === '0.420 ms'`);
+  await click(dropdown);
+  assert.ok(await ev(`${menuButton('脚本选择')}.disabled`));
+  await click(menuButton('暂停'));
+  assert.deepEqual(await expectCommands(2), { command: 'sim_instance_control', args: { instanceId: '02', action: 'pause' } });
+  await report02('paused');
+  await expectStatus('02', '已暂停');
+  await until(`${fdm}?.textContent === '--'`);
+  await ev("window.__snapshots['02'].age_ms = 3000");
+  await expectStatus('02', '遥测延迟');
+  assert.equal(await ev(`${run}.textContent.trim()`), '发送停止');
+  assert.equal(await ev(`${run}.disabled`), false);
+  await ev("window.__snapshots['02'].age_ms = 20");
+  await expectStatus('02', '已暂停');
+  await click(run);
+  assert.deepEqual(await expectCommands(3), { command: 'sim_instance_control', args: { instanceId: '02', action: 'resume' } });
+  await report02('running');
+  await expectStatus('02', '运行中');
+  await click(menuButton('重新运行'));
+  assert.deepEqual(await expectCommands(4), start02);
+  await expectStatus('02', '正在重新运行');
+  await report02('running', 3);
+  await expectStatus('02', '运行中');
+  await click(run);
+  assert.deepEqual(await expectCommands(5), { command: 'sim_instance_control', args: { instanceId: '02', action: 'stop' } });
+  await report02('stopped', 3);
+  await expectStatus('02', '已停止');
+  await ev("window.__snapshots['02'].age_ms = 3000");
+  await expectStatus('02', '遥测延迟');
+  await ev("window.__snapshots['02'].age_ms = 11000");
+  await expectStatus('02', '未连接');
+  await selectSlot('03');
+  await expectStatus('03', '待接入');
+
+  await ev('window.__deferSnapshot = true');
+  await selectSlot('02');
+  await until('window.__completeSnapshot');
+  await selectSlot('09');
+  await expectStatus('09', '故障');
+  await ev('window.__completeSnapshot()');
+  await click(status);
+  await until(`${details}?.textContent.includes('load_exception')`);
+  await click(status);
+  await ev("window.__snapshots['09'].age_ms = 11000");
+  await expectStatus('09', '未连接');
+  await click(run);
+  const start09 = { command: 'sim_instance_control', args: {
+    instanceId: '09', action: 'start', model: 'VoliroT',
+  }};
+  assert.deepEqual(await expectCommands(6), start09);
+  await expectStatus('09', '正在启动');
+  await ev("Object.assign(window.__snapshots['09'], {age_ms: 20, capture_monotonic_us: 200})");
+  await until("document.querySelector('.sim-dropdown .sim-error')?.textContent === 'load_exception'");
+  await until(`!${run}.disabled`);
+  await click(run);
+  assert.deepEqual(await expectCommands(7), start09);
+  await ev("Object.assign(window.__snapshots['09'], {state: 'running', error: ''})");
+  await expectStatus('09', '运行中');
+  assert.equal(await ev('window.__primary.state'), 'running');
+
+  await selectSlot('01');
+  await until(`${primaryControls}?.textContent.includes('停止') && ${status}?.classList.contains('online')`);
+  await ev("window.__primary.state = 'stopped'");
+  await until(`${run}.textContent.includes('开始')`);
+  await click(run);
+  assert.deepEqual(await expectCommands(8), { command: 'sim_start', args: { model: 'Primary' } });
+  assert.equal(await ev("window.__snapshots['09'].state"), 'running');
+
+  // Supply a stale pose that disagrees with the fresh lifecycle report.
+  await ev("window.__deferSnapshot = false; Object.defineProperty(document, 'hidden', { value: true })");
+  await selectSlot('02');
+  await ev("Object.assign(window.__snapshots['02'], {age_ms: 20, state: 'running'})");
+  await expectStatus('02', '运行中');
+  await openScene();
+  const sceneState = "document.querySelector('.scene-state')";
+  const scenePause = "document.querySelector('.scene-pause-toggle')";
+  const sceneSelect = "document.querySelector('.scene-aircraft-select')";
+  const expectSceneState = label => until(`${sceneState}?.textContent.trim() === '${label}'`);
+  assert.equal(await ev(`${sceneSelect}.value`), '02');
+  await ev(`window.__emit('scene-frames', [{instance_id:'02', model:'F450', state:'stopped', age_ms:5000,
+    timestamp:1, latitude_deg:34, longitude_deg:109, altitude_m:100, roll_deg:0, pitch_deg:0, yaw_deg:0}])`);
+  await until("document.querySelector('.scene-stale')?.textContent.includes('位姿遥测已过期')");
+  await expectSceneState('运行中');
+  await expectStatus('02', '运行中');
+  await ev(`${scenePause}.click()`);
+  assert.deepEqual(await expectCommands(9), { command: 'sim_instance_control', args: { instanceId: '02', action: 'pause' } });
+  await report02('paused');
+  await expectSceneState('已暂停');
+  await expectStatus('02', '已暂停');
+  await ev(`${scenePause}.click()`);
+  assert.deepEqual(await expectCommands(10), { command: 'sim_instance_control', args: { instanceId: '02', action: 'resume' } });
+  await report02('running');
+  await expectSceneState('运行中');
+
+  await ev("window.__snapshots['02'].age_ms = 30 * 60 * 1000");
+  await expectSceneState('未连接');
+  await expectStatus('02', '未连接');
+  assert.ok(await ev("document.querySelector('.scene-stale')?.textContent.includes('实例 02 · 未连接')"));
+  assert.equal(await ev(`${primaryControls}.classList.contains('active')`), false);
+  assert.equal(await ev(`${run}.textContent.trim()`), '发送停止');
+  assert.equal(await ev(`${scenePause}.disabled`), true);
+  await click(run);
+  assert.deepEqual(await expectCommands(11), { command: 'sim_instance_control', args: { instanceId: '02', action: 'stop' } });
+  await ev("Object.assign(window.__snapshots['02'], {age_ms: 20, state: 'stopped'})");
+  await expectSceneState('已停止');
+  assert.equal(await ev(`${run}.textContent.trim()`), '▶ 开始');
+
+  await ev("Object.assign(window.__snapshots['09'], {state:'fault', error:'load_exception'})");
+  await ev(`${sceneSelect}.value = '09'; ${sceneSelect}.dispatchEvent(new Event('change', { bubbles: true }))`);
+  await expectSceneState('故障');
+  await expectStatus('09', '故障');
+  assert.equal(await ev(`${scenePause}.disabled`), true);
+  await click("document.querySelector('.scene-breadcrumb button')");
+  await expectStatus('09', '故障');
+  await selectSlot('01');
+  await expectStatus('01', '已停止');
+  await openScene();
+  assert.equal(await ev(`${sceneSelect}.value`), '01');
+  await expectSceneState('已停止');
+  await expectStatus('01', '已停止');
+  assert.equal(await ev(`${scenePause}.disabled`), true);
+  assert.equal(await ev('window.__controls.length'), 11);
+
+  await click("document.querySelector('.scene-breadcrumb button')");
+  await ev("window.__snapshots['09'].state = 'stopped'");
+  await selectSlot('09');
+  await expectStatus('09', '已停止');
+  const network09 = await configureHil('09', '14568', ['14560', '14561', '14562']);
+  await click(run);
+  assert.deepEqual(await expectCommands(12), { command: 'sim_instance_control', args: {
+    instanceId: '09', action: 'start', model: 'VoliroT', network: network09,
+  }});
+  await ev("Object.assign(window.__snapshots['09'], { state: 'running', tree_generation: 2 })");
+  await expectStatus('09', '运行中');
+
+  await openScene();
+  await ev(`${sceneSelect}.value = '01'; ${sceneSelect}.dispatchEvent(new Event('change', { bubbles: true }))`);
+  await expectStatus('01', '已停止');
+  const network01 = await configureHil('01', '14560', ['14610', '14611', '14612']);
+  await click(run);
+  const primaryWithOverride = { command: 'sim_instance_control', args: {
+    instanceId: '01', action: 'start', model: 'Primary', network: network01,
+  }};
+  assert.deepEqual(await expectCommands(13), primaryWithOverride);
+  await ev("window.__primary.state = 'running'; window.__snapshots['01'] = { ...window.__primary, age_ms: 20, tree_generation: 3 }");
+  await expectStatus('01', '运行中');
+  await click(dropdown);
+  await click(menuButton('重新运行'));
+  assert.deepEqual(await expectCommands(14), primaryWithOverride);
+  await expectStatus('01', '正在重新运行');
+  await ev("window.__snapshots['01'].tree_generation = 4");
+  await expectStatus('01', '运行中');
+  console.log('Editor and scene show the same selected instance, lifecycle, and action target with stale or missing pose telemetry.');
+} finally {
+  await ui.close();
+}

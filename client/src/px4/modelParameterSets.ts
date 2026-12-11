@@ -55,6 +55,7 @@ export type ParameterDifference = {
   live?: Parameter;
   status: 'same' | 'different' | 'missing' | 'incompatible';
   importError?: string;
+  canForceImport?: boolean;
   rebootRequired?: boolean;
 };
 
@@ -67,12 +68,19 @@ export function compareProfile(profile: ParameterProfile, live: Parameter[], byt
     const value = normalizeParameterValue(saved.value, saved.type);
     if (actual.value === value) return { saved, live: actual, status: 'same' };
     const meta = catalog?.source.matched ? catalog.get(saved.name) : undefined;
+    const difference: ParameterDifference = { saved, live: actual, status: 'different', rebootRequired: meta?.rebootRequired };
     try {
       validateParameterEdit(value, actual.type, bytewise, meta);
-      return { saved, live: actual, status: 'different', rebootRequired: meta?.rebootRequired };
     } catch (error) {
-      return { saved, live: actual, status: 'different', importError: (error as Error).message };
+      const blocked = { ...difference, importError: (error as Error).message };
+      try {
+        validateParameterEdit(value, actual.type, bytewise, meta, { skipMetadataRange: true });
+        return { ...blocked, canForceImport: true };
+      } catch {
+        return blocked;
+      }
     }
+    return difference;
   });
   const order = { different: 0, missing: 1, incompatible: 2, same: 3 };
   return rows.sort((a, b) => order[a.status] - order[b.status] || a.saved.name.localeCompare(b.saved.name));

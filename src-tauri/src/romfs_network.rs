@@ -8,7 +8,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const PROMPT: &[u8] = b"nsh> ";
+const MODEL_CHECK_READY: &[u8] = b"MODEL_CHECK_READY 1";
 const CLEAR_EOL: &[u8] = b"\x1b[K";
+// The task machine can store 79 command bytes plus the terminator.
+const MAX_NSH_COMMAND: usize = 79;
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 pub(crate) static NSH_LOCK: Mutex<()> = Mutex::new(());
 
@@ -48,7 +51,11 @@ fn read_until_progress(
         while output[..end].ends_with(CLEAR_EOL) {
             end -= CLEAR_EOL.len();
         }
-        if output[..end].ends_with(marker) {
+        let body = &output[..end];
+        let found = if marker == MODEL_CHECK_READY {
+            body.ends_with(PROMPT) || body.trim_ascii_end().ends_with(MODEL_CHECK_READY)
+        } else { body.ends_with(marker) };
+        if found {
             output.truncate(end);
             return Ok(output);
         }
@@ -331,13 +338,68 @@ pub fn read_text(path: &str) -> Result<String, String> {
     read_text_with_control(path, &ReadControl::default())
 }
 
-pub fn read_text_with_control(path: &str, control: &ReadControl) -> Result<String, String> {
+pub(crate) fn model_check(host: Ipv4Addr, model: &str, paths: &[String],
+                          control: &ReadControl) -> Result<Option<String>, String> {
+    with_host_session_control(host, control, |session| {
+        session.stream.write_all(b"jsbsim --model-check\n").map_err(|e| e.to_string())?;
+        // NuttX Telnet may add CR around an application's newline.
+        let ready = read_until_progress(session.stream, MODEL_CHECK_READY,
+            Instant::now() + Duration::from_secs(2), control, |_| {})?;
+        if ready.ends_with(PROMPT) { return Ok(None); }
+        let mut request = String::with_capacity(model.len() + paths.iter().map(|p| p.len() + 1).sum::<usize>() + 3);
+        request.push_str(model);
+        request.push('\n');
+        for path in paths { request.push_str(path); request.push('\n'); }
+        request.push_str(".\n");
+        session.stream.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
+        let bytes = read_until_progress(session.stream, PROMPT, Instant::now() + Duration::from_secs(3), control, |_| {})?;
+        let text = parse_response(&bytes, "")?;
+        Ok(Some(text))
+    })
+}
+
+fn romfs_read_commands(path: &str) -> Result<Vec<String>, String> {
     safe_path(path)?;
-    control.check()?;
+    let command = format!("cat /romfs/jsbsim/{path}");
+    if command.len() <= MAX_NSH_COMMAND {
+        return Ok(vec![command]);
+    }
+
+    let (directory, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let read = format!("cat {file}");
+    let cd = format!("cd /romfs/jsbsim/{directory}");
+    let mut commands = if cd.len() <= MAX_NSH_COMMAND {
+        vec![cd]
+    } else {
+        let mut steps = vec!["cd /romfs/jsbsim".into()];
+        steps.extend(directory.split('/').map(|part| format!("cd {part}")));
+        steps
+    };
+    commands.push(read);
+    if commands.iter().any(|command| command.len() > MAX_NSH_COMMAND) {
+        return Err(format!("ROMFS path component exceeds the NSH command limit: {path}"));
+    }
+    Ok(commands)
+}
+
+pub fn read_text_with_control(path: &str, control: &ReadControl) -> Result<String, String> {
     let host =
         crate::transport::network_host().ok_or("未发现网口仿真机；请检查网线和仿真机网络服务")?;
+    read_text_at(host, path, control)
+}
+
+pub(crate) fn read_text_at(host: Ipv4Addr, path: &str, control: &ReadControl) -> Result<String, String> {
+    let commands = romfs_read_commands(path)?;
+    control.check()?;
     let output = with_host_session_control(host, control, |session| {
-        session.command(&format!("cat /romfs/jsbsim/{path}"))
+        let (read, directories) = commands.split_last().expect("ROMFS read command");
+        for directory in directories {
+            let reply = session.command(directory)?;
+            if !reply.trim().is_empty() {
+                return Err(format!("cannot read board ROMFS {path}: {}", reply.trim()));
+            }
+        }
+        session.command(read)
     })?;
     if output.is_empty() || output.starts_with("cat: ") || output.starts_with("nsh: ") {
         return Err(format!("cannot read board ROMFS {path}: {}", output.trim()));
@@ -348,6 +410,38 @@ pub fn read_text_with_control(path: &str, control: &ReadControl) -> Result<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_xcd20_propeller_read_to_fit_the_nsh_command_line() {
+        let folder = "aircraft/XCD20_FlightIdentified/Engines";
+        let file = "XCD20_CINE1510_3B_FlightIdentified.xml";
+        let path = format!("{folder}/{file}");
+        assert_eq!(
+            romfs_read_commands(&path).unwrap(),
+            [format!("cd /romfs/jsbsim/{folder}"), format!("cat {file}")]
+        );
+        assert_eq!(
+            romfs_read_commands("engine/XCD20_V5315_KV300.xml").unwrap(),
+            ["cat /romfs/jsbsim/engine/XCD20_V5315_KV300.xml"]
+        );
+    }
+
+    #[test]
+    fn splits_long_romfs_directory_paths_and_rejects_unreadable_components() {
+        let first = "x".repeat(37);
+        let second = "y".repeat(37);
+        let path = format!("{first}/{second}/test.xml");
+        assert_eq!(
+            romfs_read_commands(&path).unwrap(),
+            [
+                "cd /romfs/jsbsim".to_string(),
+                format!("cd {first}"),
+                format!("cd {second}"),
+                "cat test.xml".to_string()
+            ]
+        );
+        assert!(romfs_read_commands(&format!("{}.xml", "x".repeat(76))).is_err());
+    }
 
     #[test]
     fn strips_nsh_terminal_echo_without_losing_xml_newline() {

@@ -101,6 +101,34 @@ try{
  const ground=all.find(n=>n.id==='bground');assert.equal(ground.type,'branch');assert(ground.yes.some(n=>n.type==='arm'));assert(all.some(n=>n.type==='manual_takeoff'));assert(!all.some(n=>n.type==='takeoff'));assert(!ground.no.some(n=>n.type==='arm'||n.type==='takeoff'));
  assert(all.filter(n=>n.type==='input_mode').some(n=>n.p.input==='vector'));
  assert.throws(()=>builtinDocument('complete',0),/高度/);
+ const voliro=builtinDocument('voliro_t_attitude');
+ const voliroBlocks=flatten(voliro.blocks);
+ assert.equal(voliro.aircraft,'voliro_t');
+ assert.deepEqual(voliro.requirements,{'voliro-t-attitude':1,'manual-tilt-deg':30,'altitude-tilt-deg':30});
+ assert.equal(voliro.throttle,0);
+ assert.deepEqual(voliroBlocks.filter(n=>n.type==='mode').map(n=>n.p.mode),['MANUAL','MANUAL','ALTCTL']);
+ assert(!voliroBlocks.some(n=>['takeoff','channel'].includes(n.type)));
+ const voliroGround=voliro.blocks.find(n=>n.id==='bvoliro_ground');
+ assert.deepEqual(voliroGround.p,{field:'landed',op:'eq',value:1});
+ assert.deepEqual(voliroGround.yes.map(n=>n.type),['assert','mode','arm','wait','manual_takeoff']);
+ assert.equal(voliroGround.yes.at(-1).p.target,10);
+ assert.equal(voliroGround.yes.at(-1).p.settle,3);
+ assert.deepEqual(voliroGround.no.map(n=>n.type),['throttle']);
+ assert.equal(builtinDocument('voliro_t_attitude',12).blocks.find(n=>n.id==='bvoliro_ground').yes.at(-1).p.target,12);
+ for(const mode of ['manual','altctl']){
+  const stage=voliro.blocks.find(n=>n.id===`bvoliro_${mode}_sweep`);
+  const points=stage.lanes[0].filter(n=>n.type==='attitude');
+  const values=[10,-10,20,-20,30,-30];
+  assert.deepEqual(points.filter(n=>n.p.pitch===0).map(n=>n.p.roll),values);
+  assert.deepEqual(points.filter(n=>n.p.roll===0).map(n=>n.p.pitch),values);
+  assert(points.every(n=>n.p.hold===2));
+  const recoveries=stage.lanes[0].filter(n=>n.type==='manual_recover');
+  assert(recoveries.filter(n=>n.p.reference==='return').length>=points.length);
+  assert(recoveries.every(n=>n.p.timeout===120&&n.p.position===0.5&&n.p.speed===0.2&&n.p.settle===2));
+  assert(stage.p.timeout>recoveries.concat(points).reduce((duration,n)=>duration+n.p.timeout,0));
+  assert(stage.lanes[1][0].p.duration>stage.p.timeout);
+ }
+ assert.equal(await readFile('examples/flight-tests/voliro-t/VoliroT_ManualAltitudeAttitude.xml','utf8'),compileTest(voliro));
  assert(!BUILTIN_TESTS.some(p=>p.id==='hil_closed_loop'));
  const latencyXml=await readFile('examples/flight-tests/hil-latency/closed_loop.xml','utf8');
  const latency=documentFromXml(latencyXml);

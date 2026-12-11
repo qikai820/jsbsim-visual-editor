@@ -5,7 +5,7 @@ import {build} from 'esbuild';
 const dir=await mkdtemp('/tmp/px4-protocol-');
 try{
  await build({stdin:{contents:`export * from './client/src/px4/protocol';export * from './client/src/px4/metadata';export * from './client/src/px4/services';export * from './client/src/px4/shell';export * from './client/src/px4/connection';`,resolveDir:process.cwd()},outfile:dir+'/test.cjs',bundle:true,platform:'node',format:'cjs',logLevel:'silent'});
- const {Parser,encode,view,crc32,parameterValue,normalizeParameterValue,parameterSetPayload,parseMetadata,readParameters,writeParameter,readLogWindow,loadVehicleMetadata,TelnetDecoder,Px4Connection,FtpReader}=createRequire(import.meta.url)(dir+'/test.cjs');
+ const {Parser,encode,view,crc32,parameterValue,normalizeParameterValue,parameterSetPayload,parseMetadata,validateParameterEdit,readParameters,writeParameter,readLogWindow,loadVehicleMetadata,TelnetDecoder,Px4Connection,FtpReader}=createRequire(import.meta.url)(dir+'/test.cjs');
  assert.equal(crc32(new TextEncoder().encode('123456789')),0x2dfd2d88,'independent MAVLink CRC32 check value (init=0, xorout=0)');
  const f=JSON.parse(await readFile('tests/fixtures/px4-mavlink.json','utf8'));
  const parser=new Parser();let out=[];
@@ -36,6 +36,11 @@ try{
  assert.equal(normalizeParameterValue(.2,9),Math.fround(.2));
  for(const [value,type] of [[1.5,6],[2147483648,6],[-1,5],[NaN,9],[Infinity,9],[1e39,9],[1e-100,9],[1,10]])assert.throws(()=>normalizeParameterValue(value,type));
  assert.throws(()=>normalizeParameterValue(16777217,6,false),/精确/);
+ const skipRange={skipMetadataRange:true}, constrained={...xml.get('TEST_INT'),min:0,max:10};
+ assert.throws(()=>validateParameterEdit(11,6,true,constrained),/超出固件允许范围/);
+ assert.equal(validateParameterEdit(11,6,true,constrained,skipRange),11);
+ assert.throws(()=>validateParameterEdit(11,6,true,{...constrained,readOnly:true},skipRange),/只读/);
+ assert.throws(()=>validateParameterEdit(16777217,6,false,constrained,skipRange),/精确/);
  const parameter={name:'TEST_INT',type:6,value:-12345,index:0};
  const paramReply=(value,type=6,name='TEST_INT')=>{const payload=new Uint8Array(25);if(type===9)view(payload).setFloat32(0,value,true);else view(payload).setInt32(0,value,true);view(payload).setUint16(4,1,true);payload.set(new TextEncoder().encode(name),8);payload[24]=type;return{id:22,payload};};
  const writer=new FakeLink();let sets=0;const confirmed=[];

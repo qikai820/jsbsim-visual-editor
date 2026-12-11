@@ -26,8 +26,9 @@ type Props = {
   runExclusive: <T>(kind: string, task: (signal: AbortSignal) => Promise<T>) => Promise<T>;
   observeParameter: (parameter: Parameter) => void;
 };
-type Comparison = { token: string; profile: string; link: string; parameters: Parameter[] };
+type Comparison = { token: string; profile: string; link: string; parameters: Parameter[]; forceWrite: boolean };
 type Action = 'add' | 'import' | 'update';
+const comparisonFilters = ['all', 'same', 'different', 'missing', 'incompatible'] as const;
 
 const modelName = (name?: string) => name?.split('/').pop()?.replace(/\.xml$/i, '') || '';
 const sameModel = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
@@ -35,6 +36,12 @@ const linkKey = (link: Px4Connection | null) => link?.alive
   ? JSON.stringify([link.transport.sessionId, link.target.system, link.target.component, link.uid, link.heartbeatGeneration, link.bootGeneration, link.bytewise])
   : '';
 const valueText = (parameter: ProfileParameter) => formatParameterValue(parameter.type === 9 ? Math.fround(parameter.value) : parameter.value, parameter.type);
+
+function toggleSelection(selection: Set<string>, name: string) {
+  const next = new Set(selection);
+  if (next.has(name)) next.delete(name); else next.add(name);
+  return next;
+}
 
 async function readRunningModel(instance: string): Promise<string> {
   const snapshot = await simInstanceSnapshot(instance);
@@ -60,6 +67,8 @@ export default function Px4ModelParameterManagement(props: Props) {
   const [board, setBoard] = useState<ModelParameterSets>();
   const [profileId, setProfileId] = useState('');
   const [comparison, setComparison] = useState<Comparison>();
+  const [comparisonFilter, setComparisonFilter] = useState<(typeof comparisonFilters)[number]>('all');
+  const [comparisonSelection, setComparisonSelection] = useState(new Set<string>());
   const [dialog, setDialog] = useState<Action>();
   const [draftName, setDraftName] = useState('');
   const [draftSource, setDraftSource] = useState<ParameterProfile['source']>('file');
@@ -88,16 +97,35 @@ export default function Px4ModelParameterManagement(props: Props) {
   const currentLink = linkKey(connection);
   const checked = comparison && profile && comparison.token === board?.token
     && comparison.profile === profile.id && comparison.link === currentLink ? comparison : undefined;
+  const comparedParameters = checked?.parameters;
+  const forceWrite = checked?.forceWrite ?? false;
   const bytewise = connection?.bytewise ?? true;
-  const rows = useMemo(() => profile && checked ? compareProfile(profile, checked.parameters, bytewise, catalog) : [],
-    [profile, checked, bytewise, catalog]);
-  const affected = rows.filter(row => row.status === 'different');
-  const importable = affected.filter(row => !row.importError);
+  const rows = useMemo(() => profile && comparedParameters ? compareProfile(profile, comparedParameters, bytewise, catalog) : [],
+    [profile, comparedParameters, bytewise, catalog]);
+  const differences = rows.filter(row => row.status === 'different');
+  const selectedDifferences = differences.filter(row => comparisonSelection.has(row.saved.name));
+  const reviewScope = selectedDifferences.length ? selectedDifferences : differences;
+  const importCandidates = reviewScope.filter(row => !row.importError || (forceWrite && row.canForceImport));
   const mismatch = !!running && !!model && !sameModel(running, model);
   const canRead = !!currentLink && bidirectional;
   const locked = working || busy;
+  const reviewUnavailable = locked ? uiText('请等待当前操作完成', 'Wait for the current operation to finish')
+    : mismatch ? uiText('请切换到当前运行的模型', 'Select the running model')
+    : !canRead ? uiText('请等待双向飞控连接就绪', 'Wait for a bidirectional PX4 connection')
+    : !checked ? uiText('请先核对模型参数', 'Check the model parameters first')
+    : !differences.length ? uiText('没有可处理的差异项', 'There are no differences to apply') : '';
+  const importUnavailable = reviewUnavailable || (connection?.armed !== false ? uiText('请先确认飞控已上锁', 'Confirm that the flight controller is disarmed')
+    : !importCandidates.length ? (reviewScope.some(row => row.canForceImport)
+      ? uiText('可勾选“强制写入”以导入超出范围的值', 'Enable Force write to import out-of-range values')
+      : uiText('当前范围内没有可导入的参数', 'There are no eligible parameters to import')) : '');
+  const updateUnavailable = reviewUnavailable || (!writable
+    ? uiText('请在本地设置中开启“允许写入仿真机模型”', 'Enable simulator model writes in Local Settings') : '');
   const updating = dialog === 'update';
   const reviewing = dialog === 'import' || updating;
+  const reviewCandidates = updating ? reviewScope : importCandidates;
+  const selectedReviewRows = reviewCandidates.filter(row => chosen.has(row.saved.name));
+  const forcedReviewCount = dialog === 'import' && forceWrite ? selectedReviewRows.filter(row => row.canForceImport).length : 0;
+  const chosenCount = reviewing ? selectedReviewRows.length : chosen.size;
   const duplicateName = !!board?.document.profiles.some(item => item.name === draftName.trim());
 
   const selectModel = useCallback((id: string) => {
@@ -242,6 +270,8 @@ export default function Px4ModelParameterManagement(props: Props) {
   function checkProfile() {
     if (!board || !profile) return;
     setComparison(undefined);
+    setComparisonFilter('all');
+    setComparisonSelection(new Set());
     setImportResults([]);
     void perform(async () => {
       const saved = await readModelParameterSets(model);
@@ -251,7 +281,7 @@ export default function Px4ModelParameterManagement(props: Props) {
         throw Error(uiText('模型参数集已在仿真机上变化，已重新加载。请再次核对。', 'The simulator parameter sets changed and have been reloaded. Check again.'));
       }
       const parameters = await readController();
-      setComparison({ token: board.token, profile: profile.id, link: currentLink, parameters });
+      setComparison({ token: board.token, profile: profile.id, link: currentLink, parameters, forceWrite: false });
       setNotice(uiText('已核对「{0}」', 'Checked “{0}”.', profile.name));
     });
   }
@@ -335,7 +365,8 @@ export default function Px4ModelParameterManagement(props: Props) {
   }
 
   function openReview(action: 'import' | 'update') {
-    setChosen(new Set((action === 'import' ? importable : affected).map(row => row.saved.name)));
+    const candidates = action === 'import' ? importCandidates : reviewScope;
+    setChosen(new Set(selectedDifferences.length ? candidates.map(row => row.saved.name) : []));
     setSearch('');
     setError('');
     setDialog(action);
@@ -349,8 +380,8 @@ export default function Px4ModelParameterManagement(props: Props) {
 
   function confirmReview() {
     if (!board || !profile || !checked || !reviewing) return;
-    const selectedRows = (updating ? affected : importable).filter(row => chosen.has(row.saved.name));
-    if (!selectedRows.length) return;
+    const selectedRows = selectedReviewRows;
+    if (!selectedRows.length || (updating ? updateUnavailable : importUnavailable)) return;
     setDialog(undefined);
     setComparison(undefined);
     setImportResults([]);
@@ -386,7 +417,9 @@ export default function Px4ModelParameterManagement(props: Props) {
           checkUnchanged(row, actual);
           const metadata = latest.current.catalog;
           const meta = metadata?.source.matched ? metadata.get(actual.name) : undefined;
-          const value = validateParameterEdit(row.saved.value, actual.type, link.bytewise, meta);
+          const value = validateParameterEdit(row.saved.value, actual.type, link.bytewise, meta, {
+            skipMetadataRange: forceWrite && row.canForceImport,
+          });
           await writeParameter(link, actual, value, signal, props.observeParameter, () => {
             requireLink(link, checked.link, true);
             ensureModelMatch();
@@ -406,39 +439,27 @@ export default function Px4ModelParameterManagement(props: Props) {
     }));
   }
 
-  const toggle = (name: string) => setChosen(previous => {
-    const next = new Set(previous);
-    if (next.has(name)) next.delete(name); else next.add(name);
-    return next;
-  });
-  const reviewRows = (updating ? affected : importable).filter(row => row.saved.name.toLowerCase().includes(search.toLowerCase()));
+  const toggle = (name: string) => setChosen(previous => toggleSelection(previous, name));
+  const reviewRows = reviewCandidates.filter(row => row.saved.name.toLowerCase().includes(search.toLowerCase()));
   const addRows = draftParameters.filter(parameter => parameter.name.toLowerCase().includes(search.toLowerCase()));
   const activeNames = dialog === 'add' ? addRows.map(row => row.name) : reviewRows.map(row => row.saved.name);
   const statusText = {
+    all: uiText('全部', 'All'),
     same: uiText('一致', 'Match'), different: uiText('不同', 'Different'),
     missing: uiText('飞控缺少', 'Missing on PX4'), incompatible: uiText('类型不符', 'Type mismatch'),
   };
-  const counts = { same: 0, different: 0, missing: 0, incompatible: 0 };
+  const counts = { all: rows.length, same: 0, different: 0, missing: 0, incompatible: 0 };
   for (const row of rows) counts[row.status]++;
+  const visibleRows = comparisonFilter === 'all' ? rows : rows.filter(row => row.status === comparisonFilter);
 
   return <div className="px4-model-params" hidden={!active}>
-    <div className="px4-model-params-top">
+    <div className="px4-model-params-controls">
       <label>{uiText('当前管理模型', 'Model')}<select aria-label={uiText('当前管理模型', 'Model')} value={model} disabled={locked || loading || !models.length}
         onChange={event => selectModel(event.target.value)}>
         {!models.length && <option value="">{uiText('无可用模型', 'No models available')}</option>}
         {models.map(id => <option key={id} value={id}>{id}</option>)}
       </select></label>
-      <div className="px4-model-params-target px4-muted">
-        <div>{uiText('运行模型', 'Running model')} <b>{running || '—'}</b> · {uiText('实例 {0}', 'Instance {0}', instance)}</div>
-        {uiText('目标飞控', 'Flight controller')} <b>{currentLink && connection ? `SYS ${connection.target.system} / COMP ${connection.target.component}` : '—'}</b>
-        {currentLink && (connection?.armed === false ? uiText(' · 已上锁', ' · Disarmed') : uiText(' · 已解锁', ' · Armed'))}
-      </div>
-      <button type="button" disabled={locked || loading} onClick={() => { setReload(value => value + 1); setImportResults([]); setNotice(''); }}>
-        {uiText('重新加载模型参数集', 'Reload model parameter sets')}
-      </button>
-    </div>
-    <section className="px4-model-params-profile" aria-label={uiText('候选参数集', 'Parameter sets')}>
-      <div>
+      <div className="px4-model-params-profile">
         {profile && board ? <label>{uiText('候选参数集', 'Parameter set')}<select aria-label={uiText('候选参数集', 'Parameter set')} value={profile.id}
           disabled={locked} onChange={event => selectProfile(event.target.value)}>
           {board.document.profiles.map(item => <option key={item.id} value={item.id}>
@@ -446,43 +467,75 @@ export default function Px4ModelParameterManagement(props: Props) {
             {uiText(' · {0} 项 · {1}', ' · {0} entries · {1}', item.parameters.length, modifiedTime(item.updatedAtMs))}
           </option>)}
         </select></label> : <b>{board ? uiText('尚未添加参数集', 'No parameter sets yet') : uiText('等待模型参数集', 'Waiting for parameter sets')}</b>}
-        {board && <small className="px4-muted">
-          {uiText('{0} 套候选', '{0} parameter sets', board.document.profiles.length)}
-          {profile && uiText(' · 当前 {0} 项 · 创建来源 {1}', ' · {0} entries · Created from {1}', profile.parameters.length,
-            profile.source === 'file' ? uiText('参数文件', 'Parameter file') : uiText('飞控读取', 'Read from PX4'))}
-          {profile && uiText(' · 最后修改 {0}', ' · Last modified {0}', modifiedTime(profile.updatedAtMs))}
-          {board.revision?.number && uiText(' · 模型版本 v{0}', ' · Model version v{0}', board.revision.number)}
-        </small>}
       </div>
       <div className="px4-model-params-buttons">
+        <button type="button" title={uiText('重新加载模型参数集', 'Reload model parameter sets')} disabled={locked || loading}
+          onClick={() => { setReload(value => value + 1); setImportResults([]); setNotice(''); }}>{uiText('重新加载', 'Reload')}</button>
         {board && board.document.profiles.length > 1 && <button type="button" disabled={locked || !writable || profileId === board.document.defaultId} onClick={setDefault}>{uiText('设为默认', 'Set as default')}</button>}
         <button type="button" disabled={locked || !board || !writable} onClick={openAdd}>{uiText('添加参数集', 'Add parameter set')}</button>
       </div>
-    </section>
+      <div className="px4-model-params-buttons px4-model-params-actions">
+        <button type="button" title={importUnavailable || uiText('模型 → 飞控', 'Model → PX4')} disabled={!!importUnavailable} onClick={() => openReview('import')}>{uiText('模型参数导入', 'Import model parameters')}</button>
+        <button type="button" className="px4-primary" title={uiText('读取飞控并比较', 'Read and compare')} disabled={locked || !profile || !canRead} onClick={checkProfile}>{uiText('模型参数核对', 'Check model parameters')}</button>
+        <button type="button" title={updateUnavailable || uiText('飞控 → 模型', 'PX4 → Model')} disabled={!!updateUnavailable} onClick={() => openReview('update')}>{uiText('模型参数更新', 'Update model parameters')}</button>
+      </div>
+    </div>
+    <div className="px4-model-params-context px4-muted">
+      <div className="px4-model-params-target">
+        <span>{uiText('运行模型', 'Running model')} <b>{running || '—'}</b> · {uiText('实例 {0}', 'Instance {0}', instance)}</span>
+        <span>{uiText('目标飞控', 'Flight controller')} <b>{currentLink && connection ? `SYS ${connection.target.system} / COMP ${connection.target.component}` : '—'}</b>
+          {currentLink && (connection?.armed === false ? uiText(' · 已上锁', ' · Disarmed') : uiText(' · 已解锁', ' · Armed'))}</span>
+      </div>
+      {profile && <small className="px4-model-params-profile-meta">
+        {profile.source === 'file' ? uiText('创建来源 参数文件', 'Created from parameter file') : uiText('创建来源 飞控读取', 'Read from PX4')}
+        {uiText(' · 最后修改 {0}', ' · Last modified {0}', modifiedTime(profile.updatedAtMs))}
+        {board?.revision?.number && uiText(' · 模型版本 v{0}', ' · Model version v{0}', board.revision.number)}
+      </small>}
+      {!dialog && notice && <small role="status">{notice}</small>}
+    </div>
     {!writable && <small className="px4-muted">{uiText('在本地设置中开启“允许写入仿真机模型”后可添加、更新或设置默认项。', 'Enable simulator model writes in Local Settings to add, update, or set a default.')}</small>}
     {mismatch && <small className="px4-error-text">{uiText('运行模型与管理模型不同。可核对，写入和采集操作需先切换到对应模型。', 'The running model differs from the selected model. Check is available; switch models before writing or capturing.')}</small>}
-    <div className="px4-model-params-buttons px4-model-params-actions">
-      <div><button type="button" disabled={locked || mismatch || !importable.length || connection?.armed !== false} onClick={() => openReview('import')}>{uiText('模型参数导入', 'Import model parameters')}</button><small className="px4-muted">{uiText('模型 → 飞控', 'Model → PX4')}</small></div>
-      <div><button type="button" className="px4-primary" disabled={locked || !profile || !canRead} onClick={checkProfile}>{uiText('模型参数核对', 'Check model parameters')}</button><small className="px4-muted">{uiText('读取飞控并比较', 'Read and compare')}</small></div>
-      <div><button type="button" disabled={locked || mismatch || !writable || !affected.length} onClick={() => openReview('update')}>{uiText('模型参数更新', 'Update model parameters')}</button><small className="px4-muted">{uiText('飞控 → 模型', 'PX4 → Model')}</small></div>
-    </div>
-    {!dialog && notice && <p role="status">{notice}</p>}
     {!dialog && error && <p role="alert" className="px4-error-text">{error}</p>}
     {!!importResults.length && <ul className="px4-model-params-results" aria-label={uiText('导入结果', 'Import results')}>
       {importResults.map(result => <li key={result.name} className={result.verified ? undefined : 'px4-error-text'}><code>{result.name}</code> {result.detail}</li>)}
     </ul>}
     <section className="px4-model-params-comparison" aria-label={uiText('核对结果', 'Comparison results')}>
-      <div className="px4-model-params-top">
+      <div className="px4-model-params-comparison-tools">
         <h3>{uiText('核对结果', 'Comparison results')}</h3>
-        {checked && <div className="px4-model-params-counts px4-muted">{Object.entries(counts).map(([key, count]) =>
-          <span key={key}>{statusText[key as keyof typeof statusText]} {count}</span>)}</div>}
+        {checked && <>
+          <div className="px4-model-params-filters" role="group" aria-label={uiText('核对结果分类', 'Comparison categories')}>
+            {comparisonFilters.map(status => <button key={status} type="button" aria-pressed={comparisonFilter === status}
+              onClick={() => setComparisonFilter(status)}>{statusText[status]} {counts[status]}</button>)}
+          </div>
+          <div className="px4-model-params-buttons px4-model-params-selection">
+            <button type="button" disabled={locked || selectedDifferences.length === differences.length}
+              onClick={() => setComparisonSelection(new Set(differences.map(row => row.saved.name)))}>{uiText('全选不同参数', 'Select all differing parameters')}</button>
+            <button type="button" disabled={locked || !selectedDifferences.length}
+              onClick={() => setComparisonSelection(new Set())}>{uiText('清空选择', 'Clear selection')}</button>
+            <small className="px4-muted" role="status">{uiText('已选 {0} 项', '{0} selected', selectedDifferences.length)}</small>
+            <label className="px4-model-params-force-write" title={uiText('允许尝试写入超出元数据范围的模型值', 'Allow attempts to write model values outside the metadata range')}>
+              <input type="checkbox" checked={forceWrite} disabled={locked || !differences.some(row => row.canForceImport)}
+                onChange={event => setComparison({ ...checked, forceWrite: event.target.checked })} />
+              {uiText('强制写入', 'Force write')}
+            </label>
+          </div>
+        </>}
       </div>
-      {checked ? <div className="px4-table-scroll"><table><thead><tr>
-        <th>{uiText('参数', 'Parameter')}</th><th>{uiText('模型值', 'Model value')}</th><th>{uiText('飞控值', 'PX4 value')}</th><th>{uiText('结果', 'Result')}</th>
-      </tr></thead><tbody>{rows.map(row => <tr key={row.saved.name}>
-        <td><code>{row.saved.name}</code></td><td>{valueText(row.saved)}</td><td>{row.live ? valueText(row.live) : '—'}</td>
-        <td>{statusText[row.status]}{row.importError && <small className="px4-muted" title={row.importError}> · {uiText('不可写入', 'Read only / invalid')}</small>}</td>
-      </tr>)}</tbody></table></div> : <p className="px4-muted">
+      {checked ?
+        <div key={comparisonFilter} className="px4-table-scroll"><table><thead><tr>
+          <th aria-label={uiText('选择', 'Select')} /><th>{uiText('参数', 'Parameter')}</th><th>{uiText('模型值', 'Model value')}</th><th>{uiText('飞控值', 'PX4 value')}</th><th>{uiText('结果', 'Result')}</th>
+        </tr></thead><tbody>
+          {visibleRows.map(row => <tr key={row.saved.name} className={comparisonSelection.has(row.saved.name) ? 'selected' : undefined}>
+            <td><input type="checkbox" aria-label={uiText('选择 {0}', 'Select {0}', row.saved.name)}
+              checked={comparisonSelection.has(row.saved.name)} disabled={locked || row.status !== 'different'}
+              onChange={() => setComparisonSelection(previous => toggleSelection(previous, row.saved.name))} /></td>
+            <td><code>{row.saved.name}</code></td><td>{valueText(row.saved)}</td><td>{row.live ? valueText(row.live) : '—'}</td>
+            <td>{statusText[row.status]}{row.importError && <small className="px4-muted" title={row.importError}> · {forceWrite && row.canForceImport
+              ? uiText('可强制写入', 'Force write available') : uiText('不可写入', 'Read only / invalid')}</small>}</td>
+          </tr>)}
+          {!visibleRows.length && <tr><td colSpan={5} className="px4-muted">{uiText('此分类没有参数', 'No parameters in this category')}</td></tr>}
+        </tbody></table></div>
+      : <p className="px4-muted">
         {profile ? uiText('选择或切换参数集后，点击“模型参数核对”。', 'Check the model parameters after selecting a parameter set.') : uiText('添加第一套参数后即可核对。', 'Add a parameter set to get started.')}
       </p>}
     </section>
@@ -505,6 +558,12 @@ export default function Px4ModelParameterManagement(props: Props) {
         </>}
         {reviewing && <p>{updating ? uiText('保存勾选的飞控值并提交模型版本。', 'Save the selected PX4 values and commit a model version.')
           : uiText('将勾选的模型值写入目标飞控并逐项回读。', 'Write the selected model values to the target and verify each by readback.')}</p>}
+        {forcedReviewCount > 0 && <small className="px4-muted">
+          {uiText('将尝试强制写入 {0} 项。飞控仍可能拒绝写入。', 'Force write will be attempted for {0} entries. PX4 may still reject them.', forcedReviewCount)}
+        </small>}
+        {dialog === 'import' && reviewScope.length > importCandidates.length && <small className="px4-muted">
+          {uiText('预览已跳过 {0} 项不可写入的参数。', 'The preview excludes {0} parameters that cannot be written to PX4.', reviewScope.length - importCandidates.length)}
+        </small>}
         {!!(dialog === 'add' ? draftParameters.length : reviewing) && <>
           <div className="px4-model-params-buttons">
             <input type="search" aria-label={uiText('筛选参数名称', 'Filter parameter names')} placeholder={uiText('筛选参数名称', 'Filter parameter names')}
@@ -513,7 +572,7 @@ export default function Px4ModelParameterManagement(props: Props) {
               onClick={() => setChosen(new Set(draftParameters.map(parameter => parameter.name)))}>{uiText('全选', 'Select all')}</button>}
             <button type="button" disabled={working || !activeNames.length} onClick={() => setChosen(previous => new Set([...previous, ...activeNames]))}>{uiText('选中显示项', 'Select shown')}</button>
             <button type="button" disabled={working || !chosen.size} onClick={() => setChosen(new Set())}>{uiText('清空选择', 'Clear selection')}</button>
-            <small>{uiText('已选 {0} 项', '{0} selected', chosen.size)}</small>
+            <small>{uiText('已选 {0} 项', '{0} selected', chosenCount)}</small>
           </div>
           <div className="px4-model-params-review">
             {dialog === 'add' ? addRows.map(parameter => <label key={parameter.name}>
@@ -521,7 +580,10 @@ export default function Px4ModelParameterManagement(props: Props) {
               <code>{parameter.name}</code><span>{valueText(parameter)}</span>
             </label>) : reviewRows.map(row => row.live && <label key={row.saved.name}>
               <input type="checkbox" checked={chosen.has(row.saved.name)} disabled={working} onChange={() => toggle(row.saved.name)} />
-              <code>{row.saved.name}{!updating && row.rebootRequired && <small className="px4-muted"> · {uiText('需重启', 'Restart required')}</small>}</code>
+              <code>{row.saved.name}
+                {!updating && forceWrite && row.canForceImport && <small className="px4-muted"> · {uiText('强制写入', 'Force write')}</small>}
+                {!updating && row.rebootRequired && <small className="px4-muted"> · {uiText('需重启', 'Restart required')}</small>}
+              </code>
               <span>{updating ? `${valueText(row.saved)} → ${valueText(row.live)}` : `${valueText(row.live)} → ${valueText(row.saved)}`}</span>
             </label>)}
           </div>
@@ -530,9 +592,9 @@ export default function Px4ModelParameterManagement(props: Props) {
         {notice && <p role="status">{notice}</p>}
         <div className="px4-model-params-buttons px4-model-params-dialog-actions">
           <button type="button" disabled={working} onClick={() => setDialog(undefined)}>{uiText('取消', 'Cancel')}</button>
-          <button type="button" className="px4-primary" disabled={locked || !chosen.size || (dialog === 'add'
+          <button type="button" className="px4-primary" disabled={locked || !chosenCount || (dialog === 'add'
             ? !writable || !draftName.trim() || duplicateName || (draftSource === 'controller' && (draftLink !== currentLink || mismatch))
-            : !checked || mismatch || (updating ? !writable : connection?.armed !== false))}
+            : !!(updating ? updateUnavailable : importUnavailable))}
             onClick={dialog === 'add' ? addProfile : confirmReview}>
             {dialog === 'add' ? uiText('保存参数集', 'Save parameter set') : updating ? uiText('确认保存并留版', 'Save and create version') : uiText('确认写入飞控', 'Confirm write to PX4')}
           </button>

@@ -64,6 +64,7 @@ try {
   }
   await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    localStorage.setItem('jsbsim-language', 'zh-CN');
     window.__calls = []; window.__alerts = [];
     window.__status = {external:true, connected:true, running:true, state:'running',
       healthAgeMs:20, cpuCores:[36,12], fdmRunMs:0.4,

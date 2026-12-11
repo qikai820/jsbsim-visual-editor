@@ -1,12 +1,32 @@
 use serde::Serialize;
 use std::net::Ipv4Addr;
 
+const LINK_SPEED_COMMAND: &str = "jsbsim --netlinks";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkState {
+    Running,
+    Disconnected,
+    Disabled,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Interface {
     pub name: String,
     pub address: String,
     pub netmask: String,
     pub gateway: String,
+    pub link_state: Option<LinkState>,
+    pub link_speed_mbps: Option<u32>,
+}
+
+impl Interface {
+    pub fn same_ipv4_config(&self, other: &Self) -> bool {
+        self.name == other.name && self.address == other.address &&
+            self.netmask == other.netmask && self.gateway == other.gateway
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -91,35 +111,69 @@ fn terminal_text(output: &str) -> String {
 
 pub fn parse_ifconfig(output: &str) -> Vec<Interface> {
     let mut interfaces = Vec::new();
-    let mut name = String::new();
+    let mut name = "";
+    let mut link_state = None;
     let output = terminal_text(output);
     for line in output.lines() {
         let trimmed = line.trim();
-        if let Some((candidate, _)) = trimmed.split_once("Link encap:") {
+        if let Some((candidate, header)) = trimmed.split_once("Link encap:") {
             // A Telnet response may start with "nsh> eth0" on one line.
-            name = candidate.split_whitespace().last().unwrap_or_default().to_owned();
+            name = candidate.split_whitespace().last().unwrap_or_default();
+            link_state = match header.split_once(" at ").and_then(|(_, tail)| tail.split_whitespace().next()) {
+                Some("RUNNING") => Some(LinkState::Running),
+                Some("UP") => Some(LinkState::Disconnected),
+                Some("DOWN") => Some(LinkState::Disabled),
+                _ => None,
+            };
         }
-        if !name.starts_with("eth") { continue; }
+        if !matches!(name, "eth0" | "eth1") { continue; }
         if let (Some(address), Some(gateway), Some(netmask)) =
             (field(trimmed, "addr:"), field(trimmed, "DRaddr:"), field(trimmed, "Mask:"))
         {
             interfaces.push(Interface {
-                name: name.clone(), address: address.to_owned(),
+                name: name.to_owned(), address: address.to_owned(),
                 netmask: netmask.to_owned(), gateway: gateway.to_owned(),
+                link_state, link_speed_mbps: None,
             });
-            name.clear();
+            name = "";
         }
     }
     interfaces
 }
 
-pub fn read() -> Result<Vec<Interface>, String> {
-    let (_, output) = probe(&mut RuntimeCommands, crate::transport::mode(), "ifconfig")?;
-    let interfaces = parse_ifconfig(&output);
+fn read_link_speeds(commands: &mut impl Commands, channel: Channel, interfaces: &mut [Interface]) {
+    let Ok(output) = execute(commands, channel, LINK_SPEED_COMMAND) else { return; };
+    for line in terminal_text(&output).lines() {
+        let line = line.trim().trim_start_matches("nsh> ");
+        let Some((name, speed)) = line.strip_prefix("NETLINK ")
+            .and_then(|line| line.split_once(" speed_mbps=")) else { continue; };
+        let Ok(speed) = speed.parse::<u32>() else { continue; };
+        if let Some(interface) = interfaces.iter_mut().find(|interface| interface.name == name) {
+            if speed > 0 {
+                interface.link_state = Some(LinkState::Running);
+                interface.link_speed_mbps = Some(speed);
+            } else if interface.link_state != Some(LinkState::Disabled) {
+                interface.link_state = Some(LinkState::Disconnected);
+                interface.link_speed_mbps = None;
+            }
+        }
+    }
+}
+
+fn read_interfaces(commands: &mut impl Commands, mode: crate::transport::TransportMode) -> Result<Vec<Interface>, String> {
+    let (channel, output) = probe(commands, mode, "ifconfig")?;
+    let mut interfaces = parse_ifconfig(&output);
     if interfaces.is_empty() {
         return Err(format!("No Ethernet IPv4 configuration in simulator reply: {output}"));
     }
+    if interfaces.iter().any(|interface| interface.link_state == Some(LinkState::Running)) {
+        read_link_speeds(commands, channel, &mut interfaces);
+    }
     Ok(interfaces)
+}
+
+pub fn read() -> Result<Vec<Interface>, String> {
+    read_interfaces(&mut RuntimeCommands, crate::transport::mode())
 }
 
 fn valid_mask(mask: Ipv4Addr) -> bool {
@@ -144,7 +198,8 @@ fn requested_interface(name: &str, address: &str, netmask: &str, gateway: &str) 
     {
         return Err("IP or gateway is outside the usable subnet".into());
     }
-    Ok(Interface { name: name.into(), address: ip.to_string(), netmask: mask.to_string(), gateway: router.to_string() })
+    Ok(Interface { name: name.into(), address: ip.to_string(), netmask: mask.to_string(),
+        gateway: router.to_string(), link_state: None, link_speed_mbps: None })
 }
 
 fn hardware_address(output: &str, name: &str) -> Option<String> {
@@ -210,8 +265,11 @@ fn apply(commands: &mut impl Commands, mode: crate::transport::TransportMode, re
                 if mac.is_some() && hardware_address(&output, name) != mac {
                     return Err("Readback came from a different Ethernet device; configuration was not verified".into());
                 }
-                if let Some(actual) = parse_ifconfig(&output).into_iter().find(|item| item.name == *name) {
-                    if actual == requested {
+                if let Some(mut actual) = parse_ifconfig(&output).into_iter().find(|item| item.name == *name) {
+                    if actual.same_ipv4_config(&requested) {
+                        if actual.link_state == Some(LinkState::Running) {
+                            read_link_speeds(commands, readback_channel, std::slice::from_mut(&mut actual));
+                        }
                         return Ok(AppliedInterface { interface: actual,
                             transport: if channel == Channel::Usb { "usb" } else { "network" }, control_host });
                     }
@@ -270,10 +328,12 @@ mod tests {
             step(network("192.168.144.82"), "ifconfig eth0 192.168.144.83 netmask 255.255.255.0 gateway 0.0.0.0", Err("old TCP connection closed".into())),
             step(network("192.168.144.83"), "ifconfig eth0", Err("ARP settling".into())),
             step(network("192.168.144.83"), "ifconfig eth0", Ok(output("eth0", "192.168.144.83", "0.0.0.0"))),
+            step(network("192.168.144.83"), LINK_SPEED_COMMAND, Ok("NETLINK eth0 speed_mbps=1000".into())),
         ]) };
         let requested = requested_interface("eth0", "192.168.144.83", "255.255.255.0", "0.0.0.0").unwrap();
         let actual = apply(&mut commands, TransportMode::Auto, requested.clone()).unwrap();
-        assert_eq!(actual.interface, requested);
+        assert!(actual.interface.same_ipv4_config(&requested));
+        assert_eq!(actual.interface.link_speed_mbps, Some(1000));
         assert_eq!(actual.transport, "network");
         assert_eq!(actual.control_host, Some(host("192.168.144.83")));
         assert!(commands.steps.is_empty());
@@ -285,6 +345,7 @@ mod tests {
             step(Channel::Usb, "ifconfig eth0", Ok(output("eth0", "192.168.144.82", "0.0.0.0"))),
             step(Channel::Usb, "ifconfig eth0 192.168.144.83 netmask 255.255.255.0 gateway 0.0.0.0", Ok(String::new())),
             step(Channel::Usb, "ifconfig eth0", Ok(output("eth0", "192.168.144.83", "0.0.0.0"))),
+            step(Channel::Usb, LINK_SPEED_COMMAND, Err("unavailable on older firmware".into())),
         ]) };
         let requested = requested_interface("eth0", "192.168.144.83", "255.255.255.0", "0.0.0.0").unwrap();
         let actual = apply(&mut commands, TransportMode::Auto, requested).unwrap();
@@ -301,6 +362,7 @@ mod tests {
             step(peer, "ifconfig eth0 192.168.144.83 netmask 255.255.255.0 gateway 0.0.0.0", Ok(String::new())),
             step(peer, "ifup eth0", Ok("ifup eth0...OK".into())),
             step(peer, "ifconfig eth0", Ok(output("eth0", "192.168.144.83", "0.0.0.0"))),
+            step(peer, LINK_SPEED_COMMAND, Err("unavailable on older firmware".into())),
         ]) };
         let requested = requested_interface("eth0", "192.168.144.83", "255.255.255.0", "0.0.0.0").unwrap();
         let actual = apply(&mut commands, TransportMode::Network, requested).unwrap();
@@ -352,8 +414,39 @@ mod tests {
         let found = parse_ifconfig(output);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].address, "192.168.101.81");
+        assert_eq!(found[0].link_state, Some(LinkState::Disconnected));
         assert_eq!(found[1].name, "eth1");
         assert_eq!(found[1].gateway, "10.0.0.1");
+        assert_eq!(found[1].link_state, Some(LinkState::Disabled));
+    }
+
+    #[test]
+    fn reads_link_rates_for_both_ports_over_the_same_channel() {
+        let host = host("192.168.101.82");
+        let peer = Channel::Network(host);
+        let mut commands = FakeCommands { host, steps: VecDeque::from([
+            step(peer, "ifconfig", Ok(format!("{}\n{}",
+                output("eth0", "192.168.3.82", "192.168.3.1"),
+                output("eth1", "192.168.101.82", "192.168.101.1")))),
+            step(peer, LINK_SPEED_COMMAND, Ok("nsh> \x1b[KNETLINK eth1 speed_mbps=2500\r\nNETLINK eth0 speed_mbps=100\r\nnsh> ".into())),
+        ]) };
+        let interfaces = read_interfaces(&mut commands, TransportMode::Network).unwrap();
+        assert_eq!(interfaces[0].link_speed_mbps, Some(100));
+        assert_eq!(interfaces[1].link_speed_mbps, Some(2500));
+        assert!(commands.steps.is_empty());
+    }
+
+    #[test]
+    fn keeps_ipv4_and_link_state_on_older_firmware() {
+        let mut commands = FakeCommands { host: host("192.168.3.82"), steps: VecDeque::from([
+            step(Channel::Usb, "ifconfig", Ok(output("eth0", "192.168.3.82", "192.168.3.1"))),
+            step(Channel::Usb, LINK_SPEED_COMMAND, Ok("Unknown option: --netlinks".into())),
+        ]) };
+        let interfaces = read_interfaces(&mut commands, TransportMode::Auto).unwrap();
+        assert_eq!(interfaces[0].address, "192.168.3.82");
+        assert_eq!(interfaces[0].link_state, Some(LinkState::Running));
+        assert_eq!(interfaces[0].link_speed_mbps, None);
+        assert!(commands.steps.is_empty());
     }
 
     #[test]

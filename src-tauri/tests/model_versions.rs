@@ -2,6 +2,8 @@
 
 #[path = "../src/disabled_xml.rs"]
 mod disabled_xml;
+#[path = "../src/editor_model_cache.rs"]
+mod editor_model_cache;
 #[path = "../src/ftp_sync.rs"]
 mod ftp_sync;
 #[path = "../src/model_read.rs"]
@@ -58,8 +60,8 @@ fn version_history_roundtrip_on_isolated_simulator() {
     fs::create_dir_all(library.join("config/models")).unwrap();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let services = [
-        "resources/builtin-simulation/project/boards/pc/x86_64/services",
         "../../jsbsim_realtime/boards/pc/x86_64/services",
+        "resources/builtin-simulation/project/boards/pc/x86_64/services",
     ]
     .map(|s| manifest.join(s))
     .into_iter()
@@ -69,7 +71,7 @@ fn version_history_roundtrip_on_isolated_simulator() {
 import sys,threading
 sys.path.insert(0,sys.argv[1])
 from files import Files
-from protocols import FTPHandler,NSHHandler,Server
+from protocols import FTP,FTPHandler,NSHHandler,Server
 from pathlib import Path
 class FaultableFiles(Files):
     def resolve(self,name,cwd='/',write=False):
@@ -77,6 +79,14 @@ class FaultableFiles(Files):
             raise OSError('simulated transfer failure')
         return super().resolve(name,cwd,write)
 files=FaultableFiles(sys.argv[2],sys.argv[3])
+ftp_command=FTP.command
+def traced_command(self,line):
+    verb,_,path=line.partition(' ')
+    if verb == 'RETR':
+        with (self.files.output/'ftp-reads').open('a') as trace:
+            trace.write(self.files.normalize(path,self.cwd)+'\n')
+    return ftp_command(self,line)
+FTP.command=traced_command
 servers=[Server(('127.0.0.1',0),handler) for handler in (FTPHandler,NSHHandler)]
 for server in servers:
     server.files,server.user,server.password=files,'test','test'
@@ -309,6 +319,41 @@ threading.Event().wait()
     let bytes = fs::read(&archive).unwrap();
     fs::write(archive, &bytes[..bytes.len() / 2]).unwrap();
     assert!(preview(model, &first.id).is_err());
+
+    // The new snapshot must still include files introduced outside the
+    // editor, while a verified write need not be transferred again.
+    let history_reads = temp.path().join("logs/ftp-reads");
+    let source_reads = || {
+        fs::read_to_string(&history_reads).unwrap_or_default().lines()
+            .filter_map(|path| path.strip_prefix("/jsbsim/"))
+            .filter(|path| !path.starts_with("versions/"))
+            .map(str::to_owned).collect::<Vec<_>>()
+    };
+    let added = "aircraft/Plane/init/added.xml";
+    put(added, "<initialize name=\"External\"/>");
+    put(shared, "<system name=\"external change\"/>\n");
+    fs::write(&history_reads, "").unwrap();
+    let backup = model_versions::capture_checked(model, vec![shared.into()], String::new(),
+        Phase::Before, temp.path(), Default::default()).unwrap();
+    assert_eq!(source_reads(), vec![added, shared]);
+
+    let saved = "<system name=\"saved via editor\"/>\n";
+    ftp_sync::upload_file(shared, saved).unwrap();
+    fs::write(&history_reads, "").unwrap();
+    let current = model_versions::capture_checked(model, vec![shared.into()], "只保存一个参数".into(),
+        Phase::Saved, temp.path(), [(shared.into(), saved.into())].into()).unwrap();
+    assert!(current.number.is_some());
+    assert!(source_reads().is_empty());
+    assert_eq!(token(&current.id)["count"], token(&backup.id)["count"]);
+    put(shared, "<system name=\"external overwrite\"/>\n");
+    assert!(model_versions::capture_checked(model, vec![shared.into()], "已过期的回读".into(),
+        Phase::Saved, temp.path(), [(shared.into(), saved.into())].into()).is_err());
+    assert_eq!(list(model).unwrap()[0], current);
+    let difference = token(&backup.id);
+    assert_eq!(difference["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(difference["changes"][0]["path"], shared);
+    restore(model, &backup.id, difference["token"].as_str().unwrap()).unwrap();
+    assert_eq!(fs::read_to_string(library.join(shared)).unwrap(), "<system name=\"external change\"/>\n");
 }
 
 #[test]

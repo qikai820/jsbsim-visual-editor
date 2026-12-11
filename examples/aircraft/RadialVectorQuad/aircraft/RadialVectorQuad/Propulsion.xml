@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Four single rotors. JSBSim structural coordinates are aft, right, up.
+Index order is FR, FL, RL, RR. Diagonally opposite rotors have the same
+spin direction. The reference locations are hub positions at neutral.
+Opposite motor centers are 0.640 m apart in the neutral plane.
+-->
+<propulsion>
+  <engine file="MorphQuad2_400KV" name="FR motor">
+    <thruster file="RadialVectorQuad_EFLUXER_PRO_15x5">
+      <location unit="M">
+        <x>-0.2262741699797</x>
+        <y>0.2262741699797</y>
+        <z>0.085</z>
+      </location>
+      <orient unit="DEG">
+        <roll>0</roll>
+        <pitch>90</pitch>
+        <yaw>0</yaw>
+      </orient>
+      <sense>-1</sense>
+      <p_factor>0</p_factor>
+    </thruster>
+  </engine>
+  <engine file="MorphQuad2_400KV" name="FL motor">
+    <thruster file="RadialVectorQuad_EFLUXER_PRO_15x5">
+      <location unit="M">
+        <x>-0.2262741699797</x>
+        <y>-0.2262741699797</y>
+        <z>0.085</z>
+      </location>
+      <orient unit="DEG">
+        <roll>0</roll>
+        <pitch>90</pitch>
+        <yaw>0</yaw>
+      </orient>
+      <sense>1</sense>
+      <p_factor>0</p_factor>
+    </thruster>
+  </engine>
+  <engine file="MorphQuad2_400KV" name="RL motor">
+    <thruster file="RadialVectorQuad_EFLUXER_PRO_15x5">
+      <location unit="M">
+        <x>0.2262741699797</x>
+        <y>-0.2262741699797</y>
+        <z>0.085</z>
+      </location>
+      <orient unit="DEG">
+        <roll>0</roll>
+        <pitch>90</pitch>
+        <yaw>0</yaw>
+      </orient>
+      <sense>-1</sense>
+      <p_factor>0</p_factor>
+    </thruster>
+  </engine>
+  <engine file="MorphQuad2_400KV" name="RR motor">
+    <thruster file="RadialVectorQuad_EFLUXER_PRO_15x5">
+      <location unit="M">
+        <x>0.2262741699797</x>
+        <y>0.2262741699797</y>
+        <z>0.085</z>
+      </location>
+      <orient unit="DEG">
+        <roll>0</roll>
+        <pitch>90</pitch>
+        <yaw>0</yaw>
+      </orient>
+      <sense>1</sense>
+      <p_factor>0</p_factor>
+    </thruster>
+  </engine>
+</propulsion>

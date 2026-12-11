@@ -10,57 +10,79 @@
   background: var(--pt-tint);
   font-weight: 600;
 }
+.px4-managing-parameters .px4-parameter-views { padding: 3px 8px; }
+.px4-toolbox .px4-managing-parameters .px4-parameter-views button { min-height: 26px; padding-block: 2px; }
 .px4-model-params {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: 6px;
+  padding: 6px 8px 4px;
   overflow: auto;
 }
-.px4-model-params-top,
-.px4-model-params-profile,
+.px4-model-params-controls,
+.px4-model-params-context,
+.px4-model-params-target,
+.px4-model-params-comparison-tools,
 .px4-model-params-buttons,
-.px4-model-params-counts {
+.px4-model-params-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 9px;
+  gap: 4px 8px;
 }
-.px4-model-params-top, .px4-model-params-profile { justify-content: space-between; }
-.px4-model-params-top label, .px4-model-params-profile label {
+.px4-model-params-controls,
+.px4-model-params-context,
+.px4-model-params-comparison-tools { flex-shrink: 0; }
+.px4-model-params-controls label {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 3px 6px;
 }
-.px4-model-params-top select { width: auto; max-width: min(100%, 260px); }
-.px4-model-params-profile select { width: auto; max-width: min(100%, 420px); }
-.px4-model-params-profile > div:first-child { min-width: 0; max-width: 100%; }
-.px4-model-params-target { font-size: 12px; }
-.px4-model-params-profile {
-  padding: 10px 12px;
-  border: 1px solid var(--pt-line);
-  border-radius: 7px;
-  background: var(--pt-bg);
-}
-.px4-model-params-profile small { display: block; margin-top: 4px; }
-.px4-model-params-actions > div {
-  display: grid;
-  gap: 3px;
-  text-align: center;
-}
-.px4-model-params-comparison { display: flex; flex-direction: column; gap: 7px; flex: 1; min-height: 140px; }
-.px4-model-params-comparison td { font-variant-numeric: tabular-nums; }
-.px4-model-params-comparison th:first-child { width: 36%; }
-.px4-model-params-comparison th:last-child { width: 26%; }
-.px4-model-params-counts span {
+.px4-model-params-controls > *, .px4-model-params-context > * { min-width: 0; max-width: 100%; }
+.px4-toolbox .px4-model-params-controls select {
+  width: auto;
+  max-width: min(100%, 250px);
+  height: 28px;
   padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--pt-bg);
-  font-size: 11px;
 }
+.px4-toolbox .px4-model-params-controls button { min-height: 28px; padding: 2px 8px; }
+.px4-model-params-actions { margin-inline-start: auto; }
+.px4-model-params-context { font-size: 11px; gap: 2px 14px; overflow-wrap: anywhere; }
+.px4-model-params-target { gap: 2px 10px; }
+.px4-model-params-comparison-tools { padding-top: 5px; border-top: 1px solid var(--pt-line); }
+.px4-model-params-comparison-tools h3 { margin-inline-end: 3px; }
+.px4-model-params-selection { margin-inline-start: auto; }
+.px4-model-params-comparison { display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 112px; }
+.px4-model-params-comparison .px4-table-scroll { min-height: 72px; }
+.px4-toolbox .px4-model-params-comparison table { border-collapse: separate; border-spacing: 0; }
+.px4-toolbox .px4-model-params-comparison :is(th, td) { padding: 4px 8px; line-height: 1.35; }
+.px4-toolbox .px4-model-params-comparison code { line-height: inherit; }
+.px4-model-params-comparison td { font-variant-numeric: tabular-nums; }
+.px4-model-params-comparison th:first-child { width: 30px; }
+.px4-model-params-comparison th:nth-child(2) { width: 33%; }
+.px4-model-params-comparison th:last-child { width: 26%; }
+.px4-model-params-comparison td:first-child:not([colspan]) { text-align: center; padding-inline: 0; }
+.px4-toolbox .px4-model-params-filters button {
+  min-height: 26px;
+  padding: 2px 8px;
+  background: var(--pt-bg);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.px4-toolbox .px4-model-params-filters button[aria-pressed="true"] {
+  border-color: var(--pt-blue);
+  color: var(--pt-blue);
+  background: var(--pt-tint);
+}
+.px4-toolbox .px4-model-params-selection button {
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.px4-model-params-force-write { display: flex; align-items: center; gap: 5px; font-size: 12px; }
 .px4-model-params-results { max-height: 125px; overflow: auto; margin: 0; padding-left: 18px; }
 .px4-model-params-dialog {
   width: min(540px, calc(100% - 24px));
@@ -86,7 +108,13 @@
 }
 .px4-model-params-review label + label { border-top: 1px solid var(--pt-line); }
 @container px4-toolbox (max-width: 480px) {
-  .px4-model-params { padding: 9px; }
-  .px4-model-params-comparison th, .px4-model-params-comparison td { padding-inline: 4px; }
-  .px4-model-params-comparison th:first-child { width: 39%; }
+  .px4-model-params { padding-inline: 6px; }
+  .px4-model-params-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+  .px4-model-params-controls label { display: grid; gap: 2px; }
+  .px4-toolbox .px4-model-params-controls select { width: 100%; max-width: 100%; }
+  .px4-model-params-controls > .px4-model-params-buttons { grid-column: 1 / -1; }
+  .px4-model-params-actions, .px4-model-params-selection { margin-inline-start: 0; }
+  .px4-model-params-comparison-tools:has(.px4-model-params-filters) h3 { display: none; }
+  .px4-toolbox .px4-model-params-comparison :is(th, td) { padding-inline: 4px; }
+  .px4-model-params-comparison th:nth-child(2) { width: 36%; }
 }

@@ -38,7 +38,8 @@ export type TestContext = {
   link: Px4Connection | null; instance: number; bidirectional: boolean; disabled: boolean;
   beforeRun: () => Promise<void>;
 };
-export type RcSourceStatus = { mode?:number|null; selected: 0|1|null; actual: 0|1|null; ready: boolean; supported: boolean;
+export type RcSource = 0 | 1;
+export type RcSourceStatus = { mode?:number|null; selected: RcSource|null; actual: RcSource|null; ready: boolean; supported: boolean;
   switching: boolean; idleSending: boolean; feedbackAgeMs: number|null; reason: string };
 export type AllocatorAbStatus = {
   active: boolean;
@@ -111,6 +112,7 @@ export const hideTestToolbox = () => useFlightTestStore.setState({ toolboxVisibl
 export type RemoteTestController = {
   start: (dryRun: boolean, source?: string, origin?: 'ui' | 'mcp') => Promise<TestSnapshot>;
   stop: () => Promise<void>;
+  selectRcSource: (source: RcSource) => Promise<RcSourceStatus>;
 };
 let remoteController: RemoteTestController | null = null;
 export function setRemoteTestController(controller: RemoteTestController | null) { remoteController = controller; }
@@ -186,6 +188,12 @@ export function rcSourceStartReason(state = useFlightTestStore.getState(), sourc
   // The airborne assessment verifies the same source again while taking over
   // the neutral signal. Disarmed-only toolbox standby cannot run in hover.
   if (isHoverAssessment(source)) return '';
+  if (/value=["']1(?:\.0+)?["']\s*>\s*test\/requirements\/voliro-t-attitude\s*</.test(source)) {
+    if (state.context?.link?.armed === true) return '';
+    if (!/<property\b[^>]*>\s*test\/input\/[^/\s<]+\/height-climb-max-mps\s*<\/property>/.test(source)) {
+      return uiText('请先让 Voliro-T 仿真机起飞并悬停', 'Bring the Voliro-T simulator to a hover first.');
+    }
+  }
   if (!state.rcSource.ready) return state.rcSource.reason;
   return '';
 }
@@ -194,12 +202,13 @@ export function rcSourceOptions(context: TestContext) {
     system:context.link?.target.system??0,component:context.link?.target.component??1,instance:context.instance,
     rateHz:50,clock:'realtime',onFinish:'release',onAbort:'release'};
 }
-export async function selectRcSource() {
+export async function selectRcSource(requestedSource?: RcSource): Promise<RcSourceStatus> {
+  if (requestedSource !== undefined && remoteController) return remoteController.selectRcSource(requestedSource);
   const state=useFlightTestStore.getState(),context=state.context;
   if(state.rcSourceSwitching||sessionIsActive(state))throw Error(uiText("测试或来源切换进行中", "Test or source transition in progress"));
   if(!context?.link?.alive||!context.link.hilEnabled||context.link.armed!==false||!context.bidirectional||context.disabled)throw Error(uiText("需要双向 HIL 连接且飞控已上锁", "Require two-way HIL connection and flight is locked"));
   if(!state.rcSource?.supported)throw Error(uiText("等待 COM_RC_IN_MODE 回读", "Waiting for COM_RC_IN_MODE to read back"));
-  const source=state.rcSource.selected!==1||(!state.rcSource.ready&&!state.rcSource.idleSending)?1:0;
+  const source=requestedSource ?? (state.rcSource.selected!==1||(!state.rcSource.ready&&!state.rcSource.idleSending)?1:0);
   useFlightTestStore.setState({rcSourceSwitching:true,rcSourceError:'',rcSourceStatusError:'',runInstance:context.instance});
   try{
     await context.beforeRun();
@@ -208,6 +217,7 @@ export async function selectRcSource() {
     if(current?.link!==context.link||current.instance!==context.instance||current.disabled)throw Error(uiText("飞控连接或实例发生变化，未切换来源", "Flying connection or example changed, source not switched"));
     const rcSource=await invoke<RcSourceStatus>('flight_test_rc_source_select',{options:rcSourceOptions(context),source});
     if(useFlightTestStore.getState().context?.link===context.link)useFlightTestStore.setState({rcSource,rcSourceError:''});
+    return rcSource;
   }catch(e){useFlightTestStore.setState({rcSourceError:String(e),rcSource:null});throw e;}
   finally{useFlightTestStore.setState({rcSourceSwitching:false});}
 }

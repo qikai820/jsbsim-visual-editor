@@ -69,17 +69,24 @@ try {
     window.confirm = () => true;
     window.__stored = JSON.stringify({version:1,mcap:{enabled:true,rateHz:500,bufferMb:500}});
     window.__uploads = [];
+    window.__global = JSON.stringify({version:1, safety:{preflightRebootTimeoutSec:10}, runtime:{displayRateHz:25}, extra:'preserved'});
     window.__networkSaves = [];
+    window.__networkReads = 0;
     window.__networkInterfaces = [
-      {name:'eth0',address:'192.168.144.82',netmask:'255.255.255.0',gateway:'0.0.0.0'},
-      {name:'eth1',address:'192.168.101.82',netmask:'255.255.255.0',gateway:'192.168.101.1'},
+      {name:'eth0',address:'192.168.144.82',netmask:'255.255.255.0',gateway:'0.0.0.0',linkState:'running',linkSpeedMbps:2500},
+      {name:'eth1',address:'192.168.101.82',netmask:'255.255.255.0',gateway:'192.168.101.1',linkState:'running',linkSpeedMbps:100},
     ];
     window.__TAURI_INTERNALS__ = {
       metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},
       transformCallback:()=>1,
       invoke:async (command,args)=>{
         if (command === 'sim_status') return {external:true,connected:true,running:false,state:'stopped'};
-        if (command === 'ftp_download_sim_config') return {path:args.path,content:window.__stored};
+        if (command === 'ftp_download_sim_config') return {path:args.path,content:args.path==='config/global.json'?window.__global:window.__stored};
+        if (command === 'ftp_download_model') return {model:args.model,xml:'<fdm_config><input type="HIL_ACTUATOR_CONTROLS" name="0.0.0.0" port="14560"/><output type="HIL_SENSOR" host="192.168.144.9" port="14561"/></fdm_config>'};
+        if (command === 'ftp_upload_sim_config' && args.path === 'config/global.json') {
+          window.__global=args.content;
+          return {path:args.path,saved:true};
+        }
         if (command === 'ftp_upload_sim_config') {
           window.__uploads.push(args);
           return new Promise((resolve,reject) => {
@@ -90,13 +97,16 @@ try {
             window.__saveFailure = () => reject('USB transport busy: lock wait timed out');
           });
         }
-        if (command === 'sim_network_read') return structuredClone(window.__networkInterfaces);
+        if (command === 'sim_network_read') {
+          window.__networkReads++;
+          return structuredClone(window.__networkInterfaces);
+        }
         if (command === 'sim_network_set') {
           window.__networkSaves.push(args);
           return new Promise((resolve,reject) => {
             window.__networkSaveSuccess = transport => {
-              window.__networkInterfaces = window.__networkInterfaces.map(item => item.name === args.name ? {...args} : item);
-              resolve({...args,transport});
+              window.__networkInterfaces = window.__networkInterfaces.map(item => item.name === args.name ? {...item,...args} : item);
+              resolve({...window.__networkInterfaces.find(item => item.name === args.name),transport});
             };
             window.__networkSaveFailure = () => reject('Network readback temporarily unavailable');
           });
@@ -116,24 +126,82 @@ try {
   const open = `[...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'Simulation')`;
   await until(open);
   await evaluate(`${open}.click()`);
+  const scope = name => `[...document.querySelectorAll('.sim-config-scope-tabs button')].find(button => button.textContent === ${JSON.stringify(name)})`;
+  const configPage = name => `[...document.querySelectorAll('.sim-config-layout nav button')].find(button => button.textContent === ${JSON.stringify(name)})`;
+  const setValue = (selector, value) => evaluate(`(() => {
+    const input = ${selector};
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  const primary = `document.querySelector('.sim-config-dialog footer .primary')`;
+  await until(`${scope('Instance Parameters')}?.getAttribute('aria-selected')==='true'`);
+  const overrideToggle = `document.querySelector('.sim-config-override input[type=checkbox]')`;
+  const yaw = `document.querySelector('.sim-config-override input[aria-label="Instance 01 Yaw"]')`;
+  await until(`${overrideToggle} && !${overrideToggle}.disabled`);
+  assert.equal(await evaluate(`${yaw}.disabled`), true);
+  await evaluate(`${overrideToggle}.click()`);
+  await setValue(yaw, '90');
+  await evaluate(`${primary}.click()`);
+  const localPose = `JSON.parse(localStorage.getItem('jsbsim-multi-initial-overrides-v1'))['01']`;
+  await until(`${localPose}?.yawDeg===90`);
+  assert.equal(await evaluate('window.__uploads.length'), 0, 'pose override only updates the fleet');
+  const overrideShot = await send('Page.captureScreenshot', {format:'png'});
+  await writeFile('/tmp/jsbsim-instance-parameters-ui.png', Buffer.from(overrideShot.data, 'base64'));
+  await evaluate(`${configPage('HIL Input & Output')}.click()`);
+  const listenPort = `document.querySelector('.sim-config-override input[aria-label$="Simulator listen port"]')`;
+  await until(`${listenPort}?.value === '14560' && !${overrideToggle}.disabled`);
+  await evaluate(`${overrideToggle}.click()`);
+  await setValue(listenPort, '90000');
+  await evaluate(`${primary}.click()`);
+  await until(`document.querySelector('.sim-config-override [role=alert]')?.textContent.includes('1–65535')`);
+  await setValue(listenPort, '14610');
+  await evaluate(`${primary}.click()`);
+  const localHil = `JSON.parse(localStorage.getItem('jsbsim-multi-network-overrides-v1'))['01']`;
+  await until(`${localHil}?.input.port==='14610'`);
+  assert.equal(await evaluate('window.__uploads.length'), 0, 'HIL override only updates the fleet');
+  await evaluate(`${scope('System Parameters')}.click()`);
+  assert.equal(await evaluate(`document.querySelector('.sim-config-instance-picker')`), null);
+  await evaluate(`${configPage('Global Defaults')}.click()`);
+  const globalRate = `[...document.querySelectorAll('.sim-config-field')].find(el => el.textContent.includes('Default telemetry display rate'))?.querySelector('input')`;
+  await until(`${globalRate}?.value==='25'`);
+  await setValue(globalRate, '35');
+  await evaluate(`${primary}.click()`);
+  await until(`document.querySelector('.sim-config-dialog footer').textContent.includes('Global defaults saved and verified')`);
+  assert.deepEqual(await evaluate('JSON.parse(window.__global)'), { version:1, safety:{preflightRebootTimeoutSec:10},
+    runtime:{displayRateHz:35}, extra:'preserved' });
+  assert.equal(await evaluate('window.__uploads.length'), 0, 'global settings do not update the model');
+  await evaluate(`${configPage('Simulator Ethernet')}.click()`);
   await until(`document.querySelector('.sim-config-dialog footer')?.textContent.includes('Current configuration')`);
-  const networkPort = `document.querySelector('.sim-config-network select')`;
-  const networkAddress = `document.querySelector('.sim-config-network input')`;
-  await until(`${networkPort}?.options.length === 2`);
-  assert.deepEqual(await evaluate(`[...${networkPort}.options].map(option => option.value)`), ['eth0', 'eth1']);
-  await until(`${networkAddress}.value === '192.168.144.82'`);
-  await evaluate(`(() => {const field=${networkPort};field.value='eth1';field.dispatchEvent(new Event('change',{bubbles:true}));})()`);
-  await until(`${networkAddress}.value === '192.168.101.82'`);
-  await evaluate(`[...document.querySelectorAll('.sim-config-network button')].find(button => button.textContent === 'Read Back').click()`);
-  await until(`${networkPort}.value === 'eth1' && ${networkAddress}.value === '192.168.101.82' && !${networkPort}.disabled`);
-  await evaluate(`(() => {const field=${networkPort};field.value='eth0';field.dispatchEvent(new Event('change',{bubbles:true}));})()`);
-  await until(`${networkAddress}.value === '192.168.144.82'`);
+  const networkRow = name => `document.querySelector('.sim-config-network [data-interface="${name}"]')`;
+  const networkInput = (name, index) => `${networkRow(name)}.querySelectorAll('input')[${index}]`;
+  const networkSpeed = name => `${networkRow(name)}.querySelector('.sim-config-network-speed').textContent`;
+  const networkRead = `document.querySelector('.sim-config-network-head button')`;
+  assert.equal(await evaluate('window.__networkReads'), 1);
+  assert.equal(await evaluate(`${networkInput('eth0', 0)}.value`), '192.168.144.82');
+  assert.equal(await evaluate(`${networkInput('eth1', 0)}.value`), '192.168.101.82');
+  assert.equal(await evaluate(networkSpeed('eth0')), '2500 Mbps');
+  assert.equal(await evaluate(networkSpeed('eth1')), '100 Mbps');
+  function setNetworkInput(name, index, value) {
+    return evaluate(`(() => {
+      const field = ${networkInput(name, index)};
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,${JSON.stringify(value)});
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+  }
+
+  await setNetworkInput('eth0', 2, '192.168.144.1');
+  await evaluate(`window.__networkInterfaces[1].linkState = 'disconnected'; window.__networkInterfaces[1].linkSpeedMbps = null; ${networkRead}.click()`);
+  await until(`window.__networkReads === 2 && ${networkSpeed('eth1')} === 'Disconnected' && !${networkRead}.disabled`);
+  assert.equal(await evaluate(`${networkInput('eth0', 2)}.value`), '192.168.144.1', 'refresh preserves a draft on the other port');
+  await setNetworkInput('eth0', 2, '0.0.0.0');
+  await evaluate(`window.__networkInterfaces[1].linkState = 'running'; ${networkRead}.click()`);
+  await until(`${networkSpeed('eth1')} === 'Speed unavailable' && !${networkRead}.disabled`);
   const networkSave = `document.querySelector('.sim-config-dialog footer .primary')`;
-  const networkGateway = `document.querySelectorAll('.sim-config-network input')[2]`;
-  assert.equal(await evaluate(`${networkSave}.textContent`), 'Save & Apply');
+  const networkGateway = networkInput('eth0', 2);
+  assert.equal(await evaluate(`${networkSave}.textContent`), 'Save & Apply Interfaces');
   assert.equal(await evaluate(`${networkSave}.disabled`), true, 'unchanged network settings cannot enqueue a write');
   assert.equal(await evaluate(`document.querySelector('.sim-config-network').textContent.includes('Apply over USB')`), false);
-  await evaluate(`(() => {const field=${networkGateway};Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'192.168.144.1');field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await setNetworkInput('eth0', 2, '192.168.144.1');
   await until(`!${networkSave}.disabled`);
   await evaluate(`${networkSave}.click()`);
   await until('window.__networkSaves.length === 1');
@@ -149,16 +217,34 @@ try {
   await until('window.__networkSaves.length === 2');
   await evaluate(`window.__networkSaveSuccess('network')`);
   await until(`${networkSave}.disabled && document.querySelector('.sim-config-dialog footer').textContent.includes('Saved over Ethernet')`);
-  await evaluate(`(() => {const field=${networkGateway};Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'0.0.0.0');field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await setNetworkInput('eth0', 2, '0.0.0.0');
+  await setNetworkInput('eth1', 2, '192.168.101.2');
   await evaluate(`${networkSave}.click()`);
   await until('window.__networkSaves.length === 3');
   await evaluate(`window.__networkSaveSuccess('usb')`);
-  await until(`${networkSave}.disabled && document.querySelector('.sim-config-dialog footer').textContent.includes('Saved over USB')`);
+  await until('window.__networkSaves.length === 4');
+  await evaluate('window.__networkSaveFailure()');
+  await until(`!${networkSave}.disabled && document.querySelector('.sim-config-dialog footer').textContent.includes('Saved over USB and verified eth0')`);
+  assert.equal(await evaluate(`${networkInput('eth1', 2)}.value`), '192.168.101.2');
+  await evaluate(`${networkSave}.click()`);
+  await until('window.__networkSaves.length === 5');
+  assert.deepEqual(await evaluate('window.__networkSaves.map(item => item.name)'), ['eth0', 'eth0', 'eth0', 'eth1', 'eth1']);
+  await evaluate(`window.__networkSaveSuccess('usb')`);
+  await until(`${networkSave}.disabled && document.querySelector('.sim-config-dialog footer').textContent.includes('Saved over USB and verified eth1')`);
   assert.equal(await evaluate('window.__uploads.length'), 0, 'network settings do not write a model configuration');
   assert.equal(await evaluate(`(() => {const box=${networkSave}.getBoundingClientRect();return box.width>0 && box.bottom<=innerHeight && box.right<=innerWidth;})()`), true, 'network save remains visible in the fixed footer');
   const networkShot = await send('Page.captureScreenshot', {format:'png'});
   await writeFile('/tmp/jsbsim-network-interfaces-ui.png', Buffer.from(networkShot.data, 'base64'));
-  await evaluate(`[...document.querySelectorAll('.sim-config-layout nav button')].find(el => el.textContent === 'Runtime & Time').click()`);
+  await send('Emulation.setDeviceMetricsOverride', {width: 680, height: 800, deviceScaleFactor: 1, mobile:false});
+  await until(`getComputedStyle(document.querySelector('.sim-config-network-columns')).display === 'none'`);
+  assert.equal(await evaluate(`(() => {
+    const pane = document.querySelector('.sim-config-layout main');
+    const second = ${networkRow('eth1')}.getBoundingClientRect();
+    return pane.scrollWidth <= pane.clientWidth && second.bottom <= pane.getBoundingClientRect().bottom;
+  })()`), true, 'both port rows fit in the narrow settings pane');
+  await send('Emulation.setDeviceMetricsOverride', {width: 1464, height: 800, deviceScaleFactor: 1, mobile:false});
+  await evaluate(`${scope('Instance Parameters')}.click()`);
+  await evaluate(`${configPage('Runtime & Time')}.click()`);
   const simRate = `[...document.querySelectorAll('.sim-config-field')].find(el => el.textContent.includes('Simulation rate'))?.querySelector('input')`;
   const timeStep = `[...document.querySelectorAll('.sim-config-field')].find(el => el.textContent.includes('Time step'))?.querySelector('input')`;
   await until(`${simRate}.value === '500'`);
@@ -175,7 +261,7 @@ try {
   })()`);
   assert.equal(await evaluate(`${simRate}.value`), '250', 'fractional frequency is rejected');
   const displayRate = `[...document.querySelectorAll('.sim-config-field')].find(el => el.textContent.includes('Wire / scope display rate'))?.querySelector('input')`;
-  await until(`${displayRate}.value === '25'`);
+  await until(`${displayRate}.value === '35'`);
   for (const invalid of ['0', '101', '25.5']) {
     await evaluate(`(() => {const field=${displayRate};Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,${JSON.stringify(invalid)});field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await evaluate(`document.querySelector('.sim-config-dialog footer .primary').click()`);
@@ -236,9 +322,11 @@ try {
   await evaluate(`${save}.click()`);
   await until('window.__uploads.length === 2');
   await evaluate('window.__saveSuccess()');
-  await until(`${save}.textContent === 'Save to Simulator'`);
+  await until(`${save}.textContent === 'Save Model Configuration'`);
   assert.equal(await evaluate(`${save}.disabled`), true);
   assert.equal(await evaluate('JSON.parse(window.__stored).mcap.rateHz'), 400);
+  assert.equal(await evaluate(`${localPose}.yawDeg`), 90, 'saving a model keeps the pose override');
+  assert.equal(await evaluate(`${localHil}.input.port`), '14610', 'saving a model keeps the HIL override');
   assert.equal(await evaluate('JSON.parse(window.__stored).mcap.writeThresholdMb'), 6.5);
   assert.equal(await evaluate('JSON.parse(window.__stored).mcap.bufferMb'), 8);
   assert.equal(await evaluate('JSON.parse(window.__stored).runtime.dt'), 0.004);
@@ -267,7 +355,7 @@ try {
   await evaluate(`${save}.click()`);
   await until('window.__uploads.length === 3');
   await evaluate('window.__saveSuccess()');
-  await until(`${save}.disabled && ${save}.textContent === 'Save to Simulator'`);
+  await until(`${save}.disabled && ${save}.textContent === 'Save Model Configuration'`);
   assert.equal(await evaluate('JSON.parse(window.__stored).diagnostics.usbDebugPrint'), false);
   const usbShot = await send('Page.captureScreenshot', {format:'png'});
   await writeFile('/tmp/jsbsim-usb-debug-config.png', Buffer.from(usbShot.data, 'base64'));

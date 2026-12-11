@@ -428,7 +428,7 @@ pub fn status() -> UsbStatus {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct UsbDeviceAddress(u8, u8);
 
 impl UsbDeviceAddress {
@@ -460,16 +460,24 @@ pub fn ping() -> Result<String, String> {
 /// in a short-lived shell task and returns its stdout/stderr in the matching
 /// response frame, so USB mode does not depend on Ethernet Telnet.
 pub fn nsh_execute(command: &str) -> Result<String, String> {
+    nsh_execute_on(command, None)
+}
+
+pub(crate) fn nsh_execute_at(command: &str, device: UsbDeviceAddress) -> Result<String, String> {
+    nsh_execute_on(command, Some(device))
+}
+
+fn nsh_execute_on(command: &str, device: Option<UsbDeviceAddress>) -> Result<String, String> {
     if command.is_empty() || command.len() > 512 || command.contains(['\r', '\n']) {
         return Err("NSH command must be one non-empty line of at most 512 bytes".into());
     }
     let _file_guard = ReadControl::default().lock(&FILE_ACCESS, CHANNEL_WAIT, "USB file")?;
-    let request_id = send_nsh_command(command, None)?;
+    let request_id = send_nsh_command(command, device)?;
     let timeout = match command.split_whitespace().next() {
         Some("ifup" | "ifdown" | "ifconfig") => NSH_NETWORK_TIMEOUT,
         _ => NSH_EXEC_TIMEOUT,
     };
-    nsh_output(wait_nsh_response(request_id, timeout, None)?)
+    nsh_output(wait_nsh_response(request_id, timeout, device)?)
 }
 
 fn send_nsh_command(command: &str, device: Option<UsbDeviceAddress>) -> Result<u32, String> {
@@ -734,10 +742,19 @@ pub fn read_text(path: &str) -> Result<String, String> {
 }
 
 pub fn read_text_with_control(path: &str, control: &ReadControl) -> Result<String, String> {
+    read_text_on(path, control, None)
+}
+
+pub(crate) fn read_model_text_at(path: &str, device: UsbDeviceAddress, control: &ReadControl) -> Result<String, String> {
+    read_text_on(path, control, Some(device))
+}
+
+fn read_text_on(path: &str, control: &ReadControl, device: Option<UsbDeviceAddress>) -> Result<String, String> {
     let _file_guard = control.lock(&FILE_ACCESS, CHANNEL_WAIT, "USB file")?;
     let _guard = USB_ACCESS.acquire(TIMEOUT)?;
     control.check()?;
     let handle = open()?;
+    if let Some(device) = device { device.check(&handle)?; }
     let mut result = Vec::new();
     let mut offset = 0u64;
     loop {

@@ -1,12 +1,14 @@
 import { canonicalMonitorProperty } from './monitorIdentity';
 import { rotorCount, rotorRpmKey } from './sceneRotors';
 import { gimbalKey, isMorphQuad, MORPHQUAD_ARMS } from './sceneMorphQuad';
+import { isRadialVectorQuad, RADIAL_VECTOR_ARMS } from './sceneRadialVectorQuad';
 import { SCENE_WIND_KEYS } from './sceneWind';
 import { isXcd20 } from './sceneXcd20';
 import { PLATFORM_SIGNAL_KEYS } from './sceneMovingPlatform';
 
 const COLLISION_KEYS = ['scene/loaded', 'scene/revision', 'scene/contact-count'];
 const GROUND_HEIGHT_KEYS = ['position/h-agl-ft', 'position/terrain-elevation-asl-ft'];
+const RADIAL_VECTOR_GIMBALS = RADIAL_VECTOR_ARMS.flatMap((_, i) => [gimbalKey(i, 'outer'), gimbalKey(i, 'inner')]);
 
 export interface SceneMonitorTarget { instance: string; model: string; extraKeys?: string[]; platformEnabled?: boolean }
 const sceneListeners = new Set<(frame: any) => void>();
@@ -23,6 +25,8 @@ export function sceneSignalKeys(model: string): string[] {
   if (isMorphQuad(model)) return [...SCENE_POSE_KEYS, ...SCENE_WIND_KEYS, ...ground,
     ...MORPHQUAD_ARMS.flatMap((_, i) => [gimbalKey(i, 'outer'), gimbalKey(i, 'inner')]), ...rpm,
     ...Array.from({ length: 8 }, (_, i) => `propulsion/engine[${i}]/propeller-sense`)];
+  if (isRadialVectorQuad(model)) return [...SCENE_POSE_KEYS, ...RADIAL_VECTOR_GIMBALS, ...rpm,
+    ...SCENE_WIND_KEYS, ...ground, ...RADIAL_VECTOR_ARMS.map((_, i) => `propulsion/engine[${i}]/propeller-sense`)];
   return /voliro/i.test(model) ? ['fcs/voliro_t/pitch-rad',
     ...SCENE_POSE_KEYS, ...SCENE_WIND_KEYS, ...ground, ...rpm, 'fcs/voliro_t/rpm-model/version', 'fcs/voliro_t/rpm-model/tail-calibrated',
     ...Array.from({ length: 5 }, (_, i) => `fcs/esc-out[${i}]`),
@@ -41,8 +45,15 @@ export function sceneMonitorKeys(model: string, extraKeys: string[] = []): strin
 export function sceneMonitorPlan(target: SceneMonitorTarget | null, testKeys: string[] = []) {
   if (!target) return { keys: testKeys, reserved: [] };
   const { model, extraKeys = [], platformEnabled } = target;
+  if (isRadialVectorQuad(model)) {
+    const reserved = [...RADIAL_VECTOR_GIMBALS, ...testKeys];
+    return { keys: [...reserved, ...sceneMonitorKeys(model, extraKeys)], reserved };
+  }
   if (!isXcd20(model) || !platformEnabled) {
-    return { keys: [...testKeys, ...sceneMonitorKeys(model, extraKeys)], reserved: [] };
+    // Reserve discovery before the XCD20 platform is confirmed.
+    const probe = PLATFORM_SIGNAL_KEYS[0];
+    const reserved = isXcd20(model) && platformEnabled === undefined && extraKeys.includes(probe) ? [...testKeys, probe] : [];
+    return { keys: [...testKeys, ...sceneMonitorKeys(model, extraKeys)], reserved };
   }
 
   const rpm = Array.from({ length: rotorCount(model) }, (_, i) => rotorRpmKey(model, i));

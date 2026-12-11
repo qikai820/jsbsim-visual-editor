@@ -1,0 +1,324 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+PX4 HIL channels are indexed FR, FL, RL, RR. Channels 0-3 are motor duty
+and 4-11 are interleaved A/B servo commands. A is a cyclic angle encoded
+over ±180 degrees; B has physical ends at ±90 degrees. The MAVLink input
+inhibits the first four channels while disarmed.
+Set fcs/radial-vector/use-px4-hil to 0 for direct stand-alone bench inputs.
+Servo delay, lag and directional rate limits are from MorphQuad2.
+-->
+<system name="Actuators">
+  <property value="1">fcs/radial-vector/use-px4-hil</property>
+  <property value="0">fcs/hil-control[0]</property>
+  <property value="0">fcs/hil-control[1]</property>
+  <property value="0">fcs/hil-control[2]</property>
+  <property value="0">fcs/hil-control[3]</property>
+  <property value="0">fcs/hil-control[4]</property>
+  <property value="0">fcs/hil-control[5]</property>
+  <property value="0">fcs/hil-control[6]</property>
+  <property value="0">fcs/hil-control[7]</property>
+  <property value="0">fcs/hil-control[8]</property>
+  <property value="0">fcs/hil-control[9]</property>
+  <property value="0">fcs/hil-control[10]</property>
+  <property value="0">fcs/hil-control[11]</property>
+  <property value="0">fcs/hil-control[12]</property>
+  <property value="0">fcs/hil-control[13]</property>
+  <property value="0">fcs/hil-control[14]</property>
+  <property value="0">fcs/hil-control[15]</property>
+  <property value="0">fcs/radial-vector/motor-command-norm[0]</property>
+  <property value="0">fcs/radial-vector/outer-command-rad[0]</property>
+  <property value="0">fcs/gimbal-outer-rad[0]</property>
+  <property value="0">fcs/radial-vector/inner-command-rad[0]</property>
+  <property value="0">fcs/radial-vector/motor-command-norm[1]</property>
+  <property value="0">fcs/radial-vector/outer-command-rad[1]</property>
+  <property value="0">fcs/gimbal-outer-rad[1]</property>
+  <property value="0">fcs/radial-vector/inner-command-rad[1]</property>
+  <property value="0">fcs/radial-vector/motor-command-norm[2]</property>
+  <property value="0">fcs/radial-vector/outer-command-rad[2]</property>
+  <property value="0">fcs/gimbal-outer-rad[2]</property>
+  <property value="0">fcs/radial-vector/inner-command-rad[2]</property>
+  <property value="0">fcs/radial-vector/motor-command-norm[3]</property>
+  <property value="0">fcs/radial-vector/outer-command-rad[3]</property>
+  <property value="0">fcs/gimbal-outer-rad[3]</property>
+  <property value="0">fcs/radial-vector/inner-command-rad[3]</property>
+  <channel name="FR motor and servos">
+    <switch name="fcs/radial-vector/motor-selected-norm[0]">
+      <default value="fcs/radial-vector/motor-command-norm[0]" />
+      <test logic="AND" value="fcs/hil-control[0]">
+        fcs/radial-vector/use-px4-hil gt 0.5
+      </test>
+    </switch>
+    <pure_gain name="fcs/throttle-pos-norm[0]">
+      <input>fcs/radial-vector/motor-selected-norm[0]</input>
+      <gain>1</gain>
+      <clipto>
+        <min>0</min>
+        <max>1</max>
+      </clipto>
+    </pure_gain>
+    <pure_gain name="fcs/radial-vector/outer-hil-rad[0]">
+      <input>fcs/hil-control[4]</input>
+      <gain>3.1415926535898</gain>
+    </pure_gain>
+    <switch name="fcs/radial-vector/outer-selected-rad[0]">
+      <default value="fcs/radial-vector/outer-command-rad[0]" />
+      <test logic="AND" value="fcs/radial-vector/outer-hil-rad[0]">
+        fcs/radial-vector/use-px4-hil gt 0.5
+      </test>
+    </switch>
+    <fcs_function name="fcs/radial-vector/outer-error-rad[0]">
+      <function>
+        <difference><property>fcs/radial-vector/outer-selected-rad[0]</property><property>fcs/gimbal-outer-rad[0]</property></difference>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/outer-continuous-command-rad[0]">
+      <function>
+        <sum>
+          <property>fcs/gimbal-outer-rad[0]</property>
+          <atan2><sin><property>fcs/radial-vector/outer-error-rad[0]</property></sin><cos><property>fcs/radial-vector/outer-error-rad[0]</property></cos></atan2>
+        </sum>
+      </function>
+    </fcs_function>
+    <actuator name="fcs/gimbal-outer-rad[0]">
+      <input>fcs/radial-vector/outer-continuous-command-rad[0]</input>
+      <lag>12.5</lag>
+      <rate_limit sense="incr">5.23598775598299</rate_limit>
+      <rate_limit sense="decr">7.33038285837618</rate_limit>
+      <delay type="time">0.02</delay>
+    </actuator>
+    <pure_gain name="fcs/radial-vector/inner-hil-rad[0]">
+      <input>fcs/hil-control[5]</input>
+      <gain>1.5707963267949</gain>
+    </pure_gain>
+    <switch name="fcs/radial-vector/inner-selected-rad[0]">
+      <default value="fcs/radial-vector/inner-command-rad[0]" />
+      <test logic="AND" value="fcs/radial-vector/inner-hil-rad[0]">
+        fcs/radial-vector/use-px4-hil gt 0.5
+      </test>
+    </switch>
+    <pure_gain name="fcs/radial-vector/inner-limited-rad[0]">
+      <input>fcs/radial-vector/inner-selected-rad[0]</input>
+      <gain>1</gain>
+      <clipto>
+        <min>-1.5707963267949</min>
+        <max>1.5707963267949</max>
+      </clipto>
+    </pure_gain>
+    <actuator name="fcs/gimbal-inner-rad[0]">
+      <input>fcs/radial-vector/inner-limited-rad[0]</input>
+      <lag>12.5</lag>
+      <rate_limit>6.28318530717959</rate_limit>
+      <delay type="time">0.02</delay>
+    </actuator>
+  </channel>
+  <channel name="FL motor and servos">
+    <switch name="fcs/radial-vector/motor-selected-norm[1]">
+      <default value="fcs/radial-vector/motor-command-norm[1]" />
+      <test logic="AND" value="fcs/hil-control[1]">
+        fcs/radial-vector/use-px4-hil gt 0.5
+      </test>
+    </switch>
+    <pure_gain name="fcs/throttle-pos-norm[1]">
+      <input>fcs/radial-vector/motor-selected-norm[1]</input>
+      <gain>1</gain>
+      <clipto>
+        <min>0</min>
+        <max>1</max>
+      </clipto>
+    </pure_gain>
+    <pure_gain name="fcs/radial-vector/outer-hil-rad[1]">
+      <input>fcs/hil-control[6]</input>
+      <gain>3.1415926535898</gain>
+    </pure_gain>
+    <switch name="fcs/radial-vector/outer-selected-rad[1]">
+      <default value="fcs/radial-vector/outer-command-rad[1]" />
+      <test logic="AND" value="fcs/radial-vector/outer-hil-rad[1]">
+        fcs/radial-vector/use-px4-hil gt 0.5
+      </test>
+    </switch>
+    <fcs_function name="fcs/radial-vector/outer-error-rad[1]">
+      <function>
+        <difference><property>fcs/radial-vector/outer-selected-rad[1]</property><property>fcs/gimbal-outer-rad[1]</property></difference>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/outer-continuous-command-rad[1]">
+      <function>
+        <sum>
+          <property>fcs/gimbal-outer-rad[1]</property>
+          <atan2><sin><property>fcs/radial-vector/outer-error-rad[1]</property></sin><cos><property>fcs/radial-vector/outer-error-rad[1]</property></cos></atan2>
+        </sum>
+      </function>
+    </fcs_function>
+    <actuator name="fcs/gimbal-outer-rad[1]">
+      <input>fcs/radial-vector/outer-continuous-command-rad[1]</input>
+      <lag>12.5</lag>
+      <rate_limit sense="incr">5.23598775598299</rate_limit>
+      <rate_limit sense="decr">7.33038285837618</rate_limit>
+      <delay type="time">0.02</delay>
+    </actuator>
+    <pure_gain name="fcs/radial-vector/inner-hil-rad[1]">
+      <input>fcs/hil-control[7]</input>
+      <gain>1.5707963267949</gain>
+    </pure_gain>
+    <switch name="fcs/radial-vector/inner-selected-rad[1]">
+      <default value="fcs/radial-vector/inner-command-rad[1]" />
+      <test logic="AND" value="fcs/radial-vector/inner-hil-rad[1]">
+        fcs/radial-vector/use-px4-hil gt 0.5
+      </test>
+    </switch>
+    <pure_gain name="fcs/radial-vector/inner-limited-rad[1]">
+      <input>fcs/radial-vector/inner-selected-rad[1]</input>
+      <gain>1</gain>
+      <clipto>
+        <min>-1.5707963267949</min>
+        <max>1.5707963267949</max>
+      </clipto>
+    </pure_gain>
+    <actuator name="fcs/gimbal-inner-rad[1]">
+      <input>fcs/radial-vector/inner-limited-rad[1]</input>
+      <lag>12.5</lag>
+      <rate_limit>6.28318530717959</rate_limit>
+      <delay type="time">0.02</delay>
+    </actuator>
+  </channel>
+  <channel name="RL motor and servos">
+    <switch name="fcs/radial-vector/motor-selected-norm[2]">
+      <default value="fcs/radial-vector/motor-command-norm[2]" />
+      <test logic="AND" value="fcs/hil-control[2]">
+        fcs/radial-vector/use-px4-hil gt 0.5
+      </test>
+    </switch>
+    <pure_gain name="fcs/throttle-pos-norm[2]">
+      <input>fcs/radial-vector/motor-selected-norm[2]</input>
+      <gain>1</gain>
+      <clipto>
+        <min>0</min>
+        <max>1</max>
+      </clipto>
+    </pure_gain>
+    <pure_gain name="fcs/radial-vector/outer-hil-rad[2]">
+      <input>fcs/hil-control[8]</input>
+      <gain>3.1415926535898</gain>
+    </pure_gain>
+    <switch name="fcs/radial-vector/outer-selected-rad[2]">
+      <default value="fcs/radial-vector/outer-command-rad[2]" />
+      <test logic="AND" value="fcs/radial-vector/outer-hil-rad[2]">
+        fcs/radial-vector/use-px4-hil gt 0.5
+      </test>
+    </switch>
+    <fcs_function name="fcs/radial-vector/outer-error-rad[2]">
+      <function>
+        <difference><property>fcs/radial-vector/outer-selected-rad[2]</property><property>fcs/gimbal-outer-rad[2]</property></difference>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/outer-continuous-command-rad[2]">
+      <function>
+        <sum>
+          <property>fcs/gimbal-outer-rad[2]</property>
+          <atan2><sin><property>fcs/radial-vector/outer-error-rad[2]</property></sin><cos><property>fcs/radial-vector/outer-error-rad[2]</property></cos></atan2>
+        </sum>
+      </function>
+    </fcs_function>
+    <actuator name="fcs/gimbal-outer-rad[2]">
+      <input>fcs/radial-vector/outer-continuous-command-rad[2]</input>
+      <lag>12.5</lag>
+      <rate_limit sense="incr">7.33038285837618</rate_limit>
+      <rate_limit sense="decr">5.23598775598299</rate_limit>
+      <delay type="time">0.02</delay>
+    </actuator>
+    <pure_gain name="fcs/radial-vector/inner-hil-rad[2]">
+      <input>fcs/hil-control[9]</input>
+      <gain>1.5707963267949</gain>
+    </pure_gain>
+    <switch name="fcs/radial-vector/inner-selected-rad[2]">
+      <default value="fcs/radial-vector/inner-command-rad[2]" />
+      <test logic="AND" value="fcs/radial-vector/inner-hil-rad[2]">
+        fcs/radial-vector/use-px4-hil gt 0.5
+      </test>
+    </switch>
+    <pure_gain name="fcs/radial-vector/inner-limited-rad[2]">
+      <input>fcs/radial-vector/inner-selected-rad[2]</input>
+      <gain>1</gain>
+      <clipto>
+        <min>-1.5707963267949</min>
+        <max>1.5707963267949</max>
+      </clipto>
+    </pure_gain>
+    <actuator name="fcs/gimbal-inner-rad[2]">
+      <input>fcs/radial-vector/inner-limited-rad[2]</input>
+      <lag>12.5</lag>
+      <rate_limit>6.28318530717959</rate_limit>
+      <delay type="time">0.02</delay>
+    </actuator>
+  </channel>
+  <channel name="RR motor and servos">
+    <switch name="fcs/radial-vector/motor-selected-norm[3]">
+      <default value="fcs/radial-vector/motor-command-norm[3]" />
+      <test logic="AND" value="fcs/hil-control[3]">
+        fcs/radial-vector/use-px4-hil gt 0.5
+      </test>
+    </switch>
+    <pure_gain name="fcs/throttle-pos-norm[3]">
+      <input>fcs/radial-vector/motor-selected-norm[3]</input>
+      <gain>1</gain>
+      <clipto>
+        <min>0</min>
+        <max>1</max>
+      </clipto>
+    </pure_gain>
+    <pure_gain name="fcs/radial-vector/outer-hil-rad[3]">
+      <input>fcs/hil-control[10]</input>
+      <gain>3.1415926535898</gain>
+    </pure_gain>
+    <switch name="fcs/radial-vector/outer-selected-rad[3]">
+      <default value="fcs/radial-vector/outer-command-rad[3]" />
+      <test logic="AND" value="fcs/radial-vector/outer-hil-rad[3]">
+        fcs/radial-vector/use-px4-hil gt 0.5
+      </test>
+    </switch>
+    <fcs_function name="fcs/radial-vector/outer-error-rad[3]">
+      <function>
+        <difference><property>fcs/radial-vector/outer-selected-rad[3]</property><property>fcs/gimbal-outer-rad[3]</property></difference>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/outer-continuous-command-rad[3]">
+      <function>
+        <sum>
+          <property>fcs/gimbal-outer-rad[3]</property>
+          <atan2><sin><property>fcs/radial-vector/outer-error-rad[3]</property></sin><cos><property>fcs/radial-vector/outer-error-rad[3]</property></cos></atan2>
+        </sum>
+      </function>
+    </fcs_function>
+    <actuator name="fcs/gimbal-outer-rad[3]">
+      <input>fcs/radial-vector/outer-continuous-command-rad[3]</input>
+      <lag>12.5</lag>
+      <rate_limit sense="incr">7.33038285837618</rate_limit>
+      <rate_limit sense="decr">5.23598775598299</rate_limit>
+      <delay type="time">0.02</delay>
+    </actuator>
+    <pure_gain name="fcs/radial-vector/inner-hil-rad[3]">
+      <input>fcs/hil-control[11]</input>
+      <gain>1.5707963267949</gain>
+    </pure_gain>
+    <switch name="fcs/radial-vector/inner-selected-rad[3]">
+      <default value="fcs/radial-vector/inner-command-rad[3]" />
+      <test logic="AND" value="fcs/radial-vector/inner-hil-rad[3]">
+        fcs/radial-vector/use-px4-hil gt 0.5
+      </test>
+    </switch>
+    <pure_gain name="fcs/radial-vector/inner-limited-rad[3]">
+      <input>fcs/radial-vector/inner-selected-rad[3]</input>
+      <gain>1</gain>
+      <clipto>
+        <min>-1.5707963267949</min>
+        <max>1.5707963267949</max>
+      </clipto>
+    </pure_gain>
+    <actuator name="fcs/gimbal-inner-rad[3]">
+      <input>fcs/radial-vector/inner-limited-rad[3]</input>
+      <lag>12.5</lag>
+      <rate_limit>6.28318530717959</rate_limit>
+      <delay type="time">0.02</delay>
+    </actuator>
+  </channel>
+</system>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Level initial state 10 m above the default sea-level terrain.
+-->
+<initialize name="radial-vector-hover-bench">
+  <latitude unit="DEG">0</latitude>
+  <longitude unit="DEG">0</longitude>
+  <altitude unit="M">10</altitude>
+  <phi unit="DEG">0</phi>
+  <theta unit="DEG">0</theta>
+  <psi unit="DEG">0</psi>
+</initialize>

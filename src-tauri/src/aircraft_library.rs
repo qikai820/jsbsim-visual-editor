@@ -318,16 +318,9 @@ pub fn get_aircraft_library() -> Result<Vec<Value>, String> {
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
 
-        // Detect aircraft type
-        let aircraft_type = if content.contains("<rotor") || content.contains("rotor") {
-            "helicopter"
-        } else if dir_name == "F450" || content.contains("brushless_dc_motor") {
-            "multirotor"
-        } else if content.contains("<rocket_engine") {
-            "rocket"
-        } else {
-            "fixed_wing"
-        };
+        let aircraft_type = crate::aircraft_type::classify(&dir_name, &rel_path, &content, |path| {
+            std::fs::read_to_string(jsbsim_root.join(path)).map_err(|err| err.to_string())
+        }).unwrap_or("unknown");
 
         // Sub-files
         let sub_files: Vec<String> = xml_files

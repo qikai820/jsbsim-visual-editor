@@ -1,0 +1,11 @@
+<?xml version="1.0" ?>
+<!--
+  MorphQuad2 24 V motor model fitted to the supplied static test endpoint:
+  7784 RPM, 24.26 A and 431.7 W shaft power at full throttle.
+-->
+<brushless_dc_motor name="MorphQuad2 400KV 24V">
+  <velocityconstant>400</velocityconstant>
+  <coilresistance>0.17</coilresistance>
+  <noloadcurrent>1.2</noloadcurrent>
+  <maxvolts>24.0</maxvolts>
+</brushless_dc_motor>

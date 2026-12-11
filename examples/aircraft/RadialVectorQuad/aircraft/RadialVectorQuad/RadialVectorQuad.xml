@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<fdm_config name="RadialVectorQuad" release="ALPHA" version="2.0">
+  <fileheader>
+    <description>X-frame with four single 15-inch rotors and independent radial two-axis gimbals.</description>
+  </fileheader>
+  <!-- Nominal outline for packaging. Propeller diameter 381 mm. Rotor joint at
+       z = 40 mm with a 45 mm shaft offset. The nominal swept disk has
+       a 195.74 mm bounding radius. Use a ring with inner radius 203 mm
+       and a 215 mm maximum swept outer radius. Adjacent centers are
+       452.55 mm apart. Rotor envelopes clear by 61.06 mm, ring envelopes
+       by 22.55 mm. The ring and bearing geometry require mechanical CAD. -->
+  <metrics>
+    <wingarea unit="M2">0</wingarea>
+    <wingspan unit="M">0</wingspan>
+    <chord unit="M">0</chord>
+    <location name="AERORP" unit="M">
+      <x>0</x>
+      <y>0</y>
+      <z>0</z>
+    </location>
+    <location name="EYEPOINT" unit="M">
+      <x>0</x>
+      <y>0</y>
+      <z>0</z>
+    </location>
+    <location name="VRP" unit="M">
+      <x>0</x>
+      <y>0</y>
+      <z>0</z>
+    </location>
+  </metrics>
+  <mass_balance>
+    <!--Concept mass and inertia about the provisional CG. Replace after weighing the hardware.-->
+    <ixx unit="KG*M2">0.15</ixx>
+    <iyy unit="KG*M2">0.15</iyy>
+    <izz unit="KG*M2">0.29</izz>
+    <ixy unit="KG*M2">0</ixy>
+    <ixz unit="KG*M2">0</ixz>
+    <iyz unit="KG*M2">0</iyz>
+    <emptywt unit="KG">5.0</emptywt>
+    <location name="CG" unit="M">
+      <x>0</x>
+      <y>0</y>
+      <z>0</z>
+    </location>
+  </mass_balance>
+  <ground_reactions>
+    <contact type="STRUCTURE" name="FR skid">
+      <location unit="M">
+        <x>-0.065</x>
+        <y>0.065</y>
+        <z>-0.2</z>
+      </location>
+      <static_friction>0.7</static_friction>
+      <dynamic_friction>0.5</dynamic_friction>
+      <spring_coeff unit="N/M">3000</spring_coeff>
+      <damping_coeff unit="N/M/SEC">90</damping_coeff>
+    </contact>
+    <contact type="STRUCTURE" name="FL skid">
+      <location unit="M">
+        <x>-0.065</x>
+        <y>-0.065</y>
+        <z>-0.2</z>
+      </location>
+      <static_friction>0.7</static_friction>
+      <dynamic_friction>0.5</dynamic_friction>
+      <spring_coeff unit="N/M">3000</spring_coeff>
+      <damping_coeff unit="N/M/SEC">90</damping_coeff>
+    </contact>
+    <contact type="STRUCTURE" name="RL skid">
+      <location unit="M">
+        <x>0.065</x>
+        <y>-0.065</y>
+        <z>-0.2</z>
+      </location>
+      <static_friction>0.7</static_friction>
+      <dynamic_friction>0.5</dynamic_friction>
+      <spring_coeff unit="N/M">3000</spring_coeff>
+      <damping_coeff unit="N/M/SEC">90</damping_coeff>
+    </contact>
+    <contact type="STRUCTURE" name="RR skid">
+      <location unit="M">
+        <x>0.065</x>
+        <y>0.065</y>
+        <z>-0.2</z>
+      </location>
+      <static_friction>0.7</static_friction>
+      <dynamic_friction>0.5</dynamic_friction>
+      <spring_coeff unit="N/M">3000</spring_coeff>
+      <damping_coeff unit="N/M/SEC">90</damping_coeff>
+    </contact>
+  </ground_reactions>
+  <mid360 version="1" ip="192.168.101.82" serial="JSBSIM-MID360" point_rate="20000" range_m="40" x_m="0" y_m="0" z_m="0" roll_deg="0" pitch_deg="0" yaw_deg="0" />
+  <network_camera version="1" codec="h265" ip="0.0.0.0" resolution="1920x1080" port="8088" fps="30" quality="75" fov_deg="78" range_m="120" x_m="0" y_m="0" z_m="0" roll_deg="0" pitch_deg="0" yaw_deg="0" renderer="raster" dma="on" />
+  <system file="Actuators.xml" />
+  <system file="RadialGimbals.xml" />
+  <propulsion file="Propulsion.xml" />
+  <!-- The first model uses native rotor aerodynamics and no separate airframe coefficients. -->
+  <aerodynamics>
+    <axis name="DRAG" />
+    <axis name="SIDE" />
+    <axis name="LIFT" />
+    <axis name="ROLL" />
+    <axis name="PITCH" />
+    <axis name="YAW" />
+  </aerodynamics>
+  <system file="SensorImuPX4.xml" />
+  <system file="SensorBaroPX4.xml" />
+  <system file="SensorGps.xml" />
+  <!-- Airframe HIL is carried over the same PX4 UDP endpoint as MorphQuad. -->
+  <input name="0.0.0.0" type="HIL_ACTUATOR_CONTROLS" port="14560" rate="250" transport="UDP" motor_channels="4">
+    <property>fcs/hil-control[0]</property>
+    <property>fcs/hil-control[1]</property>
+    <property>fcs/hil-control[2]</property>
+    <property>fcs/hil-control[3]</property>
+    <property>fcs/hil-control[4]</property>
+    <property>fcs/hil-control[5]</property>
+    <property>fcs/hil-control[6]</property>
+    <property>fcs/hil-control[7]</property>
+    <property>fcs/hil-control[8]</property>
+    <property>fcs/hil-control[9]</property>
+    <property>fcs/hil-control[10]</property>
+    <property>fcs/hil-control[11]</property>
+    <property>fcs/hil-control[12]</property>
+    <property>fcs/hil-control[13]</property>
+    <property>fcs/hil-control[14]</property>
+    <property>fcs/hil-control[15]</property>
+  </input>
+  <output host="192.168.3.10" name="PX4" type="HIL_SENSOR" port="14560" rate="400" imu_rotation="2" transport="UDP">
+    <property>sensor/imu/accelX_body_mps2</property>
+    <property>sensor/imu/accelY_body_mps2</property>
+    <property>sensor/imu/accelZ_body_mps2</property>
+    <property>sensor/imu/gyroX_body_rps</property>
+    <property>sensor/imu/gyroY_body_rps</property>
+    <property>sensor/imu/gyroZ_body_rps</property>
+    <property>sensor/imu/magX_body_nT</property>
+    <property>sensor/imu/magY_body_nT</property>
+    <property>sensor/imu/magZ_body_nT</property>
+    <property>sensor/baro/presStatic_Pa</property>
+    <property>aero/qbar-psf</property>
+    <property>position/h-sl-meters</property>
+    <property>sensor/baro/temp_C</property>
+  </output>
+  <output host="192.168.3.10" name="PX4" type="HIL_GPS" port="14560" rate="10" transport="UDP">
+    <property>sensor/gps/lat_rad</property>
+    <property>sensor/gps/long_rad</property>
+    <property>sensor/gps/alt_m</property>
+    <property>sensor/gps/vNorth_mps</property>
+    <property>sensor/gps/vEast_mps</property>
+    <property>sensor/gps/vNorth_mps</property>
+    <property>sensor/gps/vEast_mps</property>
+    <property>sensor/gps/vDown_mps</property>
+  </output>
+</fdm_config>

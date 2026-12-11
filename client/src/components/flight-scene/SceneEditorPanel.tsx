@@ -18,11 +18,13 @@ function NumberField({ label, value, min = -1e7, max = 1e7, digits = 4, step = .
     onBlur={() => setDraft(formatted)} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />;
 }
 
-export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, sceneRevision, sceneContacts, editor, groundAltitude, onGroundLoaded, onCollapse }: {
+export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, sceneRevision, sceneContacts, editor, groundAltitude, onGroundLoaded, onCollapse, airframeGroundCorrection, platformEnabled }: {
   model: string; sceneLoaded: number | null; sceneRevision: number | null; sceneContacts: number | null;
   modelOrigin?: SceneModelOrigin;
   editor: SceneEditor; groundAltitude: number | null; onGroundLoaded: (altitude: number | null) => void;
   onCollapse?: () => void;
+  airframeGroundCorrection?: number | null;
+  platformEnabled?: boolean;
 }) {
   const modelInput = useRef<HTMLInputElement>(null), folderInput = useRef<HTMLInputElement>(null), sceneInput = useRef<HTMLInputElement>(null);
   const [onlineUrl, setOnlineUrl] = useState(''), [replaceScenery, setReplaceScenery] = useState(true);
@@ -125,9 +127,14 @@ export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, scen
             digits={i < 2 ? 7 : 4} step={i < 2 ? .0000001 : .01} min={-[90, 180, 100000][i]} max={[90, 180, 100000][i]}
             onChange={value => editor.updateDocument({ georeference: { latitude: 0, longitude: 0, altitude: 0, ...editor.document.georeference, [key]: value } })} /></label>)}
         <label>{uiText("飞机包络半径 / m", "Airlock Radius / m")}<NumberField label={uiText("飞机包络半径", "Airlock radius")} min={.01} value={editor.document.collisionRadius ?? .5} onChange={value => editor.updateDocument({ collisionRadius: value })} /></label>
-        <label>{uiText("视景地面高度偏移 / m", "Altitude of view surface offset / m")}<NumberField label={uiText("视景地面高度偏移", "View Earth Diversion")} min={-MAX_VISUAL_GROUND_OFFSET_M} max={MAX_VISUAL_GROUND_OFFSET_M}
+        <label>{uiText("视景地面高度偏移 / m", "Visual ground offset / m")}<NumberField label={uiText("视景地面高度偏移", "Visual ground offset")} min={-MAX_VISUAL_GROUND_OFFSET_M} max={MAX_VISUAL_GROUND_OFFSET_M}
           step={.01} value={editor.document.visualGroundOffsetM ?? 0} onChange={value => editor.updateDocument({ visualGroundOffsetM: value })} /></label>
-        <p className="scene-muted">{uiText("所选模型在地面启动时，自动将视景地面与机体最低点对齐一次。正值抬高视景地面，负值降低地面。此显示设置可手动微调并自动保存在本机。", "On a ground start, the view aligns the surface with the lowest point of the selected aircraft once. Positive offsets raise the surface, and negative offsets lower it. You can fine-tune this display setting, and it is saved locally.")}</p>
+        <p className="scene-muted">{uiText("手动微调视景地面。正值抬高地面，负值降低地面。", "Adjust the visual ground height. Positive values raise the ground, and negative values lower it.")}</p>
+        <p className="scene-muted">{platformEnabled
+          ? uiText("所选模型使用移动平台，机体与甲板的相对高度来自遥测。", "Telemetry sets the height of the selected aircraft relative to the deck.")
+          : airframeGroundCorrection != null
+            ? uiText("所选机体的自动贴地修正 {0} m", "Automatic visual ground correction for the selected aircraft: {0} m", airframeGroundCorrection.toFixed(3))
+            : uiText("每架飞机在地面启动并稳定后，自动校正一次机体外形高度。", "Each aircraft adjusts its visual height once it settles after a ground start.")}</p>
         <button className="scene-action" onClick={editor.exportCollision}>{uiText("导出仿真碰撞地图", "Export Simulation Collision Map")}</button>
         <p className="scene-muted">{uiText("CG 球形包络，起落架保留原接地点；不是精确机体或损伤模型。导出不代表已加载。物体编辑后必须重新导出并加载。远景背景、阴影与网格辅助线不参与碰撞。", "CG Sphere Convey, with the landing gear remaining in place; it is not a precise body or damage model. Export does not mean that it has been loaded. The object must be edited and re-exported and loaded. Vision background, shadows and grid guides do not collide.")}</p>
       </details>

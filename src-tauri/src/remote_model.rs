@@ -194,10 +194,7 @@ fn candidates(model: &str, parent: &str, reference: &Reference) -> Result<Vec<St
     Ok(paths)
 }
 
-pub fn load<F>(model: &str, mut download: F) -> Result<(String, Vec<RemoteXml>), String>
-where
-    F: FnMut(&str) -> Result<String, String>,
-{
+pub fn main_path(model: &str) -> Result<String, String> {
     if model.is_empty()
         || model == "."
         || model == ".."
@@ -207,8 +204,33 @@ where
     {
         return Err("无效的模型目录名".into());
     }
-    let main_path = format!("aircraft/{model}/{model}.xml");
-    let main = download(&main_path).map_err(|error| format!("无法读取 {main_path}: {error}"))?;
+    Ok(format!("aircraft/{model}/{model}.xml"))
+}
+
+pub(crate) fn section_candidates(model: &str, parent: &str, name: &str) -> Result<Vec<String>, String> {
+    let reference = Reference { name: name.into(), kind: ReferenceKind::Other, optional: false };
+    candidates(model, parent, &reference)
+}
+
+pub fn load<F>(model: &str, mut download: F) -> Result<(String, Vec<RemoteXml>), String>
+where
+    F: FnMut(&str) -> Result<String, String>,
+{
+    load_with_reader(model, &mut download)
+}
+
+pub(crate) trait SourceReader {
+    fn prepare(&mut self, _paths: &[String]) -> Result<(), String> { Ok(()) }
+    fn download(&mut self, path: &str) -> Result<String, String>;
+}
+
+impl<F: FnMut(&str) -> Result<String, String>> SourceReader for F {
+    fn download(&mut self, path: &str) -> Result<String, String> { self(path) }
+}
+
+pub(crate) fn load_with_reader(model: &str, reader: &mut impl SourceReader) -> Result<(String, Vec<RemoteXml>), String> {
+    let main_path = main_path(model)?;
+    let main = reader.download(&main_path).map_err(|error| format!("无法读取 {main_path}: {error}"))?;
     let mut queue = VecDeque::from([(main_path.clone(), main.clone(), false)]);
     let mut seen = HashMap::from([(main_path, false)]);
     let mut resolved = HashMap::<Vec<String>, String>::new();
@@ -227,6 +249,7 @@ where
             if resolved.get(&paths).is_some_and(|path| already_read(path)) {
                 continue;
             }
+            reader.prepare(&paths)?;
             let mut failures = Vec::new();
             let mut found = None;
             for path in &paths {
@@ -234,7 +257,7 @@ where
                     resolved.insert(paths.clone(), path.clone());
                     continue 'dependency;
                 }
-                match download(path) {
+                match reader.download(path) {
                     Ok(content) => {
                         found = Some((path.clone(), content));
                         break;

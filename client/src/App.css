@@ -154,6 +154,11 @@ html, body, #root {
 .model-discard-dialog footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--theme-line-soft, #e8edf2); background: var(--theme-surface, #f8fafc); }
 .model-discard-dialog footer button.danger { border-color: #bd6450; background: #bd6450; color: #fff; }
 .model-discard-dialog footer button.danger:hover { border-color: #a85040; background: #a85040; }
+.instance-sync-dialog dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; margin: 0 0 12px; font-size: 13px; }
+.instance-sync-dialog dt { color: var(--theme-muted, #64748b); }
+.instance-sync-dialog dd { margin: 0; overflow-wrap: anywhere; }
+.instance-sync-dialog footer button:disabled { opacity: .55; cursor: default; }
+.instance-sync-trigger { padding: 4px 8px; border: 1px solid var(--theme-line, #cbd5e1); border-radius: 6px; background: var(--theme-surface, #fff); color: var(--theme-text, #334155); font: inherit; font-size: 12px; cursor: pointer; }
 @media (max-width: 800px) {
   .model-sync-bar { flex-wrap: wrap; gap: 10px; padding: 12px 14px; }
   .model-sync-summary { flex-basis: calc(100% - 50px); }
@@ -2645,16 +2650,41 @@ button.palette-group-heading:hover { background: color-mix(in srgb, var(--group-
 .xml-diagnostic-dialog footer span { flex: 1; font-size: 12px; color: #b9c5d5; }
 .xml-diagnostic-dialog button { color: #e7edf5; background: #34445d; border: 1px solid #566b89; border-radius: 5px; padding: 6px 12px; cursor: pointer; }
 
-.sim-config-network { max-width: 640px; }
-.sim-config-network-head { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; padding-bottom: 8px; border-bottom: 1px solid var(--theme-line-soft, #e2e8f0); color: var(--theme-text, #334155); font-size: 12px; }
-.sim-config-network-head button { padding: 6px 11px; border: 1px solid var(--theme-line, #cbd5e1); border-radius: 6px; background: var(--theme-surface, #fff); color: var(--theme-muted, #475569); cursor: pointer; }
-.sim-config-network .sim-config-field > input { width: 100%; height: 34px; padding: 6px 9px; border: 1px solid var(--theme-line, #cbd5e1); border-radius: 6px; background: var(--theme-surface, #f8fafc); color: var(--theme-text, #1e293b); font-size: 12px; }
-.sim-config-network .sim-config-field > input:focus { border-color: #3b82f6; background: var(--theme-surface, #fff); outline: none; box-shadow: 0 0 0 2px #dbeafe; }
-.sim-config-network-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 20px 0 12px; }
-.sim-config-network-actions button { padding: 8px 13px; border: 1px solid #2563eb; border-radius: 6px; background: #2563eb; color: #fff; font-size: 12px; cursor: pointer; }
-.sim-config-network-actions button:disabled, .sim-config-network-head button:disabled { opacity: .5; cursor: not-allowed; }
-.sim-config-network-actions span { color: var(--theme-muted, #475569); font-size: 11px; }
-.sim-config-network > p:last-child { line-height: 1.6; color: var(--theme-muted, #64748b); }
+.sim-config-network { max-width: 820px; container: simulator-network / inline-size; }
+.sim-config-network-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.sim-config-network-head h3 { margin: 0; }
+.sim-config-network-head button { padding: 6px 11px; border: 1px solid var(--theme-line, #cbd5e1); border-radius: 6px; background: var(--theme-surface, #fff); color: var(--theme-text, #334155); white-space: nowrap; cursor: pointer; }
+.sim-config-network-head button:disabled { opacity: .5; cursor: not-allowed; }
+.sim-config-network-columns, .sim-config-network-row {
+  display: grid;
+  grid-template-columns: minmax(3rem, .55fr) repeat(3, minmax(0, 1.35fr)) minmax(6.75rem, 1.1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+}
+.sim-config-network-columns { padding-block: 8px; background: var(--theme-raised, #f1f5f9); border-radius: 6px 6px 0 0; color: var(--theme-muted, #475569); font-size: 11px; font-weight: 600; }
+.sim-config-network-row { border-bottom: 1px solid var(--theme-line-soft, #e2e8f0); }
+.sim-config-network-row .sim-config-field > span { display: none; }
+.sim-config-network-row .sim-config-field > input { min-width: 0; height: 32px; font-variant-numeric: tabular-nums; }
+.sim-config-network-port { font-size: 13px; white-space: nowrap; }
+.sim-config-network-port span { margin-inline-start: 3px; color: var(--theme-accent, #2563eb); }
+.sim-config-network-speed { color: var(--theme-muted, #475569); font-size: 12px; font-variant-numeric: tabular-nums; }
+.sim-config-network-speed[data-connected="true"] { color: var(--theme-text, #1e293b); font-weight: 700; }
+.sim-config-layout .sim-config-network > p { margin: 12px 0 0; line-height: 1.6; }
+@container simulator-network (max-width: 535px) {
+  .sim-config-network-columns { display: none; }
+  .sim-config-network-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border: 1px solid var(--theme-line-soft, #e2e8f0);
+    border-radius: 8px;
+    margin-bottom: 8px;
+  }
+  .sim-config-network-row .sim-config-field > span { display: block; }
+  .sim-config-network-speed { grid-area: 1 / 2; justify-self: end; text-align: right; }
+}
+@container simulator-network (max-width: 235px) {
+  .sim-config-network-row .sim-config-field { grid-column: 1 / -1; }
+}
 .sim-config-dialog > footer { flex-shrink: 0; gap: 12px; }
 .sim-config-dialog > footer > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .sim-config-dialog > footer > div { flex-shrink: 0; }
@@ -2828,3 +2858,71 @@ body :is(.local-settings-dialog, .xml-modal, .expr-editor, .wizard-modal,
 }
 
 .local-simulation-preset{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:14px;margin:12px 0;border:1px solid var(--border,#dce5ee);border-radius:8px;background:var(--bg-primary,#f5f8fc)}.local-simulation-preset>div{flex:1;min-width:220px}.local-simulation-preset b,.local-simulation-preset small{display:block}.local-simulation-preset small,.local-simulation-preset-note{color:var(--text-secondary,#687a8f);font-size:12px;line-height:1.7;margin-top:5px}.local-simulation-preset>small{width:100%}.local-simulation-preset button{padding:8px 12px;border:0;border-radius:6px;background:#2866d8;color:white;cursor:pointer}.local-simulation-preset button:disabled{opacity:.5;cursor:default}.local-simulation-settings .local-settings-path select{border:1px solid var(--border,#dce5ee);padding:8px;border-radius:5px;background:var(--bg-secondary,#fff);color:inherit}
+
+.sim-config-dialog > header .sim-config-heading { gap: 10px; }
+.sim-config-heading > div { display: grid; gap: 1px; }
+.sim-config-dialog > header .sim-config-title-icon {
+  display: grid; place-items: center; width: 36px; height: 36px;
+  border-radius: 8px; background: var(--theme-selected, #eaf1ff);
+  color: var(--theme-accent, #2563eb); font: 20px system-ui;
+}
+.sim-config-scope-tabs {
+  display: flex; gap: 18px; padding: 0 17px; flex-shrink: 0;
+  border-bottom: 1px solid var(--theme-line-soft, #e2e8f0);
+}
+.sim-config-scope-tabs button {
+  min-height: 43px; padding: 0 6px; border: 0; border-bottom: 2px solid transparent;
+  background: transparent; color: var(--theme-muted, #475569); font: inherit; cursor: pointer;
+}
+.sim-config-scope-tabs button[aria-selected="true"] {
+  border-color: var(--theme-accent, #2563eb); color: var(--theme-accent, #2563eb); font-weight: 700;
+}
+.sim-config-scope-tabs button:disabled { cursor: not-allowed; opacity: .6; }
+.sim-config-layout { grid-template-columns: 174px minmax(0, 1fr); }
+.sim-config-layout > nav { overflow: auto; background: var(--theme-raised, #f6f8fc); }
+.sim-config-layout > nav > span {
+  padding: 5px 8px; color: var(--theme-muted, #475569); font-size: 11px; font-weight: 700;
+}
+.sim-config-layout > nav > span:not(:first-child) { margin-top: 6px; }
+.sim-config-context { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 15px; }
+.sim-config-instance-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-right: auto; }
+.sim-config-instance-picker > span { color: var(--theme-muted, #475569); font-size: 12px; }
+.sim-config-instance-picker > select {
+  min-width: 0; max-width: 100%; min-height: 32px; padding: 4px 8px;
+  border: 1px solid var(--theme-line, #cbd5e1); border-radius: 6px;
+  background: var(--theme-surface, #fff); color: var(--theme-text, #1e293b);
+}
+.sim-config-scope-label {
+  padding: 4px 8px; border-radius: 5px; background: var(--theme-selected, #eaf1ff);
+  color: var(--theme-accent, #174fbd); font-size: 11px; font-weight: 700; overflow-wrap: anywhere;
+}
+.sim-config-scope-label.shared { background: var(--theme-positive-bg, #e7f4ef); color: var(--theme-positive, #256254); }
+.sim-config-layout .sim-config-path { margin-bottom: 13px; padding: 6px 8px; border-radius: 5px; overflow-wrap: anywhere; }
+.sim-config-layout .simulator-version-card {
+  margin: 10px 0 14px; border: 1px solid var(--theme-line-soft, #e2e8f0); border-radius: 6px; flex-wrap: wrap;
+}
+.sim-config-layout .simulator-version-values { min-width: min(155px, 100%); }
+.sim-config-layout .sim-config-plotjuggler { margin-top: 0; padding-top: 8px; border-top: 0; }
+.sim-config-override .multi-sim-expand-body { border-top: 0; padding: 0; }
+.sim-config-override .multi-sim-initial-toggle, .sim-config-override .multi-sim-override-toggle {
+  padding: 8px 10px; border: 1px solid var(--theme-line-soft, #e2e8f0);
+  border-radius: 6px; background: var(--theme-raised, #f6f8fc);
+}
+.sim-config-override .multi-sim-override-toggle { margin-top: 10px; }
+.sim-config-override .multi-sim-hil-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.sim-config-override .multi-sim-hil-row > strong { grid-column: 1 / -1; }
+.sim-config-override .multi-sim-hil-row input:disabled,
+.sim-config-override .multi-sim-initial-fields input:disabled { background: var(--theme-raised, #f6f8fc); }
+.sim-config-override .multi-sim-error { color: var(--theme-error, #a84646); font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .sim-config-layout { grid-template-columns: 130px minmax(0, 1fr); }
+  .sim-config-layout > nav { padding: 8px; }
+}
+@media (max-width: 510px) {
+  .sim-config-layout { display: flex; flex-direction: column; overflow: auto; }
+  .sim-config-layout > nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--theme-line-soft, #e2e8f0); overflow: visible; }
+  .sim-config-layout > nav > span { flex-basis: 100%; padding-block: 2px; }
+  .sim-config-layout > nav > button { min-height: 30px; padding: 4px 7px; }
+  .sim-config-layout > main { overflow: visible; }
+  .sim-config-dialog > footer { flex-wrap: wrap; }
+}

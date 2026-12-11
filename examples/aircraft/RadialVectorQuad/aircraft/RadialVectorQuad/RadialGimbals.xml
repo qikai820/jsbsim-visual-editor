@@ -1,0 +1,507 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Each arm has its own outward radial axis r. In body FRD let t point
+clockwise around the frame and u point up. Unit thrust in this basis is
+sin(B) r + sin(A) cos(B) t + cos(A) cos(B) u.
+The shaft direction is converted to the JSBSim thruster Euler angles.
+The hub is 45 mm from the intersection of the two servo axes along the
+shaft, and its acting position is updated in JSBSim structural inches.
+-->
+<system name="RadialGimbals">
+  <channel name="FR shaft direction and hub">
+    <fcs_function name="fcs/radial-vector/radial[0]">
+      <function>
+        <sin>
+          <property>fcs/gimbal-inner-rad[0]</property>
+        </sin>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/tangent[0]">
+      <function>
+        <product>
+          <sin>
+            <property>fcs/gimbal-outer-rad[0]</property>
+          </sin>
+          <cos>
+            <property>fcs/gimbal-inner-rad[0]</property>
+          </cos>
+        </product>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/up[0]">
+      <function>
+        <product>
+          <cos>
+            <property>fcs/gimbal-outer-rad[0]</property>
+          </cos>
+          <cos>
+            <property>fcs/gimbal-inner-rad[0]</property>
+          </cos>
+        </product>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/force-x[0]">
+      <function>
+        <sum>
+          <product>
+            <value>0.70710678118655</value>
+            <property>fcs/radial-vector/radial[0]</property>
+          </product>
+          <product>
+            <value>-0.70710678118655</value>
+            <property>fcs/radial-vector/tangent[0]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/force-y[0]">
+      <function>
+        <sum>
+          <product>
+            <value>0.70710678118655</value>
+            <property>fcs/radial-vector/radial[0]</property>
+          </product>
+          <product>
+            <value>0.70710678118655</value>
+            <property>fcs/radial-vector/tangent[0]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[0]/pitch-angle-rad">
+      <function>
+        <atan2>
+          <property>fcs/radial-vector/up[0]</property>
+          <sqrt>
+            <sum>
+              <product>
+                <property>fcs/radial-vector/force-x[0]</property>
+                <property>fcs/radial-vector/force-x[0]</property>
+              </product>
+              <product>
+                <property>fcs/radial-vector/force-y[0]</property>
+                <property>fcs/radial-vector/force-y[0]</property>
+              </product>
+            </sum>
+          </sqrt>
+        </atan2>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[0]/yaw-angle-rad">
+      <function>
+        <atan2>
+          <property>fcs/radial-vector/force-y[0]</property>
+          <property>fcs/radial-vector/force-x[0]</property>
+        </atan2>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[0]/x-position">
+      <function>
+        <sum>
+          <property>propulsion/engine[0]/x-reference-position</property>
+          <product>
+            <value>-1.7716535433071</value>
+            <property>fcs/radial-vector/force-x[0]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[0]/y-position">
+      <function>
+        <sum>
+          <property>propulsion/engine[0]/y-reference-position</property>
+          <product>
+            <value>1.7716535433071</value>
+            <property>fcs/radial-vector/force-y[0]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[0]/z-position">
+      <function>
+        <sum>
+          <property>propulsion/engine[0]/z-reference-position</property>
+          <product>
+            <value>1.7716535433071</value>
+            <difference>
+              <property>fcs/radial-vector/up[0]</property>
+              <value>1</value>
+            </difference>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+  </channel>
+  <channel name="FL shaft direction and hub">
+    <fcs_function name="fcs/radial-vector/radial[1]">
+      <function>
+        <sin>
+          <property>fcs/gimbal-inner-rad[1]</property>
+        </sin>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/tangent[1]">
+      <function>
+        <product>
+          <sin>
+            <property>fcs/gimbal-outer-rad[1]</property>
+          </sin>
+          <cos>
+            <property>fcs/gimbal-inner-rad[1]</property>
+          </cos>
+        </product>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/up[1]">
+      <function>
+        <product>
+          <cos>
+            <property>fcs/gimbal-outer-rad[1]</property>
+          </cos>
+          <cos>
+            <property>fcs/gimbal-inner-rad[1]</property>
+          </cos>
+        </product>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/force-x[1]">
+      <function>
+        <sum>
+          <product>
+            <value>0.70710678118655</value>
+            <property>fcs/radial-vector/radial[1]</property>
+          </product>
+          <product>
+            <value>0.70710678118655</value>
+            <property>fcs/radial-vector/tangent[1]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/force-y[1]">
+      <function>
+        <sum>
+          <product>
+            <value>-0.70710678118655</value>
+            <property>fcs/radial-vector/radial[1]</property>
+          </product>
+          <product>
+            <value>0.70710678118655</value>
+            <property>fcs/radial-vector/tangent[1]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[1]/pitch-angle-rad">
+      <function>
+        <atan2>
+          <property>fcs/radial-vector/up[1]</property>
+          <sqrt>
+            <sum>
+              <product>
+                <property>fcs/radial-vector/force-x[1]</property>
+                <property>fcs/radial-vector/force-x[1]</property>
+              </product>
+              <product>
+                <property>fcs/radial-vector/force-y[1]</property>
+                <property>fcs/radial-vector/force-y[1]</property>
+              </product>
+            </sum>
+          </sqrt>
+        </atan2>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[1]/yaw-angle-rad">
+      <function>
+        <atan2>
+          <property>fcs/radial-vector/force-y[1]</property>
+          <property>fcs/radial-vector/force-x[1]</property>
+        </atan2>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[1]/x-position">
+      <function>
+        <sum>
+          <property>propulsion/engine[1]/x-reference-position</property>
+          <product>
+            <value>-1.7716535433071</value>
+            <property>fcs/radial-vector/force-x[1]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[1]/y-position">
+      <function>
+        <sum>
+          <property>propulsion/engine[1]/y-reference-position</property>
+          <product>
+            <value>1.7716535433071</value>
+            <property>fcs/radial-vector/force-y[1]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[1]/z-position">
+      <function>
+        <sum>
+          <property>propulsion/engine[1]/z-reference-position</property>
+          <product>
+            <value>1.7716535433071</value>
+            <difference>
+              <property>fcs/radial-vector/up[1]</property>
+              <value>1</value>
+            </difference>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+  </channel>
+  <channel name="RL shaft direction and hub">
+    <fcs_function name="fcs/radial-vector/radial[2]">
+      <function>
+        <sin>
+          <property>fcs/gimbal-inner-rad[2]</property>
+        </sin>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/tangent[2]">
+      <function>
+        <product>
+          <sin>
+            <property>fcs/gimbal-outer-rad[2]</property>
+          </sin>
+          <cos>
+            <property>fcs/gimbal-inner-rad[2]</property>
+          </cos>
+        </product>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/up[2]">
+      <function>
+        <product>
+          <cos>
+            <property>fcs/gimbal-outer-rad[2]</property>
+          </cos>
+          <cos>
+            <property>fcs/gimbal-inner-rad[2]</property>
+          </cos>
+        </product>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/force-x[2]">
+      <function>
+        <sum>
+          <product>
+            <value>-0.70710678118655</value>
+            <property>fcs/radial-vector/radial[2]</property>
+          </product>
+          <product>
+            <value>0.70710678118655</value>
+            <property>fcs/radial-vector/tangent[2]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/force-y[2]">
+      <function>
+        <sum>
+          <product>
+            <value>-0.70710678118655</value>
+            <property>fcs/radial-vector/radial[2]</property>
+          </product>
+          <product>
+            <value>-0.70710678118655</value>
+            <property>fcs/radial-vector/tangent[2]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[2]/pitch-angle-rad">
+      <function>
+        <atan2>
+          <property>fcs/radial-vector/up[2]</property>
+          <sqrt>
+            <sum>
+              <product>
+                <property>fcs/radial-vector/force-x[2]</property>
+                <property>fcs/radial-vector/force-x[2]</property>
+              </product>
+              <product>
+                <property>fcs/radial-vector/force-y[2]</property>
+                <property>fcs/radial-vector/force-y[2]</property>
+              </product>
+            </sum>
+          </sqrt>
+        </atan2>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[2]/yaw-angle-rad">
+      <function>
+        <atan2>
+          <property>fcs/radial-vector/force-y[2]</property>
+          <property>fcs/radial-vector/force-x[2]</property>
+        </atan2>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[2]/x-position">
+      <function>
+        <sum>
+          <property>propulsion/engine[2]/x-reference-position</property>
+          <product>
+            <value>-1.7716535433071</value>
+            <property>fcs/radial-vector/force-x[2]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[2]/y-position">
+      <function>
+        <sum>
+          <property>propulsion/engine[2]/y-reference-position</property>
+          <product>
+            <value>1.7716535433071</value>
+            <property>fcs/radial-vector/force-y[2]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[2]/z-position">
+      <function>
+        <sum>
+          <property>propulsion/engine[2]/z-reference-position</property>
+          <product>
+            <value>1.7716535433071</value>
+            <difference>
+              <property>fcs/radial-vector/up[2]</property>
+              <value>1</value>
+            </difference>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+  </channel>
+  <channel name="RR shaft direction and hub">
+    <fcs_function name="fcs/radial-vector/radial[3]">
+      <function>
+        <sin>
+          <property>fcs/gimbal-inner-rad[3]</property>
+        </sin>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/tangent[3]">
+      <function>
+        <product>
+          <sin>
+            <property>fcs/gimbal-outer-rad[3]</property>
+          </sin>
+          <cos>
+            <property>fcs/gimbal-inner-rad[3]</property>
+          </cos>
+        </product>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/up[3]">
+      <function>
+        <product>
+          <cos>
+            <property>fcs/gimbal-outer-rad[3]</property>
+          </cos>
+          <cos>
+            <property>fcs/gimbal-inner-rad[3]</property>
+          </cos>
+        </product>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/force-x[3]">
+      <function>
+        <sum>
+          <product>
+            <value>-0.70710678118655</value>
+            <property>fcs/radial-vector/radial[3]</property>
+          </product>
+          <product>
+            <value>-0.70710678118655</value>
+            <property>fcs/radial-vector/tangent[3]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/radial-vector/force-y[3]">
+      <function>
+        <sum>
+          <product>
+            <value>0.70710678118655</value>
+            <property>fcs/radial-vector/radial[3]</property>
+          </product>
+          <product>
+            <value>-0.70710678118655</value>
+            <property>fcs/radial-vector/tangent[3]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[3]/pitch-angle-rad">
+      <function>
+        <atan2>
+          <property>fcs/radial-vector/up[3]</property>
+          <sqrt>
+            <sum>
+              <product>
+                <property>fcs/radial-vector/force-x[3]</property>
+                <property>fcs/radial-vector/force-x[3]</property>
+              </product>
+              <product>
+                <property>fcs/radial-vector/force-y[3]</property>
+                <property>fcs/radial-vector/force-y[3]</property>
+              </product>
+            </sum>
+          </sqrt>
+        </atan2>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[3]/yaw-angle-rad">
+      <function>
+        <atan2>
+          <property>fcs/radial-vector/force-y[3]</property>
+          <property>fcs/radial-vector/force-x[3]</property>
+        </atan2>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[3]/x-position">
+      <function>
+        <sum>
+          <property>propulsion/engine[3]/x-reference-position</property>
+          <product>
+            <value>-1.7716535433071</value>
+            <property>fcs/radial-vector/force-x[3]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[3]/y-position">
+      <function>
+        <sum>
+          <property>propulsion/engine[3]/y-reference-position</property>
+          <product>
+            <value>1.7716535433071</value>
+            <property>fcs/radial-vector/force-y[3]</property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[3]/z-position">
+      <function>
+        <sum>
+          <property>propulsion/engine[3]/z-reference-position</property>
+          <product>
+            <value>1.7716535433071</value>
+            <difference>
+              <property>fcs/radial-vector/up[3]</property>
+              <value>1</value>
+            </difference>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+  </channel>
+</system>

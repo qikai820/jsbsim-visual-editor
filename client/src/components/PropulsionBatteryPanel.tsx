@@ -31,12 +31,16 @@ export default function PropulsionBatteryPanel({ standalone = false }: { standal
       return;
     }
     const selected = batteryPresets.find(entry => entry.sku === value);
-    const location = { inline: current ? current.inline : true, initialSoc: current?.initialSoc };
+    const settings = {
+      inline: current ? current.inline : true,
+      initialSoc: current?.initialSoc,
+      unlimitedEndurance: current?.unlimitedEndurance,
+    };
     if (selected) {
-      setBattery({ ...location, name: selected.sku, ...presetBatteryValues(selected) });
+      setBattery({ ...settings, name: selected.sku, ...presetBatteryValues(selected) });
     } else if (value === 'custom') {
       setBattery({
-        ...location,
+        ...settings,
         capacityAh: current?.capacityAh ?? defaults?.capacityAh,
         emptyVoltageV: current?.emptyVoltageV ?? defaults?.emptyVoltageV,
         fullVoltageV: current?.fullVoltageV ?? defaults?.fullVoltageV,
@@ -79,6 +83,11 @@ export default function PropulsionBatteryPanel({ standalone = false }: { standal
       </select>
     </div>
     {battery && <div key={choice}>
+      <div className="field-row inspector-inline-field">
+        <label htmlFor={`${id}-unlimited`}>{tr('无限续航（固定 16.2 V）', 'Unlimited endurance (fixed 16.2 V)')}</label>
+        <input id={`${id}-unlimited`} type="checkbox" checked={battery.unlimitedEndurance ?? false}
+          onChange={event => patchBattery({ unlimitedEndurance: event.target.checked })} />
+      </div>
       {custom && <>
         <div className="field-row inspector-inline-field">
           <label htmlFor={`${id}-name`}>{tr('名称（可选）', 'Name (optional)')}</label>
@@ -101,7 +110,10 @@ export default function PropulsionBatteryPanel({ standalone = false }: { standal
           battery.file ? tr('电池文件默认值', 'Battery file default') : tr('不限流', 'No current limit'),
         tr('容量（Ah）× 放电倍率 = 仿真限流值（A）。填 0 关闭限流。',
           'Capacity (Ah) × C-rate sets the simulated current limit (A). Enter 0 to disable the limit.'))}
-      {limit !== undefined && limit > 0 && Number.isFinite(limit) &&
+      {battery.unlimitedEndurance &&
+        <p className="inspector-note">{tr('测试时电量保持初始值，电流随负载变化。内阻压降和放电限流均已关闭。',
+          'Charge stays at its initial value and current follows the load. Voltage sag and discharge current limiting are disabled.')}</p>}
+      {!battery.unlimitedEndurance && limit !== undefined && limit > 0 && Number.isFinite(limit) &&
         <p className="inspector-note">{tr('放电限流', 'Current limit')} {Number(limit.toPrecision(6))} A</p>}
       {error && <p className="inspector-note" role="alert">{error}</p>}
     </div>}

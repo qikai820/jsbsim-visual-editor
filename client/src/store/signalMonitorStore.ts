@@ -21,6 +21,7 @@ interface MonitorState {
   toggleLabel: (graph: string, edge: string, bindings: SignalBinding[]) => void;
   moveLabel: (id: string, offset: { x: number; y: number }) => void;
   addScope: (graph: string, position?: { x: number; y: number }, bindings?: SignalBinding[]) => string;
+  insertScopes: (scopes: MonitorScope[]) => void;
   patchScope: (id: string, patch: Partial<MonitorScope>) => void;
   removeScope: (id: string) => void; bindScope: (id: string, bindings: SignalBinding[]) => void;
   load: (value?: MonitorProject) => void; ingest: (frame: any) => void; clearHistory: (instance: string, keys: string[]) => void;
@@ -44,6 +45,12 @@ export const useSignalMonitorStore = create<MonitorState>((set, get) => ({
     const scope = { id, graph, title, position, channels: bindings, windowSeconds: 30 };
     set({ project: { ...get().project, scopes: [...get().project.scopes, scope] }, armedScope: bindings.length ? null : id });
     return id;
+  },
+  insertScopes: scopes => {
+    if (!scopes.length) return;
+    const project = { ...get().project, scopes: [...get().project.scopes, ...scopes] };
+    if (!capacity(project)) { set({ error: uiText('最多同时监视 32 个不同信号，请先关闭一些数值标签或通道。', 'Up to 32 signals can be monitored at once. Close some value labels or channels first.') }); return; }
+    set({ project, error: '' });
   },
   patchScope: (id, patch) => set({ project: { ...get().project, scopes: get().project.scopes.map(scope => scope.id === id ? { ...scope, ...patch, id } : scope) } }),
   removeScope: id => set({ project: { ...get().project, scopes: get().project.scopes.filter(scope => scope.id !== id) },

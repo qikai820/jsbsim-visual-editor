@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { openTestToolbox, sessionIsActive, startMcpFlightTest, stopFlightTest, useFlightTestStore } from './session';
+import { openTestToolbox, selectRcSource, sessionIsActive, startMcpFlightTest, stopFlightTest, useFlightTestStore } from './session';
 import { hasLogHandler, requestMcpLog, type LogRequest } from './mcpLogs';
 import { hasNshHandler, requestMcpNsh, validateNshRequest } from './mcpNsh';
 
@@ -50,6 +50,11 @@ export async function executeMcpRequest(request: Request) {
       await new Promise(resolve=>setTimeout(resolve,50));
     }
     return requestMcpNsh(valid);
+  }
+  if (request.name === 'upper_select_rc_source') {
+    const { source } = request.arguments;
+    if (source !== 'physical' && source !== 'toolbox') throw Error('遥控器来源须为 physical 或 toolbox');
+    return selectRcSource(source === 'physical' ? 0 : 1);
   }
   if (request.name === 'upper_start_test') {
     if (typeof request.arguments.source !== 'string' || typeof request.arguments.dryRun !== 'boolean') throw Error('MCP 测试请求无效');

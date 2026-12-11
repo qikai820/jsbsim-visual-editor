@@ -1,12 +1,11 @@
 import { uiText } from '../i18n';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
-import { ftpDownloadModel, ftpDownloadSimConfig, isTauri, listenSimInstances, simInstanceControl, simInstanceSnapshot, simListModels, type SimInstanceSummary } from '../utils/tauriApi';
-import { buildFleetInitialGrid, fleetSlotIds, modelGeocentricToGpsLatitude, nextFleetSlotId, normalizeFleetNetworkOverrides, type FleetInitialOverrides, type FleetInitialPose, type FleetNetworkOverrides } from '../utils/fleetModelGroups';
-import { readHilEndpoints, readHilEndpointsFromNodes, type HilEndpointKey, type HilEndpoints } from '../utils/hilEndpoints';
-import { useFlowStore } from '../store/flowStore';
+import { isTauri, listenSimInstances, simInstanceControl, simInstanceSnapshot, simListModels, type SimInstanceSummary } from '../utils/tauriApi';
+import { buildFleetInitialGrid, fleetSlotIds, nextFleetSlotId, type FleetInitialPose, type FleetNetworkOverrides } from '../utils/fleetModelGroups';
 import type { Telemetry } from '../sim/useSimSocket';
 import MultiSimMap from './MultiSimMap';
 import FleetInstanceList from './FleetInstanceList';
+import { FleetInitialOverrideFields, FleetHilOverrideFields, parseInitialDraft, useFleetInstanceOverrides, type FleetOverrideProps } from './FleetInstanceOverrides';
 import './MultiSimPanel.css';
 
 const FLEET_SPLIT_RATIO_KEY = 'jsbsim-fleet-split-ratio-v1';
@@ -36,54 +35,14 @@ function boundedFleetSplitRatio(totalWidth: number, listWidth: number): number {
 }
 const initialFields = () => [
   ['latitudeDeg', uiText("纬度", "Latitude"), '°'], ['longitudeDeg', uiText("经度", "Longitude"), '°'], ['altitudeM', uiText("海拔", "Elevation"), 'm'],
-  ['rollDeg', 'Roll', '°'], ['pitchDeg', 'Pitch', '°'], ['yawDeg', 'Yaw', '°'],
 ] as const;
 type InitialKey = ReturnType<typeof initialFields>[number][0];
-type InitialPose = FleetInitialPose;
-type InitialDraft = Record<InitialKey, string>;
-type GridDraft = Pick<InitialDraft, 'latitudeDeg' | 'longitudeDeg' | 'altitudeM'>;
+type GridDraft = Record<InitialKey, string>;
 
-function gridDraft(pose?: InitialPose): GridDraft {
+function gridDraft(pose?: FleetInitialPose): GridDraft {
   return { latitudeDeg: pose ? String(pose.latitudeDeg) : '',
     longitudeDeg: pose ? String(pose.longitudeDeg) : '',
     altitudeM: pose ? String(pose.altitudeM) : '' };
-}
-
-function readInitialPose(config: any): InitialPose {
-  const pose = Object.fromEntries(initialFields().map(([key]) => [key,
-    typeof config?.initial?.[key] === 'number' ? config.initial[key] : 0])) as InitialPose;
-  if (config?.initial?.latitudeKind !== 'geodetic')
-    pose.latitudeDeg = modelGeocentricToGpsLatitude(pose.latitudeDeg, pose.altitudeM);
-  return pose;
-}
-
-function initialDraft(pose: InitialPose): InitialDraft {
-  return Object.fromEntries(initialFields().map(([key]) => [key, String(pose[key])])) as InitialDraft;
-}
-
-function parseInitialDraft(draft: InitialDraft): InitialPose {
-  const pose = {} as InitialPose;
-  for (const [key, label] of initialFields()) {
-    const value = draft[key].trim();
-    if (!value || !Number.isFinite(Number(value))) throw new Error(uiText("{0}必须是有限数值。", "{0} must be a limited number.", label));
-    pose[key] = Number(value);
-  }
-  if (Math.abs(pose.latitudeDeg) > 90) throw new Error(uiText("纬度必须在 -90～90° 之间。", "Latitude must be between −90° and 90°."));
-  if (Math.abs(pose.longitudeDeg) > 180) throw new Error(uiText("经度必须在 -180～180° 之间。", "Longitude must be between −180° and 180°."));
-  if (pose.altitudeM < -1000 || pose.altitudeM > 100000) throw new Error(uiText("海拔必须在 -1000～100000 m 之间。", "Altitude must be between 1,000 and 100,000 m."));
-  if ([pose.rollDeg, pose.pitchDeg, pose.yawDeg].some(value => Math.abs(value) > 360))
-    throw new Error(uiText("姿态角必须在 -360～360° 之间。", "The angle must be between -360 and 360°."));
-  return pose;
-}
-
-function instanceModelEndpoints(endpoints: HilEndpoints, id: string): HilEndpoints {
-  const offset = Number(id) - 1;
-  return Object.fromEntries((['input', 'sensor', 'gps'] as const).map(key => {
-    const endpoint = endpoints[key];
-    return [key, endpoint ? { ...endpoint,
-      port: /^\d+$/.test(endpoint.port) ? String(Number(endpoint.port) + offset) : endpoint.port,
-    } : null];
-  })) as HilEndpoints;
 }
 
 function normalizedPath(id: string, path: string): string {
@@ -111,7 +70,7 @@ function stateLabel(state: string | undefined, ageMs: number | undefined, connec
   }
 }
 
-interface Props {
+interface Props extends FleetOverrideProps {
   connected: boolean;
   singleTelemetry: Telemetry | null;
   onFleetStateChange: (state: { running: number; paused: number }) => void;
@@ -119,10 +78,6 @@ interface Props {
   onSelect: (id: string) => void;
   slots: Record<string, string>;
   onSlotsChange: (next: Record<string, string> | ((current: Record<string, string>) => Record<string, string>)) => void;
-  initialOverrides: FleetInitialOverrides;
-  onInitialOverridesChange: (next: FleetInitialOverrides | ((current: FleetInitialOverrides) => FleetInitialOverrides)) => void;
-  networkOverrides: FleetNetworkOverrides;
-  onNetworkOverridesChange: (next: FleetNetworkOverrides | ((current: FleetNetworkOverrides) => FleetNetworkOverrides)) => void;
   onOpenLogCenter: () => void;
   onOpenEditor: () => void;
   onPendingChange: (pending: boolean) => void;
@@ -134,20 +89,6 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
   const [copiedSlot, setCopiedSlot] = useState<{ sourceId: string; model: string;
     initial?: FleetInitialPose; network?: FleetNetworkOverrides[string] } | null>(null);
   const [slotActionMessage, setSlotActionMessage] = useState('');
-  const [hilDraft, setHilDraft] = useState<HilEndpoints | null>(null);
-  const [hilSource, setHilSource] = useState<{ model: string; display: HilEndpoints; editorDirty: boolean } | null>(null);
-  const [hilEnabled, setHilEnabled] = useState(false);
-  const [hilLoading, setHilLoading] = useState(false);
-  const [hilError, setHilError] = useState('');
-  const [hilMessage, setHilMessage] = useState('');
-  const [hilRevision, setHilRevision] = useState(0);
-  const [initialSource, setInitialSource] = useState<{ model: string; pose: InitialPose } | null>(null);
-  const [initialValues, setInitialValues] = useState<InitialDraft | null>(null);
-  const [initialEnabled, setInitialEnabled] = useState(false);
-  const [initialLoading, setInitialLoading] = useState(false);
-  const [initialError, setInitialError] = useState('');
-  const [initialMessage, setInitialMessage] = useState('');
-  const [initialRevision, setInitialRevision] = useState(0);
   const [gridValues, setGridValues] = useState<GridDraft>(() => gridDraft(initialOverrides[firstId]));
   const [gridError, setGridError] = useState('');
   const [gridMessage, setGridMessage] = useState('');
@@ -247,111 +188,15 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
 
   const selectedModel = slots[selected] || '';
   useEffect(() => { setGridValues(gridDraft(initialOverrides[firstId])); }, [firstId, initialOverrides[firstId]]);
-  const selectedOverride = initialOverrides[selected];
-  const selectedNetworkOverride = networkOverrides[selected];
-  const initialPath = `config/models/${selectedModel.replace(/[^a-zA-Z0-9_.-]/g, '_')}.json`;
-  useEffect(() => {
-    let alive = true;
-    setInitialSource(null);
-    setInitialValues(null);
-    setInitialError('');
-    setInitialMessage('');
-    setInitialEnabled(!!selectedOverride);
-    if (!selectedModel) { setInitialLoading(false); return; }
-    if (!isTauri) {
-      setInitialLoading(false);
-      setInitialError(uiText("当前无法读取模型基础值，仍可设置仿真组覆盖。", "The model base value cannot be read at this time, and a simulation group overlay can still be set."));
-      const pose = readInitialPose({});
-      setInitialSource({ model: selectedModel, pose });
-      setInitialValues(initialDraft(selectedOverride || pose));
-      return;
-    }
-    setInitialLoading(true);
-    void ftpDownloadSimConfig(initialPath).then(result => {
-      if (!alive) return;
-      const pose = readInitialPose(JSON.parse(result.content));
-      setInitialSource({ model: selectedModel, pose });
-      setInitialValues(initialDraft(selectedOverride || pose));
-    }).catch(error => {
-      if (!alive) return;
-      const pose = readInitialPose({});
-      setInitialSource({ model: selectedModel, pose });
-      setInitialValues(initialDraft(selectedOverride || pose));
-      setInitialError(uiText("模型基础值读取失败，显示的 0 仅为占位；组覆盖仍可编辑：{0}", "Model base value reading failed, showing 0 as biting; group cover is still editable: {0}", String(error)));
-    })
-      .finally(() => { if (alive) setInitialLoading(false); });
-    return () => { alive = false; };
-  }, [selected, selectedModel, selectedOverride, initialPath, initialRevision]);
-  useEffect(() => {
-    let alive = true;
-    setHilDraft(null);
-    setHilSource(null);
-    setHilError('');
-    setHilMessage('');
-    setHilEnabled(!!selectedNetworkOverride);
-    if (!selectedModel) { setHilLoading(false); return; }
-    if (!isTauri) {
-      setHilLoading(false);
-      setHilError(uiText("请在上位机桌面端连接仿真机后读取模型 XML。", "Read the XML model after connecting the simulator to the top desktop end of the machine."));
-      return;
-    }
-    setHilLoading(true);
-    void ftpDownloadModel(selectedModel).then(result => {
-      if (!alive) return;
-      const remote = readHilEndpoints(result.xml);
-      let display = remote;
-      const state = useFlowStore.getState();
-      const mainPath = `aircraft/${selectedModel}/${selectedModel}.xml`;
-      if (state.xmlFiles.some(file => file.category === 'main' && file.path === mainPath)) {
-        const editor = readHilEndpointsFromNodes(state.nodes);
-        display = {
-          input: editor.input && remote.input ? editor.input : remote.input,
-          sensor: editor.sensor && remote.sensor ? editor.sensor : remote.sensor,
-          gps: editor.gps && remote.gps ? editor.gps : remote.gps,
-        };
-      }
-      setHilSource({ model: selectedModel, display: instanceModelEndpoints(display, selected),
-        editorDirty: JSON.stringify(display) !== JSON.stringify(remote) });
-      setHilDraft(selectedNetworkOverride || instanceModelEndpoints(display, selected));
-    }).catch(error => { if (alive) setHilError(uiText("读取 {0} 的模型 XML 失败：{1}", "Failed to read model XML for {0}: {1}", selectedModel, String(error))); })
-      .finally(() => { if (alive) setHilLoading(false); });
-    return () => { alive = false; };
-  }, [selected, selectedModel, selectedNetworkOverride, hilRevision]);
-
-  const hilEdited = !!hilSource && !!hilDraft &&
-    (hilEnabled !== !!selectedNetworkOverride || (hilEnabled &&
-      JSON.stringify(hilDraft) !== JSON.stringify(selectedNetworkOverride || hilSource.display)));
-  const initialEdited = !!initialSource && !!initialValues && initialSource.model === selectedModel &&
-    (initialEnabled !== !!selectedOverride || (initialEnabled &&
-      JSON.stringify(initialValues) !== JSON.stringify(initialDraft(selectedOverride || initialSource.pose))));
+  const overrides = useFleetInstanceOverrides({
+    instanceId: selected, model: selectedModel, initialOverrides, onInitialOverridesChange,
+    networkOverrides, onNetworkOverridesChange,
+  });
+  const { hilEdited, initialEdited } = overrides;
   useEffect(() => onPendingChange(hilEdited || initialEdited), [hilEdited, initialEdited, onPendingChange]);
   useEffect(() => () => onPendingChange(false), [onPendingChange]);
-  const changeHil = (key: HilEndpointKey, field: 'ip' | 'port', value: string) => {
-    setHilDraft(current => current && current[key] ? {
-      ...current, [key]: { ...current[key], [field]: value },
-    } : current);
-    setHilMessage('');
-    setHilError('');
-  };
   const discardDraft = () => !(hilEdited || initialEdited) ||
-    window.confirm(uiText("当前仿真组配置尚未保存，离开后会丢失本页修改。继续吗？", "The current simulation group configuration has not been saved and changes to this page will be lost after leaving. Continue?"));
-
-  function saveInitial() {
-    if (!initialValues || !initialSource || initialSource.model !== selectedModel) return;
-    setInitialError('');
-    setInitialMessage('');
-    let pose: InitialPose | null = null;
-    try { if (initialEnabled) pose = parseInitialDraft(initialValues); }
-    catch (error) { setInitialError(String(error instanceof Error ? error.message : error)); return; }
-    onInitialOverridesChange(current => {
-      const next = { ...current };
-      if (pose) next[selected] = pose;
-      else delete next[selected];
-      return next;
-    });
-    setInitialValues(initialDraft(pose || initialSource.pose));
-    setInitialMessage(pose ? uiText("实例 {0} 的覆盖已保存到当前编组，重新启动后生效；可在模型库保存或更新模型组。", "Initial state override for instance {0} saved to this fleet. It takes effect on restart. Save or update the fleet in the model library to keep it.", selected) : uiText("已恢复使用模型初始状态。", "Model initial state restored."));
-  }
+    window.confirm(uiText("当前仿真组配置尚未保存，离开后会丢失本页修改。继续吗？", "Unsaved fleet settings will be lost. Continue?"));
 
   function applyInitialGrid() {
     if (!discardDraft()) return;
@@ -364,29 +209,10 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
         pitchDeg: String(currentOrigin?.pitchDeg ?? 0),
         yawDeg: String(currentOrigin?.yawDeg ?? 0) });
       const grid = buildFleetInitialGrid(origin, 0.5, initialOverrides, ids);
-      onInitialOverridesChange(grid);
+      onInitialOverridesChange(() => grid);
       setGridMessage(uiText("已将 {0} 个槽位的初始位置按每行 4 列、相邻 0.5 m 排列。重新启动后生效；如需保存在模型库，请更新当前模型组。", "Arranged {0} initial positions in rows of four, spaced 0.5 m apart. Changes take effect on restart. Update the fleet in the model library to keep them.", ids.length));
     } catch (error) {
       setGridError(String(error instanceof Error ? error.message : error));
-    }
-  }
-
-  function saveHil() {
-    if (!hilDraft || !hilSource || hilSource.model !== selectedModel) return;
-    setHilError('');
-    setHilMessage('');
-    try {
-      const override = hilEnabled ? normalizeFleetNetworkOverrides({ [selected]: hilDraft })[selected] : undefined;
-      if (hilEnabled && !override) throw new Error(uiText("请检查 IP 和端口；端口须为 1～65535。", "Check IP and port; ports must be 1-65535."));
-      onNetworkOverridesChange(current => {
-        const next = { ...current };
-        if (override) next[selected] = override;
-        else delete next[selected];
-        return next;
-      });
-      setHilMessage(override ? uiText("实例 {0} 的网口覆盖已保存到当前编组，重新启动后生效；可在模型库保存或更新模型组。", "Network override for instance {0} saved to this fleet. It takes effect on restart. Save or update the fleet in the model library to keep it.", selected) : uiText("已恢复使用模型网口配置。", "Model network settings restored."));
-    } catch (error) {
-      setHilError(String(error instanceof Error ? error.message : error));
     }
   }
 
@@ -612,44 +438,15 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
         {commandMessage && <p className="multi-sim-command-error" role="alert">{commandMessage}</p>}
         <div className="multi-sim-metrics"><div><span>{uiText("仿真时间", "Simulate Time")}</span><strong>{number(live?.timestamp, 1, ' s')}</strong></div><div><span>{uiText("实时倍率", "Real-time multiplier")}</span><strong>{number(live?.realtime_factor, 2, '×')}</strong></div><div><span>{uiText("高度", "Altitude")}</span><strong>{number(live?.altitude_m, 1, ' m')}</strong></div><div><span>{uiText("空速", "Airspeed")}</span><strong>{number(live?.airspeed_mps, 1, ' m/s')}</strong></div><div><span>{uiText("地速", "Ground Speed")}</span><strong>{number(live?.groundspeed_mps, 1, ' m/s')}</strong></div><div><span>{uiText("纬度", "Latitude")}</span><strong>{number(live?.latitude_deg, 6)}</strong></div><div><span>{uiText("经度", "Longitude")}</span><strong>{number(live?.longitude_deg, 6)}</strong></div><div><span>Roll</span><strong>{number(live?.roll_deg, 1, '°')}</strong></div><div><span>Pitch</span><strong>{number(live?.pitch_deg, 1, '°')}</strong></div><div><span>Yaw</span><strong>{number(live?.yaw_deg, 1, '°')}</strong></div></div>
         <div className="multi-sim-setup-head"><h3>{uiText("实例配置", "Instance Configuration")}</h3><span>{uiText("展开需要调整的项目", "Launching of projects requiring adjustment")}</span></div>
-        <details className="multi-sim-initial" aria-label={uiText("初始位置和初始姿态配置", "Initial position and initial attitude configuration")}>
-          <summary><span><strong>{uiText("初始位置与姿态", "Initial Position & Posture")}</strong><small>{uiText("仿真组覆盖 · ", "Simulation group overwrite... ")}{initialEdited ? uiText("有未保存修改", "Unsaved Changes") : initialError ? uiText("读取失败", "Read Failed") : initialOverrides[selected] ? uiText("已启用", "Enabled") : uiText("使用模型基础值", "Use model base values")}</small></span><span className="multi-sim-expand-label" aria-hidden="true">{uiText("配置", "Configure")}</span></summary>
-          <div className="multi-sim-expand-body">
-            <div className="multi-sim-panel-tools"><small>{selectedModel ? uiText("模型基础值：{0}", "Model base value: {0}", initialPath) : uiText("请先选择模型", "Please select the model first.")}</small><button type="button" disabled={!selectedModel || initialLoading} onClick={() => { if (discardDraft()) setInitialRevision(value => value + 1); }}>{uiText("重新读取", "Reread")}</button></div>
-          {initialLoading && <p className="multi-sim-hil-note">{uiText("正在读取仿真机初始状态…", "Reading simulation initial state...")}</p>}
-          {!initialLoading && !initialValues && !initialError && <p className="multi-sim-hil-note">{uiText("选择模型后显示初始位置和姿态。", "Select the model to show the initial position and attitude.")}</p>}
-          {initialValues && <div className="multi-sim-initial-groups">
-            <label className="multi-sim-initial-toggle"><input type="checkbox" checked={initialEnabled} onChange={event => { setInitialEnabled(event.target.checked); if (!event.target.checked && initialSource) setInitialValues(initialDraft(initialSource.pose)); setInitialMessage(''); }} />{uiText("覆盖实例 ", "Overwrite instances ")}{selected}{uiText(" 的模型初始状态", " The initial state of the model")}</label>
-            <div><h4>{uiText("初始位置", "Initial position")}</h4><div className="multi-sim-initial-fields">{initialFields().slice(0, 3).map(([key, label, unit]) => <label key={key}>{key === 'altitudeM' && initialEnabled ? uiText("地面海拔", "Altitude of ground") : label}<span><input type="number" step="any" value={initialValues[key]} onChange={event => { setInitialEnabled(true); setInitialValues(current => current && ({ ...current, [key]: event.target.value })); setInitialError(''); setInitialMessage(''); }} aria-label={uiText("实例 {0} 初始{1}", "Instance {0} Initial {1}", selected, key === 'altitudeM' && initialEnabled ? uiText("地面海拔", "Altitude of ground") : label)} /><em>{unit}</em></span></label>)}</div></div>
-            <div><h4>{uiText("初始姿态", "Initial Attitude")}</h4><div className="multi-sim-initial-fields">{initialFields().slice(3).map(([key, label, unit]) => <label key={key}>{label}<span><input type="number" step="any" value={initialValues[key]} onChange={event => { setInitialEnabled(true); setInitialValues(current => current && ({ ...current, [key]: event.target.value })); setInitialError(''); setInitialMessage(''); }} aria-label={uiText("实例 {0} 初始{1}", "Instance {0} Initial {1}", selected, label)} /><em>{unit}</em></span></label>)}</div></div>
-          </div>}
-          <div className="multi-sim-hil-foot"><small>{uiText("模型基础值来自“仿真配置 → 初始状态”。开启覆盖后，海拔表示当前位置的地面海拔，模型按起落架高度放在地面；经纬度按 GPS 坐标解释。组覆盖随启动命令发送，优先于模型配置，同模型实例可设置不同位置和姿态。覆盖中的 0 是实际数值。可在模型库保存当前编组为模型组。", "Model base values are derived from \" imitation configuration initial state.\" After opening the cover, the altitude represents the altitude of the ground at the current position, and the model is placed on the ground by the height of the rise/down shelf; longitude is explained by GPS coordinates. Group overlay is sent with a start command, priority is given to the configuration of the model, and different positions and postures can be set in relation to model instances. The 0 in the overlay is the actual value.")}</small><button type="button" disabled={!initialEdited || initialLoading} onClick={saveInitial}>{uiText("保存组覆盖", "Save Group Overwrite")}</button></div>
-          {initialError && <p className="multi-sim-error" role="alert">{initialError}</p>}
-          {initialMessage && <p className="multi-sim-hil-success" role="status">{initialMessage}</p>}
-          </div>
+        <details className="multi-sim-initial" aria-label={uiText("初始位置和初始姿态配置", "Initial position and attitude")}>
+          <summary><span><strong>{uiText("初始位置与姿态", "Initial Position & Attitude")}</strong><small>{overrides.initialStatus}</small></span><span className="multi-sim-expand-label" aria-hidden="true">{uiText("配置", "Configure")}</span></summary>
+          <FleetInitialOverrideFields editor={overrides} />
+          <div className="multi-sim-hil-foot"><button type="button" disabled={!initialEdited || overrides.initialLoading} onClick={overrides.saveInitial}>{uiText("保存组覆盖", "Save Group Override")}</button></div>
         </details>
-        <details className="multi-sim-hil" aria-label={uiText("仿真组实例网口覆盖", "Simulate group instance web-port overwrite")}>
-          <summary><span><strong>{uiText("网络配置", "Network Configuration")}</strong><small>{uiText("仿真组覆盖 · ", "Simulation group overwrite... ")}{hilEdited ? uiText("有未保存修改", "Unsaved Changes") : hilError ? uiText("读取失败", "Read Failed") : networkOverrides[selected] ? uiText("已启用", "Enabled") : uiText("使用模型基础值", "Use model base values")}</small></span><span className="multi-sim-expand-label" aria-hidden="true">{uiText("配置", "Configure")}</span></summary>
-          <div className="multi-sim-expand-body">
-            <div className="multi-sim-panel-tools"><small>{selectedModel ? uiText("模型基础值：aircraft/{0}/{1}.xml", "Model base value: aircraft/ {0} / {1}.xml", selectedModel, selectedModel) : uiText("请先选择模型", "Please select the model first.")}</small><button type="button" disabled={!selectedModel || hilLoading} onClick={() => { if (discardDraft()) setHilRevision(value => value + 1); }}>{uiText("重新读取", "Reread")}</button></div>
-          {hilLoading && <p className="multi-sim-hil-note">{uiText("正在读取仿真机模型 XML…", "Reading Simulator Model XML...")}</p>}
-          {hilSource?.editorDirty &&
-            <p className="multi-sim-hil-note">{uiText("当前包含模型编辑页尚未写入仿真机的网口地址。", "The Internet address containing the model editor page has not been written to the simulator.")}</p>}
-          {!hilLoading && !hilDraft && !hilError && <p className="multi-sim-hil-note">{uiText("选择模型后显示 Input 监听地址以及 HIL_SENSOR、HIL_GPS 输出地址。", "Select the model to show the Input listening address and the HIL_SENSOR, HIL_GPS output address.")}</p>}
-          {hilDraft && <label className="multi-sim-override-toggle"><input type="checkbox" checked={hilEnabled} onChange={event => { setHilEnabled(event.target.checked); setHilError(''); setHilMessage(''); if (!event.target.checked && hilSource) setHilDraft(hilSource.display); }} />{uiText("覆盖实例 ", "Overwrite instances ")}{selected}{uiText(" 的网络配置", " _Other Organiser")}</label>}
-          {hilDraft && <div className="multi-sim-hil-rows">{([
-            ['input', uiText("Input · 执行器接收", "Input · Actuator Receiver"), uiText("本机监听 IP", "Local Listen IP"), uiText("监听端口", "Listen Port")],
-            ['sensor', uiText("Output · HIL_SENSOR", "Output · HIL_SENSOR"), uiText("PX4 目标 IP", "PX4 Target IP"), uiText("目标端口", "Target Port")],
-            ['gps', uiText("Output · HIL_GPS", "Output · HIL_GPS"), uiText("PX4 目标 IP", "PX4 Target IP"), uiText("目标端口", "Target Port")],
-          ] as const).map(([key, title, ipLabel, portLabel]) => <div className="multi-sim-hil-row" key={key}>
-            <strong>{title}</strong>{hilDraft[key] ? <>
-              <label>{ipLabel}<input aria-label={uiText("实例 {0} {1} {2}", "Instance {0} {1} {2}", selected, title, ipLabel)} value={hilDraft[key].ip} onChange={event => { setHilEnabled(true); changeHil(key, 'ip', event.target.value); }} placeholder={key === 'input' ? '0.0.0.0' : uiText("留空沿用模型或板端 IP", "Leave empty to follow the model or plate IP")} /></label>
-              <label>{portLabel}<input aria-label={uiText("实例 {0} {1} {2}", "Instance {0} {1} {2}", selected, title, portLabel)} inputMode="numeric" value={hilDraft[key].port} onChange={event => { setHilEnabled(true); changeHil(key, 'port', event.target.value); }} placeholder="1～65535" /></label>
-            </> : <span className="multi-sim-hil-missing">{uiText("模型 XML 未配置此节点", "Model XML does not configure this node")}</span>}</div>)}</div>}
-          <div className="multi-sim-hil-foot"><small>{uiText("未覆盖时显示模型端口加实例编号偏移后的实际端口。Input 是仿真机本机监听地址和端口；两个 Output 可分别指向不同的 PX4 地址。保存的覆盖端口按实际值使用，不再加偏移。组覆盖随启动发送，不修改模型 XML；运行中的实例需重新启动。", "Show the actual port after the model port has been offset by instance numbering. Input is the machine's own listening address and the port; two Outputs can be directed to different PX4 addresses, respectively. Saved overwhelm ports are used in real terms without any deviation. Group overlays are sent with startup, without modifying the model XML; instances in running need to be restarted.")}</small><button type="button" disabled={!hilEdited || hilLoading} onClick={saveHil}>{uiText("保存组覆盖", "Save Group Overwrite")}</button></div>
-          {hilError && <p className="multi-sim-error" role="alert">{hilError}</p>}
-          {hilMessage && <p className="multi-sim-hil-success" role="status">{hilMessage}</p>}
-          </div>
+        <details className="multi-sim-hil" aria-label={uiText("仿真组实例网口覆盖", "Fleet instance network override")}>
+          <summary><span><strong>{uiText("网络配置", "Network Configuration")}</strong><small>{overrides.hilStatus}</small></span><span className="multi-sim-expand-label" aria-hidden="true">{uiText("配置", "Configure")}</span></summary>
+          <FleetHilOverrideFields editor={overrides} />
+          <div className="multi-sim-hil-foot"><button type="button" disabled={!hilEdited || overrides.hilLoading} onClick={overrides.saveHil}>{uiText("保存组覆盖", "Save Group Override")}</button></div>
         </details>
         <div className="multi-sim-property-head"><div><h3>{uiText("属性变量", "Properties Variables")}</h3><small>{uiText("实例编号位于路径最前面 · 最近刷新 ", "Instance number is at the front of the path. Recent update ")}{selectedSnapshot ? uiText("{0} s 前", "{0} s", Math.round((selectedSummary?.age_ms ?? 0) / 1000)) : uiText("待接入", "Awaiting Connection")}</small></div><input value={filter} onChange={event => setFilter(event.target.value)} placeholder={uiText("搜索属性路径", "Search Properties Path")} aria-label={uiText("搜索属性路径", "Search Properties Path")} /></div>
         <div className="multi-sim-properties">{propertyRows.length ? propertyRows.slice(0, 250).map(([path, value]) => <div key={path}><code>{path}</code><span>{number(value, 4)}</span></div>) : <p>{filter ? uiText("没有匹配的属性", "No Match Properties") : uiText("等待属性数据", "Waiting for attribute data")}</p>}{propertyRows.length > 250 && <p>{uiText("显示前 250 项；请搜索路径缩小范围。", "Displays 250 items before; please narrow down the search path.")}</p>}</div>

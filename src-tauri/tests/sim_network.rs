@@ -41,7 +41,7 @@ fn live_auto_network_save_unchanged() {
         .expect("no interface matches the live connection address");
     let actual = sim_network::set(&before.name, &before.address, &before.netmask, &before.gateway).unwrap();
     assert_eq!(actual.transport, "network", "USB is unavailable in this test; auto mode must use Ethernet");
-    assert_eq!(actual.interface, before);
+    assert!(actual.interface.same_ipv4_config(&before));
     assert_eq!(actual.control_host, None);
     println!("Verified unchanged live network configuration: {}", serde_json::to_string(&actual).unwrap());
 }

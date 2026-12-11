@@ -24,6 +24,7 @@ export const BUILTIN_TESTS:readonly BuiltinTest[] = [
   {id:'vector_roll',get label() { return uiText("矢量定点 · Roll 速率与回平", "Vector Position · Roll Rate and Auto-Level"); },file:'08_vector_roll.xml',mode:'POSCTL',axis:'roll',input:'vector'},
   {id:'xcd20_normal_takeoff',get label() { return uiText("XCD20 普通起飞 · 手动 / 定高 / 定点", "XCD20 Conventional Takeoff · Manual / Altitude / Position"); },file:'XCD20_NormalTakeoff.xml'},
   {id:'xcd20_rail_takeoff',get label() { return uiText("XCD20 双杆自动起飞 → 定点悬停与刹停", "XCD20 Automatic Rail Takeoff → Position Hold and Braking"); },file:'XCD20_RailTakeoff.xml'},
+  {id:'voliro_t_attitude',get label() { return uiText('Voliro-T · 手动起飞 → 手动 / 定高姿态激励', 'Voliro-T · Manual takeoff → Manual / Altitude attitude steps'); },file:'VoliroT_ManualAltitudeAttitude.xml'},
   {id:'posctl_regression',get label() { return uiText("定点专项 · 普通打杆刹停 / 矢量速率", "Position Tests · Stick Input and Braking / Vector Rate"); },file:'09_posctl_regression.xml'},
 ];
 export function sweepPoints(limit:number,step=10):number[]{
@@ -265,6 +266,68 @@ function fourModeDocument(id:string,height:number):TestDocument{
   doc.blocks.push(block('bfour_complete','mark',{text:'测试完成，降落并确认着陆上锁'}));
   validateDocument(doc);return doc;
 }
+
+function voliroAttitudeDocument(height: number): TestDocument {
+  const pointTimeout = 15;
+  // Full-angle Voliro-T steps can require over 100 m of braking and return.
+  const recoveryTimeout = Number(DEFS.manual_recover.p.timeout);
+  const climb = Number(DEFS.manual_takeoff.p.climb);
+  const takeoffTimeout = Math.max(Number(DEFS.manual_takeoff.p.timeout), Math.ceil(height / climb) + 30);
+  const magnitudes = [10, 20, 30];
+  const stageTimeout = magnitudes.length * 4 * (pointTimeout + recoveryTimeout) + recoveryTimeout + 5;
+  const groups = (['MANUAL', 'ALTCTL'] as const).flatMap((mode, modeIndex) => {
+    const prefix = `bvoliro_${mode.toLowerCase()}`;
+    const recover = (id: string, reference = 'return') => block(id, 'manual_recover', { reference, mode, timeout: recoveryTimeout });
+    const points = magnitudes.flatMap(magnitude => (['roll', 'pitch'] as const).flatMap(axis => [1, -1].flatMap(sign => {
+      const id = `${prefix}_${axis}_${sign > 0 ? 'p' : 'n'}${magnitude}`;
+      const target = sign * magnitude;
+      return [
+        block(`${id}_mark`, 'mark', { text: `${mode} ${axis} ${sign > 0 ? '+' : '−'}${magnitude}°` }),
+        block(id, 'attitude', {
+          roll: axis === 'roll' ? target : 0, pitch: axis === 'pitch' ? target : 0,
+          hold: 2, tolerance: 3, rate: 15, settle: .5, timeout: pointTimeout,
+        }),
+        recover(`${id}_return`),
+      ];
+    })));
+    return [
+      block(`${prefix}_mode`, 'mode', { mode }),
+      { ...block(`${prefix}_sweep`, 'parallel', { join: 'any', timeout: stageTimeout }), lanes: [
+        [recover(`${prefix}_entry`, modeIndex === 0 ? 'capture' : 'return'), ...points],
+        [block(`${prefix}_height`, 'altitude', { target: height, duration: stageTimeout + 5 })],
+      ] },
+    ];
+  });
+  const doc: TestDocument = {
+    version: 1,
+    name: uiText('Voliro-T 手动 / 定高姿态激励 · ±10° / ±20° / ±30° · {0} m', 'Voliro-T Manual / Altitude Attitude Steps · ±10° / ±20° / ±30° · {0} m', height),
+    aircraft: 'voliro_t', initialize: 'current-instance', duration: takeoffTimeout + stageTimeout * 2 + 45,
+    rateHz: 50, throttle: 0, clock: 'realtime', onFinish: 'land', onAbort: 'land',
+    requirements: { 'voliro-t-attitude': 1, 'manual-tilt-deg': 30, 'altitude-tilt-deg': 30 },
+    blocks: [
+      block('bvoliro_input', 'input_mode', { input: 'normal' }),
+      block('bvoliro_landed_state', 'wait_state', { field: 'landed', op: 'ge', value: 0, timeout: 5 }),
+      {
+        ...block('bvoliro_ground', 'branch', { field: 'landed', op: 'eq', value: 1 }),
+        yes: [
+          block('bvoliro_disarmed', 'assert', { field: 'armed', op: 'eq', value: 0, timeout: 1 }),
+          block('bvoliro_takeoff_mode', 'mode', { mode: 'MANUAL' }),
+          block('bvoliro_arm', 'arm'),
+          block('bvoliro_spool', 'wait', { duration: 2 }),
+          block('bvoliro_takeoff', 'manual_takeoff', { target: height, timeout: takeoffTimeout }),
+        ],
+        no: [block('bvoliro_hover_throttle', 'throttle', { value: 50 })],
+      },
+      block('bvoliro_armed', 'assert', { field: 'armed', op: 'eq', value: 1, timeout: 1 }),
+      block('bvoliro_airborne', 'assert', { field: 'landed', op: 'eq', value: 0, timeout: 1 }),
+      ...groups,
+      block('bvoliro_end', 'mark', { text: uiText('两组姿态激励完成，开始降落', 'Both attitude sweeps complete. Landing.') }),
+    ],
+  };
+  validateDocument(doc);
+  return doc;
+}
+
 /** Local workspace template: loading does not execute or contact a device. */
 export function builtinDocument(id:string,height=id.startsWith('xcd20_')?3:10):TestDocument{
   if(id.startsWith('xcd20_'))return xcd20Document(id,height);
@@ -272,6 +335,7 @@ export function builtinDocument(id:string,height=id.startsWith('xcd20_')?3:10):T
   const preset=BUILTIN_TESTS.find(p=>p.id===id);if(!preset)throw Error(uiText("内置测试不存在", "Internal Test does not exist"));
   if(id.startsWith('four_'))return fourModeDocument(id,height);
   if(id==='roll_level_90')return rollLevel90Document(height);
+  if(id==='voliro_t_attitude')return voliroAttitudeDocument(height);
   const doc:TestDocument={version:1,name:'',aircraft:'MorphQuad',initialize:'current-instance',duration:2440,rateHz:50,throttle:.5,clock:'realtime',onFinish:id==='complete'?'land':'hold',onAbort:'hold',blocks:[]};
   if(id==='complete'||id==='prepare'){
     doc.name=id==='complete'?`MorphQuad 完整测试 · ${height}m · 手动2s回位 · 定点打杆刹停 · 矢量±120°/10°`:`MorphQuad 手动油门起飞 ${height}m`;

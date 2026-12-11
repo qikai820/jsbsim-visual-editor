@@ -49,6 +49,7 @@ tool_timeout_sec = 180
 |---|---|
 | `upper_nsh_command` | 通过现有工具箱 NSH 执行一条非交互命令，返回输出及成功标记；未解锁、新鲜双向连接，与测试和参数操作互斥 |
 | `upper_get_status` | 读取现有飞控/视景缓存、数据年龄、测试进度与最近调用；不追加飞控遥测请求 |
+| `upper_select_rc_source` | 使用工具箱按钮的切换流程，指定 `physical` 或 `toolbox`，返回飞控确认结果 |
 | `upper_list_scripts` | 列出当前上位机构建内置的脚本 |
 | `upper_get_script` | 读取指定内置脚本 XML |
 | `upper_validate_script` | 解析 XML，不控制飞控 |
@@ -77,6 +78,13 @@ MCP 启动默认采用 50 Hz、实时时钟及完整 RC 遥控器模拟，完成
 此 TCP 协议是适配器与上位机之间的私有桥接，不是 HTTP MCP 服务。对客户端暴露的是标准 stdio MCP，按行读写 JSON-RPC，仅向 stdout 输出协议消息。协议协商支持 `2025-11-25`、`2025-06-18`、`2025-03-26` 与 `2024-11-05`；未实现 MCP Apps、HTTP/SSE 或公网访问。
 
 参考：[MCP stdio 规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[工具规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。
+
+## 遥控器来源切换
+
+- `upper_select_rc_source({"source":"toolbox"})` 选择工具箱模拟遥控器。飞控回读 `COM_RC_IN_MODE=1` 并确认主杆反馈后，工具箱持续发送零油门待机输入。
+- `upper_select_rc_source({"source":"physical"})` 选择实体遥控器。工具箱停止模拟待机发送，等待飞控回读 `COM_RC_IN_MODE=0` 并确认实体遥控输入健康。
+
+调用前在 PX4 工具箱建立双向 HIL 连接，选择正在运行的仿真实例，并确认飞控已上锁、测试和其他飞控操作已结束。工具箱窗口隐藏后也可以调用。成功返回 `selected`、`actual`、`ready` 和 `idleSending` 等字段。`selected` 和 `actual` 中，`0` 代表实体遥控器，`1` 代表工具箱模拟。切换超时后通过 `upper_get_status` 检查 `COM_RC_IN_MODE` 回读，并在工具箱查看输入就绪状态。
 
 ## NSH 命令
 

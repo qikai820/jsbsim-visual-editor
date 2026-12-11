@@ -23,7 +23,7 @@ const source = `import React,{useState} from 'react';import{createRoot}from'reac
 import SimulationConfigDialog from './src/components/SimulationConfigDialog';import PropertyTree from './src/components/PropertyTree';import './src/App.css';
 window.native=async(command,args)=>{window.__calls.push({command,args});
  if(command==='get_sim_status')return{connected:true,latest:{model:'MorphQuad','/attitude/phi-deg':12}};
- if(command==='sim_instance_snapshot')return{instance_id:args.instanceId,model:args.instanceId==='01'?'MorphQuad':'voliro_t',properties:window.snapshotProperties||{}};
+ if(command==='sim_instance_snapshot')return{instance_id:args.instanceId,model:args.instanceId==='02'?'voliro_t':'MorphQuad',properties:window.snapshotProperties||{}};
  if(command==='ftp_download_sim_config' && args.path==='config/global.json')return{content:JSON.stringify({safety:{preflightRebootTimeoutSec:window.globalTimeout}})};
  if(command==='ftp_download_sim_config')return{content:window.savedConfig||JSON.stringify({version:1,mcap:{selectedVariables:['/fcs/selected'],criticalVariables:['/fcs/selected']}})};
  if(command==='ftp_upload_sim_config'){window.savedConfig=args.content;return{path:args.path,saved:true}};
@@ -33,14 +33,40 @@ window.native=async(command,args)=>{window.__calls.push({command,args});
  return null;
 };
 class Boundary extends React.Component{state={error:''};static getDerivedStateFromError(error){return{error:error.message}}render(){return this.state.error?<div id="fatal">{this.state.error}</div>:this.props.children}}
-function Harness(){const[open,setOpen]=useState(true),[instance,setInstance]=useState('01'),[tree,setTree]=useState(null);window.setTree=setTree;return <Boundary><button id="open" onClick={()=>setOpen(true)}>Open configuration</button>{open&&<SimulationConfigDialog key={instance} instanceId={instance} model={instance==='01'?'MorphQuad':'voliro_t'} slots={{'01':'MorphQuad','02':'voliro_t'}} onSelectInstance={setInstance} onClose={()=>setOpen(false)}/>}<div style={{display:'none'}}><PropertyTree telemetry={tree} pinnedPaths={[]} onPin={()=>{}} onUnpin={()=>{}} unitSystem="imperial"/></div></Boundary>}
+function Harness() {
+  const [open,setOpen]=useState(true), [instance,setInstance]=useState('01'), [tree,setTree]=useState(null);
+  const [initialOverrides,setInitialOverrides]=useState({
+    '01':{latitudeDeg:1,longitudeDeg:2,altitudeM:3,rollDeg:0,pitchDeg:0,yawDeg:10},
+    '03':{latitudeDeg:1,longitudeDeg:2,altitudeM:3,rollDeg:0,pitchDeg:0,yawDeg:30},
+  });
+  const [networkOverrides,setNetworkOverrides]=useState({});
+  const slots={'01':'MorphQuad','02':'voliro_t','03':'MorphQuad'};
+  window.setTree=setTree;
+  return <Boundary><button id="open" onClick={()=>setOpen(true)}>Open configuration</button>
+    {open&&<SimulationConfigDialog initialOverrides={initialOverrides} networkOverrides={networkOverrides}
+      onInitialOverridesChange={setInitialOverrides} onNetworkOverridesChange={setNetworkOverrides}
+      instanceId={instance} model={slots[instance]} slots={slots} onSelectInstance={setInstance} onClose={()=>setOpen(false)}/>}
+    <div style={{display:'none'}}><PropertyTree telemetry={tree} pinnedPaths={[]} onPin={()=>{}} onUnpin={()=>{}} unitSystem="imperial"/></div></Boundary>;
+}
 createRoot(document.getElementById('root')).render(<React.StrictMode><Harness/></React.StrictMode>);`;
 const ui = await uiBrowser(source, { setup, port: 5198 });
 const { ev, until, click, send } = ui;
 const tab = label => `[...document.querySelectorAll('.sim-config-layout nav button')].find(button=>button.textContent===${JSON.stringify(label)})`;
+const changeScope = name => click(`[...document.querySelectorAll('.sim-config-scope-tabs button')].find(button=>button.textContent===${JSON.stringify(name)})`);
+const selectInstance = id => ev(`(() => {
+  const select = document.querySelector('.sim-config-instance-picker select');
+  select.value = ${JSON.stringify(id)};
+  select.dispatchEvent(new Event('change', {bubbles:true}));
+})()`);
 const variables = `document.querySelector('.mcap-variable-list')?.textContent`;
 try {
-  await until(`document.querySelector('.sim-config-dialog footer')?.textContent.includes('Current configuration')`);
+  await until(`document.querySelector('.sim-config-dialog footer')?.textContent.includes('next start')`);
+  const yaw = `document.querySelector('.sim-config-override input[aria-label$="Yaw"]')`;
+  await until(`${yaw}?.value==='10'`);
+  await selectInstance('03');
+  await until(`${yaw}?.value==='30'`);
+  await selectInstance('01');
+  await until(`${yaw}?.value==='10'`);
   await click(tab('MCAP Logging'));
   await until(`${variables}?.includes('/attitude/phi-deg')`);
   assert.ok(await ev('window.__quotaFailures > 0'), 'live telemetry exercised a real quota failure');
@@ -52,18 +78,21 @@ try {
   await until(`window.__quotaFailures >= 3`);
   assert.ok(await ev(`document.querySelector('.mcap-selected-variables').textContent.includes('/fcs/selected')`), 'persisted model selections survive cache failures');
   // Device writes must succeed independently of preference/cache persistence.
-  await click(tab('Runtime & Time'));
+  await changeScope('System Parameters');
+  await click(tab('PlotJuggler Forwarding'));
   await ev(`(()=>{const input=document.getElementById('sim-config-plot-rate');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'75');input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
   await click(`document.querySelector('.sim-config-plotjuggler button')`);
   await until(`document.querySelector('.sim-config-plotjuggler').textContent.includes('Applied; preference not saved')`);
   assert.ok(await ev(`document.querySelector('.sim-config-plotjuggler').textContent.includes('Current: 75 Hz')`));
-  await click(`document.querySelector('.simulator-version-card button:nth-of-type(2)')`);
+  await click(tab('Firmware & Versions'));
+  await click(`document.querySelector('.simulator-version-card button:first-of-type')`);
   await click(`[...document.querySelectorAll('.sim-config-version-actions button')].find(button=>button.textContent==='Save snapshot')`);
   await until(`document.querySelector('.sim-config-version-manager [role=status]')?.textContent.includes('Snapshot not saved')`);
   assert.ok(await ev(`document.querySelector('.sim-config-version-list').textContent.includes('No version snapshots')`), 'failed snapshots are never reported as saved');
   await click(`document.querySelector('.sim-config-version-manager header button')`);
+  await changeScope('Instance Parameters');
   await click(tab('Performance & Safety'));
-  const timeout = `[...document.querySelectorAll('.sim-config-field')].find(el=>el.textContent.includes('preflight reboot timeout')).querySelector('input')`;
+  const timeout = `[...document.querySelectorAll('.sim-config-field')].find(el=>el.textContent.includes('preflight reboot timeout'))?.querySelector('input')`;
   const setTimeoutValue = seconds => ev(`(()=>{const input=${timeout};Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'${seconds}');input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
   assert.equal(await ev(`${timeout}.value`), '10'); // Older configuration lacks the key.
   await setTimeoutValue(-1);
@@ -71,8 +100,10 @@ try {
   await until(`document.querySelector('.sim-config-dialog footer').textContent.includes('nonnegative timeout')`);
   assert.equal(await ev('window.savedConfig'), undefined);
   await setTimeoutValue(0);
+  await selectInstance('03');
+  await until(`document.querySelector('.sim-config-instance-picker select').value==='03' && ${timeout}?.value==='0'`);
   await click(tab('MCAP Logging'));
-  const rate = `[...document.querySelectorAll('.sim-config-field')].find(el=>el.textContent.includes('State and critical field rate')).querySelector('input')`;
+  const rate = `[...document.querySelectorAll('.sim-config-field')].find(el=>el.textContent.includes('State and critical field rate'))?.querySelector('input')`;
   await ev(`(()=>{const input=${rate};Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'40');input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
   await click(`document.querySelector('.sim-config-dialog footer .primary')`);
   await until(`document.querySelector('.sim-config-dialog footer').textContent.includes('Saved and verified')`);
@@ -83,7 +114,7 @@ try {
   await click(`document.getElementById('open')`);
   await until(`document.querySelector('.sim-config-dialog')`);
   await click(tab('MCAP Logging'));
-  await until(`${rate}.value==='40'`);
+  await until(`${rate}?.value==='40'`);
   await click(tab('Performance & Safety'));
   assert.equal(await ev(`${timeout}.value`), '0');
   await ev(`window.snapshotProperties={'/02/jsbsim/propulsion/engine/rpm':123};const select=document.querySelector('.sim-config-instance-picker select');select.value='02';select.dispatchEvent(new Event('change',{bubbles:true}))`);
@@ -95,7 +126,7 @@ try {
   await click(`document.querySelector('.sim-config-dialog > header > button')`);
   await click(`document.getElementById('open')`);
   await click(tab('Performance & Safety'));
-  await until(`${timeout}.value==='25'`);
+  await until(`${timeout}?.value==='25'`);
   await click(tab('MCAP Logging'));
   await ev(`(()=>{const input=${rate};Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'45');input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
   await click(`document.querySelector('.sim-config-dialog footer .primary')`);

@@ -5,16 +5,25 @@ import { profileFromEnvironment, windProfileEdits, windProfileError, type WindPr
 import { withoutAutomaticRuntimeTuning } from '../sim/runtimeTuningOrigin';
 import { environmentEdits, environmentFields, projectModelNames } from '../sim/runtimeParameters';
 import { submitRuntimeEdits, useRuntimeTuningStore, refreshRuntimeSnapshot, runtimeTuningNotice } from '../store/runtimeTuningStore';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { firmwareRollback, firmwareInfo, type FirmwareInfo, firmwareApply, firmwareReboot, firmwareStage, firmwareStageFile, selectFirmwareFile, isTauri, ftpDownloadSimConfig, ftpUploadSimConfig, MODEL_COMMIT_NOTE_LIMIT, simInstanceSnapshot, ftpGetSimulatorVersion, listenFirmwareProgress, getPlotJugglerRate, setPlotJugglerRate, readSimulatorNetwork, setSimulatorNetwork, SimulatorVersion, type FirmwareSelection, type SimulatorNetworkInterface } from '../utils/tauriApi';
 import { useLanguage } from '../i18n';
 import { useSimSocket } from '../sim/useSimSocket';
 import { fleetSlotIds, modelGeocentricToGpsLatitude } from '../utils/fleetModelGroups';
 import { cacheLocalText, tryStoreLocalText } from '../utils/browserCache';
+import { FleetHilOverrideFields, FleetInitialOverrideFields, useFleetInstanceOverrides, type FleetOverrideProps } from './FleetInstanceOverrides';
+import './MultiSimPanel.css';
 
-type Tab = '系统设置' | '运行与时间' | '数值积分' | '初始状态' | '环境模型' | 'MCAP日志' | '性能与安全' | '固件升级';
+const systemPages = { 系统设置: ['仿真机网口', 'Simulator Ethernet'], 全局默认: ['全局默认', 'Global Defaults'],
+  固件升级: ['固件与版本', 'Firmware & Versions'], 本机转发: ['PlotJuggler 转发', 'PlotJuggler Forwarding'] } as const;
+const overridePages = { 初始覆盖: ['初始位置与姿态', 'Initial Position & Attitude'],
+  HIL覆盖: ['HIL 输入与输出', 'HIL Input & Output'] } as const;
+const modelPages = { 初始状态: ['模型初始状态', 'Model Initial State'], 运行与时间: ['运行与时间', 'Runtime & Time'],
+  数值积分: ['数值积分', 'Integration'], 环境模型: ['环境模型', 'Environment'],
+  MCAP日志: ['MCAP 日志', 'MCAP Logging'], 性能与安全: ['性能与安全', 'Performance & Safety'] } as const;
+type SystemPage = keyof typeof systemPages;
+type InstancePage = keyof typeof overridePages | keyof typeof modelPages;
 type VariableCategory = 'attitude' | 'position' | 'inertia' | 'controls' | 'propulsion' | 'environment' | 'simulation' | 'other';
-const tabs: Tab[] = ['系统设置', '运行与时间', '数值积分', '初始状态', '环境模型', 'MCAP日志', '性能与安全', '固件升级'];
 const categoryOrder: VariableCategory[] = ['attitude', 'position', 'inertia', 'controls', 'propulsion', 'environment', 'simulation', 'other'];
 const variableCategory = (path: string): VariableCategory => {
   const value = path.replace(/^\/+/, '').toLowerCase();
@@ -28,11 +37,20 @@ const variableCategory = (path: string): VariableCategory => {
   return 'other';
 };
 const defaultPreflightRebootTimeout = 10;
+const defaultDisplayRate = 25;
+const globalPath = 'config/global.json';
+const networkPorts = ['eth0', 'eth1'] as const;
+const networkKeys = ['address', 'netmask', 'gateway'] as const;
+type NetworkKey = typeof networkKeys[number];
+type NetworkEdits = Partial<Pick<SimulatorNetworkInterface, NetworkKey>>;
+
 const validPreflightTimeout = (seconds: unknown): seconds is number =>
   typeof seconds === 'number' && Number.isInteger(seconds) && seconds >= 0 && seconds <= 0xffffffff;
+const validDisplayRate = (rate: unknown): rate is number =>
+  typeof rate === 'number' && Number.isInteger(rate) && rate >= 1 && rate <= 100;
 const defaults = {
   version: 1,
-  runtime: { dt: 0.002, iterationsPerCycle: 1, catchupIterations: 4, realtimeFactor: 1, displayRateHz: 25, endBehavior: 'stop' },
+  runtime: { dt: 0.002, iterationsPerCycle: 1, catchupIterations: 4, realtimeFactor: 1, endBehavior: 'stop' },
   integrators: { rotationalRate: 1, translationalRate: 3, rotationalPosition: 1, translationalPosition: 4 },
   initial: { latitudeDeg: 0, longitudeDeg: 0, altitudeM: 0, rollDeg: 0, pitchDeg: 0, yawDeg: 0, airspeedMps: 0, trim: false },
   environment: { pressureSlPsf: 2116.22, temperatureBiasR: 0, relativeHumidityPct: 0, windNorthFps: 0, windEastFps: 0, windDownFps: 0, turbulenceType: 0, turbulenceWindspeed20ftFps: 0, turbulenceSeverity: 0 },
@@ -54,18 +72,24 @@ const merge = (source: any) => ({
   diagnostics: { ...defaults.diagnostics, ...source?.diagnostics },
 });
 
-type DefaultPosition = { latitudeDeg: number; longitudeDeg: number; altitudeM: number; terrainAltitudeM: number };
-const defaultPosition = (source: any): DefaultPosition => {
+type SimulatorDefaults = {
+  latitudeDeg: number; longitudeDeg: number; altitudeM: number; terrainAltitudeM: number;
+  displayRateHz: number; preflightRebootTimeoutSec: number;
+};
+const readSimulatorDefaults = (source: any): SimulatorDefaults => {
   const initial = source?.initial || {};
   const altitudeM = Number(initial.altitudeM ?? 0);
   const latitude = Number(initial.latitudeDeg ?? 0);
   return { latitudeDeg: initial.latitudeKind === 'geodetic' ? latitude : modelGeocentricToGpsLatitude(latitude, altitudeM),
     longitudeDeg: Number(initial.longitudeDeg ?? 0), altitudeM,
-    terrainAltitudeM: Number(initial.terrainAltitudeM ?? 0) };
+    terrainAltitudeM: Number(initial.terrainAltitudeM ?? 0),
+    displayRateHz: validDisplayRate(source?.runtime?.displayRateHz) ? source.runtime.displayRateHz : defaultDisplayRate,
+    preflightRebootTimeoutSec: validPreflightTimeout(source?.safety?.preflightRebootTimeoutSec)
+      ? source.safety.preflightRebootTimeoutSec : defaultPreflightRebootTimeout };
 };
 
-function NumberField({ label, value, onChange, unit, step = 1, min, max, commit = false }: any) {
-  return <label className="sim-config-field"><span>{label}</span><div>{commit ? <FloatInput value={value} onValueChange={onChange} /> : <input type="number" value={value} step={step} min={min} max={max} onChange={e => onChange(Number(e.target.value))} />}{unit && <em>{unit}</em>}</div></label>;
+function NumberField({ label, value, onChange, unit, step = 1, min, max, disabled, commit = false }: any) {
+  return <label className="sim-config-field"><span>{label}</span><div>{commit ? <FloatInput value={value} onValueChange={onChange} /> : <input type="number" value={value} step={step} min={min} max={max} disabled={disabled} onChange={e => onChange(Number(e.target.value))} />}{unit && <em>{unit}</em>}</div></label>;
 }
 function SimulationRateField({ dt, label, onChange }: { dt: number; label: string; onChange: (dt: number) => void }) {
   const rate = Number.isFinite(dt) && dt > 0 ? Math.round(1 / dt) : 0;
@@ -99,7 +123,11 @@ const formatBuildTime = (value: string | undefined, isZh: boolean) => {
   return zone ? `${localTime} ${zone}` : localTime;
 };
 
-export default function SimulationConfigDialog({ model, instanceId, slots, onSelectInstance, onClose }: { model: string; instanceId: string; slots: Record<string, string>; onSelectInstance: (id: string) => void | Promise<void>; onClose: () => void }) {
+export default function SimulationConfigDialog({ model, instanceId, slots, initialInstancePage, onSelectInstance, onClose, ...fleet }: FleetOverrideProps & {
+  model: string; instanceId: string; slots: Record<string, string>;
+  initialInstancePage?: InstancePage;
+  onSelectInstance: (id: string) => void | Promise<void>; onClose: () => void;
+}) {
   const { isZh } = useLanguage();
   const { telemetry, connected } = useSimSocket();
   const windTuning = useRuntimeTuningStore();
@@ -107,29 +135,48 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
   const safeModel = (model || 'default').replace(/[^a-zA-Z0-9_.-]/g, '_');
   const variableCacheKey = `jsbsim-mcap-variables:${safeModel}`;
   const path = `config/models/${safeModel}.json`;
-  const [tab, setTab] = useState<Tab>('系统设置');
+  const [scope, setScope] = useState<'system' | 'instance'>(model ? 'instance' : 'system');
+  const [systemPage, setSystemPage] = useState<SystemPage>('系统设置');
+  const [instancePage, setInstancePage] = useState<InstancePage>(initialInstancePage ?? '初始覆盖');
+  const tab = scope === 'system' ? systemPage : instancePage;
+  const initialPage = tab === '初始覆盖';
+  const hilPage = tab === 'HIL覆盖';
+  const overridePage = initialPage || hilPage;
+  const modelPage = scope === 'instance' && !overridePage;
+  const scopeId = useId();
+  const overrides = useFleetInstanceOverrides({ ...fleet, model, instanceId,
+    loadInitial: initialPage, loadHil: hilPage });
   const [networkInterfaces, setNetworkInterfaces] = useState<SimulatorNetworkInterface[]>([]);
-  const [networkInput, setNetworkInput] = useState<SimulatorNetworkInterface>({ name: 'eth0', address: '', netmask: '', gateway: '' });
-  const [networkBusy, setNetworkBusy] = useState(false);
-  const [networkSaving, setNetworkSaving] = useState(false);
+  const [networkEdits, setNetworkEdits] = useState<Record<string, NetworkEdits>>({});
+  const [networkOperation, setNetworkOperation] = useState<'reading' | 'saving' | null>('reading');
   const [networkStatus, setNetworkStatus] = useState('');
-  const networkBaseline = networkInterfaces.find(item => item.name === networkInput.name);
-  const networkCanSave = !networkBusy && !!networkBaseline &&
-    !!networkInput.address.trim() && !!networkInput.netmask.trim() && !!networkInput.gateway.trim() &&
-    (['address', 'netmask', 'gateway'] as const).some(key => networkInput[key] !== networkBaseline[key]);
+  const networkReadInFlight = useRef(false);
+  const networkLabels = { address: tr('IP 地址', 'IP address'), netmask: tr('子网掩码', 'Subnet mask'), gateway: tr('网关', 'Gateway') };
+  const networkRows = networkPorts.map(name => {
+    const actual = networkInterfaces.find(item => item.name === name);
+    const draft = actual && { ...actual, ...networkEdits[name] };
+    const dirty = !!actual && !!draft && networkKeys.some(key => draft[key].trim() !== actual[key]);
+    return { name, actual, draft, dirty };
+  });
+  const networkChanges = networkRows.flatMap(({ draft, dirty }) => dirty && draft ? [draft] : []);
+  const networkCanSave = !networkOperation && networkChanges.length > 0 &&
+    networkChanges.every(draft => networkKeys.every(key => draft[key].trim()));
   const [config, setConfig] = useState<any>(defaults);
   const [baseline, setBaseline] = useState('');
-  const [globalPreflightTimeout, setGlobalPreflightTimeout] = useState(defaultPreflightRebootTimeout);
-  // Keep an inherited value absent from the model JSON until the user edits it.
-  const preflightTimeout = config.safety.preflightRebootTimeoutSec ?? globalPreflightTimeout;
+  const [loadedModelPath, setLoadedModelPath] = useState('');
+  const [switchingInstance, setSwitchingInstance] = useState(false);
   const [status, setStatus] = useState(tr('正在读取仿真机配置…', 'Reading simulator configuration…'));
   const [saving, setSaving] = useState(false);
   const [commitNote, setCommitNote] = useState('');
-  const [simulatorPosition, setSimulatorPosition] = useState<DefaultPosition | null>(null);
-  const [simulatorPositionBaseline, setSimulatorPositionBaseline] = useState('');
-  const [simulatorPositionMessage, setSimulatorPositionMessage] = useState('');
-  const [simulatorPositionSaving, setSimulatorPositionSaving] = useState(false);
-  const [simulatorPositionRevision, setSimulatorPositionRevision] = useState(0);
+  const [globalDefaults, setGlobalDefaults] = useState<SimulatorDefaults | null>(null);
+  const [savedGlobalDefaults, setSavedGlobalDefaults] = useState<SimulatorDefaults | null>(null);
+  const globalEdited = JSON.stringify(globalDefaults) !== JSON.stringify(savedGlobalDefaults);
+  const preflightTimeout = config.safety.preflightRebootTimeoutSec ?? savedGlobalDefaults?.preflightRebootTimeoutSec ?? defaultPreflightRebootTimeout;
+  const displayRate = config.runtime.displayRateHz ?? savedGlobalDefaults?.displayRateHz ?? defaultDisplayRate;
+  const [globalDefaultsMessage, setGlobalDefaultsMessage] = useState('');
+  const [globalDefaultsSaving, setGlobalDefaultsSaving] = useState(false);
+  const [globalDefaultsReading, setGlobalDefaultsReading] = useState(true);
+  const [globalDefaultsRevision, setGlobalDefaultsRevision] = useState(0);
   const [plotRateInput, setPlotRateInput] = useState(() => String(getPlotJugglerRate()));
   const [plotRateApplied, setPlotRateApplied] = useState(() => getPlotJugglerRate());
   const [plotRateSaving, setPlotRateSaving] = useState(false);
@@ -157,6 +204,11 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
     try { const saved = JSON.parse(localStorage.getItem(variableCacheKey) || '[]'); return Array.isArray(saved) ? saved.filter(value => typeof value === 'string') : []; } catch { return []; }
   });
   const serialized = useMemo(() => JSON.stringify(config, null, 2), [config]);
+  const modelReady = !!model && loadedModelPath === path && !switchingInstance;
+  const modelEdited = modelReady && serialized !== (baseline || JSON.stringify(defaults, null, 2));
+  const overrideEdited = initialPage ? overrides.initialEdited : overrides.hilEdited;
+  const operationInProgress = saving || firmwareUpdating || globalDefaultsSaving || plotRateSaving ||
+    networkOperation === 'saving' || switchingInstance;
   const set = (group: string, key: string, value: any) => {
     const fixed = group === 'environment' && ['windNorthFps', 'windEastFps', 'windDownFps'].includes(key) && config.environment.windProfile
       ? { ...config.environment.windProfile, active: 0 as const } : null;
@@ -286,55 +338,77 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
       const project = useFlowStore.getState();
       return projectModelNames(project).includes(model) ? project.nodes.find(node => node.data.componentType === 'environment')?.data.params.wind_profile : undefined;
     };
+    setLoadedModelPath('');
+    setCommitNote('');
+    setVariableFilter('');
+    setStatus(tr('正在读取仿真机配置…', 'Reading simulator configuration…'));
+    if (!model) return;
     ftpDownloadSimConfig(path).then(result => {
       if (!active) return;
       const loaded = merge(JSON.parse(result.content));
       setBaseline(JSON.stringify(loaded, null, 2));
       const profile = draft();
       setConfig(profile ? { ...loaded, environment: { ...loaded.environment, windProfile: profile } } : loaded);
+      setLoadedModelPath(path);
       setStatus(tr('已从仿真机读取', 'Loaded from simulator'));
     }).catch(() => {
       if (!active) return;
       const profile = draft();
       setConfig(profile ? { ...defaults, environment: { ...defaults.environment, windProfile: profile } } : defaults);
-      setBaseline(''); setStatus(tr('未找到模型配置，当前使用默认值', 'No model configuration found; using defaults'));
+      setBaseline(''); setLoadedModelPath(path);
+      setStatus(tr('未找到模型配置，当前使用默认值', 'No model configuration found; using defaults'));
     });
     return () => { active = false; };
-  }, [path]);
+  }, [path, model]);
 
   useEffect(() => {
     let active = true;
-    setSimulatorPositionMessage(tr('正在读取仿真机默认位置…', 'Reading simulator default position…'));
-    ftpDownloadSimConfig('config/global.json').then(result => {
+    setGlobalDefaultsReading(true);
+    setGlobalDefaultsMessage(tr('正在读取全局默认…', 'Reading global defaults…'));
+    ftpDownloadSimConfig(globalPath).then(result => {
       if (!active) return;
-      const globalConfig = JSON.parse(result.content);
-      const timeout = globalConfig.safety?.preflightRebootTimeoutSec;
-      setGlobalPreflightTimeout(validPreflightTimeout(timeout) ? timeout : defaultPreflightRebootTimeout);
-      const position = defaultPosition(globalConfig);
-      setSimulatorPosition(position); setSimulatorPositionBaseline(JSON.stringify(position));
-      setSimulatorPositionMessage('');
-    }).catch(error => { if (active) setSimulatorPositionMessage(`${tr('读取失败', 'Read failed')}: ${error}`); });
+      const loaded = readSimulatorDefaults(JSON.parse(result.content));
+      setGlobalDefaults(loaded); setSavedGlobalDefaults(loaded);
+      setGlobalDefaultsMessage('');
+    }).catch(error => {
+      if (active) setGlobalDefaultsMessage(`${tr('读取失败', 'Read failed')}: ${error}`);
+    }).finally(() => { if (active) setGlobalDefaultsReading(false); });
     return () => { active = false; };
-  }, [simulatorPositionRevision]);
+  }, [globalDefaultsRevision]);
 
-  const saveSimulatorPosition = async () => {
-    if (!simulatorPosition || simulatorPositionSaving) return;
-    if (Object.values(simulatorPosition).some(value => !Number.isFinite(value)) ||
-        Math.abs(simulatorPosition.latitudeDeg) > 90 || Math.abs(simulatorPosition.longitudeDeg) > 180) {
-      setSimulatorPositionMessage(tr('请输入有效的经纬度和海拔。', 'Enter valid coordinates and altitudes.')); return;
+  const saveGlobalDefaults = async () => {
+    if (!globalDefaults || !savedGlobalDefaults || !globalEdited || globalDefaultsSaving || globalDefaultsReading) return;
+    const { displayRateHz, preflightRebootTimeoutSec, ...position } = globalDefaults;
+    const { displayRateHz: previousRate, preflightRebootTimeoutSec: previousTimeout, ...previousPosition } = savedGlobalDefaults;
+    const positionChanged = JSON.stringify(position) !== JSON.stringify(previousPosition);
+    if (Object.values(position).some(value => !Number.isFinite(value)) ||
+        Math.abs(position.latitudeDeg) > 90 || Math.abs(position.longitudeDeg) > 180) {
+      setGlobalDefaultsMessage(tr('请输入有效的经纬度和海拔。', 'Enter valid coordinates and altitudes.')); return;
     }
-    setSimulatorPositionSaving(true);
+    if (!validDisplayRate(displayRateHz) || !validPreflightTimeout(preflightRebootTimeoutSec)) {
+      setGlobalDefaultsMessage(tr('显示频率须为 1～100 Hz，预检重启超时须为有效的非负整数秒。', 'Display rate must be 1–100 Hz and preflight timeout must be valid whole nonnegative seconds.'));
+      return;
+    }
+    setGlobalDefaultsSaving(true);
     try {
-      const current = JSON.parse((await ftpDownloadSimConfig('config/global.json')).content);
-      const next = { ...current, version: current.version ?? 1,
-        initial: { ...current.initial, ...simulatorPosition, positionConfigured: true, latitudeKind: 'geodetic' } };
-      await ftpUploadSimConfig('config/global.json', JSON.stringify(next, null, 2));
-      const readback = defaultPosition(JSON.parse((await ftpDownloadSimConfig('config/global.json')).content));
-      if (JSON.stringify(readback) !== JSON.stringify(simulatorPosition)) throw Error(tr('保存回读不一致', 'Saved position does not match readback'));
-      setSimulatorPositionBaseline(JSON.stringify(simulatorPosition));
-      setSimulatorPositionMessage(tr('已保存到仿真机；下次启动模型生效。', 'Saved to simulator; applies on the next model start.'));
-    } catch (error) { setSimulatorPositionMessage(`${tr('保存失败，修改已保留', 'Save failed; edits retained')}: ${error}`); }
-    finally { setSimulatorPositionSaving(false); }
+      const current = JSON.parse((await ftpDownloadSimConfig(globalPath)).content);
+      const next = { ...current, version: current.version ?? 1 };
+      if (positionChanged) next.initial = { ...current.initial, ...position, positionConfigured: true, latitudeKind: 'geodetic' };
+      if (displayRateHz !== previousRate) next.runtime = { ...current.runtime, displayRateHz };
+      if (preflightRebootTimeoutSec !== previousTimeout) next.safety = { ...current.safety, preflightRebootTimeoutSec };
+      await ftpUploadSimConfig(globalPath, JSON.stringify(next, null, 2));
+      const readback = readSimulatorDefaults(JSON.parse((await ftpDownloadSimConfig(globalPath)).content));
+      const { displayRateHz: verifiedRate, preflightRebootTimeoutSec: verifiedTimeout, ...verifiedPosition } = readback;
+      if (positionChanged && JSON.stringify(verifiedPosition) !== JSON.stringify(position) ||
+          displayRateHz !== previousRate && verifiedRate !== displayRateHz ||
+          preflightRebootTimeoutSec !== previousTimeout && verifiedTimeout !== preflightRebootTimeoutSec) {
+        throw Error(tr('保存回读不一致', 'Saved defaults do not match readback'));
+      }
+      setGlobalDefaults(readback);
+      setSavedGlobalDefaults(readback);
+      setGlobalDefaultsMessage(tr('已保存全局默认并回读校验。下次加载模型时生效。', 'Global defaults saved and verified. Applies on the next model load.'));
+    } catch (error) { setGlobalDefaultsMessage(`${tr('保存失败，修改已保留', 'Save failed; edits retained')}: ${error}`); }
+    finally { setGlobalDefaultsSaving(false); }
   };
 
   const refreshSimulatorVersion = async () => {
@@ -489,46 +563,73 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
   useEffect(() => { void refreshSimulatorVersion(); }, []);
 
   const refreshNetwork = async () => {
-    setNetworkBusy(true);
+    if (networkReadInFlight.current) return;
+    networkReadInFlight.current = true;
+    setNetworkOperation('reading');
     setNetworkStatus(tr('正在从仿真机回读网口…', 'Reading simulator interfaces…'));
     try {
       const interfaces = await readSimulatorNetwork();
+      if (!Array.isArray(interfaces)) {
+        throw new Error(tr('仿真机未返回网口列表。', 'The simulator did not return its interface list.'));
+      }
       setNetworkInterfaces(interfaces);
-      setNetworkInput(current => interfaces.find(item => item.name === current.name) || interfaces[0]);
+      setNetworkEdits(current => {
+        const next = { ...current };
+        for (const actual of interfaces) {
+          const edits = { ...current[actual.name] };
+          for (const key of networkKeys) {
+            if (edits[key]?.trim() === actual[key]) delete edits[key];
+          }
+          next[actual.name] = edits;
+        }
+        return next;
+      });
       setNetworkStatus(tr('已从仿真机回读当前配置', 'Current configuration read from simulator'));
     } catch (error: any) {
       setNetworkStatus(`${tr('回读失败', 'Readback failed')}: ${error?.message || error}`);
-    } finally { setNetworkBusy(false); }
+    } finally {
+      networkReadInFlight.current = false;
+      setNetworkOperation(null);
+    }
   };
 
-  useEffect(() => { void refreshNetwork(); }, []);
+  useEffect(() => {
+    if (tab === '系统设置' && !networkStatus) void refreshNetwork();
+  }, [tab, networkStatus]);
 
   const applyNetwork = async () => {
-    if (!networkCanSave || !window.confirm(tr(
-      `将 ${networkInput.name} 改为 ${networkInput.address}？修改 IP 后将重新连接并回读核对。`,
-      `Change ${networkInput.name} to ${networkInput.address}? The editor will reconnect and verify the configuration.`
+    if (!networkCanSave) return;
+    const addresses = networkChanges.map(draft => `${draft.name} · ${draft.address.trim()}`).join('\n');
+    if (!window.confirm(tr(
+      `保存以下网口配置？修改 IP 后将重新连接并回读核对。\n\n${addresses}`,
+      `Save these interface settings? The editor will reconnect and verify any IP changes.\n\n${addresses}`
     ))) return;
-    setNetworkBusy(true);
-    setNetworkSaving(true);
-    setNetworkStatus(tr('正在选择可用连接、保存并回读…', 'Selecting an available connection, saving and verifying…'));
+    setNetworkOperation('saving');
+    const saved: string[] = [];
+    let pendingPort = '';
     try {
-      const actual = await setSimulatorNetwork(networkInput);
-      setNetworkInterfaces(current => [...current.filter(item => item.name !== actual.name), actual].sort((a, b) => a.name.localeCompare(b.name)));
-      setNetworkInput(actual);
-      const via = actual.transport === 'usb' ? 'USB' : tr('网口', 'Ethernet');
-      setNetworkStatus(tr(`已通过 ${via} 保存并核对 IP、掩码和网关（当前运行有效）`, `Saved over ${via}; IP, mask and gateway verified for this runtime`));
+      for (const draft of networkChanges) {
+        pendingPort = draft.name;
+        setNetworkStatus(tr(`正在保存并回读 ${draft.name}…`, `Saving and verifying ${draft.name}…`));
+        const actual = await setSimulatorNetwork(draft);
+        setNetworkInterfaces(current => current.map(item => item.name === actual.name ? actual : item));
+        setNetworkEdits(current => ({ ...current, [actual.name]: {} }));
+        const via = actual.transport === 'usb' ? 'USB' : tr('网口', 'Ethernet');
+        saved.push(tr(`已通过 ${via} 保存并核对 ${actual.name}`, `Saved over ${via} and verified ${actual.name}`));
+      }
+      setNetworkStatus(saved.join(' · '));
     } catch (error: any) {
-      setNetworkStatus(`${tr('保存失败，修改已保留', 'Save failed; edits retained')}: ${error?.message || error}`);
-    } finally { setNetworkBusy(false); setNetworkSaving(false); }
+      setNetworkStatus([...saved, `${pendingPort} ${tr('保存失败，修改已保留', 'Save failed; edits retained')}: ${error?.message || error}`].join(' · '));
+    } finally { setNetworkOperation(null); }
   };
 
   const save = async () => {
-    if (saving) return;
+    if (!modelEdited || saving) return;
     if (config.environment.windProfile) {
       const error = windProfileError(config.environment.windProfile, isZh);
       if (error) { setStatus(error); return; }
     }
-    if (!Number.isInteger(config.runtime.displayRateHz) || config.runtime.displayRateHz < 1 || config.runtime.displayRateHz > 100) {
+    if (!validDisplayRate(displayRate)) {
       setStatus(tr('显示频率请输入 1～100 Hz 的整数。', 'Display rate must be an integer from 1 to 100 Hz.'));
       return;
     }
@@ -544,8 +645,8 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
     }
     const changedGroups = Object.keys(defaults).filter(key => key !== 'version' && JSON.stringify((config as any)[key]) !== JSON.stringify((baseline ? JSON.parse(baseline) : defaults as any)[key]));
     if (!window.confirm(isZh
-      ? `保存到仿真机：\n/mnt/sdcard/jsbsim/${path}\n\n变更分组：${changedGroups.join('、') || '无'}\n环境参数可实时应用；其他配置将在下次重新加载模型时生效。`
-      : `Save to simulator:\n/mnt/sdcard/jsbsim/${path}\n\nChanged groups: ${changedGroups.join(', ') || 'None'}\nEnvironment parameters support live updates; other configuration takes effect after model reload.`)) return;
+      ? `保存 ${safeModel} 的共享模型配置？\n/mnt/sdcard/jsbsim/${path}\n\n变更分组：${changedGroups.join('、') || '无'}\n同模型实例下次加载时使用这份配置。环境参数也可实时应用。`
+      : `Save the shared configuration for ${safeModel}?\n/mnt/sdcard/jsbsim/${path}\n\nChanged groups: ${changedGroups.join(', ') || 'None'}\nInstances of this model use these settings on the next load. Environment settings also support live updates.`)) return;
     setSaving(true);
     setStatus(tr('正在写入仿真机SD卡并回读校验…', 'Writing to simulator SD card and verifying…'));
     try {
@@ -563,6 +664,7 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
   };
 
   const applyPlotRate = async () => {
+    if (plotRateSaving) return;
     const rate = Number(plotRateInput);
     if (plotRateInput.trim() === '' || !Number.isInteger(rate) || rate < 0 || rate > 200) {
       setPlotRateStatus(tr('请输入 0～200 的整数。', 'Enter an integer from 0 to 200.'));
@@ -582,47 +684,141 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
     }
   };
 
-  const switchInstance = (id: string) => {
-    if (id === instanceId || !slots[id] || saving || firmwareUpdating) return;
-    const original = baseline || JSON.stringify(defaults, null, 2);
-    if (serialized !== original && !window.confirm(tr('当前实例的配置尚未保存，切换后将丢失修改。继续吗？', 'Unsaved configuration changes will be lost when switching instances. Continue?'))) return;
-    void onSelectInstance(id);
+  const closeConfig = () => {
+    if (operationInProgress) return;
+    const dirty = modelEdited || overrides.initialEdited || overrides.hilEdited || globalEdited ||
+      networkChanges.length > 0 || plotRateInput !== String(plotRateApplied);
+    if (!dirty || window.confirm(tr('仿真配置有未保存的修改。放弃修改并关闭？', 'Discard unsaved simulation settings and close?'))) onClose();
   };
 
-  return <div className="sim-config-overlay" onMouseDown={e => { if (e.target === e.currentTarget && !firmwareUpdating) onClose(); }}>
-    <div className="sim-config-dialog">
-      <header><div><b>⚙ {tr('仿真配置', 'Simulation Configuration')}</b><label className="sim-config-instance-picker"><span>{tr('实例', 'Instance')}</span><select aria-label={tr('切换配置实例', 'Switch configuration instance')} value={instanceId} disabled={saving || firmwareUpdating} onChange={event => switchInstance(event.target.value)}>{fleetSlotIds(slots).map(id => <option key={id} value={id} disabled={!slots[id]}>{id} · {slots[id] || tr('未绑定', 'Unassigned')}</option>)}</select></label><span>{tr('模型', 'Model')}: {safeModel}</span></div><button disabled={firmwareUpdating} onClick={onClose}>×</button></header>
-      <div className="simulator-version-card">
-        <div><strong>{tr('仿真机版本', 'Simulator Version')}</strong><small>{versionStatus}</small></div>
-        {simulatorVersion ? <div className="simulator-version-values"><b>{simulatorVersion.product || 'JSBSim Realtime'} {simulatorVersion.version || '—'}</b><span>{simulatorVersion.firmware || '—'} · JSBSim {simulatorVersion.jsbsim || '—'} · {tr('航空库', 'Aviation library')} {simulatorVersion.aviation_library || '—'}</span><span title={simulatorVersion.build_time}>{tr('编译时间', 'Built')} {formatBuildTime(simulatorVersion.build_time, isZh)} · Git {simulatorVersion.git_short_hash || '—'}</span></div> : <span className="simulator-version-unavailable">—</span>}
-        <button type="button" disabled={firmwareUpdating} onClick={() => setTab('固件升级')}>{tr('升级固件', 'Upgrade Firmware')}</button>
-        <button type="button" disabled={firmwareUpdating} onClick={() => setShowVersionManager(true)}>{tr('版本管理', 'Version Manager')}</button>
-        <button type="button" disabled={firmwareUpdating} onClick={() => void refreshSimulatorVersion()}>{tr('刷新', 'Refresh')}</button>
+  const switchInstance = async (id: string) => {
+    if (id === instanceId || !slots[id] || operationInProgress) return;
+    const dirty = overrides.initialEdited || overrides.hilEdited || modelEdited && slots[id] !== model;
+    if (dirty && !window.confirm(tr('切换实例会放弃当前未保存的修改。继续吗？', 'Switch instances and discard unsaved changes for the current selection?'))) return;
+    setSwitchingInstance(true);
+    try { await onSelectInstance(id); }
+    finally { setSwitchingInstance(false); }
+  };
+
+  const renderNavigation = <Page extends string>(
+    pages: Partial<Record<Page, readonly [string, string]>>, select: (page: Page) => void,
+  ) => (Object.keys(pages) as Page[]).map(page => <button type="button" key={page}
+    disabled={operationInProgress} className={tab === page ? 'active' : ''}
+    aria-current={tab === page ? 'page' : undefined}
+    onClick={() => select(page)}>{tr(pages[page]![0], pages[page]![1])}</button>);
+
+  const scopeLabel = overridePage ? tr(`仅当前实例 · ${instanceId}`, `This instance only · ${instanceId}`) :
+    modelPage ? tr(`同模型共享 · ${safeModel}`, `Shared by model · ${safeModel}`) :
+    tab === '本机转发' ? tr('上位机本机', 'This computer') : tr('仿真机级', 'Simulator-wide');
+  const tabStatus = scope === 'instance' ? !model ? tr('请先选择已绑定模型的实例。', 'Select an instance with an assigned model.') :
+    overridePage ? (initialPage ? overrides.initialStatus : overrides.hilStatus) + ' · ' +
+      tr(`随实例 ${instanceId} 下次启动应用`, `Applies on next start of instance ${instanceId}`) : status :
+    tab === '系统设置' ? networkStatus : tab === '全局默认' ? globalDefaultsMessage || tr('模型下次加载时读取全局默认。', 'Global defaults apply on the next model load.') :
+    tab === '本机转发' ? plotRateStatus || tr('应用后在上位机立即生效。', 'Applies immediately on this computer.') : firmwareStatus;
+
+  return <div className="sim-config-overlay" onMouseDown={e => { if (e.target === e.currentTarget) closeConfig(); }}>
+    <div className="sim-config-dialog" role="dialog" aria-modal="true" aria-label={tr('仿真配置', 'Simulation Configuration')}>
+      <header><div className="sim-config-heading"><span className="sim-config-title-icon" aria-hidden="true">⚙</span>
+        <div><span>JSBSim Realtime</span><b>{tr('仿真配置', 'Simulation Configuration')}</b></div>
+      </div><button type="button" aria-label={tr('关闭', 'Close')} disabled={operationInProgress} onClick={closeConfig}>×</button></header>
+      <div className="sim-config-scope-tabs" role="tablist" aria-label={tr('参数范围', 'Parameter scope')}>
+        {(['system', 'instance'] as const).map(item => <button key={item} type="button" role="tab"
+          id={`${scopeId}-${item}`} aria-selected={scope === item} aria-controls={`${scopeId}-panel`}
+          tabIndex={scope === item ? 0 : -1} disabled={operationInProgress}
+          onClick={() => setScope(item)}
+          onKeyDown={event => {
+            if (operationInProgress || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            const target = event.key === 'Home' ? 'system' : event.key === 'End' ? 'instance' :
+              item === 'system' ? 'instance' : 'system';
+            setScope(target);
+            document.getElementById(`${scopeId}-${target}`)?.focus();
+          }}>{item === 'system' ? tr('系统参数', 'System Parameters') : tr('实例参数', 'Instance Parameters')}</button>)}
       </div>
-      <div className="sim-config-path">{tr('SD卡路径', 'SD card path')}: /mnt/sdcard/jsbsim/{path}</div>
-      <div className="sim-config-layout">
-        <nav>{tabs.map(item => <button key={item} disabled={firmwareUpdating} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{({系统设置:'System Settings',运行与时间:'Runtime & Time',数值积分:'Integration',初始状态:'Initial State',环境模型:'Environment',MCAP日志:'MCAP Logging',性能与安全:'Performance & Safety',固件升级:'Firmware Upgrade'} as any)[item] && !isZh ? ({系统设置:'System Settings',运行与时间:'Runtime & Time',数值积分:'Integration',初始状态:'Initial State',环境模型:'Environment',MCAP日志:'MCAP Logging',性能与安全:'Performance & Safety',固件升级:'Firmware Upgrade'} as any)[item] : item}</button>)}</nav>
+      <div className="sim-config-layout" role="tabpanel" id={`${scopeId}-panel`} aria-labelledby={`${scopeId}-${scope}`}>
+        <nav aria-label={tr('参数分类', 'Parameter categories')}>{scope === 'system' ? <>
+          <span>{tr('仿真机', 'Simulator')}</span>
+          {renderNavigation<SystemPage>({ 系统设置: systemPages.系统设置, 全局默认: systemPages.全局默认, 固件升级: systemPages.固件升级 }, setSystemPage)}
+          <span>{tr('上位机本机', 'This computer')}</span>
+          {renderNavigation<SystemPage>({ 本机转发: systemPages.本机转发 }, setSystemPage)}
+        </> : <>
+          <span>{tr('单实例覆盖', 'Instance overrides')}</span>
+          {renderNavigation<InstancePage>(overridePages, setInstancePage)}
+          <span>{tr('模型基础配置', 'Model configuration')}</span>
+          {renderNavigation<InstancePage>(modelPages, setInstancePage)}
+        </>}</nav>
         <main>
-          {tab === '系统设置' && <section className="sim-config-network"><h3>{tr('系统设置', 'System Settings')}</h3><p>{tr('仿真机网口 IPv4 配置与实时回读。', 'Simulator Ethernet IPv4 configuration and live readback.')}</p>
-            <div className="sim-config-network-head"><b>{tr('仿真机 IP', 'Simulator IP')}</b><button type="button" disabled={networkBusy} onClick={() => void refreshNetwork()}>{tr('回读', 'Read Back')}</button></div>
-            <div className="sim-config-grid">
-              <label className="sim-config-field"><span>{tr('网口', 'Interface')}</span><select value={networkInput.name} onChange={event => { const selected = networkInterfaces.find(item => item.name === event.target.value); if (selected) setNetworkInput(selected); }} disabled={networkBusy}>{networkInterfaces.length ? networkInterfaces.map(item => <option key={item.name} value={item.name}>{item.name}</option>) : <option value="eth0">eth0</option>}</select></label>
-              {([['address', tr('IP 地址', 'IP address')], ['netmask', tr('子网掩码', 'Subnet mask')], ['gateway', tr('网关', 'Gateway')]] as const).map(([key, label]) => <label className="sim-config-field" key={key}><span>{label}</span><input type="text" inputMode="decimal" value={networkInput[key]} onChange={event => setNetworkInput(current => ({ ...current, [key]: event.target.value }))} disabled={networkBusy} placeholder="192.168.101.81" /></label>)}
-            </div>
-            <div className="sim-config-network-actions"><span role="status">{networkStatus}</span></div>
-            <p>{tr('修改后点击底部“保存并应用”。自动模式优先使用可用的 USB，未连接 USB 时使用网口；通过网口修改 IP 时，电脑需要能够访问新地址。修改仅对当前运行生效，重启后恢复固件默认配置。', 'After editing, click Save & Apply below. Auto mode uses USB when available, otherwise Ethernet. When changing the IP over Ethernet, the new address must be reachable from this computer. Changes apply to this runtime; reboot restores firmware defaults.')}</p>
+          <div className="sim-config-context">
+            {scope === 'instance' && <label className="sim-config-instance-picker"><span>{tr('当前实例', 'Current instance')}</span>
+              <select aria-label={tr('切换配置实例', 'Switch configuration instance')} value={instanceId}
+                disabled={operationInProgress} onChange={event => void switchInstance(event.target.value)}>
+                {fleetSlotIds(slots).map(id => <option key={id} value={id} disabled={!slots[id]}>{id} · {slots[id] || tr('未绑定', 'Unassigned')}</option>)}
+              </select>
+            </label>}
+            {(scope === 'system' || model) && <span className={modelPage ? 'sim-config-scope-label shared' : 'sim-config-scope-label'}>{scopeLabel}</span>}
+          </div>
+          {overridePage && model && <section className="sim-config-override">
+            <h3>{initialPage ? tr(...overridePages.初始覆盖) : tr(...overridePages.HIL覆盖)}</h3>
+            {initialPage ? <FleetInitialOverrideFields editor={overrides} /> : <FleetHilOverrideFields editor={overrides} />}
           </section>}
-          {tab === '运行与时间' && <section><h3>{tr('运行与时间','Runtime & Time')}</h3><div className="sim-config-grid">
+          {modelPage && model && <div className="sim-config-path">{tr('SD 卡路径', 'SD card path')} · /mnt/sdcard/jsbsim/{path}</div>}
+          {modelPage && model && !modelReady && <p>{tr('正在读取模型配置…', 'Reading model configuration…')}</p>}
+          {tab === '系统设置' && <section className="sim-config-network">
+            <div className="sim-config-network-head">
+              <h3>{tr('仿真机网口', 'Simulator Ethernet')}</h3>
+              <button type="button" disabled={!!networkOperation} onClick={() => void refreshNetwork()}>
+                {tr('全部回读', 'Read Back All')}
+              </button>
+            </div>
+            <div className="sim-config-network-columns" aria-hidden="true">
+              <span>{tr('网口', 'Port')}</span>
+              {networkKeys.map(key => <span key={key}>{networkLabels[key]}</span>)}
+              <span>{tr('链路速率', 'Link speed')}</span>
+            </div>
+            {networkRows.map(({ name, actual, draft, dirty }) => {
+              const speed = actual?.linkSpeedMbps;
+              let linkText = tr('未回读', 'Unavailable');
+              if (speed) linkText = `${speed} Mbps`;
+              else if (actual?.linkState === 'disabled') linkText = tr('已禁用', 'Disabled');
+              else if (actual?.linkState === 'disconnected') linkText = tr('未连接', 'Disconnected');
+              else if (actual) linkText = tr('速率未上报', 'Speed unavailable');
+              return <div key={name} className="sim-config-network-row" data-interface={name}
+                role="group" aria-label={name}>
+                <strong className="sim-config-network-port">
+                  {name}{dirty && <span title={tr('未保存', 'Unsaved')} aria-label={tr('未保存', 'Unsaved')}>*</span>}
+                </strong>
+                {networkKeys.map(key => <label className="sim-config-field" key={key}>
+                  <span>{networkLabels[key]}</span>
+                  <input type="text" inputMode="decimal" spellCheck={false}
+                    aria-label={`${name} ${networkLabels[key]}`} placeholder="—"
+                    value={draft?.[key] ?? ''} disabled={!actual || !!networkOperation}
+                    onChange={event => {
+                      const value = event.target.value;
+                      setNetworkEdits(current => {
+                        const edits = { ...current[name], [key]: value };
+                        if (value === actual?.[key]) delete edits[key];
+                        return { ...current, [name]: edits };
+                      });
+                    }} />
+                </label>)}
+                <span className="sim-config-network-speed" data-connected={!!speed}
+                  aria-label={`${tr('链路速率', 'Link speed')} · ${linkText}`}>{linkText}</span>
+              </div>;
+            })}
+            <p>{tr('网口配置在本次运行中生效。通过网口修改 IP 时，电脑须能访问新地址。', 'Settings apply until the simulator restarts. If you change an IP over Ethernet, the new address must be reachable.')}</p>
+          </section>}
+          {modelReady && tab === '运行与时间' && <section><h3>{tr('运行与时间','Runtime & Time')}</h3><div className="sim-config-grid">
             <NumberField label={tr('仿真步长','Time step')} value={config.runtime.dt} step={0.0001} min={0.00001} unit="s" onChange={(v:any)=>set('runtime','dt',v)} />
             <SimulationRateField label={tr('仿真频率','Simulation rate')} dt={config.runtime.dt} onChange={v=>set('runtime','dt',v)} />
-            <NumberField label={tr('连线/示波器显示频率','Wire / scope display rate')} value={config.runtime.displayRateHz} min={1} max={100} unit="Hz" onChange={(v:number)=>set('runtime','displayRateHz',v)} />
+            <NumberField label={tr('连线/示波器显示频率','Wire / scope display rate')} value={displayRate} min={1} max={100} unit="Hz" onChange={(v:number)=>set('runtime','displayRateHz',v)} />
             <NumberField label={tr('每周期迭代次数','Iterations per cycle')} value={config.runtime.iterationsPerCycle} min={1} onChange={(v:any)=>set('runtime','iterationsPerCycle',v)} />
             <NumberField label={tr('最大追赶迭代次数','Maximum catch-up iterations')} value={config.runtime.catchupIterations} min={1} onChange={(v:any)=>set('runtime','catchupIterations',v)} />
             <NumberField label={tr('实时倍率','Real-time factor')} value={config.runtime.realtimeFactor} step={0.1} min={0.1} unit="×" onChange={(v:any)=>set('runtime','realtimeFactor',v)} />
             <SelectField label={tr('脚本结束行为','End-of-script action')} value={config.runtime.endBehavior} onChange={(v:any)=>set('runtime','endBehavior',v)}><option value="stop">{tr('停止','Stop')}</option><option value="pause">{tr('暂停','Pause')}</option><option value="loop">{tr('循环','Loop')}</option></SelectField>
-          </div><p>{tr('显示频率为任务机运行时的遥测发送频率，范围 1～100 Hz，保存到任务机并重新加载模型后生效。多通道和属性轮询时，单个信号的实际频率可能更低。', 'Display rate controls simulator telemetry from 1 to 100 Hz. Save to the simulator and reload the model to apply. Individual signals may update more slowly when channels or property-tree slices are rotated.')}</p><div className="sim-config-plotjuggler">
+          </div><p>{tr('显示频率为任务机运行时的遥测发送频率，范围 1～100 Hz，保存到任务机并重新加载模型后生效。多通道和属性轮询时，单个信号的实际频率可能更低。', 'Display rate controls simulator telemetry from 1 to 100 Hz. Save to the simulator and reload the model to apply. Individual signals may update more slowly when channels or property-tree slices are rotated.')}</p></section>}
+          {tab === '本机转发' && <section><h3>{tr(...systemPages.本机转发)}</h3><div className="sim-config-plotjuggler">
             <label htmlFor="sim-config-plot-rate">{tr('PlotJuggler 发送频率', 'PlotJuggler send rate')}</label>
-            <div><input id="sim-config-plot-rate" type="number" min="0" max="200" step="1" value={plotRateInput}
+            <div><input id="sim-config-plot-rate" type="number" min="0" max="200" step="1" disabled={plotRateSaving} value={plotRateInput}
               onChange={event => { setPlotRateInput(event.target.value); setPlotRateStatus(''); }}
               onKeyDown={event => { if (event.key === 'Enter') void applyPlotRate(); }} />
               <span>Hz</span><button type="button" disabled={plotRateSaving} onClick={() => void applyPlotRate()}>{tr('应用', 'Apply')}</button>
@@ -631,27 +827,32 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
             <p>{tr('0 为逐包发送；1～200 Hz 为上位机转发上限。本机设置立即生效，无需保存到仿真机。', '0 sends every packet; 1–200 Hz caps forwarding from this computer. Applies immediately and does not require saving to the simulator.')}</p>
             {plotRateStatus && <small role="status">{plotRateStatus}</small>}
           </div></section>}
-          {tab === '数值积分' && <section><h3>{tr('数值积分','Numerical Integration')}</h3><p>{tr('修改后需重新加载模型。','Reload the model to apply changes.')}</p><div className="sim-config-grid">
+          {modelReady && tab === '数值积分' && <section><h3>{tr('数值积分','Numerical Integration')}</h3><p>{tr('修改后需重新加载模型。','Reload the model to apply changes.')}</p><div className="sim-config-grid">
             {([['rotationalRate',tr('旋转角速度','Rotational rate')],['translationalRate',tr('平移速度','Translational rate')],['rotationalPosition',tr('旋转姿态','Rotational position')],['translationalPosition',tr('平移位置','Translational position')]] as const).map(([key,label]) => <SelectField key={key} label={label} value={String(config.integrators[key])} onChange={(v:any)=>set('integrators',key,Number(v))}>{integratorOptions(isZh)}</SelectField>)}
           </div></section>}
-          {tab === '初始状态' && <><section aria-label={tr('仿真机默认位置', 'Simulator default position')}><h3>{tr('仿真机默认位置', 'Simulator default position')}</h3>
-            <p>{tr('所有模型共用的 GPS 位置。模型没有初始化位置时使用；模型自身的位置及实例覆盖优先。', 'Shared GPS position used when a model has no initial position. Model settings and instance overrides take precedence.')}</p>
-            {simulatorPosition && <div className="sim-config-grid">{([
+          {tab === '全局默认' && <section><h3>{tr(...systemPages.全局默认)}</h3>
+            <p>{tr('模型缺少对应字段时使用全局默认。启动位置也可由实例覆盖指定。', 'Global defaults fill missing model settings. Instance overrides can set the starting position.')}</p>
+            {globalDefaults && <div className="sim-config-grid">{([
               ['latitudeDeg', tr('默认纬度', 'Default latitude'), '°', 0.0000001],
               ['longitudeDeg', tr('默认经度', 'Default longitude'), '°', 0.0000001],
               ['altitudeM', tr('默认模型海拔', 'Default aircraft altitude'), 'm', 0.01],
               ['terrainAltitudeM', tr('默认地面海拔', 'Default terrain altitude'), 'm', 0.01],
-            ] as const).map(([key, label, unit, step]) => <NumberField key={key} label={label} value={simulatorPosition[key]} unit={unit} step={step}
-              onChange={(value: number) => { setSimulatorPosition(current => current && ({ ...current, [key]: value })); setSimulatorPositionMessage(''); }} />)}</div>}
-            <div className="sim-config-default-position-actions"><button type="button" disabled={simulatorPositionSaving || !simulatorPosition || JSON.stringify(simulatorPosition) === simulatorPositionBaseline} onClick={() => void saveSimulatorPosition()}>{tr('保存仿真机默认位置', 'Save simulator default position')}</button>
-              <button type="button" disabled={simulatorPositionSaving || !!simulatorPosition && JSON.stringify(simulatorPosition) !== simulatorPositionBaseline} onClick={() => setSimulatorPositionRevision(value => value + 1)}>{tr('重新读取', 'Reload')}</button>
-              {simulatorPositionMessage && <small role="status">{simulatorPositionMessage}</small>}</div>
-          </section><section className="sim-config-model-initial"><h3>{tr('模型初始状态','Model initial state')}</h3>
-            <p>{tr('模型模板中全零的位置表示未设置，将读取初始化文件；文件未设置的字段使用上面的仿真机默认值。', 'An all-zero template position is unset. The initialization file is used first; missing fields use the simulator defaults above.')}</p><div className="sim-config-grid">
+            ] as const).map(([key, label, unit, step]) => <NumberField key={key} label={label} value={globalDefaults[key]} unit={unit} step={step} disabled={globalDefaultsSaving || globalDefaultsReading}
+              onChange={(value: number) => { setGlobalDefaults(current => current && ({ ...current, [key]: value })); setGlobalDefaultsMessage(''); }} />)}
+              <NumberField label={tr('默认遥测显示频率', 'Default telemetry display rate')} value={globalDefaults.displayRateHz} disabled={globalDefaultsSaving || globalDefaultsReading} unit="Hz" min={1} max={100}
+                onChange={(value: number) => setGlobalDefaults(current => current && ({ ...current, displayRateHz: value }))} />
+              <NumberField label={tr('默认飞控预检重启超时', 'Default flight controller preflight reboot timeout')} value={globalDefaults.preflightRebootTimeoutSec} disabled={globalDefaultsSaving || globalDefaultsReading} unit="s" min={0}
+                onChange={(value: number) => setGlobalDefaults(current => current && ({ ...current, preflightRebootTimeoutSec: value }))} />
+            </div>}
+            <div className="sim-config-default-position-actions"><button type="button"
+              disabled={globalDefaultsSaving || globalDefaultsReading || globalEdited} onClick={() => setGlobalDefaultsRevision(value => value + 1)}>{tr('重新读取', 'Reload')}</button></div>
+          </section>}
+          {modelReady && tab === '初始状态' && <section><h3>{tr(...modelPages.初始状态)}</h3>
+            <p>{tr('模型模板中全零的位置表示未设置，将读取初始化文件；文件未设置的字段使用系统参数中的全局默认值。', 'An all-zero template position is unset. The initialization file is used first; missing fields use the simulator-wide defaults.')}</p><div className="sim-config-grid">
             {([['latitudeDeg',tr('纬度','Latitude'),'°'],['longitudeDeg',tr('经度','Longitude'),'°'],['altitudeM',tr('海拔','Altitude'),'m'],['rollDeg','Roll','°'],['pitchDeg','Pitch','°'],['yawDeg','Yaw','°'],['airspeedMps',tr('初始空速','Initial airspeed'),'m/s']] as const).map(([key,label,unit]) => <NumberField key={key} label={label} value={config.initial[key]} step={0.1} unit={unit} onChange={(v:any)=>set('initial',key,v)} />)}
             <label className="sim-config-check"><input type="checkbox" checked={config.initial.trim} onChange={e=>set('initial','trim',e.target.checked)} />{tr('启动时执行配平','Trim on startup')}</label>
-          </div></section></>}
-          {tab === '环境模型' && <section><h3>{tr('环境模型','Environment Model')}</h3><p>{tr('大气与湍流参数支持实时调参；环境风请点击“应用风场”。保存后下次启动保留。','Atmosphere and turbulence edits apply live; click Apply wind for wind changes. Save to retain for the next start.')}</p><div className="sim-config-grid">
+          </div></section>}
+          {modelReady && tab === '环境模型' && <section><h3>{tr('环境模型','Environment Model')}</h3><p>{tr('大气与湍流参数支持实时调参；环境风请点击“应用风场”。保存后下次启动保留。','Atmosphere and turbulence edits apply live; click Apply wind for wind changes. Save to retain for the next start.')}</p><div className="sim-config-grid">
             <NumberField commit label={tr('海平面压力','Sea-level pressure')} value={config.environment.pressureSlPsf} step={0.01} min={0} unit="PSF" onChange={(v:any)=>set('environment','pressureSlPsf',v)} />
             <NumberField commit label={tr('温度偏差','Temperature bias')} value={config.environment.temperatureBiasR} step={0.1} unit="R" onChange={(v:any)=>set('environment','temperatureBiasR',v)} />
             <NumberField commit label={tr('相对湿度','Relative humidity')} value={config.environment.relativeHumidityPct} step={1} min={0} unit="%" onChange={(v:any)=>set('environment','relativeHumidityPct',v)} />
@@ -666,7 +867,7 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
             <NumberField commit label={tr('地向风','Down wind')} value={config.environment.windDownFps} step={0.1} unit="ft/s" onChange={(v:any)=>set('environment','windDownFps',v)} />
             </div>} />
           </section>}
-          {tab === 'MCAP日志' && <section><h3>{tr('MCAP日志','MCAP Logging')}</h3><div className="sim-config-grid">
+          {modelReady && tab === 'MCAP日志' && <section><h3>{tr('MCAP日志','MCAP Logging')}</h3><div className="sim-config-grid">
             <label className="sim-config-check"><input type="checkbox" checked={config.mcap.enabled} onChange={e=>set('mcap','enabled',e.target.checked)} />{tr('启用 MCAP 日志','Enable MCAP logging')}</label>
             <NumberField label={tr('状态与关键字段频率','State and critical field rate')} value={config.mcap.rateHz} min={1} unit="Hz" onChange={(v:any)=>set('mcap','rateHz',Math.min(500,v))} /><NumberField label={tr('普通字段频率','Background field rate')} value={config.mcap.backgroundRateHz} min={1} unit="Hz" onChange={(v:any)=>set('mcap','backgroundRateHz',Math.min(500,v))} /><NumberField label={tr('队列深度','Queue depth')} value={config.mcap.queueDepth} min={32} onChange={(v:any)=>set('mcap','queueDepth',Math.min(2048,v))} />
             <NumberField label={tr('日志缓存容量','Log buffer capacity')} value={config.mcap.bufferMb} min={1} unit="MiB" onChange={(v:any)=>{
@@ -712,7 +913,7 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
             </div>
           </div>
           <div className="sim-config-readonly">{tr('目录','Directory')}: {config.mcap.directory}<br />{tr('变量数量不再设上限；可记录数量取决于仿真机可用内存和存储空间。压缩：LZ4 Frame；Chunk：1 MiB/最长5秒；CRC：开启；正常关闭后 .active 重命名为 .mcap。','The variable count is unlimited; the practical limit is available simulator memory and storage. Compression: LZ4 Frame; chunk: 1 MiB/maximum 5 seconds; CRC enabled; .active is renamed to .mcap after a clean close.')}</div></section>}
-          {tab === '性能与安全' && <section><h3>{tr('性能与安全','Performance & Safety')}</h3><div className="sim-config-grid">
+          {modelReady && tab === '性能与安全' && <section><h3>{tr('性能与安全','Performance & Safety')}</h3><div className="sim-config-grid">
             <NumberField label={tr('CPU核心','CPU core')} value={config.safety.cpuCore} min={0} onChange={(v:any)=>set('safety','cpuCore',v)} /><NumberField label={tr('任务优先级','Task priority')} value={config.safety.taskPriority} min={1} onChange={(v:any)=>set('safety','taskPriority',v)} /><NumberField label={tr('任务栈','Task stack')} value={config.safety.stackKb} min={64} unit="KiB" onChange={(v:any)=>set('safety','stackKb',v)} />
             <NumberField label={tr('FDM超时阈值','FDM timeout')} value={config.safety.fdmTimeoutMs} step={0.1} unit="ms" onChange={(v:any)=>set('safety','fdmTimeoutMs',v)} /><NumberField label={tr('CPU告警','CPU warning')} value={config.safety.cpuWarningPercent} unit="%" onChange={(v:any)=>set('safety','cpuWarningPercent',v)} /><NumberField label={tr('RAM告警','RAM warning')} value={config.safety.ramWarningPercent} unit="%" onChange={(v:any)=>set('safety','ramWarningPercent',v)} />
             <NumberField label={tr('飞控预检重启超时','Flight controller preflight reboot timeout')} value={preflightTimeout} min={0} unit="s" onChange={(v: number) => set('safety', 'preflightRebootTimeoutSec', v)} />
@@ -722,7 +923,17 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
             <p className="sim-config-readonly">{tr('默认关闭 USB 状态和收发统计打印。保存后重新加载模型生效；开启可用于排查通信问题。', 'USB status and transfer statistics are off by default. Save and reload the model to apply; enable when diagnosing communication issues.')}</p>
           </div></section>}
           {tab === '固件升级' && <section className="firmware-upgrade-page">
-            <h3>{tr('固件升级', 'Firmware Upgrade')}</h3>
+            <h3>{tr(...systemPages.固件升级)}</h3>
+            <div className="simulator-version-card">
+              <div><strong>{tr('仿真机版本', 'Simulator Version')}</strong><small>{versionStatus}</small></div>
+              {simulatorVersion ? <div className="simulator-version-values">
+                <b>{simulatorVersion.product || 'JSBSim Realtime'} {simulatorVersion.version || '—'}</b>
+                <span>{simulatorVersion.firmware || '—'} · JSBSim {simulatorVersion.jsbsim || '—'} · {tr('航空库', 'Aviation library')} {simulatorVersion.aviation_library || '—'}</span>
+                <span title={simulatorVersion.build_time}>{tr('编译时间', 'Built')} {formatBuildTime(simulatorVersion.build_time, isZh)} · Git {simulatorVersion.git_short_hash || '—'}</span>
+              </div> : <span className="simulator-version-unavailable">—</span>}
+              <button type="button" disabled={firmwareUpdating} onClick={() => setShowVersionManager(true)}>{tr('版本管理', 'Version Manager')}</button>
+              <button type="button" disabled={firmwareUpdating} onClick={() => void refreshSimulatorVersion()}>{tr('刷新', 'Refresh')}</button>
+            </div>
             <p>{tr('先完整上传并校验固件，再写入仿真机启动存储并回读校验。', 'Upload and check the complete image, then install and verify it on the simulator boot storage.')}</p>
             <div className="firmware-upgrade-card">
               <button type="button" disabled={firmwareUpdating} onClick={() => void refreshFirmwareTarget()}>{tr('刷新设备与槽位', 'Refresh device and slots')}</button>
@@ -745,25 +956,38 @@ export default function SimulationConfigDialog({ model, instanceId, slots, onSel
         </main>
       </div>
       <footer>
-        <span role="status">{tab === '固件升级' ? firmwareStatus : tab === '系统设置' ? networkStatus : status}</span>
+        <span role="status">{tabStatus}</span>
         {tab === '固件升级' && rebootToken && <div className="firmware-reboot-entry">
           <button type="button" className="primary" disabled={firmwareUpdating} onClick={openFirmwareReboot}>{tr('重启仿真机', 'Reboot simulator')}</button>
         </div>}
-        {tab === '系统设置' ? <div>
+        {tab === '系统设置' && <div>
           <button type="button" className="primary" disabled={!networkCanSave} onClick={() => void applyNetwork()}>
-            {networkSaving ? tr('保存中…', 'Saving…') : tr('保存并应用', 'Save & Apply')}
+            {networkOperation === 'saving' ? tr('保存中…', 'Saving…') : tr('保存并应用网口', 'Save & Apply Interfaces')}
           </button>
-        </div> : tab !== '固件升级' && <>
-          {serialized !== baseline && <label className="model-commit-note">
+        </div>}
+        {tab === '全局默认' && <div>
+          <button type="button" className="primary" disabled={!globalEdited || globalDefaultsSaving || globalDefaultsReading} onClick={() => void saveGlobalDefaults()}>
+            {globalDefaultsSaving ? tr('保存中…', 'Saving…') : tr('保存全局默认', 'Save Global Defaults')}
+          </button>
+        </div>}
+        {overridePage && model && <div>
+          <button type="button" className="primary" disabled={!overrideEdited || switchingInstance ||
+            (initialPage ? overrides.initialLoading : overrides.hilLoading)}
+            onClick={initialPage ? overrides.saveInitial : overrides.saveHil}>
+            {tr(`保存实例 ${instanceId} 覆盖`, `Save Instance ${instanceId} Override`)}
+          </button>
+        </div>}
+        {modelPage && model && <>
+          {modelEdited && <label className="model-commit-note">
             <span>{tr('提交说明（选填）', 'Commit message (optional)')}</span>
             <input value={commitNote} disabled={saving} maxLength={MODEL_COMMIT_NOTE_LIMIT}
               placeholder={tr('例如调整仿真步长', 'For example, adjust the time step')}
               onChange={event => setCommitNote(event.target.value)} />
           </label>}
           <div>
-            <button disabled={saving} onClick={() => setConfig(defaults)}>{tr('恢复默认值', 'Restore Defaults')}</button>
-            <button className="primary" disabled={saving || serialized === baseline} onClick={() => void save()}>
-              {saving ? tr('保存中…', 'Saving…') : tr('保存到仿真机', 'Save to Simulator')}
+            <button disabled={!modelReady || saving} onClick={() => setConfig(defaults)}>{tr('恢复默认值', 'Restore Defaults')}</button>
+            <button className="primary" disabled={saving || !modelEdited} onClick={() => void save()}>
+              {saving ? tr('保存中…', 'Saving…') : tr('保存模型配置', 'Save Model Configuration')}
             </button>
           </div>
         </>}

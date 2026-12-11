@@ -562,15 +562,16 @@ fn read_ftp_library(path: &str) -> Result<String, String> {
     read_ftp_library_with_control(path, &ReadControl::default())
 }
 
+pub(crate) fn read_ftp_bytes(path: &str, control: &ReadControl) -> Result<Vec<u8>, String> {
+    let url = format!("{}/jsbsim/{}", endpoint()?, path);
+    let auth = credentials();
+    curl_output_with_control(&["--user", &auth, &url], control)
+}
+
 fn read_ftp_library_with_control(path: &str, control: &ReadControl) -> Result<String, String> {
     control.check()?;
     safe_relative_path(path)?;
-    let sd_read = || -> Result<Vec<u8>, String> {
-        let url = format!("{}/jsbsim/{}", endpoint()?, path);
-        let auth = credentials();
-        curl_output_with_control(&["--user", &auth, &url], control)
-    };
-    match sd_read() {
+    match read_ftp_bytes(path, control) {
         Ok(bytes) => {
             String::from_utf8(bytes).map_err(|error| format!("remote text is not UTF-8: {error}"))
         }
@@ -1350,23 +1351,44 @@ pub(crate) fn remove_versioned_file(path: &str) -> Result<(), String> {
     .map(|_| ())
 }
 
-pub fn download_simulator_version() -> Result<String, String> {
-    if use_usb() {
-        return read_usb_library("VERSION.json", true);
+pub fn download_simulator_version() -> Result<(String, &'static str), String> {
+    const VERSION_PATH: &str = "VERSION.json";
+    if crate::sim_backend::active() {
+        let bytes = read_ftp_bytes(VERSION_PATH, &ReadControl::default())?;
+        let content = String::from_utf8(bytes).map_err(|error| format!("remote text is not UTF-8: {error}"))?;
+        return Ok((content, "local-ftp"));
     }
-    read_ftp_library("VERSION.json")
+
+    // This record describes the running firmware. The writable library can
+    // contain a VERSION.json left over from an earlier image.
+    let from_network = || {
+        crate::romfs_network::read_text(VERSION_PATH).map(|content| (content, "nsh-romfs"))
+    };
+    if !use_usb() {
+        return from_network();
+    }
+    match usb_file::read_text("romfs/jsbsim/VERSION.json") {
+        Ok(content) => Ok((content, "usb-bulk")),
+        Err(error) if transport::mode() == TransportMode::Auto => {
+            if usb_file_transport_error(&error) {
+                mark_auto_usb_file_unhealthy();
+            }
+            from_network()
+                .map_err(|network_error| format!("USB ROMFS: {error}; NSH ROMFS: {network_error}"))
+        }
+        Err(error) => Err(error),
+    }
 }
 
-// NuttX ftpd can stall when an XML or JSON file arrives in a large TCP burst.
-// Feed curl small chunks at the pace verified on the board; the caller still
-// uploads to a temporary pathname and verifies it before committing.
+// Stream model XML and ordinary config directly to the temporary pathname.
+// The callers verify the temporary and committed files byte for byte.
 fn upload_ftp_temporary(auth: &str, temp_url: &str, content: &[u8]) -> Result<(), String> {
     upload_ftp_temporary_paced(
         auth,
         temp_url,
         content,
-        256,
-        Duration::from_millis(60),
+        64 * 1024,
+        Duration::ZERO,
         |_, _| {},
     )
 }
@@ -1419,7 +1441,7 @@ fn upload_ftp_temporary_paced(
             progress(transferred, content.len() as u64);
             notified = Instant::now();
         }
-        if index + 1 < chunks as usize {
+        if index + 1 < chunks as usize && !chunk_delay.is_zero() {
             std::thread::sleep(chunk_delay);
         }
     }
@@ -1523,8 +1545,7 @@ pub fn upload_model_asset_with_progress(
     let backup = format!("{remote}.bak");
     let auth = credentials();
     let temp_url = format!("{}{}", endpoint()?, temporary);
-    // Use the same bounded bursts as the large firmware transfer. The XML
-    // pacing (256 B / 60 ms) takes over 80 minutes for a 20 MiB map.
+    // Use the same bounded bursts as the large firmware transfer.
     upload_ftp_temporary_paced(
         &auth,
         &temp_url,

@@ -40,6 +40,12 @@ try {
 
   const userKeys = ['propulsion/engine/propeller-rpm', ...Array.from({ length: 31 }, (_, i) => `user/${i}`)];
   const testKeys = xcd20ObservationKeys({ aircraft: model, requirements: { 'xcd20-takeoff': 1 } });
+  const probing = sceneMonitorPlan({ instance: '03', model, extraKeys: [keys[0]] });
+  const probingSubscription = mergeSceneMonitorKeys(userKeys, probing.keys, probing.reserved);
+  assert.equal(probingSubscription.length, 32);
+  assert.ok(probingSubscription.includes(keys[0]), 'a full project observation list leaves room to discover the platform');
+  const unsupported = sceneMonitorPlan({ instance: '03', model, extraKeys: [] });
+  assert.deepEqual(new Set(mergeSceneMonitorKeys(userKeys, unsupported.keys, unsupported.reserved)), new Set(userKeys));
   // A custom value may already use the unindexed alias for a platform signal.
   const plan = sceneMonitorPlan({ instance: '01', model, platformEnabled: true, extraKeys: ['moving-platform/relative-position-m', ...keys] }, testKeys);
   const selected = mergeSceneMonitorKeys(userKeys, plan.keys, plan.reserved);
@@ -101,6 +107,11 @@ try {
   assert.equal(discovery.aircraft.get('01').latest.platformAvailable, true);
   discovery.ingest({ ...packet, timestamp: 2, tree_generation: 'another', properties: {}, scene_property_age_ms: {} }, 2000);
   assert.equal(discovery.aircraft.get('01').latest.platformAvailable, undefined, 'a new model generation probes afresh');
+  const treeRecovery = new FlightSceneFeed();
+  treeRecovery.ingest({ ...packet, properties: {}, scene_property_age_ms: {} }, 1000);
+  treeRecovery.ingestMonitor(probe(1, null, null), 1010);
+  treeRecovery.ingest({ ...packet, timestamp: 1.05 }, 1050);
+  assert.equal(treeRecovery.aircraft.get('01').latest.platformAvailable, true, 'measured platform properties supersede an earlier missing probe');
   const vessel = new Group(); vessel.add(new Mesh(new BoxGeometry(4, 3, 10), new MeshBasicMaterial()));
   const visual = createMovingPlatformModel(vessel, geometry);
   visual.root.updateWorldMatrix(true, true);

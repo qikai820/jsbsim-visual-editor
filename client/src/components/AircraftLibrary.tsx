@@ -1,7 +1,7 @@
 import { uiText } from '../i18n';
 import { useState, useEffect, useRef } from 'react';
 import {
-  getAircraftLibrary, loadAircraft, simListTests, ftpDownloadScript, ftpListEngineCatalog,
+  getAircraftLibrary, getAircraftType, loadAircraft, simListTests, ftpDownloadScript, ftpListEngineCatalog,
   modelVersionCatalog, MODEL_COMMIT_EVENT, type ModelRevision,
 } from '../utils/tauriApi';
 import { fleetSlotIds, normalizeFleetSlots, normalizeFleetInitialOverrides, normalizeFleetNetworkOverrides, readFleetModelGroups, saveFleetModelGroups, type FleetInitialOverrides, type FleetNetworkOverrides, type FleetModelGroup } from '../utils/fleetModelGroups';
@@ -16,7 +16,7 @@ interface AircraftEntry {
   release: string;
   description: string;
   author: string;
-  type: string;
+  type: string | null;
   size: number;
   subFileCount: number;
   subFiles: string[];
@@ -26,10 +26,16 @@ interface AircraftEntry {
 
 const TYPE_INFO: Record<string, { icon: string; label: string; color: string }> = {
   fixed_wing: { icon: '🛩️', get label() { return uiText("固定翼", "Fixed wing"); }, color: '#3b82f6' },
-  multirotor: { icon: '🚁', get label() { return uiText("多旋翼", "Multiple Wings"); }, color: '#10b981' },
-  helicopter: { icon: '🚀', get label() { return uiText("直升机", "Helicopter"); }, color: '#f59e0b' },
+  multirotor: { icon: '🚁', get label() { return uiText("多旋翼", "Multirotor"); }, color: '#10b981' },
+  helicopter: { icon: '🚁', get label() { return uiText("直升机", "Helicopter"); }, color: '#f59e0b' },
   rocket: { icon: '🚀', get label() { return uiText("火箭", "Rocket."); }, color: '#ef4444' },
+  unknown: { icon: '❔', get label() { return uiText("未识别", "Unclassified"); }, color: '#64748b' },
 };
+
+function modelTypeInfo(type: AircraftEntry['type']) {
+  if (type === null) return { ...TYPE_INFO.unknown, label: uiText("待识别", "Pending classification") };
+  return TYPE_INFO[type] || TYPE_INFO.unknown;
+}
 
 interface Props {
   onClose: () => void;
@@ -71,6 +77,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
   const [revisionReadFailed, setRevisionReadFailed] = useState(false);
   const [scripts, setScripts] = useState<ScriptEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [catalogReady, setCatalogReady] = useState(false);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [selected, setSelected] = useState<AircraftEntry | null>(null);
@@ -79,6 +86,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
   const [loadError, setLoadError] = useState('');
   const [modelLoadError, setModelLoadError] = useState('');
   const loadController = useRef<AbortController | null>(null);
+  const typeController = useRef<AbortController | null>(null);
   const [selectedScript, setSelectedScript] = useState<ScriptEntry | null>(null);
   const [fleetGroups, setFleetGroups] = useState(readFleetModelGroups);
   const [selectedFleetGroup, setSelectedFleetGroup] = useState<FleetModelGroup | null>(null);
@@ -93,6 +101,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
   useEffect(() => () => { loadController.current?.abort(); }, []);
   const closeLibrary = () => {
     loadController.current?.abort();
+    typeController.current?.abort();
     onClose();
   };
 
@@ -138,12 +147,33 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
         console.warn('NuttX 脚本库暂不可用：', error);
       }
       if (active) await readVersions();
+      if (active) setCatalogReady(true);
     })();
     return () => {
       active = false;
       window.removeEventListener(MODEL_COMMIT_EVENT, readVersions);
     };
   }, []);
+
+  useEffect(() => {
+    if (!catalogReady || tab !== 'models' || loadingAircraft) return;
+    const model = library.find(entry => entry.remote && entry.type === null);
+    if (!model) return;
+    const controller = new AbortController();
+    typeController.current = controller;
+    // Keep at most one metadata read in flight on the same channel as model loads.
+    void getAircraftType(model.id, controller.signal)
+      .catch(() => null)
+      .then(type => {
+        if (controller.signal.aborted) return;
+        setLibrary(entries => entries.map(entry =>
+          entry.id === model.id ? { ...entry, type: type ?? 'unknown' } : entry));
+      });
+    return () => {
+      controller.abort();
+      typeController.current = null;
+    };
+  }, [catalogReady, tab, library, loadingAircraft]);
 
   useEffect(() => {
     if ((tab !== 'engines' && tab !== 'propellers') || catalogLoaded || catalogLoading) return;
@@ -183,16 +213,20 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
   const versionStatus = revisionReadFailed ? '读取版本失败' : revisions ? '暂无版本号' : '正在读取版本…';
 
   const filtered = library.filter(a => {
-    if (typeFilter !== 'all' && a.type !== typeFilter) return false;
+    if (typeFilter !== 'all' && (a.type ?? 'unknown') !== typeFilter) return false;
     if (search && !a.name.toLowerCase().includes(search.toLowerCase()) && !a.id.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
   });
-  const visibleModels = group === 'user' ? userModels : filtered;
+  const linkedUserModels = userModels.map(entry => {
+    const source = library.find(model => model.id === entry.sourceId);
+    return source ? { ...entry, type: source.type } : entry;
+  });
+  const visibleModels = group === 'user' ? linkedUserModels : filtered;
   const visibleFleetGroups = fleetGroups.filter(item => !search ||
     `${item.name} ${Object.values(item.slots).join(' ')}`.toLowerCase().includes(search.toLowerCase()));
   const visibleScripts = group === 'user' ? userScripts : scripts;
   const visibleComponents = tab === 'engines' ? engineFiles : propellerFiles;
-  const activeModel = selected && (group === 'user' ? userModels : library).some(item => item.id === selected.id) ? selected : null;
+  const activeModel = (group === 'user' ? linkedUserModels : library).find(item => item.id === selected?.id);
   const activeScript = selectedScript && (group === 'user' ? userScripts : scripts).some(item => item.path === selectedScript.path) ? selectedScript : null;
   const activeModelId = activeModel && (activeModel.sourceId || activeModel.id);
   const activeModelVersion = versionNumber(activeModelId || undefined);
@@ -317,6 +351,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
 
   const handleLoad = async (aircraft: AircraftEntry) => {
     if (loadController.current) return;
+    typeController.current?.abort();
     const controller = new AbortController();
     loadController.current = controller;
     setModelLoadError('');
@@ -357,6 +392,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
     multirotor: library.filter(a => a.type === 'multirotor').length,
     helicopter: library.filter(a => a.type === 'helicopter').length,
     rocket: library.filter(a => a.type === 'rocket').length,
+    unknown: library.filter(a => a.type === 'unknown' || a.type === null).length,
   };
 
   return (
@@ -409,7 +445,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
               </div>
             ) : tab === 'models' ? (
               visibleModels.map(a => {
-                const typeInfo = TYPE_INFO[a.type] || TYPE_INFO.fixed_wing;
+                const typeInfo = modelTypeInfo(a.type);
                 const modelVersion = versionNumber(a.sourceId || a.id);
                 return (
                   <div
@@ -463,7 +499,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
           {tab === 'models' && activeModel && (
             <div className="library-detail">
               <div className="library-detail-header">
-                <span className="library-detail-icon">{TYPE_INFO[activeModel.type]?.icon || '🛩️'}</span>
+                <span className="library-detail-icon">{modelTypeInfo(activeModel.type).icon}</span>
                 <div>
                   <h3>{activeModel.name}</h3>
                   <span className="library-detail-id">{activeModel.id}</span>
@@ -471,7 +507,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
               </div>
               {activeModel.description && <p className="library-detail-desc">{activeModel.description}</p>}
               <div className="library-detail-grid">
-                <div><span>{uiText("类型", "Type")}</span><strong>{TYPE_INFO[activeModel.type]?.label || activeModel.type}</strong></div>
+                <div><span>{uiText("类型", "Type")}</span><strong>{modelTypeInfo(activeModel.type).label}</strong></div>
                 {activeModel.remote || activeModelVersion
                   ? <div><span>{uiText("最新提交版本", "Latest submission version")}</span><strong>{activeModelVersion || versionStatus}</strong></div>
                   : <div><span>{uiText("XML 版本", "XML Version")}</span><strong>{activeModel.version || '—'}</strong></div>}

@@ -10,8 +10,10 @@ import { CircularSceneHud, SceneIcon, SceneInstrumentSettings, SceneValueGrid } 
 import { useSignalMonitorStore } from '../../store/signalMonitorStore';
 import { rotorCount, rotorLabel, rotorReading } from '../../sim/sceneRotors';
 import { isMorphQuad, MORPHQUAD_ARMS } from '../../sim/sceneMorphQuad';
+import { isRadialVectorQuad, RADIAL_VECTOR_ARMS } from '../../sim/sceneRadialVectorQuad';
 import { windReading } from '../../sim/sceneWind';
 import { PLATFORM_SIGNAL_KEYS } from '../../sim/sceneMovingPlatform';
+import { isXcd20 } from '../../sim/sceneXcd20';
 import FlightSceneCanvas, { type SceneLayers } from './FlightSceneCanvas';
 import SceneEditorPanel from './SceneEditorPanel';
 import { useSceneEditor } from './useSceneEditor';
@@ -20,6 +22,7 @@ import { preloadMovingPlatformAsset } from './useMovingPlatformAsset';
 import { sessionIsActive, setTestDisplay, useFlightTestStore } from '../../flight-test/session';
 import { SceneFlightTestPanel, SceneFlightTestStatus } from './SceneFlightTest';
 import { HoverAssessmentStatus } from './HoverAssessmentStatus';
+import type { SceneRuntimeStatus } from '../SimMenu';
 import './flightScene.css';
 import './flightSceneWorkspace.css';
 
@@ -104,8 +107,10 @@ function WindStatus({ pose, instance, demo, now }: { pose?: ScenePose; instance:
   </div>;
 }
 
-export default function FlightScene({ onClose, active = true, slots = {}, initialSelected = '01', onMonitorTargetChange, toolbarHost, px4StatusRef, monitorKeys }: {
-  onClose: () => void; active?: boolean; slots?: Record<string, string>; initialSelected?: string;
+export default function FlightScene({ onClose, active = true, slots = {}, liveInstance, onSelectLiveInstance, runtimeStatus, onMonitorTargetChange, toolbarHost, px4StatusRef, monitorKeys }: {
+  onClose: () => void; active?: boolean; slots?: Record<string, string>; liveInstance?: string;
+  onSelectLiveInstance?: (id: string) => void;
+  runtimeStatus?: SceneRuntimeStatus | null;
   onMonitorTargetChange?: (target: SceneMonitorTarget | null) => void;
   toolbarHost?: HTMLElement | null;
   px4StatusRef?: (element: HTMLDivElement | null) => void;
@@ -114,7 +119,10 @@ export default function FlightScene({ onClose, active = true, slots = {}, initia
   const [feed, setFeed] = useState(() => new FlightSceneFeed());
   const [demo, setDemo] = useState(false);
   const [demoPaused, setDemoPaused] = useState(false);
-  const [selected, setSelected] = useState(initialSelected);
+  const [localSelected, setLocalSelected] = useState('01');
+  const [demoSelected, setDemoSelected] = useState('01');
+  const selected = demo ? demoSelected : liveInstance ?? localSelected;
+  const setSelected = demo ? setDemoSelected : onSelectLiveInstance ?? setLocalSelected;
   const [mode, setMode] = useState<CameraMode>('follow');
   const [layers, setLayers] = useState(INITIAL_LAYERS);
   const changeLayer = useCallback((key: keyof SceneLayers, checked: boolean) => {
@@ -177,32 +185,30 @@ export default function FlightScene({ onClose, active = true, slots = {}, initia
   const now = performance.now();
   const entry = feed.aircraft.get(selected), pose = entry?.latest;
   const selectedModel = pose?.model || slots[selected] || '';
+  const radialVector = isRadialVectorQuad(selectedModel);
+  const gimbalArms = radialVector ? RADIAL_VECTOR_ARMS.map(arm => uiText(arm.zh, arm.en))
+    : isMorphQuad(selectedModel) ? MORPHQUAD_ARMS.map(arm => arm.label) : [];
   const platformEnabled = pose?.platformEnabled === true;
   const platformProbe = !!selectedModel && pose?.platformAvailable !== false && pose?.platformEnabled === undefined;
   const monitorExtras = useMemo(() => [...customKeys, ...(platformEnabled ? PLATFORM_SIGNAL_KEYS : platformProbe ? ['moving-platform/enabled'] : [])], [platformEnabled, platformProbe, customSignature]);
   const monitorSignature = monitorExtras.join('\n');
   const runtimeOrigin = captureGroundOrigin(entry, now);
   const modelOrigin = useSceneModelOrigin(selectedModel, active && !demo, editor.applyModelOrigin, runtimeOrigin);
-  const checkedStarts = useRef(new WeakSet<NonNullable<typeof entry>>());
-  const startupTerrain = modelOrigin.origin?.altitude ?? groundAltitude;
-  // Wait for an automatically assigned datum to reach the renderer.
-  const datumPending = modelOrigin.origin && editor.document.georeference !== modelOrigin.origin
-    && editor.document.georeference === editor.automaticGeoreference;
-  const startupGround = !demo && entry && startupTerrain !== null && !datumPending && !checkedStarts.current.has(entry)
-    ? { altitude: startupTerrain, complete(offset?: number) {
-      if (feed.aircraft.get(selected) !== entry || checkedStarts.current.has(entry)) return;
-      checkedStarts.current.add(entry);
-      if (offset !== undefined) editor.updateDocument({ visualGroundOffsetM: offset });
-    } } : undefined;
   useEffect(() => {
     if (!active) return;
-    onMonitorTargetChange?.(demo ? null : { instance: selected, model: selectedModel, platformEnabled, extraKeys: monitorSignature ? monitorSignature.split('\n') : [] });
+    onMonitorTargetChange?.(demo ? null : { instance: selected, model: selectedModel, platformEnabled: pose?.platformEnabled, extraKeys: monitorSignature ? monitorSignature.split('\n') : [] });
     return () => onMonitorTargetChange?.(null);
-  }, [active, onMonitorTargetChange, demo, selected, selectedModel, platformEnabled, monitorSignature]);
+  }, [active, onMonitorTargetChange, demo, selected, selectedModel, pose?.platformEnabled, monitorSignature]);
   const online = [...feed.aircraft.values()].filter(item => fresh(item.latest, now)).length;
   const ids = [...new Set([...Object.keys(slots).filter(id => slots[id]), ...feed.aircraft.keys()])].sort();
   const selectedFresh = fresh(pose, now);
-  const state = !pose ? uiText("等待数据", "Waiting for data") : !selectedFresh ? uiText("数据过期", "Data Stale") : pose.state === 'running' ? uiText("运行中", "Running") : pose.state === 'paused' ? uiText("已暂停", "Paused") : uiText("已停止", "Stopped");
+  const managedRuntime = !demo && runtimeStatus !== undefined;
+  const runtime = managedRuntime && runtimeStatus?.id === selected ? runtimeStatus : null;
+  const poseState = !pose ? uiText("等待数据", "Waiting for data") : !selectedFresh ? uiText("数据过期", "Data Stale")
+    : pose.state === 'running' ? uiText("运行中", "Running") : pose.state === 'paused' ? uiText("已暂停", "Paused")
+    : pose.state === 'fault' ? uiText("故障", "Fault") : uiText("已停止", "Stopped");
+  const state = managedRuntime ? runtime?.label ?? uiText('等待状态', 'Awaiting status') : poseState;
+  const stateActive = managedRuntime ? !!runtime?.active : selectedFresh;
   const ground = groundAltitude ?? pose?.ground ?? (pose?.agl != null ? pose.altitude - pose.agl : null);
   useEffect(() => {
     const geo = editor.document.georeference;
@@ -236,11 +242,12 @@ export default function FlightScene({ onClose, active = true, slots = {}, initia
   const poseAgeText = `${format(propertyAgeMs(pose?.receivedAt, now), 0)} ms`;
   const toggleDemo = () => {
     setDemo(value => !value); setDemoPaused(false); demoTime.current = 0; setFeed(new FlightSceneFeed());
-    setSelected(initialSelected); setGroundAltitude(null); setError(''); setCameraVersion(v => v + 1);
+    setDemoSelected('01'); setGroundAltitude(null); setError(''); setCameraVersion(v => v + 1);
   };
   const command = async () => {
     if (demo) { setDemoPaused(value => !value); return; }
-    if (!pose || !selectedFresh || busy) return;
+    if (managedRuntime) { runtime?.togglePause?.(); return; }
+    if (!pose || !selectedFresh || busy || !['running', 'paused'].includes(pose.state)) return;
     setBusy(true); setError('');
     try { await simInstanceControl({ instanceId: selected, action: pose.state === 'paused' ? 'resume' : 'pause' }); }
     catch (e) { setError(String(e)); } finally { setBusy(false); }
@@ -258,10 +265,11 @@ export default function FlightScene({ onClose, active = true, slots = {}, initia
   const rightOpen = !focus && (panel === 'telemetry' || panel === 'instruments' || editor.enabled && panel === 'editor');
   const testVisible = testDisplay !== 'hidden' && !focus && !editor.enabled && !['aircraft', 'layers', 'settings'].includes(panel ?? '');
   const restoreTest = () => { setFocus(false); setPanel(null); editor.setEnabled(false); setTestDisplay('compact'); };
-  const paused = demo ? demoPaused : pose?.state === 'paused';
+  const paused = demo ? demoPaused : managedRuntime ? !!runtime?.paused : pose?.state === 'paused';
   const pauseAction = paused ? uiText("继续", "Resume") : uiText("暂停", "Pause");
   const pauseLabel = `${pauseAction} ${selected}`;
-  const pauseDisabled = !demo && (!selectedFresh || busy || !['running', 'paused'].includes(pose?.state ?? ''));
+  const pauseDisabled = !demo && (managedRuntime ? !runtime?.togglePause
+    : !selectedFresh || busy || !['running', 'paused'].includes(pose?.state ?? ''));
   const editLabel = editor.enabled ? uiText("完成编辑", "Finish Edit") : uiText("编辑场景", "Edit scene");
   const focusLabel = focus ? uiText("退出专注", "Exit Focus") : uiText("专注", "Focus.");
   const toggleFocus = () => setFocus(value => !value);
@@ -271,7 +279,7 @@ export default function FlightScene({ onClose, active = true, slots = {}, initia
         {!ids.includes(selected) && <option value={selected}>{selected}{uiText(" · 等待飞机", " • Waiting for aircraft")}</option>}
         {ids.map(id => <option key={id} value={id}>{id} · {feed.aircraft.get(id)?.latest.model || slots[id]}</option>)}
       </select>
-      <span className={`scene-state ${selectedFresh ? 'online' : ''}`}><i />{state}</span>
+      <span className={`scene-state ${stateActive ? 'online' : ''}`}><i />{state}</span>
       <button className="scene-action scene-pause-toggle" aria-label={pauseLabel} title={pauseLabel}
         disabled={pauseDisabled} onClick={command}>
         <span aria-hidden="true">{paused ? '▶' : 'Ⅱ'}<span className="scene-pause-label"> {pauseAction}</span></span><small aria-hidden="true"> {selected}</small>
@@ -308,7 +316,7 @@ export default function FlightScene({ onClose, active = true, slots = {}, initia
         <div className="scene-aircraft-list">{ids.length ? ids.map(id => {
           const item = feed.aircraft.get(id)?.latest;
           return <button key={id} data-aircraft={id} className={selected === id ? 'selected' : ''} onClick={() => setSelected(id)} aria-pressed={selected === id}>
-            <i className={`scene-dot ${fresh(item, now) ? 'online' : ''}`} /><span><b>{id} · {item?.model || slots[id]}</b><small>{selected === id ? uiText("已选中 · {0}", "Selected {0}", cameraLabel(mode)) : fresh(item, now) ? item?.state === 'paused' ? uiText("已暂停", "Paused") : uiText("实时遥测", "Real-time telemetry") : uiText("等待数据", "Waiting for data")}</small></span><em style={{ background: color(id) }} />
+            <i className={`scene-dot ${(selected === id ? stateActive : fresh(item, now)) ? 'online' : ''}`} /><span><b>{id} · {item?.model || slots[id]}</b><small>{selected === id ? state : fresh(item, now) ? uiText("实时遥测", "Real-time telemetry") : uiText("等待数据", "Waiting for data")}</small></span><em style={{ background: color(id) }} />
           </button>;
         }) : <p className="scene-muted">{uiText("尚无飞行器数据", "We don't have flight data.")}</p>}</div>
         </div><div hidden={panel !== 'layers'}>
@@ -327,13 +335,21 @@ export default function FlightScene({ onClose, active = true, slots = {}, initia
         </div>
       </aside>
       <main className="scene-main"><div className="scene-viewport">
-        <SceneBoundary resetKey={cameraVersion}>{visible && <FlightSceneCanvas feed={feed} revision={revision} selected={selected} onSelect={setSelected} mode={viewMode} layers={layers} onFps={setFps} groundAltitude={groundPlane.current.altitude} startupGround={startupGround} cameraVersion={cameraVersion} editor={editor} />}</SceneBoundary>
+        <SceneBoundary resetKey={cameraVersion}>{visible && <FlightSceneCanvas feed={feed} selected={selected} onSelect={setSelected} mode={viewMode} layers={layers} onFps={setFps} groundAltitude={groundPlane.current.altitude}
+          alignGroundStarts={active && !demo} selectedModelGround={modelOrigin.origin?.altitude ?? groundAltitude ?? undefined} cameraVersion={cameraVersion} editor={editor} />}</SceneBoundary>
         {platformEnabled && <div style={{ position: 'absolute', left: 12, top: 48, color: '#d4e9ed', background: '#17303cdd', padding: '6px 10px', borderRadius: 5, fontSize: 12 }} role="status">{uiText("移动平台 · ", "Mobile platform ")}{!platformChannelsAvailable ? uiText("订阅通道不足，请减少观察信号", "Insufficient subscription channel, reduce observation signal") : pose?.platform ? (propertyAgeMs(pose.platform.sampleAt, now) ?? Infinity) < STALE_MS ? uiText("仿真遥测", "Simulation of telemetry") : uiText("数据已过期 · 保持最后位姿", "The data is out of date. Keep the last position.") : uiText("等待完整位姿和尺寸", "Waiting for full position and size")} · Kenney CC0</div>}
         <div className="scene-viewport-caption">◉ {editor.enabled ? uiText("场景编辑", "Scene Edit") : uiText("{0}视角", "{0} Perspective", cameraLabel(mode))} <span>{selected} · {pose?.model || slots[selected] || uiText("等待数据", "Waiting for data")}</span></div>
         <div className="scene-viewport-tools"><span>N ↑</span><button title={uiText("重新定位相机", "Reposition camera")} aria-label={uiText("重新定位相机", "Reposition camera")} onClick={() => setCameraVersion(v => v + 1)}>◎</button></div>
         <SceneFlightTestPanel hidden={!testVisible} selected={selected} model={selectedModel} onSelectInstance={setSelected} />
         {!feed.aircraft.size && !editor.enabled && !editor.document.objects.some(object => object.assetId) && <div className="scene-empty"><span>{uiText("飞行视景已就绪", "Flight Scene Ready")}</span><p>{uiText("连接仿真机后显示实时飞机与航迹", "Show real-time aircraft and tracks after connecting to a simulator")}</p><button onClick={toggleDemo}>{uiText("浏览演示场景 →", "Browse for presentations")}</button></div>}
-        {pose && !selectedFresh && <div className="scene-stale" role="status">{uiText("遥测已过期 · 飞机保持最后位姿", "Telemetry has expired.")}</div>}
+        {!demo && isXcd20(selectedModel) && selectedFresh && pose?.platformEnabled === undefined && <div className="scene-stale" role="status">
+          {pose?.platformAvailable === false ? uiText('当前 XCD20 实例未提供移动平台属性', 'This XCD20 instance reports no moving platform property')
+            : uiText('等待读取 XCD20 移动平台状态', 'Waiting for the XCD20 platform status')}
+        </div>}
+        {pose && !selectedFresh && <div className="scene-stale" role="status">
+          {runtime ? uiText('实例 {0} · {1}。', 'Instance {0} · {1}. ', selected, runtime.label) : `${selected} · `}
+          {uiText('位姿遥测已过期，视景显示最后位姿。', 'Pose telemetry is stale. Showing the last pose.')}
+        </div>}
         <details className="scene-camera-select"><summary><SceneIcon name="camera" />{cameraLabel(viewMode)}<SceneIcon name="chevron" /></summary><div className="scene-camera-tabs" aria-label={uiText("相机视角", "Camera Perspective")}>{cameraModes.map(([key, zh, en]) => <button key={key} disabled={editor.enabled && key !== 'free'} aria-pressed={viewMode === key} className={viewMode === key ? 'active' : ''} onClick={event => { setMode(key); event.currentTarget.closest('details')?.removeAttribute('open'); }}>{uiText(zh, en)}</button>)}</div></details>
         <button className="scene-minimap-toggle" aria-label={uiText("切换小地图", "Switch Small Maps")} aria-pressed={display.minimap} onClick={() => setDisplay(current => ({ ...current, minimap: !current.minimap }))}><SceneIcon name="map" /><span>{uiText("小地图", "Small Map")}</span></button>
         {display.minimap && <MiniMap feed={feed} selected={selected} onSelect={setSelected} />}
@@ -345,7 +361,8 @@ export default function FlightScene({ onClose, active = true, slots = {}, initia
         </div>}
       </div>{display.trend && !editor.enabled && !focus && <div className="scene-trend-drawer"><button className="scene-trend-close" aria-label={uiText("收起姿态趋势", "Putting aside posturing trends")} onClick={() => setDisplay(current => ({ ...current, trend: false }))}><SceneIcon name="chevron" /></button><Trend history={entry?.history ?? []} selected={selected} /></div>}</main>
       {panel === 'instruments' && !focus && <SceneInstrumentSettings display={display} selected={valueSelected} onSelected={setValueSelected} onChange={setDisplay} onClose={() => setPanel(null)} unavailableKeys={unavailableKeys} initialHud={hudSettings} />}
-      {editor.enabled ? <div className="scene-editor-container" hidden={focus || panel !== 'editor'}><SceneEditorPanel model={selectedModel} modelOrigin={demo ? undefined : modelOrigin} sceneLoaded={selectedFresh && (propertyAgeMs(pose?.sceneStatusSampleAt) ?? Infinity) < 2000 ? pose?.sceneLoaded ?? null : null} sceneRevision={pose?.sceneRevision ?? null} sceneContacts={pose?.sceneContacts ?? null} editor={editor} groundAltitude={ground} onGroundLoaded={setGroundAltitude} onCollapse={() => setPanel(null)} /></div> : <aside className="scene-inspector scene-telemetry-inspector" hidden={focus || panel !== 'telemetry'}><header><strong>{selected} · {pose?.model || slots[selected] || uiText("未选择", "None selected")}</strong><span className={selectedFresh ? 'live' : ''}>{demo ? uiText("演示", "Presentation") : selectedFresh ? uiText("实时", "Real time") : uiText("等待", "Wait")}</span><div className="scene-panel-buttons"><button aria-label={uiText("固定遥测面板", "Fixed telemetry panel")} aria-pressed={display.pinned} onClick={() => setDisplay(current => ({ ...current, pinned: !current.pinned }))}><SceneIcon name="pin" /></button><button aria-label={uiText("收起遥测面板", "Put away the telemetry panel")} onClick={() => setPanel(null)}><SceneIcon name="close" /></button></div></header>
+      {editor.enabled ? <div className="scene-editor-container" hidden={focus || panel !== 'editor'}><SceneEditorPanel model={selectedModel} modelOrigin={demo ? undefined : modelOrigin} sceneLoaded={selectedFresh && (propertyAgeMs(pose?.sceneStatusSampleAt) ?? Infinity) < 2000 ? pose?.sceneLoaded ?? null : null} sceneRevision={pose?.sceneRevision ?? null} sceneContacts={pose?.sceneContacts ?? null} editor={editor} groundAltitude={ground} onGroundLoaded={setGroundAltitude} onCollapse={() => setPanel(null)}
+        airframeGroundCorrection={platformEnabled ? undefined : entry?.visualGroundCorrectionM} platformEnabled={platformEnabled} /></div> : <aside className="scene-inspector scene-telemetry-inspector" hidden={focus || panel !== 'telemetry'}><header><strong>{selected} · {pose?.model || slots[selected] || uiText("未选择", "None selected")}</strong><span className={selectedFresh ? 'live' : ''}>{demo ? uiText("演示", "Presentation") : selectedFresh ? uiText("实时", "Real time") : uiText("等待", "Wait")}</span><div className="scene-panel-buttons"><button aria-label={uiText("固定遥测面板", "Fixed telemetry panel")} aria-pressed={display.pinned} onClick={() => setDisplay(current => ({ ...current, pinned: !current.pinned }))}><SceneIcon name="pin" /></button><button aria-label={uiText("收起遥测面板", "Put away the telemetry panel")} onClick={() => setPanel(null)}><SceneIcon name="close" /></button></div></header>
         <section><h3>{uiText("飞行状态", "Flight status")}</h3><div className="scene-metrics">
           <Metric label={uiText("离地高度", "Height from the ground")} value={agl} unit="m" /><Metric label={uiText("地速", "Ground Speed")} value={pose?.speed} unit="m/s" />
           <Metric label={uiText("海拔高度", "Altitude")} value={pose?.altitude} unit="m" /><Metric label={uiText("航向", "Heading")} value={pose?.yaw} unit="°" />
@@ -355,13 +372,21 @@ export default function FlightScene({ onClose, active = true, slots = {}, initia
           <div className="scene-horizon"><div style={{ transform: `rotate(${-(pose?.roll ?? 0)}deg) translateY(${Math.max(-25, Math.min(25, pose?.pitch ?? 0))}px)` }} /><i>— · —</i></div>
           <dl><dt>{uiText("横滚", "Roll")}</dt><dd>{format(pose?.roll)}°</dd><dt>{uiText("俯仰", "Pitch")}</dt><dd>{format(pose?.pitch)}°</dd><dt>{uiText("偏航", "Yaw")}</dt><dd>{format(pose?.yaw)}°</dd></dl>
         </div></section>
-        {isMorphQuad(selectedModel) ? <section className="scene-gimbals"><h3>{uiText("双轴云台 · 四组共轴桨", "Two-Axis Gimbals · Four Coaxial Rotor Pairs")}</h3>
-          {MORPHQUAD_ARMS.map((arm, i) => <div key={i} className="scene-gimbal-row" data-arm={i}>
-            <span>{arm.label}<small>M{i * 2 + 1} / M{i * 2 + 2}</small></span>
-            <div><span>{uiText("外环 α ", "Outer ring, alpha ")}<SampleValue sampleAt={pose?.gimbals[i]?.outerSampleAt} now={now}>{format(pose?.gimbals[i]?.outer == null ? null : pose.gimbals[i].outer! * 180 / Math.PI)}°</SampleValue></span>
-              <span>{uiText("内环 β ", "Inner ring, beta ")}<SampleValue sampleAt={pose?.gimbals[i]?.innerSampleAt} now={now}>{format(pose?.gimbals[i]?.inner == null ? null : pose.gimbals[i].inner! * 180 / Math.PI)}°</SampleValue></span></div>
-          </div>)}
-          <p className="scene-muted">{uiText("显示模型云台角；灰色为上次采样，未收到的角度显示为空，外形暂用零位。", "Displays a model cloud-top angle; grey is the last sample taken, the non-receivable angle is empty and the outer shape is temporarily zero.")}</p>
+        {gimbalArms.length > 0 ? <section className="scene-gimbals"><h3>{radialVector
+          ? uiText("四组双轴舵机", "Four Two-Axis Servos") : uiText("双轴云台 · 四组共轴桨", "Two-Axis Gimbals · Four Coaxial Rotor Pairs")}</h3>
+          {gimbalArms.map((arm, i) => {
+            const gimbal = pose?.gimbals[i];
+            return <div key={i} className="scene-gimbal-row" data-arm={i}>
+              <span>{arm}<small>{radialVector ? `M${i + 1}` : `M${i * 2 + 1} / M${i * 2 + 2}`}</small></span>
+              <div><span>{radialVector ? uiText("A 绕机臂 ", "A · Roll ") : uiText("外环 α ", "Outer ring, alpha ")}
+                <SampleValue sampleAt={gimbal?.outerSampleAt} now={now}>{format(gimbal?.outer == null ? null : gimbal.outer * 180 / Math.PI)}°</SampleValue></span>
+                <span>{radialVector ? uiText("B 前后翻转 ", "B · Tilt ") : uiText("内环 β ", "Inner ring, beta ")}
+                <SampleValue sampleAt={gimbal?.innerSampleAt} now={now}>{format(gimbal?.inner == null ? null : gimbal.inner * 180 / Math.PI)}°</SampleValue></span></div>
+            </div>;
+          })}
+          <p className="scene-muted">{radialVector
+            ? uiText("蓝色标记随 A 轴转动，橙色标记随 B 轴翻转。灰色角度为上次采样。", "The blue marker follows A, and the amber marker tilts with B. Values in grey are older samples.")
+            : uiText("显示模型云台角；灰色为上次采样，未收到的角度显示为空，外形暂用零位。", "Displays a model cloud-top angle; grey is the last sample taken, the non-receivable angle is empty and the outer shape is temporarily zero.")}</p>
         </section> : <section><h3>{/voliro/i.test(pose?.model ?? '') ? uiText("倾转与推力", "Swing and push.") : uiText("执行器状态", "Executor Status")}</h3>
           <div className="scene-sampling-status scene-mechanism-status" data-source={pose?.tiltSource ?? 'none'}>{pose?.tilt == null ? uiText("等待机构属性", "Waiting for institutional attributes") : (propertyAgeMs(pose.tiltSampleAt, now) ?? Infinity) >= STALE_MS ? uiText("保留上次采样", "Keep the last sample") : pose.tiltSource === 'monitor' ? uiText("机构高速采样", "Institutional high-speed sampling") : uiText("属性轮询采样", "Properties Round Sample")}<span>{sampleAgeText(pose?.tiltSampleAt, now)}</span></div>
           <div className="scene-tilt"><span>{uiText("共用倾转角", "Common tipping")}</span><SampleValue sampleAt={pose?.tiltSampleAt} now={now}>{pose?.tilt == null ? '—' : `${format(pose.tilt * 180 / Math.PI)}°`}</SampleValue></div>

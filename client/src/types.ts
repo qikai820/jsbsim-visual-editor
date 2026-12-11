@@ -171,6 +171,7 @@ export interface PropulsionBattery {
   initialSoc?: number;
   internalResistanceOhm?: number;
   dischargeCRate?: number;
+  unlimitedEndurance?: boolean;
 }
 
 export interface AircraftProjectInfo {

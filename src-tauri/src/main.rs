@@ -20,6 +20,7 @@ mod plotjuggler;
 mod log_picker;
 mod file_index;
 mod aircraft_library;
+mod aircraft_type;
 mod dataflow;
 mod jsbsim_process;
 mod ftp_sync;
@@ -36,6 +37,7 @@ mod px4_router;
 mod model_import;
 mod remote_model;
 mod model_versions;
+mod editor_model_cache;
 mod model_read;
 mod model_launch;
 mod model_identification;
@@ -377,7 +379,7 @@ async fn get_aircraft_library() -> Result<serde_json::Value, String> {
                 "release": "remote",
                 "description": "NuttX 内置 ROMFS 或 SD 卡中的模型",
                 "author": "",
-                "type": "fixed_wing",
+                "type": null,
                 "size": 0,
                 "subFileCount": 0,
                 "subFiles": [],
@@ -390,6 +392,22 @@ async fn get_aircraft_library() -> Result<serde_json::Value, String> {
         Ok(library) => Ok(serde_json::json!({ "library": library })),
         Err(e) => Err(e),
       }
+    }).await
+}
+
+#[tauri::command]
+async fn get_aircraft_type(
+    aircraft_id: String,
+    request_id: String,
+) -> Result<Option<&'static str>, String> {
+    let path = remote_model::main_path(&aircraft_id)?;
+    let request = model_read::ModelRead::begin(Some(request_id))?;
+    run_blocking(move || {
+        let read = |path: &str| ftp_sync::download_path_with_control(path, &request.control);
+        let xml = read(&path)?;
+        let kind = aircraft_type::classify(&aircraft_id, &path, &xml, read);
+        request.control.check()?;
+        Ok(kind)
     }).await
 }
 
@@ -427,6 +445,23 @@ async fn load_aircraft(
         Ok(result) => Ok(result),
         Err(e) => Err(e),
     }
+}
+
+#[tauri::command]
+async fn open_checked_editor_model(app: tauri::AppHandle, model: String, request_id: String) -> Result<serde_json::Value, String> {
+    if !external_sim_mode() { return Ok(serde_json::json!({ "status": "unsupported" })); }
+    let cache_dir = app.path().app_cache_dir().map_err(|error| error.to_string())?;
+    let request = model_read::ModelRead::begin(Some(request_id))?;
+    run_blocking(move || {
+        let _write = request.control.lock(&model_versions::MODEL_WRITE, model_read::CHANNEL_WAIT, "模型写入")?;
+        editor_model_cache::open(cache_dir, &model, &request.control, |xml, refs| {
+            let mut data = parse_xml(app, xml.clone(), Some(refs.iter().map(|file| ReferenceFile {
+                name: file.path.clone(), xml: file.xml.clone(), category: None,
+            }).collect()), Some(remote_model::main_path(&model)?))?;
+            remote_model::attach_sources(&mut data, &model, &xml, &refs);
+            Ok(data)
+        })
+    }).await
 }
 
 #[tauri::command]
@@ -484,6 +519,14 @@ async fn sim_monitor_subscribe(app: tauri::AppHandle, instance_id: u8, revision:
         for packet in packets { client.send_monitor_packet(&packet).map_err(|e| e.to_string())?; }
         Ok(())
     }).await
+}
+
+#[tauri::command]
+fn sim_list_instances(app: tauri::AppHandle) -> Result<Vec<serde_json::Value>, String> {
+    if !external_sim_mode() { return Ok(Vec::new()); }
+    let state = app.state::<AppState>();
+    let client = state.sim_client.lock().map_err(|e| e.to_string())?;
+    Ok(if client.is_connected() { client.instance_summaries() } else { Vec::new() })
 }
 
 #[tauri::command]
@@ -978,10 +1021,10 @@ async fn ftp_download_xml(path: String) -> Result<serde_json::Value, String> {
 #[tauri::command]
 async fn ftp_get_simulator_version() -> Result<serde_json::Value, String> {
     run_blocking(|| {
-        let content = ftp_sync::download_simulator_version()?;
+        let (content, source) = ftp_sync::download_simulator_version()?;
         let version: serde_json::Value = serde_json::from_str(&content)
             .map_err(|e| format!("invalid simulator VERSION.json: {e}"))?;
-        Ok(serde_json::json!({ "version": version, "source": ftp_sync::transport_source() }))
+        Ok(serde_json::json!({ "version": version, "source": source }))
     }).await
 }
 
@@ -1135,8 +1178,15 @@ async fn model_versions_catalog() -> Result<std::collections::BTreeMap<String, m
 }
 
 #[tauri::command]
-async fn model_versions_capture(model: String, paths: Vec<String>, note: String, phase: model_versions::Phase) -> Result<model_versions::Revision, String> {
-    run_blocking(move || model_versions::capture(&model, paths, note, phase)).await
+async fn model_versions_capture(app: tauri::AppHandle, model: String, paths: Vec<String>, note: String,
+                                phase: model_versions::Phase, verified: Option<editor_model_cache::Contents>)
+    -> Result<model_versions::Revision, String>
+{
+    let cache_dir = app.path().app_cache_dir().ok();
+    run_blocking(move || match cache_dir {
+        Some(cache_dir) => model_versions::capture_checked(&model, paths, note, phase, &cache_dir, verified.unwrap_or_default()),
+        None => model_versions::capture(&model, paths, note, phase),
+    }).await
 }
 
 #[tauri::command]
@@ -1694,6 +1744,7 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             local_sim::initialize(app.handle());
             let sim_client = sim_client::SimClient::new(5801);
@@ -1775,10 +1826,13 @@ fn main() {
             list_projects,
             generate_aircraft,
             get_aircraft_library,
+            get_aircraft_type,
             load_aircraft,
+            open_checked_editor_model,
             cancel_aircraft_load,
             send_control,
             get_sim_status,
+            sim_list_instances,
             sim_instance_snapshot,
             sim_runtime_snapshot,
             sim_runtime_apply,

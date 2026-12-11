@@ -1,11 +1,12 @@
 //! Immutable snapshots of the source files used by a simulator model.
-use crate::{ftp_sync as ftp, remote_model, transport};
+use crate::{editor_model_cache as checked, ftp_sync as ftp, model_read::ReadControl, remote_model, transport};
 use ftp::model_parameter_sets;
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,6 +16,14 @@ const MAX_FILES: usize = 2200;
 // Keep the complete archive filename within the USB file service's 32-byte limit.
 const MAX_VERSION_NUMBER: u32 = 9_999_999;
 pub(crate) static MODEL_WRITE: Mutex<()> = Mutex::new(());
+static LAST_CAPTURE: Mutex<Option<CaptureCache>> = Mutex::new(None);
+
+struct CaptureCache {
+    target: String,
+    model: String,
+    contents: checked::Contents,
+    checked_paths: Vec<String>,
+}
 
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
@@ -36,7 +45,7 @@ pub struct Revision {
 }
 
 impl Revision {
-    fn parse(id: &str) -> Option<Self> {
+    pub(crate) fn parse(id: &str) -> Option<Self> {
         let (prefix, suffix) = id.split_once('-')?;
         let (middle, nonce) = suffix.split_once('-')?;
         if !hex_field(nonce, 8) {
@@ -116,7 +125,7 @@ fn main_path(model: &str) -> String {
     format!("aircraft/{model}/{model}.xml")
 }
 
-fn config_paths(model: &str) -> [String; 3] {
+pub(crate) fn config_paths(model: &str) -> [String; 3] {
     ["json", "pwm.xml", "serial.xml"].map(|ext| format!("config/models/{model}.{ext}"))
 }
 
@@ -337,9 +346,9 @@ fn aircraft_xml(model: &str) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-fn sources(model: &str, extras: Vec<String>, resolve: bool) -> Result<Files, String> {
+fn source_paths(model: &str, extras: &[String]) -> Result<(BTreeSet<String>, BTreeSet<String>), String> {
     directory(model)?;
-    let mut paths: BTreeSet<_> = extras.into_iter().chain(config_paths(model)).collect();
+    let mut paths: BTreeSet<_> = extras.iter().cloned().chain(config_paths(model)).collect();
     paths.insert(ftp::editor_layout_path(model));
     paths.insert(model_parameter_sets::path(model));
     let listed: BTreeSet<_> = aircraft_xml(model)?.into_iter().collect();
@@ -347,6 +356,11 @@ fn sources(model: &str, extras: Vec<String>, resolve: bool) -> Result<Files, Str
     if paths.len() > MAX_FILES {
         return Err("模型文件数超限".into());
     }
+    Ok((paths, listed))
+}
+
+fn sources(model: &str, extras: Vec<String>, resolve: bool) -> Result<Files, String> {
+    let (mut paths, listed) = source_paths(model, &extras)?;
     let main = main_path(model);
     let source = read_file(&main)?;
     let mut resolved_sources = BTreeMap::new();
@@ -381,6 +395,77 @@ fn sources(model: &str, extras: Vec<String>, resolve: bool) -> Result<Files, Str
     )?;
     check_files(model, &files)?;
     Ok(files)
+}
+
+fn batch_stamps(target: checked::Target, model: &str, paths: &[String], control: &ReadControl)
+    -> Result<Option<checked::Stamps>, String>
+{
+    let mut stamps = checked::Stamps::new();
+    for paths in paths.chunks(checked::MAX_PATHS) {
+        let Some(batch) = target.check(model, paths, control)? else { return Ok(None) };
+        stamps.extend(batch.stamps);
+    }
+    Ok(Some(stamps))
+}
+
+fn present_files(files: &Files) -> checked::Contents {
+    files.iter().filter_map(|(path, text)| text.as_ref().map(|text| (path.clone(), text.clone()))).collect()
+}
+
+fn checked_sources(model: &str, extras: &[String], resolve: bool, cache_dir: &Path,
+                   verified: &checked::Contents) -> Result<Option<(Files, CaptureCache)>, String> {
+    // The network reader and the backup both normalize ROMFS line endings.
+    // USB backups continue to archive the raw ROMFS bytes.
+    let Ok(target @ checked::Target::Network(_)) = checked::Target::current() else { return Ok(None) };
+    let (mut paths, listed) = source_paths(model, extras)?;
+    let main = main_path(model);
+    for path in &paths { validate_path(model, path)?; }
+    let key = target.cache_key();
+    let old = LAST_CAPTURE.lock().map_err(|e| e.to_string())?.take()
+        .filter(|cache| cache.target == key && cache.model == model);
+    let (editor_paths, editor_files) = checked::cached_sources(cache_dir, target, model).unwrap_or_default();
+    let queried: Vec<_> = paths.iter().cloned().chain([main.clone()]).chain(editor_paths)
+        .chain(old.iter().flat_map(|cache| cache.checked_paths.iter().cloned()))
+        .collect::<BTreeSet<_>>().into_iter().collect();
+    let control = ReadControl::default();
+    let Some(stamps) = batch_stamps(target, model, &queried, &control)? else { return Ok(None) };
+    for (path, text) in verified {
+        if !stamps.get(path).and_then(Option::as_deref).is_some_and(|stamp| checked::matches_stamp(text, stamp)) {
+            return Err(format!("{path} 在回读后已变化，请重新核对后提交版本"));
+        }
+    }
+    let archive = if old.is_none() {
+        list(model)?.first().and_then(|revision| read_snapshot(model, revision).ok())
+            .map(|snapshot| present_files(&snapshot.files))
+    } else { None };
+    let mut reusable = vec![verified, &editor_files];
+    reusable.extend(old.iter().map(|cache| &cache.contents));
+    reusable.extend(archive.iter());
+
+    let mut reader = checked::Reader::new(target, model, &control, stamps, reusable);
+    let source = reader.file(&main)?;
+    if resolve && source.is_some() {
+        let load = remote_model::load_with_reader(model, &mut reader);
+        if let Some(error) = reader.failure.take() { return Err(error); }
+        for reference in load?.1 {
+            validate_path(model, &reference.path)?;
+            paths.insert(reference.path);
+        }
+    }
+    let files = collect_sources(main, source, paths, |path| reader.file(path),
+        |path| if listed.contains(path) { Ok(true) } else { listed_sd_path(path) })?;
+    check_files(model, &files)?;
+
+    // Recheck source selection, including previously absent higher-priority
+    // files, and the directory inventory before publishing a snapshot.
+    let checked_paths: Vec<_> = reader.observed.keys().cloned().collect();
+    if BTreeSet::from_iter(aircraft_xml(model)?) != listed ||
+        batch_stamps(target, model, &checked_paths, &control)?.as_ref() != Some(&reader.observed)
+    {
+        return Err("采集版本期间仿真机模型已变化，请重新核对后保存".into());
+    }
+    let cache = CaptureCache { target: key, model: model.to_owned(), contents: present_files(&files), checked_paths };
+    Ok(Some((files, cache)))
 }
 
 fn read_snapshot(model: &str, revision: &Revision) -> Result<Snapshot, String> {
@@ -489,6 +574,16 @@ pub fn capture(
     note: String,
     phase: Phase,
 ) -> Result<Revision, String> {
+    capture_impl(model, paths, note, phase, None)
+}
+
+pub(crate) fn capture_checked(model: &str, paths: Vec<String>, note: String, phase: Phase,
+                              cache_dir: &Path, verified: checked::Contents) -> Result<Revision, String> {
+    capture_impl(model, paths, note, phase, Some((cache_dir, verified)))
+}
+
+fn capture_impl(model: &str, paths: Vec<String>, note: String, phase: Phase,
+                cached: Option<(&Path, checked::Contents)>) -> Result<Revision, String> {
     let note = commit_note(
         &note,
         match phase {
@@ -500,6 +595,13 @@ pub fn capture(
     let _lock = MODEL_WRITE.lock().map_err(|e| e.to_string())?;
     // Before a write use the reviewed path set even if the previous main XML
     // is damaged or an interrupted earlier save left a reference missing.
+    if let Some((cache_dir, verified)) = cached.filter(|_| phase != Phase::Manual) {
+        if let Some((files, cache)) = checked_sources(model, &paths, phase != Phase::Before, cache_dir, &verified)? {
+            let revision = store(model, note, files, phase)?;
+            *LAST_CAPTURE.lock().map_err(|e| e.to_string())? = Some(cache);
+            return Ok(revision);
+        }
+    }
     let files = sources(model, paths, phase != Phase::Before)?;
     store(model, note, files, phase)
 }

@@ -87,7 +87,7 @@ class ProxyTests(unittest.TestCase):
         self.endpoint.unlink()
         self.send("tools/list", 2)
         tools = self.receive()["result"]["tools"]
-        self.assertEqual(len(tools), 20)
+        self.assertEqual(len(tools), 21)
         self.assertEqual(self.requests, [])
         self.send("tools/call", 3, {"name": "upper_get_status"})
         self.assertTrue(self.receive()["result"]["isError"])
@@ -102,6 +102,10 @@ class ProxyTests(unittest.TestCase):
             ("upper_stop_test", {"id": 0}),
             ("upper_get_report", {"limit": 1001}),
             ("upper_get_status", {"port": 14553}),
+            ("upper_select_rc_source", {}),
+            ("upper_select_rc_source", {"source": 1}),
+            ("upper_select_rc_source", {"source": "toggle"}),
+            ("upper_select_rc_source", {"source": "physical", "instance": 1}),
             ("raw_mavlink_write", {}),
             ("upper_firmware_start", {"selectionId":1,"port":"/dev/ttyACM0"}),
             ("upper_firmware_prepare", {"path":"/data/a.px4","source":"unknown"}),
@@ -113,6 +117,14 @@ class ProxyTests(unittest.TestCase):
             self.send("tools/call", index, {"name": name, "arguments": args})
             self.assertTrue(self.receive()["result"]["isError"])
         self.assertEqual(self.requests, [])
+
+    def test_rc_source_forwards_explicit_targets(self):
+        self.initialize()
+        for identity, source in enumerate(("toolbox", "physical"), 20):
+            self.send("tools/call", identity, {"name": "upper_select_rc_source", "arguments": {"source": source}})
+            self.assertFalse(self.receive()["result"]["isError"])
+            self.assertEqual(self.requests[-1]["name"], "upper_select_rc_source")
+            self.assertEqual(self.requests[-1]["arguments"], {"source": source})
 
     def test_simulator_firmware_tools_share_authenticated_proxy(self):
         self.initialize()

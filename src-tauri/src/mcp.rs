@@ -243,6 +243,13 @@ async fn dispatch(app: tauri::AppHandle, name: &str, args: Value) -> Result<Valu
                 "scene":crate::scene_telemetry::snapshots(),"simulation":crate::sim_status(app.clone())?,"localSimulation":crate::local_sim::mcp_status(),"logDownload":crate::mcp_logs::status(),"bridge":mcp_bridge_status()}),
             )
         }
+        "upper_select_rc_source" => {
+            arguments(&args, &["source"])?;
+            if !matches!(args["source"].as_str(), Some("physical" | "toolbox")) {
+                return Err("source must be physical or toolbox".into());
+            }
+            ui_request(&app, name, args).await
+        }
         "upper_list_scripts" => {
             arguments(&args, &[])?;
             Ok(

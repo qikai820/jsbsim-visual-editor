@@ -859,6 +859,68 @@ fn manual_takeoff_ramps_throttle_climbs_and_hands_over_without_nav_takeoff(){
 }
 
 #[test]
+fn voliro_excitation_waits_for_manual_takeoff_and_stable_hover() {
+    let source = include_str!("../../examples/flight-tests/voliro-t/VoliroT_ManualAltitudeAttitude.xml");
+    let mut engine = flight_test::engine::Engine::new(flight_test::xml::parse(source).unwrap());
+    engine.set("test/runtime/ready", 1.);
+    let dt = 0.02;
+    let (mut mode, mut armed, mut landed) = (3., false, true);
+    let (mut height, mut climb) = (0_f64, 0_f64);
+    let mut takeoff_started = false;
+    let mut vertical_stable_since = None;
+    let mut takeoff_done_at = None;
+    let mut commands = Vec::new();
+    for step in 0..6000 {
+        let time = step as f64 * dt;
+        angle_feedback(&mut engine, mode, [1., 0., 0., 0.], [0.; 3]);
+        engine.set("test/fc/armed", f64::from(u8::from(armed)));
+        engine.set("test/fc/landed", f64::from(u8::from(landed)));
+        engine.set("test/fc/relative-alt-m", height);
+        engine.set("test/fc/climb-rate-mps", climb);
+        engine.tick(time).unwrap();
+        assert!(!engine.failed(), "{:?}", engine.messages);
+        for command in engine.commands().unwrap() {
+            commands.push((command.kind, command.argument));
+            match command.kind {
+                1 => armed = true,
+                3 => mode = command.argument,
+                _ => panic!("unexpected flight command before first attitude step"),
+            }
+            engine.set(&format!("{}/status", command.owner), 1.);
+        }
+        if engine.value("test/altitude/takeoff") == Some(1.) {
+            takeoff_started = true;
+            assert!(armed && mode == 1.);
+            if !landed && (height - 10.).abs() <= 0.3 && climb.abs() <= 0.15 {
+                vertical_stable_since.get_or_insert(time);
+            } else {
+                vertical_stable_since = None;
+            }
+        } else if takeoff_started && takeoff_done_at.is_none() {
+            assert!(time - vertical_stable_since.expect("takeoff completed outside the hover band") >= 3. - dt);
+            takeoff_done_at = Some(time);
+        }
+        if engine.value("test/attitude/active") == Some(1.) {
+            assert!(time - takeoff_done_at.expect("attitude step ran before takeoff completed") >= 2. - dt);
+            assert!(!landed && (height - 10.).abs() <= 0.5 && climb.abs() <= 0.3);
+            assert_eq!(commands, [(3, 1.), (1, 0.), (3, 1.)]);
+            return;
+        }
+        let throttle = engine.rc().unwrap()[3];
+        assert!(armed || throttle == 0., "throttle rose before arming");
+        let acceleration = (throttle - 0.5) * 12. - climb * 0.3;
+        climb += acceleration * dt;
+        height += climb * dt;
+        if height < 0. {
+            height = 0.;
+            climb = 0.;
+        }
+        landed &= height < 0.05;
+    }
+    panic!("first attitude step was never reached: height={height}, climb={climb}");
+}
+
+#[test]
 fn explicit_normal_and_vector_paths_drive_all_modes_and_140_degrees(){
     for (mode,vector) in [(1.,false),(2.,false),(3.,false),(3.,true)]{for axis in [0,1]{
         let limit=if vector{140.}else{45.};let mut e=engine(if vector{"vector140"}else{"attitude"});
@@ -1637,6 +1699,7 @@ fn flight_udp_runner_commands_timing_and_failures() {
     thread::sleep(Duration::from_millis(100));
     let physical=flight_test::receiver::select(options.clone(),0).unwrap();
     assert!(physical.ready&&physical.actual==Some(0));
+    assert!(!physical.switching && !physical.idle_sending);
     let switching_options=options.clone();
     let switching=thread::spawn(move||flight_test::receiver::select(switching_options,1));
     for _ in 0..100 {if flight_test::receiver::busy(){break;}thread::sleep(Duration::from_millis(5));}
@@ -1644,6 +1707,8 @@ fn flight_udp_runner_commands_timing_and_failures() {
     assert!(flight_test::receiver::select(options.clone(),0).unwrap_err().contains("切换"));
     let simulated=switching.join().unwrap().unwrap();
     assert!(simulated.ready&&simulated.actual==Some(1)&&simulated.idle_sending);
+    assert!(!simulated.switching);
+    assert_eq!(simulated.reason, "主输入选择与反馈已确认");
     assert!(flight_test::guard_pin(info.session_id,"127.0.0.1:9".parse().unwrap()).is_err(),"an idle receiver cannot be silently redirected to another peer");
     let idle_frames=state.lock().unwrap().manual.len();thread::sleep(Duration::from_millis(120));
     assert!(state.lock().unwrap().manual.len()>=idle_frames+3,"idle input continues without UI polling");

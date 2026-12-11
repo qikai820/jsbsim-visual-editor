@@ -200,6 +200,9 @@ quick-xml={version="0.41",features=["serialize","overlapped-lists","escape-html"
   await input('resistance', '20');
   await input('discharge', '12');
   assert.match(await ui.ev("document.querySelector('.propulsion-battery').innerText"), /26\.4 A/);
+  assert.equal(await ui.ev(`${field('unlimited')}.checked`), false);
+  await ui.click(field('unlimited'));
+  assert.doesNotMatch(await ui.ev("document.querySelector('.propulsion-battery').innerText"), /26\.4 A/);
   await ui.ev(`window.focusEngine(${JSON.stringify(engines[1].id)})`);
   assert.equal(await ui.ev(`${field('charge')}.value`), '85');
   const stock = await prepared();
@@ -209,14 +212,18 @@ quick-xml={version="0.41",features=["serialize","overlapped-lists","escape-html"
   assert.match(stock.documents[mainPath], /<initial-soc>0.85<\/initial-soc>/);
   assert.match(stock.documents[mainPath], /<internal-resistance-ohm>0.02<\/internal-resistance-ohm>/);
   assert.match(stock.documents[mainPath], /<discharge-c-rate>12<\/discharge-c-rate>/);
+  assert.ok(stock.documents[mainPath].includes('<unlimited-endurance>true</unlimited-endurance>'));
   assert.ok(!stock.documents[mainPath].includes('_editor_inline'));
   await ui.ev(`window.loadModel(${JSON.stringify(load(stock.documents))})`);
   assert.equal((await ui.ev('window.batteryNodes()')).length, 1, 'XML reload restores the canvas card');
   assert.equal(await ui.ev(`${select}.value`), 'GEA22004S20X6');
   assert.equal(await ui.ev(`${field('resistance')}.value`), '20');
   assert.equal(await ui.ev(`${field('discharge')}.value`), '12');
+  assert.equal(await ui.ev(`${field('unlimited')}.checked`), true);
 
   await choose('custom');
+  assert.equal(await ui.ev(`${field('unlimited')}.checked`), true);
+  await ui.click(field('unlimited'));
   await input('name', 'Bench & flight');
   await input('capacity', '3250');
   await input('empty', '12');
@@ -232,7 +239,7 @@ quick-xml={version="0.41",features=["serialize","overlapped-lists","escape-html"
   const customGraph = load(custom.documents);
   assert.deepEqual(customGraph.aircraft.battery, {
     name: 'Bench & flight', inline: true, capacityAh: 3.25, emptyVoltageV: 12, fullVoltageV: 16.8,
-    initialSoc: 0, internalResistanceOhm: 0, dischargeCRate: 0,
+    initialSoc: 0, internalResistanceOhm: 0, dischargeCRate: 0, unlimitedEndurance: false,
   });
   await ui.ev(`window.loadModel(${JSON.stringify(customGraph)})`);
   assert.equal(await ui.ev(`${select}.value`), 'custom');
@@ -252,11 +259,13 @@ quick-xml={version="0.41",features=["serialize","overlapped-lists","escape-html"
   await ui.ev(`window.loadModel(${JSON.stringify(load(referenced))})`);
   assert.equal(await ui.ev(`${select}.value`), 'GEA22004S20X6');
   await input('charge', '70');
+  await ui.click(field('unlimited'));
   const changed = await prepared();
   assert.deepEqual(changed.files.filter(file => file.dirty).map(file => file.path), [propulsionPath]);
   assert.match(changed.documents[propulsionPath], /file="batteries\/GEA22004S20X6" vendor="keep"/);
   assert.equal(changed.documents[presetPath], referenced[presetPath]);
   assert.equal(load(changed.documents).aircraft.battery.initialSoc, 0.7);
+  assert.equal(load(changed.documents).aircraft.battery.unlimitedEndurance, true);
 
   if (process.argv[2]) {
     for (const [name, { documents }] of Object.entries({ stock, custom, changed })) {
