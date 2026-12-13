@@ -1,12 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { openTestToolbox, selectRcSource, sessionIsActive, startMcpFlightTest, stopFlightTest, useFlightTestStore } from './session';
 import { hasLogHandler, requestMcpLog, type LogRequest } from './mcpLogs';
 import { hasNshHandler, requestMcpNsh, validateNshRequest } from './mcpNsh';
 
-type Request = { name: string; arguments: { source?: string; dryRun?: boolean; id?: number; command?: string; timeoutMs?: number } };
-export type McpStatus = { enabled: boolean; endpointFile: string | null; audit: Array<{ tool: string; ok: boolean; unixMs: number }> };
+type Request = { name: string; arguments: { source?: string; dryRun?: boolean; id?: number; command?: string; timeoutMs?: number; path?: string; focusObject?: string } };
+export type McpSceneResult = { name: string; objectCount: number; assetCount: number; focusedObject: string | null };
+export type McpSceneLoad = {
+  id: number;
+  path: string;
+  focusObject?: string;
+  signal: AbortSignal;
+  resolve: (result: McpSceneResult) => void;
+  reject: (error: unknown) => void;
+};
+export type McpSceneLoader = (id: number, path: string, focusObject?: string) => Promise<McpSceneResult>;
 let modelControlBusy=false;
 export async function executeMcpRequest(request: Request) {
   if(modelControlBusy)throw Error('模型启停正在处理中；请先查询状态，不要重复控制请求');
@@ -74,8 +83,9 @@ export async function executeMcpRequest(request: Request) {
 }
 // Mounted once with Toolbar; toolbox visibility and MCP process lifetime do
 // not own the runner or the device connection.
-export function useUpperMcp() {
-  const [status, setStatus] = useState<McpStatus | null>(null);
+export function useUpperMcp(loadScene?: McpSceneLoader) {
+  const sceneLoader = useRef(loadScene);
+  sceneLoader.current = loadScene;
   useEffect(() => {
     let disposed = false, unlisten: (() => void) | undefined;
     void listen<{ id: number }>('upper-mcp-request', async event => {
@@ -84,13 +94,21 @@ export function useUpperMcp() {
       try { request = await invoke<Request>('mcp_claim_request', { id: event.payload.id }); }
       catch { return; } // Expired requests must never execute later.
       let result: unknown = null, error: string | null = null;
-      try { result = await executeMcpRequest(request); }
+      try {
+        if (request.name === 'upper_load_scene') {
+          const { path, focusObject } = request.arguments;
+          if (typeof path !== 'string' || (focusObject !== undefined && typeof focusObject !== 'string')) {
+            throw Error('MCP 场景加载参数无效');
+          }
+          if (!sceneLoader.current) throw Error('主窗口的视景加载功能未就绪');
+          result = await sceneLoader.current(event.payload.id, path, focusObject);
+        } else {
+          result = await executeMcpRequest(request);
+        }
+      }
       catch (e) { error = String(e); }
       await invoke('mcp_complete_request', { id: event.payload.id, result, error }).catch(() => {});
     }).then(stop => { if (disposed) stop(); else unlisten = stop; }).catch(() => {});
-    const refresh = () => void invoke<McpStatus>('mcp_bridge_status').then(value => { if (!disposed) setStatus(value); }).catch(() => {});
-    refresh(); const timer = setInterval(refresh, 2000);
-    return () => { disposed = true; unlisten?.(); clearInterval(timer); };
+    return () => { disposed = true; unlisten?.(); };
   }, []);
-  return status;
 }

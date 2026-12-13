@@ -2,15 +2,14 @@ import { getLanguage, uiText } from '../../i18n';
 import { exportSceneCollision } from '../../sim/sceneCollision';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
-import { strToU8, zipSync } from 'fflate';
 import { Box3, Vector3, type Object3D } from 'three';
-import { MAX_SCENE_BYTES, MAX_VISUAL_GROUND_OFFSET_M, newSceneDocument, newSceneWindsock, packSceneFiles, packSceneSources, validateSceneDocument, type SceneAsset, type SceneDocument, type SceneObject, type SceneSourceFile } from '../../sim/sceneDocument';
+import { MAX_SCENE_BYTES, MAX_VISUAL_GROUND_OFFSET_M, newSceneDocument, newSceneWindsock, packSceneFiles, packSceneSources, sceneObjectVisible, validateSceneDocument, type SceneAsset, type SceneDocument, type SceneObject, type SceneSourceFile } from '../../sim/sceneDocument';
 import { disposeSceneAsset, loadSceneAsset } from './sceneAssetLoader';
 import { waitForSceneTask } from './sceneTask';
 import { useBundledF35 } from './useBundledF35';
 import { F35_MODEL_KEY } from '../../sim/sceneF35';
 import { downloadSceneAsset } from '../../sim/sceneOnline';
-import { exportSensorScene } from '../../sim/sceneVisual';
+import { exportSensorScene, zipSensorScene } from '../../sim/sceneVisual';
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
 export const IEA_22MW_BLADE_NAME = 'IEA 22 MW 风机叶片（137.8 米）';
@@ -33,6 +32,15 @@ export function useSceneEditor() {
     if (f35.model) result.set(F35_MODEL_KEY, f35.model);
     return result;
   }, [content.models, f35.model]);
+  const sensorSceneCache = useRef<{
+    document: SceneDocument;
+    models: Map<string, Object3D>;
+    scene: Awaited<ReturnType<typeof exportSensorScene>>;
+  } | null>(null);
+  useEffect(() => {
+    const cache = sensorSceneCache.current;
+    if (cache && (cache.document !== content.document || cache.models !== models)) sensorSceneCache.current = null;
+  }, [content.document, models]);
   const [collisionSnapshot, setCollisionSnapshot] = useState<{ document: SceneDocument; revision: number } | null>(null);
   const [enabled, setEnabled] = useState(false), [selectedId, setSelectedId] = useState<string | null>(null);
   const [transformMode, setTransformMode] = useState<TransformMode>('translate');
@@ -95,15 +103,29 @@ export function useSceneEditor() {
   const addWindsock = () => appendWindsock();
   const copyWindsock = (id: string) => appendWindsock(id);
 
-  const run = async (message: string, operation: (task: SceneTask) => Promise<void>, cancellable = true) => {
-    if (lock.current) return;
+  const run = async (message: string, operation: (task: SceneTask) => Promise<void>, cancellable = true, requestSignal?: AbortSignal) => {
+    if (lock.current) {
+      if (requestSignal) throw Error(uiText('正在处理另一项场景操作。', 'Another scene operation is in progress.'));
+      return;
+    }
+    requestSignal?.throwIfAborted();
     const controller = new AbortController(); active.current = controller;
+    const cancelRequest = () => controller.abort();
+    requestSignal?.addEventListener('abort', cancelRequest, { once: true });
     lock.current = true; setBusy(true); setBusyMessage(message); setCanCancel(cancellable); setError(''); setNotice('');
     const loaded = new Map<string, Object3D>();
     const report = (message: string) => { if (alive.current && !controller.signal.aborted) setBusyMessage(message); };
     try { await operation({ loaded, signal: controller.signal, report }); }
-    catch (e) { for (const model of loaded.values()) disposeSceneAsset(model); if (alive.current) setError(e instanceof Error ? e.message : String(e)); }
-    finally { active.current = null; lock.current = false; if (alive.current) { setBusy(false); setCanCancel(false); } }
+    catch (e) {
+      for (const model of loaded.values()) disposeSceneAsset(model);
+      if (alive.current) setError(e instanceof Error ? e.message : String(e));
+      if (requestSignal) throw e;
+    }
+    finally {
+      requestSignal?.removeEventListener('abort', cancelRequest);
+      active.current = null; lock.current = false;
+      if (alive.current) { setBusy(false); setCanCancel(false); }
+    }
   };
   const loadAssets = async (assets: SceneAsset[], { loaded, signal, report }: SceneTask) => {
     for (const [index, asset] of assets.entries()) {
@@ -160,18 +182,26 @@ export function useSceneEditor() {
     const files = await waitForSceneTask(invoke<SceneSourceFile[] | null>('scene_import_directory', { language: getLanguage() }), signal, '读取目录', undefined, 0);
     return files ? packSceneSources(files) : [];
   }, '请选择场景资源目录，正在等待读取…');
-  const loadFile = (file: File, onLoaded: (altitude: number | null) => void) => run(`正在读取场景文件：${file.name}`, async task => {
+  const loadScene = (name: string, read: () => Promise<File>, onLoaded: (document: SceneDocument, focused: SceneObject | undefined) => void,
+    options?: { signal: AbortSignal; focusObject?: string }) => run(`正在读取场景文件：${name}`, async task => {
     const { loaded, signal } = task;
+    const file = await waitForSceneTask(read(), signal, `读取 ${name}`);
     if (file.size > MAX_SCENE_BYTES) throw new Error(uiText("场景文件超过 140 MB", "The scene file is more than 140 MB"));
     const document = validateSceneDocument(JSON.parse(await waitForSceneTask(file.text(), signal, `读取 ${file.name}`)));
+    const visible = document.objects.filter(object => sceneObjectVisible(object, document.showBase));
+    const target = options?.focusObject;
+    const focused = target
+      ? visible.find(object => object.id === target) ?? visible.find(object => object.name === target)
+      : options ? visible.find(object => object.assetId) ?? visible[0] : document.objects[0];
+    if (target && !focused) throw Error(uiText('找不到可见物体 {0}。', 'No visible object matches {0}.', target));
     await loadAssets(document.assets, task);
-    if (!alive.current || signal.aborted) { for (const model of loaded.values()) disposeSceneAsset(model); return; }
+    signal.throwIfAborted();
     // Files with an explicit offset own that value, including zero. Older
     // scenes keep the current local display preference instead of resetting it.
     setContent(current => ({ document: { ...document, visualGroundOffsetM: document.visualGroundOffsetM ?? current.document.visualGroundOffsetM ?? 0 }, models: loaded }));
-    onLoaded(document.groundAltitude);
-    setSelectedId(document.objects[0]?.id ?? null); setFocusRevision(v => v + 1); setNotice(uiText("场景已加载", "The scene is loaded."));
-  });
+    setSelectedId(focused?.id ?? null); setFocusRevision(v => v + 1); setNotice(uiText("场景已加载", "The scene is loaded."));
+    onLoaded(document, focused);
+  }, true, options?.signal);
   const save = (groundAltitude: number | null) => {
     try {
       const document = validateSceneDocument({ ...content.document, groundAltitude });
@@ -195,10 +225,23 @@ export function useSceneEditor() {
       setError(''); setNotice(uiText("碰撞文件已导出；尚未同步或生效。放入正在使用的模型目录，重新加载模型并核对运行端 scene/loaded 与启动日志。", "Collision file is exported; it has not been synchronized or validated. Put in the active model directory, reload the model and check the run-end scene/loaded log with the startup log."));
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  const exportSensors = () => run('正在生成摄像头和 MID-360 场景…', async () => {
-    await new Promise(resolve => setTimeout(resolve, 0));
-    const scene = await exportSensorScene(content.document, models);
-    const zip = zipSync({ 'scene.collision': strToU8(scene.collision), [scene.visualName]: scene.visual }, { level: 0 });
+  const getSensorScene = async (report: SceneTask['report']) => {
+    const document = content.document;
+    const cache = sensorSceneCache.current;
+    if (cache?.document === document && cache.models === models) return cache.scene;
+    const labels = {
+      collision: uiText('正在生成 MID-360 碰撞地图…', 'Building MID-360 collision map…'),
+      cameraGeometry: uiText('正在整理摄像头场景网格…', 'Preparing camera scene meshes…'),
+      cameraGlb: uiText('正在编码摄像头 GLB…', 'Encoding camera GLB…'),
+    };
+    const scene = await exportSensorScene(document, models, stage => report(labels[stage]));
+    if (alive.current && latestContent.current.document === document) sensorSceneCache.current = { document, models, scene };
+    return scene;
+  };
+  const exportSensors = () => run('正在生成摄像头和 MID-360 场景…', async ({ report }) => {
+    const scene = await getSensorScene(report);
+    report(uiText('正在打包传感器场景 ZIP…', 'Packaging sensor scene ZIP…'));
+    const zip = zipSensorScene(scene);
     const url = URL.createObjectURL(new Blob([new Uint8Array(zip)], { type: 'application/zip' }));
     const link = document.createElement('a'); link.href = url; link.download = 'sensor-scene.zip';
     document.body.appendChild(link); link.click(); link.remove();
@@ -208,8 +251,8 @@ export function useSceneEditor() {
   }, false);
   const uploadSensorScene = (model: string) => run(`正在为 ${model} 生成传感器场景包…`, async ({ report }) => {
     if (!model) throw new Error(uiText("请先选择仿真模型", "Please select a simulation model first."));
-    await new Promise(resolve => setTimeout(resolve, 0));
-    const scene = await exportSensorScene(content.document, models);
+    const scene = await getSensorScene(report);
+    report(uiText('正在准备传输场景文件…', 'Preparing scene files for transfer…'));
     const visual = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result).split(',')[1]);
@@ -217,13 +260,22 @@ export function useSceneEditor() {
       reader.readAsDataURL(new Blob([new Uint8Array(scene.visual)]));
     });
     const onProgress = new Channel<{ stage: string; transferred: number; total: number }>();
-    const stages: Record<string, string> = { waiting: uiText("等待文件传输通道", "Waiting for file transfer channel"), upload: uiText("正在上传传感器场景", "Uploading sensor scene"), verify_temporary: uiText("正在读回校验临时文件", "Reading and checking temporary files"), commit: uiText("正在提交传感器场景", "Presenting sensor scene"), verify: uiText("正在读回校验传感器场景", "Reading the sensor scene.") };
+    const stages: Record<string, string> = {
+      waiting: uiText('等待文件传输通道', 'Waiting for file transfer channel'),
+      upload: uiText('正在上传传感器场景', 'Uploading sensor scene'),
+      upload_stopped: uiText('正在上传传感器场景（停仿提速）', 'Uploading sensor scene at the idle transfer rate'),
+      verify_temporary_hash: uiText('正在板端校验临时文件 SHA-256', 'Checking temporary file SHA-256 on the simulator'),
+      verify_temporary: uiText('正在读回校验临时文件', 'Verifying the temporary file'),
+      commit: uiText('正在提交传感器场景', 'Committing sensor scene'),
+      verify_hash: uiText('正在板端校验正式文件 SHA-256', 'Checking committed file SHA-256 on the simulator'),
+      verify: uiText('正在读回校验传感器场景', 'Verifying sensor scene'),
+    };
     onProgress.onmessage = progress => report(`${stages[progress.stage] ?? '正在同步传感器场景'}：${(progress.transferred / 1024 / 1024).toFixed(2)} / ${(progress.total / 1024 / 1024).toFixed(2)} MB`);
-    report(`正在上传并读回校验摄像头和 MID-360 场景（${((scene.visual.length + new Blob([scene.collision]).size) / 1024 / 1024).toFixed(2)} MB）…`);
+    report(`正在上传并校验摄像头和 MID-360 场景（${((scene.visual.length + new Blob([scene.collision]).size) / 1024 / 1024).toFixed(2)} MB）…`);
     const result = await invoke<{ revision: number; path: string }>('scene_upload_collision', { model, content: scene.collision, visual, onProgress });
     if (alive.current) {
       setCollisionSnapshot({ document: content.document, revision: result.revision });
-      setNotice(uiText("{0} 的传感器场景包已上传并读回校验，版本 {1}。重新加载模型后，请核对运行端版本。", "The sensor scenario for {0} has been uploaded and read back. Version {1}. After reloading the model, check the run-end version.", model, result.revision));
+      setNotice(uiText("{0} 的传感器场景包已上传并校验，版本 {1}。重新加载模型后，请核对运行端版本。", "Sensor scene for {0} uploaded and verified. After reloading the model, check for version {1} on the simulator.", model, result.revision));
     }
   }, false);
   // Display-only height edits leave the exported collision map and its runtime
@@ -232,6 +284,6 @@ export function useSceneEditor() {
     key === 'visualGroundOffsetM' || collisionSnapshot.document[key as keyof SceneDocument] === content.document[key as keyof SceneDocument]);
   return { ...content, models, collisionVersion: collisionMatches ? collisionSnapshot.revision : null, exportCollision, exportSensors, uploadSensorScene, enabled, setEnabled, selectedId, setSelectedId, transformMode, setTransformMode,
     focusRevision, focus: () => setFocusRevision(v => v + 1), busy, busyMessage, canCancel, cancel: () => active.current?.abort(), error: error || f35.error || '', notice,
-    updateDocument, applyModelOrigin, updateObject, removeObject, addWindsock, copyWindsock, addWindTurbineBlade, importFiles, importOnline, importDirectory, loadFile, save };
+    updateDocument, applyModelOrigin, updateObject, removeObject, addWindsock, copyWindsock, addWindTurbineBlade, importFiles, importOnline, importDirectory, loadScene, save, getSensorScene };
 }
 export type SceneEditor = ReturnType<typeof useSceneEditor>;

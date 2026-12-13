@@ -34,12 +34,8 @@ export default function StatusPopover({ anchor, label, wide, children, onClose, 
     document.addEventListener('keydown',key,true);
     return () => {observer.disconnect();window.removeEventListener('resize',position);document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',key,true);};
   },[anchor]);
-  const previousLabel = useRef(label);
   useLayoutEffect(() => {
-    const el = ref.current!;
-    el.scrollTop = 0;
-    if (previousLabel.current === '状态曲线') el.querySelector<HTMLButtonElement>('.status-curve-link')?.focus({preventScroll:true});
-    previousLabel.current = label;
+    if (ref.current) ref.current.scrollTop = 0;
   },[label]);
   return createPortal(<div ref={ref} role="region" onPointerDown={event => event.stopPropagation()} aria-label={label} id="board-status-popover"
     className={'board-status-popover'+(wide?' wide':'')}>{children}</div>,document.body);

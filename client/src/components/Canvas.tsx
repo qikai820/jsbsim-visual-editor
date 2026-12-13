@@ -22,7 +22,7 @@ import { addScopeInView } from './monitor/scopePlacement';
 import BendableEdge from './edges/BendableEdge';
 import type { ComponentType } from '../types';
 import { useLanguage } from '../i18n';
-import NodeContextMenu from './NodeContextMenu';
+import NodeContextMenu, { type NodeMenuAction } from './NodeContextMenu';
 import ComponentHelpDialog from './help/ComponentHelpDialog';
 import { helpTopicForNode, type HelpTopic } from './help/helpTopics';
 import { copyAircraftFragment, pasteAircraftFragment } from '../store/aircraftClipboard';
@@ -39,7 +39,13 @@ interface CanvasProps {
   dragType: ComponentType | null;
   statusHost?: HTMLDivElement | null;
   clipboard?: MutableRefObject<CanvasClipboardCommands | null>;
+  onCopy?: (text: string) => void;
+  onPaste?: () => void;
 }
+
+type CanvasContextMenu = { x: number; y: number } & (
+  { kind: 'node'; id: string; topic?: HelpTopic } | { kind: 'selection' } | { kind: 'pane' }
+);
 
 // Node types that own an internal signal-flow "module canvas".
 const MODULE_TYPES = new Set(['system', 'flight_control', 'aero_coefficients']);
@@ -50,7 +56,7 @@ function minimapColor(node: Node) {
   return color ? color + '80' : '#bdc8d1';
 }
 
-export default memo(function Canvas({ dragType, statusHost, clipboard }: CanvasProps) {
+export default memo(function Canvas({ dragType, statusHost, clipboard, onCopy, onPaste }: CanvasProps) {
   const { isZh } = useLanguage();
   const tr = (zh: string, en: string) => isZh ? zh : en;
   const { nodes, edges, selectedNodeId, onNodesChange, onEdgesChange, onConnect, addNode, removeNode, setSelectedNode, updateNodeParams, setFocusedNodeId, restoreLayout } = useFlowStore(useShallow(state => ({
@@ -80,12 +86,13 @@ export default memo(function Canvas({ dragType, statusHost, clipboard }: CanvasP
   ], [edges, nodes]);
   const routedWires = useAircraftRoutes(canvasEdges);
   const monitor = useMonitorGraph('main', nodes, canvasEdges);
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; id: string; topic?: HelpTopic } | null>(null);
+  const [contextMenu, setContextMenu] = useState<CanvasContextMenu | null>(null);
   const [helpTopic, setHelpTopic] = useState<HelpTopic | null>(null);
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
-  const menuTopic = contextMenu?.topic;
-  const contextNode = nodes.find(node => node.id === contextMenu?.id);
-  const contextScope = monitor.scopes.find(scope => scope.id === contextMenu?.id);
+  const nodeMenu = contextMenu?.kind === 'node' ? contextMenu : null;
+  const menuTopic = nodeMenu?.topic;
+  const contextNode = nodes.find(node => node.id === nodeMenu?.id);
+  const contextScope = monitor.scopes.find(scope => scope.id === nodeMenu?.id);
   const selectedNode = nodes.find(node => node.id === selectedNodeId);
   const selectedDef = selectedNode && getComponentDef(selectedNode.data.componentType);
   const selectedScope = monitor.scopes.find(scope => scope.id === selectedNodeId);
@@ -272,6 +279,26 @@ export default memo(function Canvas({ dragType, statusHost, clipboard }: CanvasP
     </div>}
   </>;
 
+  const menuActions: NodeMenuAction[] = [];
+  if (contextNode) menuActions.push({ label: tr('查看属性', 'View Properties'), run: () => setSelectedNode(contextNode.id) });
+  if (onCopy && (contextNode || contextScope || contextMenu?.kind === 'selection')) {
+    menuActions.push({ label: tr('复制', 'Copy'), run: () => {
+      const text = copyAircraftFragment(rfInstance.current?.getNodes() ?? [], nodeMenu?.id);
+      if (text) onCopy(text);
+    } });
+  }
+  if (onPaste && contextMenu?.kind === 'pane') menuActions.push({ label: tr('粘贴', 'Paste'), run: onPaste });
+  if (contextNode) {
+    const canComment = ['system', 'flight_control'].includes(contextNode.data.componentType);
+    menuActions.push(
+      { label: contextNode.data.params?.disabled ? tr('取消注释（启用）', 'Uncomment (Enable)') : tr('注释模块（停用）', 'Comment Out Module'),
+        disabled: !canComment,
+        hint: canComment ? undefined : tr('支持系统和飞控模块；内部算子请注释所属函数', 'Available for system and flight control modules. Comment out the containing function for internal operators.'),
+        run: () => updateNodeParams(contextNode.id, { disabled: !contextNode.data.params?.disabled }) },
+      { label: tr('删除模块', 'Delete Component'), danger: true, run: () => removeNode(contextNode.id) },
+    );
+  }
+
   return (
     <div className="canvas-wrapper aircraft-canvas" data-density={density}>
       <div className="aircraft-flow-pane" ref={reactFlowWrapper} data-reduced={zoom <= 0.8 || undefined}>
@@ -294,7 +321,15 @@ export default memo(function Canvas({ dragType, statusHost, clipboard }: CanvasP
         onNodeContextMenu={(event, node) => {
           event.preventDefault(); event.stopPropagation();
           setSelectedNode(node.id);
-          setContextMenu({ x: event.clientX, y: event.clientY, id: node.id, topic: helpTopicForNode(node) });
+          setContextMenu({ kind: 'node', x: event.clientX, y: event.clientY, id: node.id, topic: helpTopicForNode(node) });
+        }}
+        onSelectionContextMenu={onCopy && (event => {
+          event.preventDefault(); event.stopPropagation();
+          setContextMenu({ kind: 'selection', x: event.clientX, y: event.clientY });
+        })}
+        onPaneContextMenu={event => {
+          event.preventDefault();
+          if (onPaste) setContextMenu({ kind: 'pane', x: event.clientX, y: event.clientY });
         }}
         onNodeDoubleClick={onNodeDoubleClick}
         onPaneClick={onPaneClick}
@@ -312,7 +347,6 @@ export default memo(function Canvas({ dragType, statusHost, clipboard }: CanvasP
         panOnDrag={[1, 2]}
         multiSelectionKeyCode="Shift"
         selectionMode={SelectionMode.Partial}
-        onPaneContextMenu={(e) => e.preventDefault()}
       >
         <Background gap={16} size={1} color="var(--canvas-grid, #cbd5df)" />
         <Panel position="top-left" className="canvas-node-density nodrag nopan" role="group" aria-label={tr('节点显示方式', 'Node Display')}>
@@ -330,17 +364,10 @@ export default memo(function Canvas({ dragType, statusHost, clipboard }: CanvasP
         ? createPortal(canvasStatus, statusHost)
         : statusHost === undefined && <footer className="app-status-bar">{canvasStatus}</footer>)}
       {galleryOpen && <ComponentGallery onClose={() => setGalleryOpen(false)} />}
-      {contextMenu && (contextNode || contextScope) && <NodeContextMenu {...contextMenu}
-        title={contextNode?.data.label ?? contextScope?.title ?? tr('示波器', 'Scope')} onClose={closeContextMenu}
-        onHelp={menuTopic && (() => setHelpTopic(menuTopic))} actions={contextNode ? [
-        { label: tr('查看属性', 'View Properties'), run: () => setSelectedNode(contextNode.id) },
-        { label: contextNode.data.params?.disabled ? tr('取消注释（启用）', 'Uncomment (Enable)') : tr('注释模块（停用）', 'Comment Out Module'),
-          disabled: !['system', 'flight_control'].includes(contextNode.data.componentType),
-          hint: !['system', 'flight_control'].includes(contextNode.data.componentType)
-            ? tr('支持系统和飞控模块；内部算子请注释所属函数', 'Available for system and flight control modules. Comment out the containing function for internal operators.') : undefined,
-          run: () => updateNodeParams(contextNode.id, { disabled: !contextNode.data.params?.disabled }) },
-        { label: tr('删除模块', 'Delete Component'), danger: true, run: () => removeNode(contextNode.id) },
-      ] : []} />}
+      {contextMenu && (menuActions.length > 0 || contextScope) && <NodeContextMenu {...contextMenu}
+        title={contextNode?.data.label ?? contextScope?.title ?? (contextMenu.kind === 'selection'
+          ? tr('所选部件', 'Selected Components') : tr('主页画布', 'Aircraft Canvas'))} onClose={closeContextMenu}
+        onHelp={menuTopic && (() => setHelpTopic(menuTopic))} actions={menuActions} />}
       {helpTopic && <ComponentHelpDialog initialTopic={helpTopic} onClose={() => setHelpTopic(null)} />}
     </div>
   );

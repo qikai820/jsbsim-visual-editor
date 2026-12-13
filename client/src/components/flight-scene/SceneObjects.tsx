@@ -49,9 +49,9 @@ function ImportedModel({ model }: { model: Object3D }) {
 }
 
 type WindSource = { feed: FlightSceneFeed; instance: string };
-function EditableObject({ object, editor, groundY, maps, feed, instance }: { object: SceneObject; editor: SceneEditor; groundY: number; maps: SceneSurfaceTextures } & WindSource) {
+function EditableObject({ object, editor, groundY, maps, feed, instance, hidden }: { object: SceneObject; editor: SceneEditor; groundY: number; maps: SceneSurfaceTextures; hidden: boolean } & WindSource) {
   const group = useRef<Group>(null!);
-  const visible = sceneObjectVisible(object, editor.document.showBase);
+  const visible = !hidden && sceneObjectVisible(object, editor.document.showBase);
   const selected = editor.enabled && editor.selectedId === object.id && visible && !editor.busy;
   const rotation = useMemo(() => object.rotation.map(MathUtils.degToRad) as Triple, [object.rotation]);
   const f35 = object.builtin === 'f35' ? editor.models.get(F35_MODEL_KEY) : undefined;
@@ -84,10 +84,10 @@ function EditableObject({ object, editor, groundY, maps, feed, instance }: { obj
   </>;
 }
 
-export default function SceneObjects({ editor, groundY, maps, feed, instance }: { editor: SceneEditor; groundY: number; maps: SceneSurfaceTextures } & WindSource) {
+export default function SceneObjects({ editor, groundY, maps, feed, instance, hiddenObject }: { editor: SceneEditor; groundY: number; maps: SceneSurfaceTextures; hiddenObject?: string } & WindSource) {
   return <group name="scene-imported-objects">
     <F35Environment model={editor.models.get(F35_MODEL_KEY)} />
-    {editor.document.objects.map(object => <EditableObject key={object.id} object={object} editor={editor} groundY={groundY} maps={maps} feed={feed} instance={instance} />)}
+    {editor.document.objects.map(object => <EditableObject key={object.id} object={object} editor={editor} groundY={groundY} maps={maps} feed={feed} instance={instance} hidden={hiddenObject === object.id} />)}
     <BuiltinTrees editor={editor} groundY={groundY} maps={maps} />
   </group>;
 }

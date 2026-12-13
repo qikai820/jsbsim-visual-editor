@@ -380,11 +380,14 @@ try {
   await until(`${compareTable}?.tBodies[0].rows.length === 61`);
   await ev('document.fonts.ready.then(() => true)');
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
-  const connectedDetails = 'document.querySelector(".px4-connectbar")';
+  const connectedDetails = 'document.querySelector(".px4-toolbox-head .px4-connection-details")';
+  const connectionToggle = 'document.querySelector(".px4-toolbox-head .px4-connection-toggle")';
+  const tableTop = await ev(`${compareTable}.getBoundingClientRect().top`);
   assert.equal(await ev(`${connectedDetails}.hidden`), true);
-  await click('连接与仿真');
+  await ui.click(connectionToggle);
   assert.equal(await ev(`${connectedDetails}.hidden`), false);
-  await click('连接与仿真');
+  assert.equal(await ev(`${compareTable}.getBoundingClientRect().top`), tableTop, 'connection details do not shift the comparison table');
+  await ui.click(connectionToggle);
   assert.equal(await ev(`${connectedDetails}.hidden`), true);
   const visibleRowCount = () => ev(`(() => {
     const table = ${compareTable};

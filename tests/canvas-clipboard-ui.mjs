@@ -76,6 +76,24 @@ const clipboardWith = async needle => {
   }
   throw new Error(`Clipboard did not receive ${needle}`);
 };
+const contextAction = async (selector, label, background = false) => {
+  const point = await ui.ev(`(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    const rect = element.getBoundingClientRect();
+    const candidates = [[.5, .5], [.25, .25], [.75, .25], [.25, .75], [.75, .75]];
+    return candidates.map(([rx, ry]) => ({ x: rect.left + rx * rect.width, y: rect.top + ry * rect.height }))
+      .find(({ x, y }) => {
+        const hit = document.elementFromPoint(x, y);
+        return ${background} ? hit === element : element.contains(hit);
+      });
+  })()`);
+  assert.ok(point, `Right-click target is visible: ${selector}`);
+  await ui.send('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'right', buttons: 2, clickCount: 1 });
+  await ui.send('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', button: 'right', buttons: 0, clickCount: 1 });
+  const action = `[...document.querySelectorAll('.node-context-menu [role="menuitem"]')].find(item => item.textContent === ${JSON.stringify(label)})`;
+  await ui.until(action);
+  await ui.click(action);
+};
 
 try {
   for (const origin of [sourceHost, targetHost]) {
@@ -87,12 +105,15 @@ try {
   const source = JSON.parse(await clipboardWith('original-gear'));
   assert.deepEqual(source.nodes.map(node => node.id), ['gear', 'body']);
   assert.deepEqual(source.edges.map(edge => edge.id), ['internal']);
+  await ui.ev(`navigator.clipboard.writeText('')`);
+  await contextAction('.react-flow__nodesselection-rect', '复制');
+  assert.deepEqual(JSON.parse(await clipboardWith('original-gear')), source);
 
   await navigate(targetHost);
   await ui.click(`document.querySelector('[data-menu-trigger="instance"]')`);
   await ui.click(`[...document.querySelectorAll('.editor-instance-dropdown [role="menuitem"]')].find(item => item.querySelector('strong')?.textContent === '02')`);
   await ui.until(`document.querySelector('[data-menu-trigger="instance"]').ariaLabel.includes('02')`);
-  await shortcut('v');
+  await contextAction('.aircraft-flow-pane .react-flow__pane', '粘贴', true);
   await ui.until('store.getState().nodes.length === 3');
   const pasted = await ui.ev(`({nodes:store.getState().nodes.filter(n=>n.selected),edges:store.getState().edges})`);
   const [gear, body] = pasted.nodes;
@@ -147,8 +168,16 @@ try {
   await shortcut('v');
   await ui.until(`document.querySelector('#clipboard-test-input').value === 'plain text'`);
   assert.equal(await ui.ev(`store.getState().nodes.find(n=>n.id==='logic').data.params.channels`), params.channels);
+
+  await navigate(sourceHost);
+  await boxSelect(['gear', 'body'], '.aircraft-flow-pane');
+  await contextAction('[data-id="outside"]', '复制');
+  const single = JSON.parse(await clipboardWith('outside'));
+  assert.deepEqual(single.nodes.map(node => node.id), ['outside']);
+  await shortcut('v');
+  await ui.until(`store.getState().nodes.filter(node => node.data.componentType === 'wing').length === 2`);
   assert.equal(ui.errors.length, 0, JSON.stringify(ui.errors));
-  console.log('PASS: box selection, real clipboard across independent page origins, internal links/waypoints, paste undo/redo, repeated paste, signal remap and saved module layout on reopening.');
+  console.log('PASS: context menus and shortcuts, single and box selection, real clipboard across independent page origins, internal links/waypoints, paste undo/redo, repeated paste, signal remap and saved module layout on reopening.');
 } finally {
   await ui.close();
 }

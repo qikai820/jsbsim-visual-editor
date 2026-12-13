@@ -33,6 +33,9 @@ TOOLS = [
     tool("upper_download_log", "异步下载选定机载日志到应用数据目录 px4-logs；id/expectedSize/expectedTime 必须来自当前列表。复用唯一飞控连接，不弹保存框、不覆盖文件。通过 upper_get_status.logDownload 查看进度；失败不自动重启下载。", {"id":{"type":"integer","minimum":0,"maximum":65534},"expectedSize":{"type":"integer","minimum":16,"maximum":536870912},"expectedTime":{"type":"integer","minimum":0,"maximum":4294967295}}, ("id","expectedSize","expectedTime"), False),
     tool("upper_cancel_log_download", "取消指定 jobId 的日志下载，清理未完成文件；不影响飞控解锁状态或仿真。", {"jobId":{"type":"integer","minimum":1}}, ("jobId",), False),
     tool("upper_get_status", "读取上位机已有飞控/视景缓存、数据年龄、共享测试状态和 MCP 调用记录；不向飞控追加遥测请求。"),
+    tool("upper_load_scene", "从上位机本地绝对路径读取 .scene.json，校验并加载内嵌模型，打开飞行视景并替换当前布局。可按 ID 或名称定位物体。返回已加载场景和物体数量。仅操作上位机视景。",
+         {"path": {"type": "string", "minLength": 1, "maxLength": 4096},
+          "focusObject": {"type": "string", "minLength": 1, "maxLength": 200}}, ("path",), False),
     tool("upper_select_rc_source", "通过当前 PX4 工具箱切换遥控器来源并等待飞控确认。physical 选择实体遥控器，toolbox 启用工具箱模拟和零油门待机。需要双向 HIL 连接、飞控上锁且测试空闲。返回选择及反馈状态；超时不自动重试。",
          {"source": {"type": "string", "enum": ["physical", "toolbox"]}}, ("source",), False),
     tool("upper_list_scripts", "列出当前上位机构建内置的测试脚本。"),
@@ -90,11 +93,17 @@ def validate(name, arguments):
                 "integer": type(value) is int, "number": type(value) in (int,float) and math.isfinite(value)}[spec["type"]]
         if not good or ("enum" in spec and value not in spec["enum"]):
             raise ValueError("Invalid argument: " + key)
+        if spec["type"] == "string" and not spec.get("minLength", 0) <= len(value) <= spec.get("maxLength", math.inf):
+            raise ValueError("Argument length out of range: " + key)
         if ("minimum" in spec and value < spec["minimum"]) or ("maximum" in spec and value > spec["maximum"]):
             raise ValueError("Argument out of range: " + key)
     if name in ("upper_validate_script", "upper_start_test"):
         if ("source" in arguments) == ("script" in arguments) or arguments.get("source") == "":
             raise ValueError("Provide exactly one nonempty source or script")
+    if name == "upper_load_scene":
+        path = arguments["path"]
+        if "\0" in path or not Path(path).is_absolute() or not path.lower().endswith(".scene.json"):
+            raise ValueError("Provide an absolute .scene.json path on the desktop")
     if name == "upper_firmware_prepare":
         if not arguments["path"] or len(arguments["path"]) > 4096 or not Path(arguments["path"]).is_absolute() or not arguments["path"].lower().endswith(".px4"):
             raise ValueError("Provide an absolute .px4 path")

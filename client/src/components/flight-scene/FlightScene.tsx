@@ -1,7 +1,9 @@
 import { uiText, useLanguage } from '../../i18n';
 import { Component, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { invoke } from '@tauri-apps/api/core';
 import { listenSceneFrames, listenTelemetry, simInstanceControl } from '../../utils/tauriApi';
+import { chartTickLabels, fitChartRange } from '../../utils/chartRange';
 import { captureGroundOrigin, FlightSceneFeed, demoPackets, localPosition, propertyAgeMs, SCENE_COLORS, STALE_MS, type CameraMode, type ScenePose } from '../../sim/flightSceneState';
 import { listenSceneMonitor, mergeSceneMonitorKeys, sceneMonitorPlan, type SceneMonitorTarget } from '../../sim/sceneSignals';
 import { canonicalMonitorProperty } from '../../sim/monitorIdentity';
@@ -16,10 +18,13 @@ import { PLATFORM_SIGNAL_KEYS } from '../../sim/sceneMovingPlatform';
 import { isXcd20 } from '../../sim/sceneXcd20';
 import FlightSceneCanvas, { type SceneLayers } from './FlightSceneCanvas';
 import SceneEditorPanel from './SceneEditorPanel';
+import SceneLibraryMenu from './SceneLibraryMenu';
 import { useSceneEditor } from './useSceneEditor';
+import { useSceneLibrary } from './useSceneLibrary';
 import { useSceneModelOrigin } from './useSceneModelOrigin';
 import { preloadMovingPlatformAsset } from './useMovingPlatformAsset';
 import { sessionIsActive, setTestDisplay, useFlightTestStore } from '../../flight-test/session';
+import type { McpSceneLoad, McpSceneResult } from '../../flight-test/mcp';
 import { SceneFlightTestPanel, SceneFlightTestStatus } from './SceneFlightTest';
 import { HoverAssessmentStatus } from './HoverAssessmentStatus';
 import type { SceneRuntimeStatus } from '../SimMenu';
@@ -66,13 +71,17 @@ function Trend({ history, selected }: { history: ScenePose[]; selected: string }
   const latest = history[history.length - 1];
   const end = Math.max(30, latest?.time ?? 30), start = end - 30;
   const samples = history.filter(p => p.time >= start);
-  const max = Math.max(10, ...samples.flatMap(p => [Math.abs(p.roll), Math.abs(p.pitch)]));
-  const line = (key: 'roll' | 'pitch') => samples.map((p, i) => `${i ? 'L' : 'M'}${50 + (p.time - start) / 30 * 850},${55 - p[key] / max * 32}`).join(' ');
+  const range = fitChartRange(samples.flatMap(p => [p.roll, p.pitch]), { minSpan: 1, empty: { min: -10, max: 10 } });
+  const y = (angle: number) => 87 - (angle - range.min) * 64 / (range.max - range.min);
+  const line = (key: 'roll' | 'pitch') => samples.map((p, i) => `${i ? 'L' : 'M'}${50 + (p.time - start) / 30 * 850},${y(p[key])}`).join(' ');
   return <section className="scene-trend" aria-label={uiText("姿态趋势", "Posture trends")}>
     <header><strong>{uiText("飞行趋势", "Flight trends")}</strong><span className="scene-trend-tab">{uiText("姿态 · ", "Posture. ")}{selected}</span><small>{uiText("最近 30 s 仿真时间", "Recent 30 s Simulation Time")}</small>
       <span className="scene-legend"><i style={{ background: '#3b82f6' }} />{uiText("横滚 ", "Roll")}<i style={{ background: '#12b9b1' }} />{uiText("俯仰", "Pitch")}</span></header>
     <svg viewBox="0 0 940 115" role="img" aria-label={uiText("横滚与俯仰角时间曲线", "Scroll over and over again the curve of time")} preserveAspectRatio="none">
-      {[-1, 0, 1].map(v => <g key={v}><line x1="50" x2="900" y1={55 - v * 32} y2={55 - v * 32} stroke="#e8edf3" /><text x="40" y={59 - v * 32} textAnchor="end">{(v * max).toFixed(0)}°</text></g>)}
+      {chartTickLabels(range, 2).map((label, i) => {
+        const row = 87 - i * 32;
+        return <g key={i}><line x1="50" x2="900" y1={row} y2={row} stroke="#e8edf3" /><text x="40" y={row + 4} textAnchor="end">{label}°</text></g>;
+      })}
       {[0, 1, 2, 3].map(i => <text key={i} x={50 + i * 850 / 3} y="107" textAnchor="middle">{clock(Math.max(0, start + i * 10))}</text>)}
       <path d={line('roll')} stroke="#3b82f6" strokeWidth="1.6" fill="none" /><path d={line('pitch')} stroke="#12b9b1" strokeWidth="1.6" fill="none" />
       {!samples.length && <text x="475" y="58" textAnchor="middle">{uiText("等待姿态数据", "Waiting for Posture Data")}</text>}
@@ -107,7 +116,7 @@ function WindStatus({ pose, instance, demo, now }: { pose?: ScenePose; instance:
   </div>;
 }
 
-export default function FlightScene({ onClose, active = true, slots = {}, liveInstance, onSelectLiveInstance, runtimeStatus, onMonitorTargetChange, toolbarHost, px4StatusRef, monitorKeys }: {
+export default function FlightScene({ onClose, active = true, slots = {}, liveInstance, onSelectLiveInstance, runtimeStatus, onMonitorTargetChange, toolbarHost, px4StatusRef, monitorKeys, mcpSceneLoad }: {
   onClose: () => void; active?: boolean; slots?: Record<string, string>; liveInstance?: string;
   onSelectLiveInstance?: (id: string) => void;
   runtimeStatus?: SceneRuntimeStatus | null;
@@ -115,6 +124,7 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
   toolbarHost?: HTMLElement | null;
   px4StatusRef?: (element: HTMLDivElement | null) => void;
   monitorKeys?: string[];
+  mcpSceneLoad?: McpSceneLoad | null;
 }) {
   const [feed, setFeed] = useState(() => new FlightSceneFeed());
   const [demo, setDemo] = useState(false);
@@ -145,6 +155,46 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
   useEffect(() => { try { localStorage.setItem(SCENE_DISPLAY_KEY, JSON.stringify(display)); setStorageError(false); } catch { setStorageError(true); } }, [display]);
   const togglePanel = (next: typeof panel) => { setFocus(false); setPanel(current => current === next ? null : next); };
   const editor = useSceneEditor();
+  const preserveLibrary = useRef<() => Promise<void>>(() => Promise.resolve());
+  const loadScene = useRef(editor.loadScene);
+  loadScene.current = editor.loadScene;
+  const [sceneReceipt, setSceneReceipt] = useState<{ request: McpSceneLoad; result: McpSceneResult } | null>(null);
+  useEffect(() => {
+    if (!mcpSceneLoad) return;
+    if (!active) {
+      mcpSceneLoad.reject(Error(uiText('已离开飞行视景，场景加载取消。', 'Scene loading canceled because the flight scene was closed.')));
+      return;
+    }
+    // Defer until the effect is mounted, including the development StrictMode cycle.
+    let disposed = false;
+    queueMicrotask(() => {
+      if (disposed || mcpSceneLoad.signal.aborted) return;
+      const name = mcpSceneLoad.path.split(/[\\/]/).pop()!;
+      void loadScene.current(name, async () => {
+        await preserveLibrary.current();
+        const bytes = await invoke<ArrayBuffer | number[]>('mcp_read_scene', { id: mcpSceneLoad.id });
+        return new File([Array.isArray(bytes) ? Uint8Array.from(bytes) : bytes], name, { type: 'application/json' });
+      }, (document, focused) => {
+        library.adopted(document);
+        setGroundAltitude(document.groundAltitude);
+        setFocus(false);
+        setPanel('editor');
+        editor.setEnabled(true);
+        setSceneReceipt({ request: mcpSceneLoad, result: {
+          name: document.name, objectCount: document.objects.length, assetCount: document.assets.length,
+          focusedObject: focused?.name ?? null,
+        } });
+      }, mcpSceneLoad).catch(mcpSceneLoad.reject);
+    });
+    return () => { disposed = true; };
+  }, [active, mcpSceneLoad, editor.setEnabled]);
+  useEffect(() => {
+    if (!sceneReceipt) return;
+    if (sceneReceipt.request === mcpSceneLoad && !mcpSceneLoad.signal.aborted) {
+      sceneReceipt.request.resolve(sceneReceipt.result);
+    }
+    setSceneReceipt(null);
+  }, [mcpSceneLoad, sceneReceipt]);
   useEffect(() => { if (!editor.enabled) setPanel(current => current === 'editor' ? null : current); }, [editor.enabled]);
   const viewMode = editor.enabled ? 'free' : mode;
   const demoTime = useRef(0);
@@ -185,6 +235,21 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
   const now = performance.now();
   const entry = feed.aircraft.get(selected), pose = entry?.latest;
   const selectedModel = pose?.model || slots[selected] || '';
+  const library = useSceneLibrary(editor, {
+    active, live: active && !demo, externalLoad: !!mcpSceneLoad, model: selectedModel, instanceId: selected,
+    legacyRevision: pose?.sceneLoaded === 1 && (propertyAgeMs(pose.sceneStatusSampleAt) ?? Infinity) < 2000 ? pose.sceneRevision : null,
+    onLoaded: (document, view) => {
+      setGroundAltitude(document.groundAltitude);
+      groundPlane.current = { feed, altitude: document.groundAltitude };
+      if (document.georeference) feed.origin = document.georeference;
+      else if (pose) feed.recenter(selected);
+      feed.clearTrails();
+      setMode(view.mode);
+      setCameraVersion(value => value + 1);
+    },
+  });
+  preserveLibrary.current = library.saveCurrent;
+  const viewportEditor = library.busy && !editor.busy ? { ...editor, busy: true, busyMessage: library.message || uiText('正在处理场景', 'Preparing scene') } : editor;
   const radialVector = isRadialVectorQuad(selectedModel);
   const gimbalArms = radialVector ? RADIAL_VECTOR_ARMS.map(arm => uiText(arm.zh, arm.en))
     : isMorphQuad(selectedModel) ? MORPHQUAD_ARMS.map(arm => arm.label) : [];
@@ -279,13 +344,9 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
         {!ids.includes(selected) && <option value={selected}>{selected}{uiText(" · 等待飞机", " • Waiting for aircraft")}</option>}
         {ids.map(id => <option key={id} value={id}>{id} · {feed.aircraft.get(id)?.latest.model || slots[id]}</option>)}
       </select>
-      <span className={`scene-state ${stateActive ? 'online' : ''}`}><i />{state}</span>
-      <button className="scene-action scene-pause-toggle" aria-label={pauseLabel} title={pauseLabel}
-        disabled={pauseDisabled} onClick={command}>
-        <span aria-hidden="true">{paused ? '▶' : 'Ⅱ'}<span className="scene-pause-label"> {pauseAction}</span></span><small aria-hidden="true"> {selected}</small>
-      </button>
+      <SceneLibraryMenu library={library} disabled={editor.busy || !!mcpSceneLoad || testRunning} />
       <div className="scene-toolbar-right">
-        <button className={`scene-action ${editor.enabled ? 'active' : ''}`} aria-pressed={editor.enabled} onClick={editScene}>{editLabel}</button>
+        <button className={`scene-action ${editor.enabled ? 'active' : ''}`} aria-pressed={editor.enabled} disabled={library.busy} onClick={editScene}>{editLabel}</button>
         <button className="scene-action scene-focus-toggle" aria-pressed={focus} onClick={toggleFocus}><SceneIcon name="focus" />{focusLabel}</button>
         <details className="scene-more" onClick={event => { if ((event.target as Element).closest('button')) event.currentTarget.open = false; }}><summary aria-label={uiText("更多视景操作", "More View Operations")}>⋯</summary><div>
           <button className="scene-more-pause-action" disabled={pauseDisabled} onClick={command}>{pauseLabel}</button>
@@ -336,7 +397,8 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
       </aside>
       <main className="scene-main"><div className="scene-viewport">
         <SceneBoundary resetKey={cameraVersion}>{visible && <FlightSceneCanvas feed={feed} selected={selected} onSelect={setSelected} mode={viewMode} layers={layers} onFps={setFps} groundAltitude={groundPlane.current.altitude}
-          alignGroundStarts={active && !demo} selectedModelGround={modelOrigin.origin?.altitude ?? groundAltitude ?? undefined} cameraVersion={cameraVersion} editor={editor} />}</SceneBoundary>
+          alignGroundStarts={active && !demo} selectedModelGround={modelOrigin.origin?.altitude ?? groundAltitude ?? undefined} cameraVersion={cameraVersion} editor={viewportEditor}
+          hiddenRoof={library.view.roofHidden ? library.entry?.roof : undefined} />}</SceneBoundary>
         {platformEnabled && <div style={{ position: 'absolute', left: 12, top: 48, color: '#d4e9ed', background: '#17303cdd', padding: '6px 10px', borderRadius: 5, fontSize: 12 }} role="status">{uiText("移动平台 · ", "Mobile platform ")}{!platformChannelsAvailable ? uiText("订阅通道不足，请减少观察信号", "Insufficient subscription channel, reduce observation signal") : pose?.platform ? (propertyAgeMs(pose.platform.sampleAt, now) ?? Infinity) < STALE_MS ? uiText("仿真遥测", "Simulation of telemetry") : uiText("数据已过期 · 保持最后位姿", "The data is out of date. Keep the last position.") : uiText("等待完整位姿和尺寸", "Waiting for full position and size")} · Kenney CC0</div>}
         <div className="scene-viewport-caption">◉ {editor.enabled ? uiText("场景编辑", "Scene Edit") : uiText("{0}视角", "{0} Perspective", cameraLabel(mode))} <span>{selected} · {pose?.model || slots[selected] || uiText("等待数据", "Waiting for data")}</span></div>
         <div className="scene-viewport-tools"><span>N ↑</span><button title={uiText("重新定位相机", "Reposition camera")} aria-label={uiText("重新定位相机", "Reposition camera")} onClick={() => setCameraVersion(v => v + 1)}>◎</button></div>
@@ -350,7 +412,7 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
           {runtime ? uiText('实例 {0} · {1}。', 'Instance {0} · {1}. ', selected, runtime.label) : `${selected} · `}
           {uiText('位姿遥测已过期，视景显示最后位姿。', 'Pose telemetry is stale. Showing the last pose.')}
         </div>}
-        <details className="scene-camera-select"><summary><SceneIcon name="camera" />{cameraLabel(viewMode)}<SceneIcon name="chevron" /></summary><div className="scene-camera-tabs" aria-label={uiText("相机视角", "Camera Perspective")}>{cameraModes.map(([key, zh, en]) => <button key={key} disabled={editor.enabled && key !== 'free'} aria-pressed={viewMode === key} className={viewMode === key ? 'active' : ''} onClick={event => { setMode(key); event.currentTarget.closest('details')?.removeAttribute('open'); }}>{uiText(zh, en)}</button>)}</div></details>
+        <details className="scene-camera-select"><summary><SceneIcon name="camera" />{cameraLabel(viewMode)}<SceneIcon name="chevron" /></summary><div className="scene-camera-tabs" aria-label={uiText("相机视角", "Camera Perspective")}>{cameraModes.map(([key, zh, en]) => <button key={key} disabled={editor.enabled && key !== 'free'} aria-pressed={viewMode === key} className={viewMode === key ? 'active' : ''} onClick={event => { setMode(key); library.remember({ mode: key }); event.currentTarget.closest('details')?.removeAttribute('open'); }}>{uiText(zh, en)}</button>)}</div></details>
         <button className="scene-minimap-toggle" aria-label={uiText("切换小地图", "Switch Small Maps")} aria-pressed={display.minimap} onClick={() => setDisplay(current => ({ ...current, minimap: !current.minimap }))}><SceneIcon name="map" /><span>{uiText("小地图", "Small Map")}</span></button>
         {display.minimap && <MiniMap feed={feed} selected={selected} onSelect={setSelected} />}
         {!editor.enabled && <div className={`scene-instruments ${display.hud ? 'with-hud' : ''}`}>
@@ -361,7 +423,8 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
         </div>}
       </div>{display.trend && !editor.enabled && !focus && <div className="scene-trend-drawer"><button className="scene-trend-close" aria-label={uiText("收起姿态趋势", "Putting aside posturing trends")} onClick={() => setDisplay(current => ({ ...current, trend: false }))}><SceneIcon name="chevron" /></button><Trend history={entry?.history ?? []} selected={selected} /></div>}</main>
       {panel === 'instruments' && !focus && <SceneInstrumentSettings display={display} selected={valueSelected} onSelected={setValueSelected} onChange={setDisplay} onClose={() => setPanel(null)} unavailableKeys={unavailableKeys} initialHud={hudSettings} />}
-      {editor.enabled ? <div className="scene-editor-container" hidden={focus || panel !== 'editor'}><SceneEditorPanel model={selectedModel} modelOrigin={demo ? undefined : modelOrigin} sceneLoaded={selectedFresh && (propertyAgeMs(pose?.sceneStatusSampleAt) ?? Infinity) < 2000 ? pose?.sceneLoaded ?? null : null} sceneRevision={pose?.sceneRevision ?? null} sceneContacts={pose?.sceneContacts ?? null} editor={editor} groundAltitude={ground} onGroundLoaded={setGroundAltitude} onCollapse={() => setPanel(null)}
+      {editor.enabled ? <div className="scene-editor-container" hidden={focus || panel !== 'editor'}><SceneEditorPanel model={selectedModel} modelOrigin={demo ? undefined : modelOrigin} sceneLoaded={selectedFresh && (propertyAgeMs(pose?.sceneStatusSampleAt) ?? Infinity) < 2000 ? pose?.sceneLoaded ?? null : null} sceneRevision={pose?.sceneRevision ?? null} sceneContacts={pose?.sceneContacts ?? null} editor={viewportEditor} groundAltitude={ground} onSceneFile={library.importFile} onCollapse={() => setPanel(null)}
+        libraryInstall={library.board?.supported ? { enabled: library.canInstall && !library.installed, run: () => library.synchronize(false), message: library.message, error: library.error } : undefined}
         airframeGroundCorrection={platformEnabled ? undefined : entry?.visualGroundCorrectionM} platformEnabled={platformEnabled} /></div> : <aside className="scene-inspector scene-telemetry-inspector" hidden={focus || panel !== 'telemetry'}><header><strong>{selected} · {pose?.model || slots[selected] || uiText("未选择", "None selected")}</strong><span className={selectedFresh ? 'live' : ''}>{demo ? uiText("演示", "Presentation") : selectedFresh ? uiText("实时", "Real time") : uiText("等待", "Wait")}</span><div className="scene-panel-buttons"><button aria-label={uiText("固定遥测面板", "Fixed telemetry panel")} aria-pressed={display.pinned} onClick={() => setDisplay(current => ({ ...current, pinned: !current.pinned }))}><SceneIcon name="pin" /></button><button aria-label={uiText("收起遥测面板", "Put away the telemetry panel")} onClick={() => setPanel(null)}><SceneIcon name="close" /></button></div></header>
         <section><h3>{uiText("飞行状态", "Flight status")}</h3><div className="scene-metrics">
           <Metric label={uiText("离地高度", "Height from the ground")} value={agl} unit="m" /><Metric label={uiText("地速", "Ground Speed")} value={pose?.speed} unit="m/s" />

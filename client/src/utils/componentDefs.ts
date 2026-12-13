@@ -21,6 +21,8 @@ export const componentDefs: ComponentDef[] = [
       resolution: { label: '分辨率', type: 'select', options: ['160x120', '320x240', '640x480', '1920x1080'], default: '1920x1080' },
       fps: { label: '帧率', type: 'integer', default: 10, unit: '帧/秒' },
       quality: { label: 'JPEG 质量', type: 'integer', default: 75 },
+      renderer: { label: '渲染方式', type: 'select', options: ['compute', 'raster'], default: 'compute' },
+      anisotropy: { label: '各向异性过滤（raster）', type: 'integer', default: 1, unit: '×' },
       fov_deg: { label: '水平视场角', type: 'number', default: 78, unit: '°' },
       range_m: { label: '最远视距', type: 'number', default: 120, unit: 'm' },
       x_m: { label: '安装位置 · 前为正', type: 'number', default: 0, unit: 'm' },

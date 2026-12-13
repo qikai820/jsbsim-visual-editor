@@ -1,0 +1,105 @@
+.px4-flight-control {
+  display: grid;
+  grid-template-columns: minmax(200px, 27%) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+
+.px4-control-actions, .px4-control-detail {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+}
+
+.px4-control-actions {
+  background: var(--pt-bg);
+  border-inline-end: 1px solid var(--pt-line);
+}
+
+.px4-control-actions small, .px4-control-detail small { color: var(--pt-muted); }
+.px4-control-actions > small { margin-top: 4px; }
+.px4-control-heading, .px4-control-buttons, .px4-control-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.px4-control-heading { justify-content: space-between; }
+
+.px4-toolbox .px4-control-choice {
+  align-items: flex-start;
+  flex-direction: column;
+  text-align: start;
+  gap: 1px;
+  background: transparent;
+  border-color: transparent;
+  overflow-wrap: anywhere;
+}
+.px4-toolbox .px4-control-choice[aria-pressed="true"] { background: var(--pt-tint); color: var(--pt-blue); }
+
+.px4-control-detail { gap: 12px; overflow-wrap: anywhere; }
+.px4-control-status { color: var(--pt-muted); }
+.px4-control-status > span { padding: 2px 7px; background: var(--pt-bg); border-radius: 4px; }
+.px4-control-form, .px4-control-result { display: grid; gap: 8px; min-width: 0; }
+.px4-control-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.px4-control-form label { display: grid; min-width: 0; gap: 4px; }
+.px4-control-form textarea {
+  width: 100%;
+  resize: vertical;
+  color: var(--pt-text);
+  background: var(--pt-panel);
+  border: 1px solid var(--pt-line);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font: 12px/1.55 ui-monospace, Consolas, monospace;
+}
+.px4-control-form .px4-control-note {
+  background: var(--pt-bg);
+  color: var(--pt-text);
+  border-inline-start: 2px solid var(--pt-blue);
+  padding: 7px 9px;
+}
+.px4-control-result { border-top: 1px solid var(--pt-line); padding-top: 10px; }
+.px4-control-result [data-state="unconfirmed"], .px4-control-result [data-state="failed"] { font-weight: 600; color: var(--pt-text); }
+.px4-flight-control pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: var(--pt-bg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.55 ui-monospace, Consolas, monospace;
+}
+.px4-control-result pre { max-height: 15rem; overflow: auto; }
+.px4-control-confirm {
+  width: min(450px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  color: var(--pt-text);
+  background: var(--pt-panel);
+  border: 1px solid var(--pt-line);
+  border-radius: 9px;
+  padding: 15px;
+  overflow-wrap: anywhere;
+}
+.px4-control-confirm[open] { display: grid; gap: 9px; }
+.px4-control-confirm::backdrop { background: #14233170; }
+.px4-control-confirm .px4-control-buttons { justify-content: flex-end; }
+
+@container px4-toolbox (max-width: 760px) {
+  .px4-toolbox .px4-tabs { gap: 12px; padding-inline: 12px; }
+}
+
+@container px4-toolbox (max-width: 540px) {
+  .px4-flight-control { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .px4-control-actions { border-inline-end: 0; border-bottom: 1px solid var(--pt-line); }
+  .px4-control-actions, .px4-control-detail { padding: 10px; }
+}
+
+@container px4-toolbox (max-width: 400px) {
+  .px4-control-fields { grid-template-columns: minmax(0, 1fr); }
+}

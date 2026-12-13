@@ -1,5 +1,6 @@
 import { uiText, useLanguage } from '../i18n';
 import { useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { WebviewWindow, getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { availableMonitors, currentMonitor, PhysicalPosition } from '@tauri-apps/api/window';
 import { installToolboxHost, installToolboxOwner, notifyToolboxHidden, notifyToolboxScene, notifyToolboxVoice, sendToolboxView, TOOLBOX_WINDOW } from '../flight-test/windowBridge';
@@ -67,9 +68,12 @@ export default function Px4ToolboxWindowHost({visible,visited,onShowScene}:{visi
   useEffect(()=>{
     if(!native||!visited||!visible)return;
     let disposed=false;
-    void hostReady.current.then(()=>toolboxWindow()).then(async child=>{
+    void hostReady.current.then(()=>toolboxWindow()).then(async ()=>{
       if(disposed)return;
-      await sendToolboxView();await child.show();await child.unminimize();await child.setFocus();setError('');
+      await invoke('present_px4_toolbox');
+      if(disposed)return;
+      await sendToolboxView();
+      if(!disposed)setError('');
     }).catch(e=>{if(!disposed)setError(uiText("无法打开 PX4 独立窗口：", "Unable to open PX4 stand-alone window:")+String(e));});
     return()=>{disposed=true;};
   },[native,visited,visible,retry,openRequest]);

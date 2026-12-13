@@ -30,6 +30,12 @@ try {
   const evaluate = async expression => { const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw Error(JSON.stringify(r.exceptionDetails)); return r.result.value; };
   const until = async expression => { for (let i = 0; i < 150; i++) { if (await evaluate('Boolean(' + expression + ')')) return; await new Promise(r => setTimeout(r, 100)); } throw Error(`Timeout ${expression}\n${await evaluate('document.body.innerText')}\n${exceptions.join('\n')}`); };
   const clickText = text => evaluate(`(()=>{const button=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});if(!button)throw Error('No button '+${JSON.stringify(text)});button.click()})()`);
+  const toggleScenePause = async () => {
+    await evaluate(`document.querySelector('.scene-more > summary').click()`);
+    const button = `document.querySelector('.scene-more[open] .scene-more-pause-action:enabled')`;
+    await until(button);
+    await evaluate(`${button}.click()`);
+  };
   const doubleClickWorkspace = async () => {
     const { x, y } = await evaluate(`(() => {
       const rect = document.querySelector('.workspace-menu-trigger').getBoundingClientRect();
@@ -93,10 +99,15 @@ try {
   assert.equal(await evaluate('window.__layerWrites'), 0, 'inspector refresh must not rewrite unchanged layer controls');
   assert.ok(await evaluate(`window.__layerInputs.every((input,i)=>input===document.querySelectorAll('.scene-layer-list input')[i])`), 'layer controls keep their DOM identity');
   await until(`window.__calls.some(c=>c.command==='sim_monitor_subscribe'&&c.args.instanceId===1&&c.args.keys.includes('fcs/voliro_t/pitch-rad')&&c.args.keys.length===32)`);
-  await evaluate(`(async()=>{const{demoPackets}=await import('/src/sim/flightSceneState.ts');window.__packets=demoPackets(12);window.__emit('scene-frames',window.__packets)})()`);
+  await evaluate(`(async()=>{const{demoPackets}=await import('/src/sim/flightSceneState.ts');window.__packets=demoPackets(12);Object.assign(window.__packets[0],{roll_deg:-12,pitch_deg:-10});window.__emit('scene-frames',window.__packets)})()`);
   await until(`document.querySelectorAll('[data-aircraft]').length===8 && !document.querySelector('.scene-empty')`);
   await until(`document.querySelector('.scene-status').textContent.includes('8 / 8 在线')`);
   assert.equal(await evaluate(`document.querySelector('.scene-inspector header strong').textContent`), '01 · voliro_t');
+  await evaluate(`document.querySelector('button[aria-label="姿态趋势"]').click()`);
+  await until(`document.querySelector('.scene-trend svg > path')?.getAttribute('d')`);
+  const attitudeTicks = await evaluate(`Array.from(document.querySelectorAll('.scene-trend svg > g > text'), node => parseFloat(node.textContent))`);
+  assert.ok(attitudeTicks[0] < -12 && attitudeTicks.at(-1) > -10 && attitudeTicks.at(-1) < 0, 'an entirely negative trend fits the observed attitudes');
+  await evaluate(`document.querySelector('.scene-trend-close').click()`);
   // The desktop publishes ordinary telemetry before its detailed scene batch.
   // Allow React's inspector refresh to run between them to expose blanking.
   for (const time of [12.2, 12.4]) {
@@ -143,7 +154,7 @@ try {
   await evaluate(`window.__emit('scene-frames',[{...window.__packets[1],timestamp:13.06,capture_monotonic_us:13.06e6}])`);
   await evaluate(`document.querySelector('[data-aircraft="02"]').click()`);
   await until(`document.querySelector('.scene-inspector header strong').textContent==='02 · F450'`);
-  await evaluate(`document.querySelector('.scene-toolbar .scene-action').click()`);
+  await toggleScenePause();
   await until(`window.__calls.some(c=>c.command==='sim_instance_control')`);
   assert.deepEqual(await evaluate(`window.__calls.find(c=>c.command==='sim_instance_control').args`), { instanceId: '02', action: 'pause' });
   await evaluate(`document.querySelector('[data-aircraft="01"]').click()`);
@@ -208,7 +219,7 @@ try {
     await until(`document.querySelector('.scene-camera-tabs button.active').textContent===${JSON.stringify(label)}`);
   }
   const callsBefore = await evaluate(`window.__calls.filter(c=>c.command==='sim_instance_control').length`);
-  await evaluate(`document.querySelector('.scene-toolbar .scene-action').click()`);
+  await toggleScenePause();
   await new Promise(r => setTimeout(r, 2300));
   assert.equal(await evaluate(`!!document.querySelector('.scene-stale')`), false, 'paused demo remains connected');
   // Exercise a wide field view: scenery should stay inexpensive with all eight
@@ -240,7 +251,7 @@ try {
   assert.ok(gridOn !== gridOff, 'grid switch changes the rendered viewport pixels');
   assert.equal(await evaluate(`document.querySelector('.scene-layer-list input').checked`), false);
   await evaluate(`document.querySelector('.scene-layer-list input').click()`);
-  await evaluate(`document.querySelector('.scene-toolbar .scene-action').click()`);
+  await toggleScenePause();
   await new Promise(r => setTimeout(r, 300));
   const runningRendering = await evaluate(`(()=>{const s=window.__sceneRoots.get(document.querySelector('canvas')).store.getState();return {calls:s.gl.info.render.calls,triangles:s.gl.info.render.triangles}})()`);
   // Photo shell/pods and lofted MSC blades add detail; keep the draw-call cap.
@@ -315,6 +326,7 @@ try {
   await connectRoots();
   await until(`document.querySelector('[data-testid=flight-scene]')`);
   assert.ok(await evaluate(`!!(document.querySelector('.sim-runtime-metrics') && document.querySelector('.sim-flight-controller') && document.querySelector('.sim-mcap-status'))`), 'scene retains board performance, flight controller and MCAP status');
+  assert.equal(await evaluate(`Boolean(document.querySelector('.scene-toolbar :is(.scene-state,.scene-pause-toggle)'))`), false);
   await evaluate(`window.__sceneStart = document.querySelector('.sim-primary-action'); true`);
   assert.equal(await evaluate(`window.__sceneStart?.textContent.trim()`), '▶ 开始');
   const toolbarFits = `(() => {
@@ -329,21 +341,26 @@ try {
     const workspaceFits = close(workspaceBounds.top, bounds.top) && close(workspaceBounds.left, bounds.left) &&
       close(workspaceBounds.height, 44.8 * zoom) &&
       close(bounds.bottom, headerBounds.bottom) && close(document.querySelector('.main-content').getBoundingClientRect().top, bounds.bottom);
-    const selector = '.toolbar-center>.file-menu-anchor>.file-menu-trigger,.scene-breadcrumb,.scene-aircraft-select,.scene-state,.scene-pause-toggle,.scene-toolbar-right>button,.scene-more>summary,.command-menus .file-menu-trigger,.sim-menu-wrap>button,.sim-split-trigger>button,.toolbar-right>button,.native-window-controls>button';
+    const selector = '.toolbar-center>.file-menu-anchor>.file-menu-trigger,.scene-breadcrumb,.scene-aircraft-select,.scene-toolbar-right>button,.scene-more>summary,.command-menus .file-menu-trigger,.sim-menu-wrap>:is(button,.sim-runtime-metrics),.sim-split-trigger>button,.toolbar-right>button,.native-window-controls>button';
     const controls = [...toolbar.querySelectorAll(selector)].map(element => ({ element, rect: element.getBoundingClientRect() }))
       .filter(({ rect }) => rect.width && rect.height)
       .sort((a, b) => a.rect.left - b.rect.left);
-    return workspaceFits && close(bounds.height, expectedHeight) && controls.every(({ element, rect }, index) => {
+    const hasMetricIcon = [...toolbar.querySelectorAll('.sim-metric-item svg, .metric-compact')]
+      .some(icon => icon.getBoundingClientRect().width > 0);
+    return hasMetricIcon && workspaceFits && close(bounds.height, expectedHeight) && controls.every(({ element, rect }, index) => {
       const fits = rect.left >= bounds.left && rect.right <= bounds.right &&
         Math.abs((rect.top + rect.bottom) / 2 - (bounds.top + bounds.bottom) / 2) <= 2 &&
         rect.left >= (index ? controls[index - 1].rect.right : workspaceBounds.right) - 0.5;
       const control = element.matches('.scene-breadcrumb') ? element.querySelector('button') : element;
-      if (!fits || !control.matches('button,select,summary')) return fits;
+      if (!fits || !control.matches('button,select,summary,.sim-runtime-metrics')) return fits;
 
       const controlBounds = control.getBoundingClientRect();
       const style = getComputedStyle(control);
-      const leftRadius = control.matches('.sim-dropdown-toggle') ? 0 : 8;
-      const rightRadius = control.matches('.sim-primary-action') ? 0 : 8;
+      // Editor menu items share one rounded container. The other controls
+      // (including the performance strip) have 16px outer corners at every zoom.
+      const grouped = control.matches('.editor-toolbar:not(.toolbar-scene) .command-menu-triggers .file-menu-trigger');
+      const leftRadius = grouped || control.matches('.sim-dropdown-toggle') ? 0 : 16;
+      const rightRadius = grouped || control.matches('.sim-primary-action') ? 0 : 16;
       return close(controlBounds.height, bounds.height) && close(controlBounds.top, bounds.top) &&
         close(parseFloat(style.borderTopLeftRadius) * zoom, leftRadius) && close(parseFloat(style.borderBottomLeftRadius) * zoom, leftRadius) &&
         close(parseFloat(style.borderTopRightRadius) * zoom, rightRadius) && close(parseFloat(style.borderBottomRightRadius) * zoom, rightRadius);
@@ -371,6 +388,9 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
   await evaluate(`document.querySelector('.sim-flight-controller').click()`);
   assert.ok(await evaluate(`!!document.querySelector('[aria-label="飞控详细状态"]')`), 'flight controller details open in scene mode');
+  await evaluate(`document.querySelector('.status-curve-link').click()`);
+  await until(`document.querySelector('.history-head > b')?.textContent === '板端网口收发速率'`);
+  await evaluate(`document.querySelector('.history-close').click()`);
   await evaluate(`document.querySelector('[aria-label="关闭飞控信息"]').click()`);
   await clickText('演示场景');
   await until(`document.querySelectorAll('[data-aircraft]').length===8`);

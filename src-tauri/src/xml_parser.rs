@@ -2059,7 +2059,7 @@ pub fn parse_xml(xml: &str, file_map: &HashMap<String, String>) -> Result<Value,
                 params[key] = json!(value);
             }
         }
-        for key in ["port", "fps", "quality", "fov_deg", "range_m", "x_m", "y_m", "z_m", "roll_deg", "pitch_deg", "yaw_deg"] {
+        for key in ["port", "fps", "quality", "anisotropy", "fov_deg", "range_m", "x_m", "y_m", "z_m", "roll_deg", "pitch_deg", "yaw_deg"] {
             if let Some(value) = get_attr(element, key) {
                 params[key] = value.parse::<f64>().map(|value| json!(value)).unwrap_or_else(|_| json!(value));
             }
@@ -2160,7 +2160,7 @@ mod ownership_tests {
             let dma = if codec == "mjpeg" { "off" } else { "on" };
             let xml = format!(r#"<fdm_config name="Sensors" version="2.0">
           <network_camera version="1" codec="{codec}" port="8091" resolution="1920x1080"
-                          x_m="0.5" fps="12" pitch_deg="-25" renderer="raster" dma="{dma}" />
+                          x_m="0.5" fps="12" pitch_deg="-25" renderer="raster" dma="{dma}" anisotropy="4" />
           <mid360 version="1" ip="127.0.0.2" y_m="0.25" />
         </fdm_config>"#);
             let graph = parse_xml(&xml, &HashMap::new()).unwrap();
@@ -2173,6 +2173,7 @@ mod ownership_tests {
             assert_eq!(camera["params"]["codec"], codec);
             assert_eq!(camera["params"]["renderer"], "raster");
             assert_eq!(camera["params"]["dma"], dma);
+            assert_eq!(camera["params"]["anisotropy"].as_f64(), Some(4.));
             assert_eq!(camera["params"]["port"].as_f64(), Some(8091.));
             assert_eq!(camera["params"]["pitch_deg"].as_f64(), Some(-25.));
             assert_eq!(lidar["params"]["y_m"].as_f64(), Some(0.25));

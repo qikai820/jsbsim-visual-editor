@@ -6,15 +6,21 @@ export function exportSceneCollision(document: SceneDocument, models: Map<string
   const doc = validateSceneDocument(document), geo = doc.georeference;
   if (!geo) throw new Error('请先设置并保存场景经纬度和基准海拔');
   const rows: string[] = [];
+  const a = new Vector3(), b = new Vector3(), c = new Vector3();
+  const ab = new Vector3(), ac = new Vector3();
+  const format = (p: Vector3) => `${p.x.toPrecision(12)} ${p.y.toPrecision(12)} ${p.z.toPrecision(12)}`;
+  const valid = (p: Vector3) => Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z)) <= 1e6;
   const emit = (geometry: BufferGeometry, matrix: Matrix4) => {
     const position = geometry.getAttribute('position'), index = geometry.index;
     const count = index ? index.count : position.count;
     if (count % 3) throw new Error('模型三角形索引无效');
     for (let i = 0; i < count; i += 3) {
-      const points = [0, 1, 2].map(j => new Vector3().fromBufferAttribute(position, index ? index.getX(i + j) : i + j).applyMatrix4(matrix));
-      if (points.some(p => !p.toArray().every(n => Number.isFinite(n) && Math.abs(n) <= 1e6))) throw new Error('碰撞网格坐标超出 ±1000 km');
-      if (points[1].clone().sub(points[0]).cross(points[2].clone().sub(points[0])).length() < 1e-10) continue;
-      rows.push(points.flatMap(p => p.toArray()).map(n => n.toPrecision(12)).join(' '));
+      a.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(matrix);
+      b.fromBufferAttribute(position, index ? index.getX(i + 1) : i + 1).applyMatrix4(matrix);
+      c.fromBufferAttribute(position, index ? index.getX(i + 2) : i + 2).applyMatrix4(matrix);
+      if (!valid(a) || !valid(b) || !valid(c)) throw new Error('碰撞网格坐标超出 ±1000 km');
+      if (ab.subVectors(b, a).cross(ac.subVectors(c, a)).length() < 1e-10) continue;
+      rows.push(`${format(a)} ${format(b)} ${format(c)}`);
       if (rows.length > 1000000) throw new Error('碰撞网格超过 100 万个三角形，请先简化模型');
     }
   };

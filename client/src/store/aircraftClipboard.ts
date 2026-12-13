@@ -6,9 +6,11 @@ import { canvasSelection, parseCanvasFragment, pasteOffset, serializeCanvasFragm
 import { resolveNodeOwnedPath, useFlowStore } from './flowStore';
 import { useSignalMonitorStore, type MonitorScope } from './signalMonitorStore';
 
-export function copyAircraftFragment(visibleNodes: Node[]): string | null {
+export function copyAircraftFragment(visibleNodes: Node[], contextNodeId?: string): string | null {
   const state = useFlowStore.getState();
-  const selection = new Map(canvasSelection(visibleNodes, state.selectedNodeId).map(node => [node.id, node]));
+  const contextNode = visibleNodes.find(node => node.id === contextNodeId && !node.hidden);
+  const selected = contextNode && !contextNode.selected ? [contextNode] : canvasSelection(visibleNodes, state.selectedNodeId);
+  const selection = new Map(selected.map(node => [node.id, node]));
   const nodes: Node[] = state.nodes.flatMap(node => {
     const visible = selection.get(node.id);
     return visible ? [{ ...node, measured: visible.measured }] : [];

@@ -268,7 +268,7 @@ html, body, #root {
 .toolbar-center > button:focus-visible,
 .toolbar-center > .file-menu-anchor > .file-menu-trigger:focus-visible,
 .toolbar .sim-split-trigger button:focus-visible,
-.toolbar .sim-runtime-metrics:focus-visible {
+.toolbar .sim-runtime-metrics button:focus-visible {
   outline: 2px solid #60a5fa; outline-offset: 2px;
 }
 
@@ -2027,26 +2027,6 @@ button.palette-group-heading:hover { background: color-mix(in srgb, var(--group-
   gap: 8px;
 }
 
-.sim-status-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.sim-status-dot.running {
-  background: var(--success);
-  box-shadow: 0 0 6px var(--success);
-  animation: sim-pulse 1.5s infinite;
-}
-.sim-status-dot.stopped {
-  background: var(--text-muted);
-}
-
-@keyframes sim-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
-}
-
 .sim-status-text {
   font-size: 13px;
   color: var(--text-secondary);
@@ -2244,16 +2224,6 @@ button.palette-group-heading:hover { background: color-mix(in srgb, var(--group-
   margin-bottom: 6px;
 }
 
-.sim-status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.sim-status-dot.running { background: var(--success); box-shadow: 0 0 6px var(--success); }
-.sim-status-dot.paused { background: #f59e0b; box-shadow: 0 0 6px #f59e0b; }
-.sim-status-dot.stopped { background: #6b7280; }
-
 .sim-status-text {
   font-size: 12px;
   color: var(--text-secondary);
@@ -2442,21 +2412,52 @@ button.palette-group-heading:hover { background: color-mix(in srgb, var(--group-
 .sim-script-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 10px; font-family: monospace; }
 .sim-script-state { color: var(--text-secondary); font-size: 10px; white-space: nowrap; }
 .sim-script-card.selected .sim-script-icon { background: var(--theme-positive-bg, #dcfce7); color: var(--theme-positive, #16a34a); }
-.toolbar :is(.sim-target-status, .sim-flight-controller, .sim-mcap-status) {
+.toolbar :is(.sim-flight-controller, .sim-mcap-status) {
   display:inline-flex; align-items:center; justify-content:center; flex:none; width:28px; height:var(--toolbar-control-height);
   padding:0; border:1px solid #d8e1e8; border-radius:var(--toolbar-control-radius); background:#f8fafc; color:#64748b;
 }
-.toolbar :is(.sim-target-status, .sim-flight-controller, .sim-mcap-status):is(:hover, :focus-visible) { border-color:#93c5fd; background:#eff6ff; }
-.toolbar :is(.sim-target-status, .sim-flight-controller, .sim-mcap-status):focus-visible { outline:2px solid #60a5fa; outline-offset:2px; }
+.toolbar :is(.sim-flight-controller, .sim-mcap-status):is(:hover, :focus-visible) { border-color:#93c5fd; background:#eff6ff; }
+.toolbar :is(.sim-flight-controller, .sim-mcap-status):focus-visible { outline:2px solid #60a5fa; outline-offset:2px; }
 .sim-connection-dot { display:inline-block; flex:none; width:8px; height:8px; border:1px solid #94a3b8; border-radius:50%; vertical-align:middle; }
 .sim-connection-dot.online { border-color:#22c55e; background:#22c55e; }
-.sim-connection-dot.syncing { border-color:#f59e0b; background:#f59e0b; }
-.toolbar .sim-runtime-metrics { display:inline-flex; align-items:center; gap:8px; height:var(--toolbar-control-height); padding:0 8px; border:1px solid #d8e1e8; border-radius:var(--toolbar-control-radius); background:#f8fafc; color:#475569; font-size:11px; line-height:16px; font-weight:400; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.toolbar .sim-runtime-metrics {
+  --metric-normal:#087b71; --metric-warm:#a25906; --metric-high:#ba3235; --metric-muted:#596f78;
+  --metric-ink:#263e47; --metric-hover:#fbfefe;
+  display:inline-flex; align-items:center; gap:1px; height:var(--toolbar-control-height); padding:2px 4px;
+  border:1px solid #d8e1e8; border-radius:var(--toolbar-control-radius); background:#f8fafc;
+  color:#475569; font:600 12px/1.2 Lato,'Segoe UI',Arial,sans-serif; font-variant-numeric:tabular-nums; white-space:nowrap;
+}
+[data-theme="dark"] .sim-runtime-metrics, .toolbar.toolbar-scene .sim-runtime-metrics {
+  --metric-normal:#5ae0c5; --metric-warm:#ffc169; --metric-high:#ff8987; --metric-muted:#b6cad1;
+  --metric-ink:#e4eff2; --metric-hover:#354959;
+}
 .toolbar .sim-runtime-metrics:hover { border-color:#93c5fd; background:#eff6ff; color:#1d4ed8; }
-.sim-metric-item { display:inline-flex; align-items:center; gap:3px; }
-.sim-metric-item svg { flex:none; width:16px; height:16px; fill:none; stroke:#64748b; stroke-width:1.3; stroke-linecap:round; stroke-linejoin:round; }
-.sim-metric-item .sim-metric-ram-fill { fill:#60a5fa; stroke:none; }
-.sim-metric-caret { margin-left:-3px; color:#94a3b8; font-size:11px; }
+.toolbar .sim-runtime-metrics :is(.sim-metric-item, .sim-metric-trigger) {
+  padding:0; height:100%; border:0; background:transparent; font:inherit; color:inherit;
+  border-radius:calc(var(--toolbar-control-radius) - 2px);
+}
+.sim-metric-item {
+  display:inline-flex; align-items:center; gap:1px; min-width:60px;
+}
+.toolbar .sim-runtime-metrics .sim-metric-item {padding:0 1px;color:var(--metric-tone)}
+.sim-metric-temperature { min-width:61px; }
+.toolbar .sim-runtime-metrics .sim-metric-cpu-temperature { padding-left:0; gap:0; }
+.sim-metric-fdm { min-width:62px; }
+.sim-metric-fdm[data-unavailable] { min-width:33px; }
+.sim-runtime-metrics svg {
+  flex:none; width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.85;
+  stroke-linecap:round; stroke-linejoin:round;
+}
+.sim-metric-item b { font-weight:700; color:color-mix(in srgb,currentColor var(--metric-tint),var(--metric-ink)); }
+.sim-metric-item small { font-size:10px; font-weight:600; margin-left:1px; }
+.sim-metric-item[data-unavailable] b { color:inherit; font-size:11px; font-weight:500; }
+.toolbar .sim-runtime-metrics .sim-metric-item:hover { background:var(--metric-hover); color:var(--metric-tone); }
+.toolbar .sim-runtime-metrics .sim-metric-trigger:hover { background:transparent; color:inherit; }
+.sim-metric-item:hover b { color:inherit; }
+.sim-metric-trigger {display:inline-flex;align-items:center;justify-content:center;gap:inherit}
+.sim-runtime-metrics .sim-metric-caret { width:13px; color:var(--metric-muted); }
+.sim-metric-trigger[aria-expanded=true] .sim-metric-caret { transform:rotate(180deg); }
+.metric-compact { display:none; color:var(--metric-normal); }
 .sim-flight-controller-anchor { position:relative; display:inline-flex; }
 .toolbar .sim-flight-controller.online { border-color:#bbf7d0; background:#f0fdf4; color:#15803d; }
 .toolbar .sim-flight-controller.stale { border-color:#fde68a; background:#fffbeb; color:#b45309; }
@@ -2476,7 +2477,17 @@ button.palette-group-heading:hover { background: color-mix(in srgb, var(--group-
 .toolbar .sim-mcap-status.failed { border-color:#fcd34d; background:#fffbeb; color:#92400e; }
 .toolbar .sim-mcap-status.stale { border-color:#fde68a; background:#fffbeb; color:#b45309; }
 .sim-mcap-status svg { flex:none; width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.5; }
-.sim-mcap-status.recording svg circle:last-child { fill:currentColor; }
+.sim-mcap-status.recording svg circle:last-child {
+  fill: currentColor;
+  animation: mcap-recording-pulse 3s ease-in-out infinite;
+}
+@keyframes mcap-recording-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.18; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sim-mcap-status.recording svg circle:last-child { animation: none; }
+}
 .sim-mcap-popover { width:270px; }
 .sim-mcap-popover .sim-mcap-note { margin:9px 0 0; color:#64748b; font-size:10px; }
 .nsh-console-overlay{position:fixed;inset:0;z-index:1200;display:grid;place-items:center;background:rgba(15,23,42,.38)}

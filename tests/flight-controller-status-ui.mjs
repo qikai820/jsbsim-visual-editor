@@ -13,7 +13,9 @@ createRoot(document.getElementById('root')).render(
 );`;
 const setup = `
 localStorage.setItem('jsbsim-language','zh-CN');
-window.health={external:true,connected:true,running:false,state:'stopped',healthAgeMs:50,model:'MorphQuad',
+window.health={external:true,connected:true,running:true,state:'running',healthAgeMs:50,model:'MorphQuad',
+  cpuCores:[15,100],memory:{used:521,free:479,total:1000,percent:52.1},
+  fdmRunMs:0.359,temperatures:{cpuC:35.1,ssdC:30.9},
   mcap:{recording:true,recordedBytes:115867648,writtenBytes:0}};
 window.__TAURI_INTERNALS__={
   metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},
@@ -22,10 +24,11 @@ window.__TAURI_INTERNALS__={
 };`;
 const ui = await uiBrowser(source, { setup, port:5193, width:1100, height:760 });
 const { ev, until, click, send } = ui;
-const simulator = `document.querySelector('.sim-target-status')`;
+const simulator = `document.querySelector('.sim-runtime-metrics')`;
 const button = `document.querySelector('.sim-flight-controller')`;
 const linkLabel = `${button}.getAttribute('aria-label')`;
 const log = `document.querySelector('.sim-mcap-status')`;
+const recordDot = `${log}.querySelector('circle:last-child')`;
 const popup = `document.querySelector('#sim-flight-controller-popover')`;
 const field = name => `Array.from(${popup}.querySelectorAll('dt')).find(e=>e.textContent===${JSON.stringify(name)}).nextElementSibling.textContent`;
 const usb = {
@@ -46,24 +49,82 @@ async function report(status) {
 }
 try {
   await until(`${simulator}?.title.includes('MorphQuad') && ${log}?.classList.contains('recording')`);
-  for (const icon of [simulator, button, log]) {
+  assert.equal(await ev(`Boolean(document.querySelector('.sim-target-status, .sim-connection-dot'))`), false);
+  for (const icon of [button, log]) {
     assert.equal(await ev(`${icon}.textContent.trim()`), '', 'status button displays only its icon');
     assert.equal(await ev(`${icon}.getAttribute('aria-label')`), await ev(`${icon}.title`));
   }
-  await click(simulator);
-  assert.match(await ev(`document.querySelector('.status-fields').textContent`), /MorphQuad/);
-  assert.equal(await ev(`${log}.title`), 'MCAP 日志');
-  assert.equal(await ev(`Boolean(document.querySelector('#sim-mcap-popover'))`), false);
+  assert.equal(await ev(`getComputedStyle(${recordDot}).animationDuration`), '3s');
+  assert.equal(await ev(`getComputedStyle(${log}.querySelector('circle')).animationName`), 'none');
+  const opacities = await ev(`(() => {
+    const dot = ${recordDot}, pulse = dot.getAnimations()[0];
+    pulse.pause();
+    const samples = [0, 1500].map(time => {
+      pulse.currentTime = time;
+      return Number(getComputedStyle(dot).opacity);
+    });
+    pulse.play();
+    return samples;
+  })()`);
+  assert.ok(opacities[0] > 0.9 && opacities[1] < 0.25, 'the recording center dims over half a cycle');
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await until(`getComputedStyle(${recordDot}).animationName === 'none'`);
+  await send('Emulation.setEmulatedMedia', { features: [] });
+  const chartTitle = `document.querySelector('.history-head > b')`;
+  const chartReadings = `document.querySelector('.history-readings')`;
+  const detailChart = `document.querySelector('.status-curve-link')`;
+  const closeChart = `document.querySelector('.history-close')`;
+  const compact = `${simulator}.querySelector('.sim-metric-trigger')`;
+  for (const [kind, title, reading] of [
+    ['cpu', 'CPU 最高核心占用', '100.0 %'], ['ram', '内存占用', '52.1 %'], ['fdm', 'FDM 周期耗时', '359 µs'],
+  ]) {
+    const trigger = `${simulator}.querySelector('.sim-metric-${kind}')`;
+    await click(trigger);
+    await until(`${chartTitle}?.textContent === ${JSON.stringify(title)} && ${chartReadings}.textContent.includes(${JSON.stringify(reading)})`);
+    assert.equal(await ev(`${trigger}.getAttribute('aria-expanded')`), 'true');
+  }
+  await click(compact);
+  await until(`${chartTitle}?.textContent === 'FDM 周期耗时'`);
+  await send('Emulation.setDeviceMetricsOverride', { width: 260, height: 400, deviceScaleFactor: 1, mobile: false });
+  const region = `document.querySelector('#board-status-popover')`;
+  await until(`${region}?.getBoundingClientRect().right <= innerWidth`);
+  assert.ok(await ev(`${region}.scrollWidth === ${region}.clientWidth`), 'narrow chart fits without horizontal scrolling');
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await until(`!${region}`);
+  assert.ok(await ev(`document.activeElement === ${compact}`));
+  await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+  assert.equal(await ev(`${log}.title`), 'MCAP 日志 · 录制中');
   await click(log);
-  assert.match(await ev(`document.querySelector('#sim-mcap-popover').textContent`), /已录制数据110\.5 MiB/);
+  const logDetails = `document.querySelector('#sim-mcap-popover')`;
+  await until(logDetails);
+  assert.equal(await ev(`Boolean(${chartTitle})`), false);
+  assert.match(await ev(`${logDetails}.textContent`), /已录制数据110\.5 MiB/);
+  await click(detailChart);
+  await until(`${chartTitle}?.textContent === 'MCAP 已录制数据'`);
+  assert.match(await ev(`${closeChart}.textContent`), /返回状态/);
+  await click(closeChart);
+  await until(logDetails);
   await click(`document.querySelector('[aria-label="关闭 MCAP 日志状态"]')`);
-  assert.equal(await ev(`Boolean(document.querySelector('#sim-mcap-popover'))`), false);
+  await until(`!${region}`);
+  assert.ok(await ev(`document.activeElement === ${log}`));
+  await ev('window.health.mcap.stopping=true');
+  await until(`${log}.title.includes('保存中') && getComputedStyle(${recordDot}).animationName === 'none'`);
+  await ev('Object.assign(window.health.mcap, { stopping:false, writeFailed:true })');
+  await until(`${log}.classList.contains('failed') && getComputedStyle(${recordDot}).animationName === 'none'`);
+  await ev('Object.assign(window.health.mcap, { recording:false, writeFailed:false })');
+  await until(`${log}.title.includes('未录制') && getComputedStyle(${recordDot}).animationName === 'none'`);
 
   await until(`${linkLabel}.includes('飞控 待更新')`);
   await report({ ...usb, usb_connected:false, heartbeat_alive:false });
   await until(`${linkLabel}.includes('USB 未连接')`);
   await click(button);
+  await until(popup);
+  assert.equal(await ev(`Boolean(${chartTitle})`), false);
   assert.equal(await ev(field('网口连接')), '未上报', 'older firmware does not invent network status');
+  await click(detailChart);
+  await until(`${chartTitle}?.textContent === '板端网口收发速率'`);
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await until(popup);
   await report(usb);
   await until(`${button}.classList.contains('online')`);
   assert.equal(await ev(field('飞控型号')), 'USB Test FC');
@@ -122,7 +183,7 @@ try {
   await report(null);
   await until(`${linkLabel}.includes('飞控 待更新')`);
   assert.deepEqual(ui.errors, []);
-  console.log('PASS: icon-only statuses, MCAP and board details, USB/UDP selection, FC details, identity isolation, actuator-only link, timeout/stale display, old firmware and desktop gaps. Mocked board telemetry.');
+  console.log('PASS: simulator and log details, MCAP pulse and reduced motion, USB/UDP selection, FC details, identity isolation, actuator-only link, timeout/stale display, old firmware and desktop gaps. Mocked board telemetry.');
 } finally {
   await ui.close();
 }

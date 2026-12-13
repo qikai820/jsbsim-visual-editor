@@ -9,7 +9,7 @@
 use serde_json::{json, Value};
 use serde::Deserialize;
 use std::collections::{HashMap, VecDeque};
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -18,6 +18,42 @@ const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(2);
  * cannot be sent to a stale address from a different network. */
 const DEFAULT_CTRL_HOST: &str = "127.0.0.1";
 const DEFAULT_CTRL_PORT: u16 = 5802;
+
+const SCENE_UPLOAD_START_GUARD: Duration = Duration::from_secs(15);
+
+#[derive(Default)]
+struct SceneUploadGate {
+    stopped_heartbeat: Option<(IpAddr, Instant)>,
+    blocked_until: Option<Instant>,
+}
+
+impl SceneUploadGate {
+    fn heartbeat(&mut self, peer: IpAddr, stopped: bool, now: Instant) {
+        // Auto mode can inject a second heartbeat via USB loopback. A
+        // stopped USB sample cannot refresh (or replace) the FTP peer's proof.
+        if stopped && peer.is_loopback() && self.stopped_heartbeat.is_some_and(|(seen_peer, seen)| {
+            !seen_peer.is_loopback() && now.saturating_duration_since(seen) <= DISCONNECT_TIMEOUT
+        }) {
+            return;
+        }
+        self.stopped_heartbeat = stopped.then_some((peer, now));
+    }
+
+    fn before_send(&mut self, packet: &[u8], now: Instant) {
+        // Start, resume, load/restart, and start/resume of any fleet instance.
+        if matches!(packet, [b'V', b'C', b'M', b'D', 1 | 4 | 5 | 6 | 8, ..]
+            | [b'V', b'C', b'M', b'D', 10, _, 1 | 4, ..]) {
+            self.blocked_until = Some(now + SCENE_UPLOAD_START_GUARD);
+        }
+    }
+
+    fn confirmed_stopped(&self, target: IpAddr, now: Instant) -> bool {
+        !self.blocked_until.is_some_and(|until| now < until)
+            && self.stopped_heartbeat.is_some_and(|(peer, seen)| {
+                peer == target && now.saturating_duration_since(seen) <= DISCONNECT_TIMEOUT
+            })
+    }
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,10 +68,13 @@ pub struct InstanceInitial {
 #[derive(Clone, Debug, Deserialize)]
 pub struct InstanceNetworkEndpoint { pub ip: String, pub port: String }
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InstanceNetwork {
     pub input: Option<InstanceNetworkEndpoint>,
     pub sensor: Option<InstanceNetworkEndpoint>,
     pub gps: Option<InstanceNetworkEndpoint>,
+    #[serde(default)]
+    pub model_ports: bool,
 }
 pub const MAX_SIM_INSTANCES: u8 = 32;
 #[cfg(not(test))]
@@ -83,6 +122,14 @@ fn instance_command_packet(id: u8, action: u8, model: Option<&str>, host: Option
         } else { None };
         packet.extend_from_slice(model.as_bytes());
         if let Some(network) = network {
+            if network.model_ports {
+                if !host.is_empty() || port.is_some() || pose.is_some() || network.input.is_some()
+                    || network.sensor.is_some() || network.gps.is_some() {
+                    return Err(std::io::Error::other("model defaults cannot include instance overrides"));
+                }
+                packet.extend_from_slice(b"||||model-ports");
+                return Ok(packet);
+            }
             let mut fields = Vec::with_capacity(6);
             let mut any = false;
             for (key, endpoint) in [("input", &network.input), ("sensor", &network.sensor), ("gps", &network.gps)] {
@@ -146,6 +193,8 @@ struct SimClientInner {
     active_load_id: Option<u32>,
     latest_load_diagnostic: Option<Value>,
     diagnostic_protocol: bool,
+    scene_library_heartbeat: Option<Instant>,
+    scene_load_report: Option<(Value, Instant)>,
     /// Most recent task statistics packet.  Keep it separately because a
     /// lifecycle frame may arrive immediately afterwards and must not make
     /// the toolbar CPU indicator disappear.
@@ -163,6 +212,7 @@ struct SimClientInner {
     /// authoritative until another lifecycle command is issued; telemetry is
     /// observational and may arrive delayed or out of order over UDP.
     commanded_lifecycle_state: Option<String>,
+    scene_upload: SceneUploadGate,
     /// Local receipt time of the most recent strictly advancing JSBSim clock.
     /// It is independent evidence that the FDM is running, even if one
     /// lifecycle packet is delayed or stale after a bridge replacement.
@@ -432,6 +482,11 @@ impl SimClient {
     fn send_to_control_addresses(&self, packet: &[u8]) -> std::io::Result<()> {
         let mode = crate::transport::mode();
         let mut last_error = None;
+        if packet.starts_with(b"VCMD") {
+            if let Ok(mut state) = self.inner.lock() {
+                state.scene_upload.before_send(packet, Instant::now());
+            }
+        }
 
         /* Auto mode uses USB as the first complete transport.  Returning after
          * a successful write avoids sending START/LOAD twice to the board;
@@ -525,6 +580,8 @@ impl SimClient {
                 active_load_id: None,
                 latest_load_diagnostic: None,
                 diagnostic_protocol: false,
+                scene_library_heartbeat: None,
+                scene_load_report: None,
                 latest_task_top: None,
                 latest_flight_controller: None,
                 last_flight_controller_time: None,
@@ -532,6 +589,7 @@ impl SimClient {
                 task_list_assembler: TaskListAssembler::default(),
                 last_complete_task_list_time: None,
                 commanded_lifecycle_state: None,
+                scene_upload: SceneUploadGate::default(),
                 last_simulation_progress: None,
                 last_simulation_timestamp: None,
                 connected: false,
@@ -598,6 +656,9 @@ impl SimClient {
                                             }
                                             if xml_diagnostic {
                                                 state.diagnostic_protocol = true;
+                                                if state.scene_library_heartbeat.is_some() {
+                                                    state.scene_load_report = Some((val.clone(), Instant::now()));
+                                                }
                                                 if val.get("request_id").and_then(Value::as_u64) == state.active_load_id.map(u64::from) {
                                                     state.latest_load_diagnostic = Some(val.clone());
                                                 }
@@ -607,6 +668,8 @@ impl SimClient {
                                             if heartbeat {
                                                 state.diagnostic_protocol = val.get("xml_diagnostics")
                                                     .and_then(Value::as_u64) == Some(1);
+                                                state.scene_upload.heartbeat(peer.ip(), val["state"] == "stopped", Instant::now());
+                                                state.scene_library_heartbeat = (val["scene_library"] == 1).then(Instant::now);
                                             }
                                             // Existing single-aircraft controls continue to
                                             // describe 01 when other instance frames arrive.
@@ -905,6 +968,25 @@ impl SimClient {
     /// other auxiliary UDP frames.
     pub fn latest_sim_status(&self) -> Option<Value> {
         self.inner.lock().unwrap().latest_sim_status.clone()
+    }
+
+    pub(crate) fn scene_library_status(&self) -> (bool, Option<Value>) {
+        let state = self.inner.lock().unwrap();
+        let supported = state.connected && state.scene_library_heartbeat
+            .is_some_and(|seen| seen.elapsed() < DISCONNECT_TIMEOUT);
+        let report = state.scene_load_report.as_ref()
+            .filter(|(_, seen)| supported && seen.elapsed() < DISCONNECT_TIMEOUT)
+            .map(|(report, _)| report.clone());
+        (supported, report)
+    }
+
+    pub fn scene_upload_stopped(&self, target: IpAddr) -> bool {
+        let Ok(state) = self.inner.lock() else { return false; };
+        state.connected && state.scene_upload.confirmed_stopped(target, Instant::now())
+            && state.commanded_lifecycle_state.is_none()
+            && state.latest_sim_status.as_ref().is_some_and(|frame| frame["state"] == "stopped")
+            && !state.last_simulation_progress.is_some_and(|at| at.elapsed() < DISCONNECT_TIMEOUT)
+            && state.instance_frames.iter().all(|(id, (frame, _))| *id == 1 || frame["state"] == "stopped")
     }
 
     pub fn instance_summaries(&self) -> Vec<Value> {
@@ -1325,6 +1407,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scene_upload_needs_fresh_stopped_heartbeat_from_ftp_peer() {
+        let mut gate = SceneUploadGate::default();
+        let now = Instant::now();
+        let ftp_peer = "192.0.2.10".parse::<IpAddr>().unwrap();
+        let other = "192.0.2.11".parse::<IpAddr>().unwrap();
+        let usb = "127.0.0.1".parse::<IpAddr>().unwrap();
+        assert!(!gate.confirmed_stopped(ftp_peer, now));
+        gate.heartbeat(ftp_peer, true, now);
+        assert!(gate.confirmed_stopped(ftp_peer, now));
+        assert!(!gate.confirmed_stopped(other, now));
+        gate.heartbeat(usb, true, now + Duration::from_secs(1));
+        assert!(gate.confirmed_stopped(ftp_peer, now + Duration::from_secs(1)));
+        assert!(!gate.confirmed_stopped(ftp_peer, now + Duration::from_millis(2100)));
+        gate.heartbeat(usb, false, now + Duration::from_secs(1));
+        assert!(!gate.confirmed_stopped(ftp_peer, now + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn scene_upload_goes_slow_on_pending_start_or_resume() {
+        let now = Instant::now();
+        let target = "192.0.2.10".parse::<IpAddr>().unwrap();
+        for packet in [b"VCMD\x01".as_slice(), b"VCMD\x04", b"VCMD\x05model", b"VCMD\x0a\x02\x01model", b"VCMD\x0a\x02\x04"] {
+            let mut gate = SceneUploadGate::default();
+            gate.heartbeat(target, true, now);
+            gate.before_send(packet, now);
+            gate.heartbeat(target, true, now + Duration::from_secs(1));
+            assert!(!gate.confirmed_stopped(target, now + Duration::from_secs(1)));
+            let settled = now + SCENE_UPLOAD_START_GUARD;
+            gate.heartbeat(target, true, settled);
+            assert!(gate.confirmed_stopped(target, settled));
+        }
+    }
+
+    #[test]
     fn instance_start_carries_independent_initial_override() {
         let initial = InstanceInitial { latitude_deg: 47.0, longitude_deg: 8.0,
             altitude_m: 0.0, roll_deg: -3.0, pitch_deg: 2.0, yaw_deg: 90.0 };
@@ -1338,9 +1454,18 @@ mod tests {
             input: Some(InstanceNetworkEndpoint { ip: "0.0.0.0".into(), port: "14561".into() }),
             sensor: Some(InstanceNetworkEndpoint { ip: "192.168.3.101".into(), port: "14560".into() }),
             gps: Some(InstanceNetworkEndpoint { ip: "192.168.3.102".into(), port: "14570".into() }),
+            model_ports: false,
         };
         let packet = instance_command_packet(2, 1, Some("F450"), None, None, Some(&initial), Some(&network)).unwrap();
         assert_eq!(&packet[7..], b"F450|||47,8,0,-3,2,90|0.0.0.0,14561,192.168.3.101,14560,192.168.3.102,14570");
+    }
+
+    #[test]
+    fn model_ports_use_the_selected_instance_without_overrides() {
+        let network = InstanceNetwork { input: None, sensor: None, gps: None, model_ports: true };
+        let packet = instance_command_packet(3, 1, Some("F450_PX4"), None, None, None, Some(&network)).unwrap();
+        assert_eq!(packet, b"VCMD\x0a\x03\x01F450_PX4||||model-ports");
+        assert!(instance_command_packet(3, 1, Some("F450_PX4"), None, Some(14562), None, Some(&network)).is_err());
     }
 
     #[test]

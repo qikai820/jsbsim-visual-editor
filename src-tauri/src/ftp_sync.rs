@@ -4,8 +4,10 @@
 //! the Tauri bundle small and avoids adding a second asynchronous runtime.
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
+use std::net::IpAddr;
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -210,6 +212,10 @@ fn curl_output(args: &[&str]) -> Result<Vec<u8>, String> {
 
 fn curl_output_with_control(args: &[&str], control: &ReadControl) -> Result<Vec<u8>, String> {
     let _guard = control.lock(&FTP_LOCK, CHANNEL_WAIT, "FTP")?;
+    curl_output_while_locked(args, control)
+}
+
+fn curl_output_while_locked(args: &[&str], control: &ReadControl) -> Result<Vec<u8>, String> {
     control.check()?;
     let output = Command::new("curl")
         .args([
@@ -236,6 +242,16 @@ fn curl_output_with_control(args: &[&str], control: &ReadControl) -> Result<Vec<
 }
 
 fn commit_uploaded_file(
+    auth: &str,
+    temporary: &str,
+    target: &str,
+    backup: &str,
+) -> Result<(), String> {
+    commit_uploaded_file_at(&endpoint()?, auth, temporary, target, backup)
+}
+
+fn commit_uploaded_file_at(
+    endpoint: &str,
     auth: &str,
     temporary: &str,
     target: &str,
@@ -271,7 +287,7 @@ fn commit_uploaded_file(
             &format!("RNFR {temporary}"),
             "-Q",
             &format!("RNTO {target}"),
-            &format!("{}/", endpoint()?),
+            &format!("{endpoint}/"),
         ])
         .output()
         .map_err(|e| format!("cannot start curl: {e}"))?;
@@ -302,7 +318,7 @@ fn commit_uploaded_file(
             &format!("RNFR {temporary}"),
             "-Q",
             &format!("RNTO {target}"),
-            &format!("{}/", endpoint()?),
+            &format!("{endpoint}/"),
         ])
         .output()
         .map_err(|e| format!("cannot start curl: {e}"))?;
@@ -317,16 +333,17 @@ fn commit_uploaded_file(
 }
 
 fn verify_uploaded_file(auth: &str, path: &str, expected: &[u8]) -> Result<(), String> {
-    verify_uploaded_file_with_progress(auth, path, expected, |_| {})
+    verify_uploaded_file_at(&endpoint()?, auth, path, expected, |_| {})
 }
 
-fn verify_uploaded_file_with_progress(
+fn verify_uploaded_file_at(
+    endpoint: &str,
     auth: &str,
     path: &str,
     expected: &[u8],
     mut progress: impl FnMut(u64),
 ) -> Result<(), String> {
-    let url = format!("{}{}", endpoint()?, path);
+    let url = format!("{endpoint}{path}");
     // Collision maps can be tens of MiB. Keep a finite, size-aware budget
     // instead of applying the 15-second small-XML limit to every asset.
     let max_seconds = (15 + expected.len().div_ceil(100 * 1024)).to_string();
@@ -1401,8 +1418,38 @@ fn upload_ftp_temporary_paced(
     chunk_delay: Duration,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<(), String> {
-    let chunks = content.len().div_ceil(chunk_bytes) as u64;
-    let max_seconds = (chunks * chunk_delay.as_millis() as u64 / 1000 + 30).to_string();
+    let pace = UploadPace { chunk_bytes, chunk_delay };
+    upload_ftp_temporary_stream(auth, temp_url, content, pace, || pace, |done, total, _| {
+        progress(done, total)
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct UploadPace {
+    chunk_bytes: usize,
+    chunk_delay: Duration,
+}
+
+const NORMAL_ASSET_PACE: UploadPace = UploadPace {
+    chunk_bytes: 1024,
+    chunk_delay: Duration::from_millis(5),
+};
+const STOPPED_SCENE_PACE: UploadPace = UploadPace {
+    chunk_bytes: 16 * 1024,
+    chunk_delay: Duration::from_millis(15),
+};
+
+fn upload_ftp_temporary_stream(
+    auth: &str,
+    temp_url: &str,
+    content: &[u8],
+    timeout_pace: UploadPace,
+    mut pace: impl FnMut() -> UploadPace,
+    mut progress: impl FnMut(u64, u64, UploadPace),
+) -> Result<(), String> {
+    // Budget for the slow path even when we begin in the stopped-simulation mode.
+    let chunks = content.len().div_ceil(timeout_pace.chunk_bytes) as u64;
+    let max_seconds = (chunks * timeout_pace.chunk_delay.as_millis() as u64 / 1000 + 30).to_string();
     let mut child = Command::new("curl")
         .args([
             "--fail",
@@ -1429,20 +1476,26 @@ fn upload_ftp_temporary_paced(
     let mut stdin = child.stdin.take().ok_or("curl stdin unavailable")?;
     let mut write_error = None;
     let mut notified = Instant::now();
-    let mut transferred = 0;
-    progress(0, content.len() as u64);
-    for (index, chunk) in content.chunks(chunk_bytes).enumerate() {
+    let mut transferred = 0usize;
+    let total = content.len() as u64;
+    let mut last_pace = pace();
+    progress(0, total, last_pace);
+    while transferred < content.len() {
+        let current_pace = pace();
+        let end = (transferred + current_pace.chunk_bytes).min(content.len());
+        let chunk = &content[transferred..end];
         if let Err(error) = stdin.write_all(chunk) {
             write_error = Some(error);
             break;
         }
-        transferred += chunk.len() as u64;
-        if notified.elapsed() >= Duration::from_millis(100) || transferred == content.len() as u64 {
-            progress(transferred, content.len() as u64);
+        transferred = end;
+        if current_pace != last_pace || notified.elapsed() >= Duration::from_millis(100) || transferred == content.len() {
+            progress(transferred as u64, total, current_pace);
             notified = Instant::now();
+            last_pace = current_pace;
         }
-        if index + 1 < chunks as usize && !chunk_delay.is_zero() {
-            std::thread::sleep(chunk_delay);
+        if transferred < content.len() && !current_pace.chunk_delay.is_zero() {
+            std::thread::sleep(current_pace.chunk_delay);
         }
     }
     drop(stdin);
@@ -1494,14 +1547,15 @@ pub struct AssetUploadProgress {
 }
 
 pub fn upload_model_asset(model: &str, name: &str, content: &[u8]) -> Result<(), String> {
-    upload_model_asset_with_progress(model, name, content, |_| {})
+    upload_model_asset_with_progress(model, name, content, None, |_| {})
 }
 
 pub fn upload_model_asset_with_progress(
     model: &str,
     name: &str,
     content: &[u8],
-    mut progress: impl FnMut(AssetUploadProgress),
+    scene_stopped: Option<&dyn Fn(IpAddr) -> bool>,
+    progress: impl FnMut(AssetUploadProgress),
 ) -> Result<(), String> {
     let model = safe_component(model)?;
     if name.is_empty()
@@ -1516,7 +1570,34 @@ pub fn upload_model_asset_with_progress(
     {
         return Err(format!("invalid model asset path: {name}"));
     }
-    let path = format!("jsbsim/aircraft/{model}/{name}");
+    upload_asset_at(&format!("aircraft/{model}"), name, content, scene_stopped,
+        scene_stopped.map(|_| model), progress)
+}
+
+pub(crate) fn upload_scene_library_file(
+    directory: &str, name: &str, content: &[u8], stopped: &dyn Fn(IpAddr) -> bool,
+    progress: impl FnMut(AssetUploadProgress),
+) -> Result<(), String> {
+    if use_usb() {
+        let mut parent = String::from("jsbsim");
+        for component in directory.split('/') {
+            let path = format!("{parent}/{component}");
+            if !usb_file::list(&parent)?.iter().any(|entry| entry.name == component && entry.directory) {
+                usb_file::mkdir(&path)?;
+            }
+            parent = path;
+        }
+    }
+    let digest_directory = (directory != "scenes/selected").then_some(directory);
+    upload_asset_at(directory, name, content, Some(stopped), digest_directory, progress)
+}
+
+fn upload_asset_at(
+    directory: &str, name: &str, content: &[u8],
+    scene_stopped: Option<&dyn Fn(IpAddr) -> bool>, digest_directory: Option<&str>,
+    mut progress: impl FnMut(AssetUploadProgress),
+) -> Result<(), String> {
+    let path = format!("jsbsim/{directory}/{name}");
     let total = content.len() as u64;
     let mut report = |stage, transferred| {
         progress(AssetUploadProgress {
@@ -1539,30 +1620,88 @@ pub fn upload_model_asset_with_progress(
         report("verify", total);
         return Ok(());
     }
-    let _guard = ReadControl::default().lock(&FTP_LOCK, CHANNEL_WAIT, "FTP")?;
+    let control = ReadControl::default();
+    let _guard = control.lock(&FTP_LOCK, CHANNEL_WAIT, "FTP")?;
     let remote = format!("/{path}");
     let temporary = format!("{remote}.upload");
     let backup = format!("{remote}.bak");
     let auth = credentials();
-    let temp_url = format!("{}{}", endpoint()?, temporary);
-    // Use the same bounded bursts as the large firmware transfer.
-    upload_ftp_temporary_paced(
+    let endpoint = endpoint()?;
+    let ip = tauri::Url::parse(&endpoint).ok()
+        .and_then(|url| url.host_str().and_then(|host| host.parse().ok()));
+    let temp_url = format!("{endpoint}{temporary}");
+    upload_ftp_temporary_stream(
         &auth,
         &temp_url,
         content,
-        1024,
-        Duration::from_millis(5),
-        |done, _| report("upload", done),
+        NORMAL_ASSET_PACE,
+        || {
+            if ip.is_some_and(|ip| scene_stopped.is_some_and(|stopped| stopped(ip))) {
+                STOPPED_SCENE_PACE
+            } else {
+                NORMAL_ASSET_PACE
+            }
+        },
+        |done, _, pace| report(if pace == STOPPED_SCENE_PACE { "upload_stopped" } else { "upload" }, done),
     )?;
 
-    report("verify_temporary", 0);
-    verify_uploaded_file_with_progress(&auth, &temporary, content, |done| {
-        report("verify_temporary", done)
-    })?;
+    let mut verified_hash = None;
+    if let (Some(digest_directory), Some(IpAddr::V4(host))) = (digest_directory, ip) {
+        report("verify_temporary_hash", 0);
+        let expected = format!("{:x}", Sha256::digest(content));
+        if let Some(actual) = crate::romfs_network::scene_hash(
+            host, digest_directory, &format!("{name}.upload"), content.len(), false,
+        )? {
+            verify_scene_digest(&temporary, &expected, &actual)?;
+            verified_hash = Some((host, digest_directory, expected));
+            report("verify_temporary_hash", total);
+        }
+    }
+    if verified_hash.is_none() {
+        report("verify_temporary", 0);
+        verify_uploaded_file_at(&endpoint, &auth, &temporary, content, |done| {
+            report("verify_temporary", done)
+        })?;
+    }
     report("commit", 0);
-    commit_uploaded_file(&auth, &temporary, &remote, &backup)?;
-    report("verify", 0);
-    verify_uploaded_file_with_progress(&auth, &remote, content, |done| report("verify", done))?;
+    if directory == "scenes/selected" {
+        // Some boards reject renaming over an existing file. Keep the old
+        // reference at the fixed backup path until the new one is published.
+        // The launcher reads that backup if interrupted before the second move.
+        let url = format!("{endpoint}/jsbsim/{directory}/");
+        let listing = curl_output_while_locked(&["--user", &auth, "--list-only", &url], &control)?;
+        let listing = String::from_utf8_lossy(&listing);
+        let exists = |name| listing.lines().any(|line| line.trim() == name);
+        let mut commands = vec!["--user".to_string(), auth.clone(), "--head".to_string()];
+        if exists(name) {
+            let backup_name = format!("{name}.bak");
+            if exists(&backup_name) {
+                commands.extend(["-Q".into(), format!("DELE {backup}")]);
+            }
+            commands.extend(["-Q".into(), format!("RNFR {remote}"), "-Q".into(), format!("RNTO {backup}")]);
+        }
+        commands.extend(["-Q".into(), format!("RNFR {temporary}"), "-Q".into(), format!("RNTO {remote}"), format!("{endpoint}/")]);
+        curl_output_while_locked(&commands.iter().map(String::as_str).collect::<Vec<_>>(), &control)?;
+    } else {
+        commit_uploaded_file_at(&endpoint, &auth, &temporary, &remote, &backup)?;
+    }
+    if let Some((host, digest_directory, expected)) = verified_hash {
+        report("verify_hash", 0);
+        let actual = crate::romfs_network::scene_hash(host, digest_directory, name, content.len(), true)?
+            .ok_or("仿真机未返回正式场景文件的 SHA-256")?;
+        verify_scene_digest(&remote, &expected, &actual)?;
+        report("verify_hash", total);
+    } else {
+        report("verify", 0);
+        verify_uploaded_file_at(&endpoint, &auth, &remote, content, |done| report("verify", done))?;
+    }
+    Ok(())
+}
+
+fn verify_scene_digest(path: &str, expected: &str, actual: &str) -> Result<(), String> {
+    if expected != actual {
+        return Err(format!("仿真机场景文件 SHA-256 不匹配：{path}"));
+    }
     Ok(())
 }
 
@@ -2039,6 +2178,65 @@ mod firmware_upload_tests {
     use std::io::{BufRead, BufReader, Read};
     use std::net::TcpListener;
     use std::time::Instant;
+
+    #[test]
+    fn scene_upload_changes_pace_without_skipping_bytes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ftp://{}/scene.collision.upload", listener.local_addr().unwrap());
+        let board = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut control = BufReader::new(socket.try_clone().unwrap());
+            let data_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = data_listener.local_addr().unwrap().port();
+            let mut bytes = Vec::new();
+            socket.write_all(b"220 Fixture ready\r\n").unwrap();
+            loop {
+                let mut line = String::new();
+                if control.read_line(&mut line).unwrap() == 0 { break; }
+                let reply = match line.trim().split(' ').next().unwrap() {
+                    "USER" => "331 Password required\r\n".into(),
+                    "PASS" => "230 Logged in\r\n".into(),
+                    "PWD" => "257 \"/\"\r\n".into(),
+                    "TYPE" => "200 Binary\r\n".into(),
+                    "PASV" => format!("227 Passive (127,0,0,1,{},{})\r\n", port / 256, port % 256),
+                    "STOR" => {
+                        assert_eq!(line.trim(), "STOR scene.collision.upload");
+                        socket.write_all(b"150 Send data\r\n").unwrap();
+                        let (mut data, _) = data_listener.accept().unwrap();
+                        data.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                        data.read_to_end(&mut bytes).unwrap();
+                        "226 Transfer finished\r\n".into()
+                    }
+                    "QUIT" => {
+                        socket.write_all(b"221 Bye\r\n").unwrap();
+                        break;
+                    }
+                    _ => panic!("unexpected FTP command: {line}"),
+                };
+                socket.write_all(reply.as_bytes()).unwrap();
+            }
+            bytes
+        });
+        let bytes: Vec<u8> = (0..131072 + 37).map(|i| (i % 251) as u8).collect();
+        let mut calls = 0;
+        let mut events = Vec::new();
+        upload_ftp_temporary_stream(
+            "fixture:password", &url, &bytes, NORMAL_ASSET_PACE,
+            || {
+                let current = calls;
+                calls += 1;
+                if (3..7).contains(&current) { NORMAL_ASSET_PACE } else { STOPPED_SCENE_PACE }
+            },
+            |done, _, pace| events.push((done, pace.chunk_bytes)),
+        ).unwrap();
+        assert_eq!(board.join().unwrap(), bytes);
+        assert_eq!(events[0], (0, 16384));
+        assert!(events.contains(&(33792, 1024)));
+        assert!(events.contains(&(53248, 16384)));
+        assert!(events.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert_eq!(events.last().unwrap().0, bytes.len() as u64);
+    }
 
     #[test]
     fn firmware_upload_is_fast_complete_and_requires_server_success() {

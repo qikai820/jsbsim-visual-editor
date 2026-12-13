@@ -483,7 +483,7 @@ export async function simInstanceControl(options: {
   host?: string;
   port?: number;
   initial?: import('./fleetModelGroups').FleetInitialPose;
-  network?: import('./fleetModelGroups').FleetNetworkOverrides[string];
+  network?: import('./fleetModelGroups').FleetNetworkOverrides[string] | { modelPorts: true };
 }): Promise<{ instance_id: string; action: string; sent: boolean }> {
   return call('sim_instance_control', options);
 }

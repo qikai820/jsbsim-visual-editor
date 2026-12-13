@@ -87,10 +87,26 @@ try {
   const cpu = `document.querySelector('[data-testid="cpu-temperature"]')`;
   const ssd = `document.querySelector('[data-testid="ssd-temperature"]')`;
   await until(`${cpu}?.textContent.includes('57.3°C') && ${ssd}?.textContent.includes('36.9°C')`);
+  const strip = 'document.querySelector(".sim-runtime-metrics")';
+  const glyphs = () => evaluate(`Array.from(${strip}.querySelectorAll('.sim-metric-item'), item => ({
+    x:item.querySelector('svg').getBoundingClientRect().left,
+    color:getComputedStyle(item.querySelector('svg')).color,
+    textColor:getComputedStyle(item.querySelector('b')).color,
+    shape:item.querySelector('svg').innerHTML,
+    value:item.textContent
+  }))`);
+  const initial = await glyphs();
+  assert.deepEqual(initial.map(item => item.value), ['40.0%', '57.3°C', '20.0%', '--', '36.9°C']);
+  assert.ok(initial.every((item,i) => item.x > (initial[i-1]?.x ?? 0)), 'all five readings are visible in order');
   assert.match(await evaluate('document.querySelector(".sim-runtime-metrics").title'),/CPU 温度 57.3°C/);
-  await evaluate('document.querySelector(".sim-runtime-metrics").click()');
-  await until('document.querySelector(".status-curve-link")');
-  await evaluate('document.querySelector(".status-curve-link").click()');
+  await evaluate(`${cpu}.click()`);
+  await until('document.querySelector(".history-plot")?.getAttribute("aria-label") === "CPU 温度"');
+  assert.equal(await evaluate('document.querySelectorAll(".history-line").length'), 1);
+  await evaluate(`${ssd}.click()`);
+  await until('document.querySelector(".history-plot")?.getAttribute("aria-label") === "SSD 温度"');
+  assert.equal(await evaluate('document.querySelectorAll(".history-line").length'), 1);
+  await evaluate('document.querySelector(".history-tabs button[aria-pressed=true]").click()');
+  await until('document.querySelectorAll(".history-line").length === 2');
   await until('document.querySelector(".history-overview")');
   await evaluate('document.querySelector(".history-overview").click()');
   const chart = `document.querySelector('.sim-temperature-chart')`;
@@ -99,6 +115,8 @@ try {
   await until(`${cpuPath}?.getAttribute('d').includes('L') && ${ssdPath}?.getAttribute('d').includes('L')`);
   await evaluate(`document.querySelector('[aria-label="CPU 温度曲线"]').click()`);
   await until(`!${cpuPath} && ${ssdPath}`);
+  const ticks = await evaluate(`Array.from(${chart}.querySelectorAll('g > text'), node => Number(node.textContent))`);
+  assert.ok(ticks[0] > 36 && ticks[0] < 36.85 && ticks.at(-1) > 36.85 && ticks.at(-1) < 38, 'the remaining SSD trace controls the temperature range');
   await evaluate(`document.querySelector('[aria-label="CPU 温度曲线"]').click()`);
   await until(`${cpuPath}`);
   await evaluate(`document.querySelector('[aria-label="SSD 温度曲线"]').click()`);
@@ -117,8 +135,18 @@ try {
   }
   const shot=await send('Page.captureScreenshot',{format:'png'});
   await writeFile('/tmp/jsbsim-temperatures.png',Buffer.from(shot.data,'base64'));
+  await evaluate('window.__health.cpuCores=[100,2];window.__health.memory.percent=96;window.__health.temperatures={cpuC:94,ssdC:85}');
+  await until(`${cpu}.textContent==='94.0°C' && ${ssd}.textContent==='85.0°C'`);
+  const loaded = await glyphs();
+  assert.deepEqual(loaded.map(item => item.x), initial.map(item => item.x), 'changing digits keeps the icons in place');
+  for (const i of [0,1,2,4]) {
+    assert.notEqual(loaded[i].shape,initial[i].shape);
+    assert.notEqual(loaded[i].color,initial[i].color);
+    assert.notEqual(loaded[i].textColor,initial[i].textColor);
+  }
   await evaluate('window.__health.temperatures={cpuC:0,ssdC:null}');
   await until(`${cpu}?.textContent.includes('0.0°C') && ${ssd}?.textContent.includes('不可用')`);
+  assert.equal(await evaluate(`${cpu}.hasAttribute('data-unavailable') || !${ssd}.hasAttribute('data-unavailable')`), false);
   await evaluate('window.__health.temperatures={cpuC:200,ssdC:"42"}');
   await until(`${cpu}?.textContent.includes('不可用') && ${ssd}?.textContent.includes('不可用')`);
   await evaluate('window.__health.temperatures={cpuC:60,ssdC:45}; window.__health.healthAgeMs=5000');

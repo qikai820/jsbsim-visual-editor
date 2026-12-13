@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod native_extensions;
 mod scene_collision;
+mod scene_library;
 
 mod disabled_xml;
 mod xml_parser;
@@ -550,16 +551,29 @@ fn sim_instance_fields(app: tauri::AppHandle, paths: Vec<String>) -> Result<Vec<
 }
 
 #[tauri::command]
-fn sim_instance_control(app: tauri::AppHandle, instance_id: String, action: String,
+async fn sim_instance_control(app: tauri::AppHandle, instance_id: String, action: String,
                         model: Option<String>, host: Option<String>, port: Option<u16>,
                         initial: Option<sim_client::InstanceInitial>,
                         network: Option<sim_client::InstanceNetwork>) -> Result<serde_json::Value, String> {
+    run_blocking(move || sim_instance_control_blocking(app, instance_id, action, model, host, port, initial, network)).await
+}
+
+fn sim_instance_control_blocking(app: tauri::AppHandle, instance_id: String, action: String,
+                                 model: Option<String>, host: Option<String>, port: Option<u16>,
+                                 initial: Option<sim_client::InstanceInitial>,
+                                 network: Option<sim_client::InstanceNetwork>) -> Result<serde_json::Value, String> {
     if !external_sim_mode() { return Err("多机控制需要连接网口半实物仿真机".into()); }
     let id = instance_id.parse::<u8>().map_err(|_| "无效实例编号".to_string())?;
     let command = match action.as_str() {
         "start" => 1, "stop" => 2, "pause" => 3, "resume" => 4,
         _ => return Err("无效实例动作".into()),
     };
+    if command == 1 && network.as_ref().is_some_and(|value| value.model_ports) {
+        let capabilities = nsh_execute_inner("jsbsim --hil-capabilities")?;
+        if !capabilities.split_whitespace().any(|field| field == "fleet_model_ports=1") {
+            return Err("当前仿真机固件缺少实例原始端口支持。请升级固件后按模型原配置启动。".into());
+        }
+    }
     let state = app.state::<AppState>();
     let client = state.sim_client.lock().map_err(|error| error.to_string())?.clone();
     client.send_instance_command(id, command, model.as_deref(), host.as_deref(), port, initial.as_ref(), network.as_ref())
@@ -1215,25 +1229,87 @@ async fn ftp_upload_file(path: String, content: String) -> Result<serde_json::Va
 
 #[tauri::command]
 async fn scene_upload_collision(model: String, content: String, visual: Option<String>,
-    on_progress: tauri::ipc::Channel<ftp_sync::AssetUploadProgress>) -> Result<serde_json::Value, String> {
+    on_progress: tauri::ipc::Channel<ftp_sync::AssetUploadProgress>, app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let client = app.state::<AppState>().sim_client.lock().map_err(|error| error.to_string())?.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let revision = scene_collision::validate(&content)?;
-        static SCENE_SYNC: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _sync = SCENE_SYNC.lock().map_err(|_| "场景传输锁不可用".to_string())?;
+        let _sync = scene_library::SCENE_SYNC.lock().map_err(|_| "场景传输锁不可用".to_string())?;
+        let stopped = |peer| client.scene_upload_stopped(peer);
         if let Some(encoded) = visual {
             use base64::{engine::general_purpose::STANDARD, Engine};
             if encoded.len() > 128 * 1024 * 1024 { return Err("视觉场景超过 96 MiB".into()); }
             let data = STANDARD.decode(encoded.as_bytes()).map_err(|_| "视觉场景编码无效".to_string())?;
             scene_collision::validate_visual(&data, revision)?;
-            ftp_sync::upload_model_asset_with_progress(&model, &format!("{revision:08x}.glb"), &data, |progress| {
+            ftp_sync::upload_model_asset_with_progress(&model, &format!("{revision:08x}.glb"), &data, Some(&stopped), |progress| {
                 let _ = on_progress.send(progress);
             })?;
         }
-        ftp_sync::upload_model_asset_with_progress(&model, "scene.collision", content.as_bytes(), |progress| {
+        ftp_sync::upload_model_asset_with_progress(&model, "scene.collision", content.as_bytes(), Some(&stopped), |progress| {
             let _ = on_progress.send(progress);
         })?;
         Ok(serde_json::json!({ "revision": revision, "path": format!("jsbsim/aircraft/{model}/scene.collision"), "readback_verified": true, "active": false }))
     }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn scene_library_status(instance_id: Option<u8>, app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let instance_id = instance_id.unwrap_or(1);
+    if !(1..=sim_client::MAX_SIM_INSTANCES).contains(&instance_id) {
+        return Err("实例编号必须为 01～32".into());
+    }
+    let state = app.state::<AppState>();
+    let client = state.sim_client.lock().map_err(|e| e.to_string())?.clone();
+    let connected = external_sim_mode() && !local_sim::active() && client.is_connected();
+    let (supported, report) = client.scene_library_status();
+    if instance_id != 1 {
+        let frame = client.instance_snapshot(instance_id)
+            .filter(|frame| frame["age_ms"].as_u64().is_some_and(|age| age < 2000));
+        let instance_state = frame.as_ref().and_then(|frame| frame["state"].as_str());
+        let report = frame.as_ref().filter(|frame| frame["scene"].is_object()).map(|frame| {
+            serde_json::json!({"model": frame["model"], "request_id": frame["tree_generation"],
+                "load_state": "ready", "scene": frame["scene"]})
+        });
+        return Ok(serde_json::json!({"connected": connected, "supported": connected && supported,
+            "state": instance_state, "report": report, "canReload": false}));
+    }
+    let flight_controller_ready = client.flight_controller_status().is_some_and(|fc|
+        fc["heartbeat_alive"] == true && fc["armed"] == false);
+    Ok(serde_json::json!({"connected": connected, "supported": connected && supported,
+        "state": client.lifecycle_state(), "report": report, "canReload": flight_controller_ready}))
+}
+
+#[tauri::command]
+async fn scene_library_lookup(key: scene_library::SceneKey, app: tauri::AppHandle)
+    -> Result<Option<scene_library::Manifest>, String>
+{
+    let client = app.state::<AppState>().sim_client.lock().map_err(|e| e.to_string())?.clone();
+    run_blocking(move || {
+        if !client.scene_library_status().0 { return Err("仿真机未报告多场景支持".into()); }
+        scene_library::installed(&key)
+    }).await
+}
+
+#[tauri::command]
+async fn scene_library_install(key: scene_library::SceneKey, collision: String, visual: String,
+    on_progress: tauri::ipc::Channel<ftp_sync::AssetUploadProgress>, app: tauri::AppHandle)
+    -> Result<scene_library::Manifest, String>
+{
+    let client = app.state::<AppState>().sim_client.lock().map_err(|e| e.to_string())?.clone();
+    run_blocking(move || scene_library::install(&client, key, collision, visual, |progress| {
+        let _ = on_progress.send(progress);
+    })).await
+}
+
+#[tauri::command]
+async fn scene_library_select(model: String, key: scene_library::SceneKey, spawn: Option<scene_library::Spawn>,
+    instance_id: Option<u8>, app: tauri::AppHandle) -> Result<serde_json::Value, String>
+{
+    let instance_id = instance_id.unwrap_or(1);
+    if !(1..=sim_client::MAX_SIM_INSTANCES).contains(&instance_id) {
+        return Err("实例编号必须为 01～32".into());
+    }
+    let client = app.state::<AppState>().sim_client.lock().map_err(|e| e.to_string())?.clone();
+    run_blocking(move || scene_library::select(&client, &model, &key, spawn, instance_id == 1)).await
 }
 
 #[tauri::command]
@@ -1696,6 +1772,32 @@ async fn serial_assistant_export(window: tauri::WebviewWindow, kind: String, byt
     { let _ = (window, kind, bytes); Err("此平台暂不支持原生导出文件选择".into()) }
 }
 
+#[tauri::command]
+fn present_px4_toolbox(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("The PX4 toolbox must be activated from the main window".into());
+    }
+    let toolbox = window
+        .get_webview_window("px4-toolbox")
+        .ok_or("PX4 toolbox window is unavailable")?;
+
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::GtkWindowExt;
+
+        // GTK presents a minimized window in one operation. Tao can skip a
+        // separate focus request while the window manager is still restoring it.
+        toolbox.gtk_window().map_err(|error| error.to_string())?.present();
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        toolbox.show().map_err(|error| error.to_string())?;
+        toolbox.unminimize().map_err(|error| error.to_string())?;
+        toolbox.set_focus().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 // ── Main ────────────────────────────────────────────────────────────────────
 
 fn main() {
@@ -1800,6 +1902,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            present_px4_toolbox,
             voice::voice_config_get,
             voice::voice_config_save,
             voice::voice_probe,
@@ -1814,6 +1917,7 @@ fn main() {
             mcp::mcp_bridge_status,
             mcp::mcp_claim_request,
             mcp::mcp_complete_request,
+            mcp::mcp_read_scene,
             select_model_import,
             generate_xml,
             parse_xml,
@@ -1886,6 +1990,10 @@ fn main() {
             model_parameter_sets_save,
             ftp_upload_file,
             scene_upload_collision,
+            scene_library_status,
+            scene_library_lookup,
+            scene_library_install,
+            scene_library_select,
             ftp_upload_model_assets,
             check_model_assets,
             ftp_download_script,

@@ -25,6 +25,16 @@ setInterval(()=>{if(channel)window.flightHeartbeat();},700);
 const parameterReply=name=>{if(name==='SYS_HITL'||name==='GPS_1_CONFIG'){const r=new Uint8Array(25);view(r).setInt32(0,name==='SYS_HITL'?window.flight.hitl:window.flight.gps,true);view(r).setUint16(4,4,true);view(r).setUint16(6,name==='SYS_HITL'?2:3,true);r.set(text.encode(name),8);r[24]=6;return r;}return paramValues.get(name)||new Parser().push(Uint8Array.from(name==='TEST_INT'?fixtures.int32:fixtures.float))[0].payload;};
 const shell=data=>{const b=text.encode(data);for(let i=0;i<b.length;i+=70){const p=new Uint8Array(81);p[6]=10;p[7]=1;p[8]=Math.min(70,b.length-i);p.set(b.subarray(i,i+70),9);frame(126,p);}};
 window.shellOutput=shell;
+window.control={commands:[],ekf2:true,sticky:false,ports:new Map([[14550,14550]])};
+const controlReply=command=>{
+ const state=window.control;state.commands.push(command);
+ if(command==='mavlink status')return [...state.ports].map(([local,remote],index)=>'instance #'+index+':\\r\\n\\ttransport protocol: UDP ('+local+', remote port: '+remote+')').join('\\r\\n');
+ if(command.startsWith('mavlink start ')){const parts=command.split(' ');state.ports.set(Number(parts[parts.indexOf('-u')+1]),Number(parts[parts.indexOf('-o')+1]));return '';}
+ if(command==='ekf2 status')return state.ekf2?'ekf2:0 EKF dt: 0.0040s, attitude: 1, local position: 0, global position: 0':'';
+ if(command==='ekf2 stop'){if(!state.sticky)state.ekf2=false;return 'INFO  [ekf2] stopping ekf2 instance 0';}
+ if(command==='ekf2 start'){state.ekf2=true;return '';}
+ return 'Result: '+command;
+};
 const file=Uint8Array.from([85,76,111,103,1,18,53,1,...Array.from({length:172},(_,i)=>i%256)]);window.logBytes=Array.from(file);
 const summary={path:'/tmp/px4-fixture.ulg',name:'px4-fixture.ulg',size:file.length,version:1,duration:1,topics:[{name:'vehicle_status',multiId:0,samples:3,frequency:2}],parameters:{TEST_INT:-12345},info:{ver_sw:'test firmware'},dropoutCount:0,dropoutMs:0,truncated:false};
 window.native=async(command,args)=>{window.calls.push({command,args});
@@ -63,7 +73,7 @@ if(command==='tool_transport_write'){for(const m of parser.push(Uint8Array.from(
  if(m.id===76&&d.getUint16(28,true)===246){window.rebootCommands.push(Array.from(p));const ack=new Uint8Array(10);view(ack).setUint16(0,246,true);ack[2]=window.rejectReboot?1:0;ack[8]=254;ack[9]=190;frame(77,ack);if(!window.rejectReboot){window.flight.rebooting=true;setTimeout(()=>{window.flight.rebooting=false;window.flight.bootTime=10;window.flight.runningHil=window.flight.hitl>0;if(window.flight.runningHil)window.flight.gps=0;window.flightHeartbeat();},window.rebootDelay??120);}}
  if(m.id===117){const r=new Uint8Array(14),v=view(r);v.setUint32(0,1700000000,true);v.setUint32(4,file.length,true);v.setUint16(8,42,true);v.setUint16(10,1,true);v.setUint16(12,42,true);frame(118,r);}
  if(m.id===119&&!window.holdLogs){const offset=d.getUint32(0,true),count=d.getUint32(4,true);for(let at=offset;at<Math.min(offset+count,file.length);at+=90){const b=file.subarray(at,Math.min(at+90,offset+count,file.length)),r=new Uint8Array(97);view(r).setUint32(0,at,true);view(r).setUint16(4,42,true);r[6]=b.length;r.set(b,7);frame(120,r);}}
- if(m.id===126&&p[7]!==0&&p[8]){const data=new TextDecoder().decode(p.subarray(9,9+p[8]));window.shellInput+=data;for(const c of data){if(c==='\\n'&&!line){shell('NSH ready\\r\\nnsh> ');}else if(c==='\\r'){const saved=line.match(/if param save; then echo (PX4S\\w+)0;/);shell('\\r\\n'+(saved?saved[1]+(window.failParamSave?'1':'0'):'Result: '+line)+'\\r\\nnsh> ');line='';}else if(c==='\\x03'){line='';shell('^C\\r\\nnsh> ');}else if(c==='\\x15'){line='';shell('\\r\\x1b[Knsh> ');}else{line+=c;shell(c);}}}
+ if(m.id===126&&p[7]!==0&&p[8]){const data=new TextDecoder().decode(p.subarray(9,9+p[8]));window.shellInput+=data;for(const c of data){if(c==='\\n'&&!line){shell('NSH ready\\r\\nnsh> ');}else if(c==='\\r'){const saved=line.match(/if param save; then echo (PX4S\\w+)0;/);const inspected=line.match(/^if (.+); then echo (MCP[0-9a-f]+)0;/);const output=inspected?controlReply(inspected[1])+'\\r\\n'+inspected[2]+'0':saved?saved[1]+(window.failParamSave?'1':'0'):'Result: '+line;shell('\\r\\n'+output+'\\r\\nnsh> ');line='';}else if(c==='\\x03'){line='';shell('^C\\r\\nnsh> ');}else if(c==='\\x15'){line='';shell('\\r\\x1b[Knsh> ');}else{line+=c;shell(c);}}}
 }return args.bytes.length;}
 return null;};
 window.unmount=()=>root.unmount();window.mountToolbox=()=>{root=createRoot(document.getElementById('root'));root.render(<Toolbox onClose={()=>root.unmount()}/>);};window.mountOriginal=mode=>{root.unmount();localStorage.setItem('jsbsim-simulator-transport',mode);root=createRoot(document.getElementById('root'));root.render(<OriginalNsh onClose={()=>root.unmount()}/>);};window.mountReadOnlyEditor=()=>{root=createRoot(document.getElementById('root'));root.render(<ParameterEditor parameter={{name:'TEST_INT',value:0,type:6,index:0}} meta={{...metadata.parameters[0],readOnly:true,values:[],bitmask:[]}} matched={true} connected={true} bidirectional={true} bytewise={true} busy={false} onWrite={()=>window.readOnlyWrite=true}/>);};let root=createRoot(document.getElementById('root'));root.render(<Toolbox onClose={()=>root.unmount()}/>);`;
@@ -191,7 +201,7 @@ try{
  await ev(`window.router.log_cache=true;window.router.source='udp';window.router.log_usb=true`);
  await until(`document.querySelector('[aria-label="PX4 日志下载路径"]')?.value==='relay'`);
  await until(`document.querySelector('#px4-panel-logs .px4-filter').textContent.includes('通过网口下载')`);
- assert.equal(await ev(`document.querySelector('.px4-connection-details .px4-log-link').textContent`),'网口下载');
+ assert.equal(await ev(`document.querySelector('.px4-toolbox-head .px4-log-link').textContent`),'网口下载');
  await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='下载所选（1）')`);
  await until(`document.querySelector('.px4-download').textContent.includes('接收到任务机')`);
  assert.equal(await ev(`document.querySelector('.px4-log-link').textContent`),'网口下载');
@@ -307,6 +317,56 @@ try{
  if(process.env.PX4_UI_SCREENSHOTS){const r=await send('Page.captureScreenshot',{format:'png'});await writeFile(process.env.PX4_UI_SCREENSHOTS+'-nsh.png',Buffer.from(r.data,'base64'));}
  for(const width of[1050,768,390]){await send('Emulation.setDeviceMetricsOverride',{width,height:780,deviceScaleFactor:1,mobile:false});await new Promise(r=>setTimeout(r,100));assert.ok(await ev('document.querySelector(".px4-toolbox").getBoundingClientRect().right<=innerWidth+1'));}
  await send('Emulation.setDeviceMetricsOverride',{width:1360,height:900,deviceScaleFactor:1,mobile:false});
+
+ const controlButton = label => `Array.from(document.querySelectorAll('#px4-panel-control button')).find(b=>b.textContent.trim()===${JSON.stringify(label)})`;
+ const controlResult = `document.querySelector('.px4-control-result').textContent`;
+ const confirmControl = () => click(controlButton('确认执行'));
+ await click(`document.getElementById('px4-tab-control')`);
+ await until(`document.querySelector('#px4-panel-control pre').textContent.includes('mavlink start -u 14560')`);
+ await ev(`window.change(document.querySelector('#px4-panel-control input'), '14600')`);
+ await until(`document.querySelector('#px4-panel-control pre').textContent.includes('-u 14600 -t 192.168.3.82 -o 14600')`);
+ await ev(`window.change(document.querySelector('#px4-panel-control input'), '14560')`);
+ await click(controlButton('添加端口'));
+ assert.match(await ev(`document.querySelector('.px4-control-confirm pre').textContent`), /mavlink start -u 14560 -t 192\.168\.3\.82 -o 14560 -r 100000/);
+ assert.deepEqual(await ev('window.control.commands'), [], 'opening and previewing actions send no NSH commands');
+ await confirmControl();
+ await until(`(${controlResult}).includes('UDP 14560 已监听')`);
+ assert.deepEqual(await ev('window.control.commands'), ['mavlink status', 'mavlink start -u 14560 -t 192.168.3.82 -o 14560 -r 100000', 'mavlink status']);
+ await click(controlButton('添加端口')); await confirmControl();
+ await until(`(${controlResult}).includes('保留原有实例')`);
+ assert.equal(await ev(`window.control.commands.filter(c=>c.startsWith('mavlink start')).length`),1,'an existing listener is not started again');
+ await ev(`window.change(document.querySelectorAll('#px4-panel-control input')[2], '14562')`);
+ await click(controlButton('添加端口')); await confirmControl();
+ await until(`(${controlResult}).includes('当前回传端口为 14560')`);
+ assert.equal(await ev(`window.control.commands.filter(c=>c.startsWith('mavlink start')).length`),1,'a conflicting listener is left alone');
+ await click(`document.querySelectorAll('.px4-control-choice')[1]`);
+ await click(controlButton('重启 EKF2'));
+ await ev('window.flight.armed=true;window.flightHeartbeat()');
+ await until(`(${controlButton('确认执行')}).disabled`);
+ assert.equal(await ev('window.control.commands.length'),5,'arming while confirming sends no estimator command');
+ await click(`document.querySelector('.px4-control-confirm button')`);
+ await ev('window.flight.armed=false;window.flightHeartbeat()');
+ await until(`!(${controlButton('重启 EKF2')}).disabled`);
+ await click(controlButton('重启 EKF2')); await confirmControl();
+ await until(`(${controlResult}).includes('EKF2 已重新运行')`);
+ assert.deepEqual(await ev('window.control.commands.slice(-5)'),['ekf2 status','ekf2 stop','ekf2 status','ekf2 start','ekf2 status']);
+ await ev('window.control.sticky=true');
+ await click(controlButton('重启 EKF2')); await confirmControl();
+ await until(`(${controlResult}).includes('未确认 EKF2 已退出')`);
+ assert.equal(await ev(`window.control.commands.filter(c=>c==='ekf2 start').length`),1,'EKF2 start waits for an actual stopped status');
+ await click(controlButton('＋ 添加自定义动作'));
+ await ev(`document.querySelector('.px4-control-form input').focus()`);
+ await send('Input.insertText',{text:'我的状态检查'});
+ await ev(`document.querySelector('.px4-control-form textarea').focus()`);
+ await send('Input.insertText',{text:'mavlink status\nekf2 status'});
+ await click(controlButton('保存动作'));
+ assert.equal(await ev(`JSON.parse(localStorage.getItem('px4-flight-control-actions-v1'))[0].name`),'我的状态检查');
+ await click(controlButton('执行动作')); await confirmControl();
+ await until(`(${controlResult}).includes('2 条 NSH 命令已完成')`);
+ assert.deepEqual(await ev('window.control.commands.slice(-2)'),['mavlink status','ekf2 status']);
+ assert.equal(await ev(`window.calls.filter(c=>c.command==='tool_transport_open').length`),opens,'flight control reuses the existing PX4 transport');
+ if(process.env.PX4_UI_SCREENSHOTS){const r=await send('Page.captureScreenshot',{format:'png'});await writeFile(process.env.PX4_UI_SCREENSHOTS+'-flight-control.png',Buffer.from(r.data,'base64'));}
+
  await click(`document.getElementById('px4-tab-forwarding')`);
  await until(`document.querySelector('.px4-router-settings').textContent.includes('当前固件仅支持 USB')`);
  await ev(`window.router.source='udp'`);
@@ -331,17 +391,20 @@ try{
  await click(`Array.from(document.querySelectorAll('.px4-router-settings button')).find(b=>b.textContent==='放弃修改')`);
  await click(`Array.from(document.querySelectorAll('.px4-router-settings button')).find(b=>b.textContent==='停止服务')`);
  await until('window.router.state==="stopped"');
- await until(`document.querySelector('.px4-connectbar').textContent.includes('仿真机 MAVLink 转发已关闭')`);
+ await until(`document.querySelector('.px4-connection-toggle').title.includes('仿真机 MAVLink 转发已关闭')`);
  await click(`Array.from(document.querySelectorAll('.px4-router-settings button')).find(b=>b.textContent==='启动服务')`);
  await until('window.router.state==="running"');
- await until(`document.querySelector('.px4-connectbar .px4-status.connected')&&!document.querySelector('.px4-connectbar').textContent.includes('仿真机 MAVLink 转发已关闭')`);
+ await until(`document.querySelector('.px4-toolbox-head .px4-status.connected')&&!document.querySelector('.px4-connection-toggle').title.includes('仿真机 MAVLink 转发已关闭')`);
  for(const width of[768,390]){await send('Emulation.setDeviceMetricsOverride',{width,height:780,deviceScaleFactor:1,mobile:false});await new Promise(r=>setTimeout(r,100));assert.ok(await ev('document.querySelector(".px4-router-settings").scrollWidth<=document.querySelector(".px4-router-settings").clientWidth+1'));}
  await send('Emulation.setDeviceMetricsOverride',{width:1360,height:900,deviceScaleFactor:1,mobile:false});
- const modeButton=`document.querySelector('.px4-simulationbar button')`;
- const enter=`Array.from(document.querySelectorAll('.px4-simulationbar button')).find(b=>b.textContent==='进入仿真')`;
- const exit=`Array.from(document.querySelectorAll('.px4-simulationbar button')).find(b=>b.textContent==='退出仿真')`;
- const rebootButton=`document.querySelector('.px4-simulationbar [aria-label="重启飞控"]')`;
- assert.equal(await ev(`document.querySelectorAll('.px4-simulationbar button').length`),2,'one mode action and one independent reboot action');
+ const modeButton=`document.querySelector('.px4-toolbox-head .px4-simulation-actions button')`;
+ const enter=`Array.from(document.querySelectorAll('.px4-simulation-actions button')).find(b=>b.textContent==='进入仿真')`;
+ const exit=`Array.from(document.querySelectorAll('.px4-simulation-actions button')).find(b=>b.textContent==='退出仿真')`;
+ const rebootButton=`document.querySelector('.px4-toolbox-head .px4-simulation-actions [aria-label="重启飞控"]')`;
+ const connectionToggle=`document.querySelector('.px4-connection-toggle')`;
+ const connectionDetails=`document.getElementById('px4-title-connection-details')`;
+ assert.equal(await ev(`document.querySelectorAll('.px4-toolbox-head .px4-simulation-actions button').length`),2,'one mode action and one independent reboot action in the title bar');
+ assert.equal(await ev(`Boolean(document.querySelector('.px4-connectbar'))`),false);
  assert.equal(await ev(`(${modeButton}).textContent`),'进入仿真','normal heartbeat selects entry');
  // Preserve a legacy connection across a UI update: it receives heartbeats without storing the new mode field.
  const beforeLegacy=await ev('window.calls.filter(c=>c.command==="tool_transport_open"&&c.args.owner==="px4").length');
@@ -353,7 +416,7 @@ try{
  assert.equal(await ev('window.latestPx4Connection===window.legacyConnection'),false,'incompatible live connections are rebuilt automatically');
  await ev('window.flight.armed=true;window.flightHeartbeat()');
  await until(`(${enter}).disabled&&(${rebootButton}).disabled`);
- assert.ok(await ev(`document.querySelector('.px4-simulationbar').textContent.includes('已解锁')`));
+ assert.ok(await ev(`(${enter}).title.includes('已解锁')`));
  await ev('window.flight.armed=false;window.flightHeartbeat()');
  await until(`!(${enter}).disabled`);
  await click(enter);
@@ -363,19 +426,23 @@ try{
  assert.equal(await ev('window.rebootCommands.length'),1);
  assert.equal(await ev('window.flight.gps'),0);
  assert.equal(await ev(`JSON.parse(localStorage.getItem('px4-hitl-gps-backup-v1:4d2')).gps1Config`),201);
- assert.ok(await ev(`document.querySelector('.px4-simulationbar b').textContent.includes('仿真模式')`));
+ assert.equal(await ev(`document.querySelector('.px4-toolbox-head .px4-simulation-mode').textContent`),'HIL');
+ await ev(`document.querySelector('.px4-toolbox').style.setProperty('--pt-width','1200px')`);
  assert.ok(await ev(`(() => {
-   const bar = document.querySelector('.px4-connectbar');
-   const [connection, simulation] = Array.from(bar.children, card => card.getBoundingClientRect());
-   const {left, right} = bar.getBoundingClientRect();
-   return Math.abs(connection.top - simulation.top) < 1
-     && Math.abs(connection.width - simulation.width) < 1
-     && Math.abs(connection.left - left - parseFloat(getComputedStyle(bar).paddingLeft)) < 1
-     && Math.abs(right - simulation.right - parseFloat(getComputedStyle(bar).paddingRight)) < 1;
- })()`),'connection and HIL cards share the full desktop row evenly');
- assert.doesNotMatch(await ev(`document.querySelector('.px4-connectbar').textContent`),/仿真机常驻转发服务|仿真机转发通道已就绪/);
+   const bar = document.querySelector('.px4-toolbox-head');
+   const center = selector => { const rect = bar.querySelector(selector).getBoundingClientRect(); return rect.top + rect.height / 2; };
+   return ['.px4-title-status', '.px4-simulation-actions', '.px4-window-actions'].every(selector =>
+     Math.abs(center(selector) - center('.px4-title-identity')) < 1) && bar.scrollWidth <= bar.clientWidth + 1;
+ })()`),'wide toolbox uses a single title bar row');
+ await click(connectionToggle);
+ assert.equal(await ev(`${connectionDetails}.hidden`),false);
+ assert.match(await ev(`${connectionDetails}.textContent`),/常驻服务.*SYS 7 \/ COMP 1.*PX4 1\.15\.3/);
+ assert.match(await ev(`${connectionDetails}.textContent`),/切换模式后自动重启飞控/);
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+ await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
+ assert.ok(await ev(`${connectionDetails}.hidden && document.activeElement === ${connectionToggle}`),'Escape closes the details and returns focus');
  await ev('window.unmount()');await until('window.toolClosed>0');await ev('window.mountToolbox()');
- await until(`document.querySelector('.px4-simulationbar b')?.textContent.includes('仿真模式')`);
+ await until(`document.querySelector('.px4-simulation-mode')?.textContent==='HIL'`);
  await click(exit);
  await until(`document.querySelector('.px4-notice[role="status"]')?.textContent.includes('已退出仿真模式')`);
  assert.equal(await ev(`(${modeButton}).textContent`),'进入仿真','normal mode restores entry action');
@@ -404,15 +471,19 @@ try{
  assert.equal(await ev(`(${rebootButton}).disabled`),false,'rejected reboot releases the operation lock');
  assert.equal(await ev('window.paramWrites.length'),writesBeforeReboot);
  await ev('window.rejectReboot=false');
- for (const width of [768,390]) {
+ for (const width of [1000,390]) {
   await send('Emulation.setDeviceMetricsOverride',{width,height:780,deviceScaleFactor:1,mobile:false});
   assert.ok(await ev(`(() => {
-    const bar = document.querySelector('.px4-connectbar');
-    const [connection, simulation] = Array.from(bar.children, card => card.getBoundingClientRect());
-    return Math.abs(connection.left - simulation.left) < 1
-      && connection.bottom < simulation.top
-      && bar.scrollWidth <= bar.clientWidth + 1;
-  })()`),'connection and simulation cards stack without overflow at '+width);
+    const bar = document.querySelector('.px4-toolbox-head');
+    const identity = bar.querySelector('.px4-title-identity').getBoundingClientRect();
+    const connection = bar.querySelector('.px4-title-connection').getBoundingClientRect();
+    return connection.top >= identity.bottom && bar.scrollWidth <= bar.clientWidth + 1;
+  })()`),'the connection row stays inside the title bar at '+width);
+  assert.equal(await ev(`Boolean(${modeButton}.getClientRects().length)`),width===1000,'compact title bar uses the details popup for actions');
+  await click(connectionToggle);
+  assert.ok(await ev(`!${connectionDetails}.hidden && ${modeButton}.getClientRects().length > 0`),'details and flight controller controls are accessible');
+  await click(`document.querySelector('.px4-title-identity h2')`);
+  assert.equal(await ev(`${connectionDetails}.hidden`),true,'clicking elsewhere dismisses the details');
  }
  await send('Emulation.setDeviceMetricsOverride',{width:1360,height:900,deviceScaleFactor:1,mobile:false});
  if(process.env.PX4_UI_SCREENSHOTS){const r=await send('Page.captureScreenshot',{format:'png'});await writeFile(process.env.PX4_UI_SCREENSHOTS+'-simulation.png',Buffer.from(r.data,'base64'));}
@@ -445,6 +516,7 @@ try{
  await ev('window.unmount()');
  await ev('window.mountToolbox()');
  await until('document.querySelector(".px4-panel-resize-handle")');
+ assert.ok(await ev(`document.querySelector('.px4-control-actions').textContent.includes('我的状态检查')`),'custom action survives a new toolbox instance');
  const bounds=()=>ev(`document.querySelector('.px4-toolbox').getBoundingClientRect().toJSON()`);
  const drag=async(selector,dx,dy)=>{
   const {x,y}=await ev(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`);
@@ -472,5 +544,5 @@ try{
  assert.equal(movedAgain.y,resized.y+60);
  assert.deepEqual(ui.errors,[]);
  await ev('window.unmount()');
- console.log('PASS: automatic forwarding, parameters/logs/NSH, offline simulator backup and backup-first downloads, Ethernet log priority and USB fallback for the UI and MCP, passive PX4 prints with filters/pause/copy/clear/chunks/auto-scroll, heartbeat-driven mode action plus independent reboot, progress and mutual exclusion, standalone reboot/rejection without parameter writes, legacy recovery, HITL switching, GPS restoration, armed refusal, responsive layouts and teardown.');
+ console.log('PASS: automatic forwarding, parameters/logs/NSH, verified MAVLink and EKF2 actions with armed refusal and saved custom actions, offline simulator backup and backup-first downloads, Ethernet log priority and USB fallback for the UI and MCP, passive PX4 prints with filters/pause/copy/clear/chunks/auto-scroll, heartbeat-driven mode action plus independent reboot, progress and mutual exclusion, standalone reboot/rejection without parameter writes, legacy recovery, HITL switching, GPS restoration, armed refusal, responsive layouts and teardown.');
 }finally{await ui.close();}

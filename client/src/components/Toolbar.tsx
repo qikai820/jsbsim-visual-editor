@@ -29,7 +29,7 @@ import Px4ToolboxWindowHost from './Px4ToolboxWindow';
 import WindowControls from './WindowControls';
 import ToolbarMenu, { MenuIcon, visibleMenuTrigger, type CommandCategory, type MenuCategory, type MenuGroup, type ToolbarMenuId } from './ToolbarMenu';
 import { hideTestToolbox, openTestToolbox, setTestDisplay, useFlightTestStore } from '../flight-test/session';
-import { useUpperMcp } from '../flight-test/mcp';
+import { useUpperMcp, type McpSceneLoader } from '../flight-test/mcp';
 import SerialAssistantDialog from './SerialAssistantDialog';
 import UsbFileManager from './UsbFileManager';
 import XmlSourceBrowser, { type XmlSourceDocument } from './XmlSourceBrowser';
@@ -52,6 +52,7 @@ import { useEditorInstanceControl, type EditorSimInstance } from '../sim/useEdit
 import { sameInstanceModel, startupSimulatorInstance } from '../utils/fleetInstanceStatus';
 
 interface ToolbarProps extends FleetOverrideProps {
+  onMcpLoadScene?: McpSceneLoader;
   sceneToolbarRef?: (element: HTMLDivElement | null) => void;
   scenePx4StatusHost?: HTMLDivElement | null;
   sceneInstance?: string;
@@ -315,7 +316,7 @@ function importCategoryLabel(category: ImportFileCategory | 'main', isZh: boolea
 }
 
 export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbsimLog, onToggleHud, onEditHud, hudVisible = true, onShowLogCenter, fleetControls, workspace = 'editor', onSelectWorkspace, activeInstance = '01', instanceSlots = {}, instanceSnapshot, simConnected = false, editorSwitchRequest,
-  onEditorSwitchHandled, onSelectInstance, onSelectMultiInstance, onAssignInstanceModel, initialOverrides, onInitialOverridesChange, networkOverrides, onNetworkOverridesChange, onLoadFleetGroup, onModelContextChange, onUndo, onRedo, onCopy, onPaste, sceneToolbarRef, scenePx4StatusHost, sceneInstance, onSelectSceneInstance, onSceneRuntimeChange }: ToolbarProps) {
+  onEditorSwitchHandled, onSelectInstance, onSelectMultiInstance, onAssignInstanceModel, initialOverrides, onInitialOverridesChange, networkOverrides, onNetworkOverridesChange, onLoadFleetGroup, onModelContextChange, onUndo, onRedo, onCopy, onPaste, sceneToolbarRef, scenePx4StatusHost, sceneInstance, onSelectSceneInstance, onSceneRuntimeChange, onMcpLoadScene }: ToolbarProps) {
   const { isZh } = useLanguage();
   const { aircraft, setAircraft, nodes, edges, subFiles, xmlFiles, xmlEditBaseline, loadProject, clearAll } = useFlowStore();
   const hasLoadedModel = nodes.length > 0 || xmlFiles.length > 0;
@@ -384,7 +385,7 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
   const [telemetryRecording, setTelemetryRecording] = useState(false);
   const [showNshConsole, setShowNshConsole] = useState(false);
   const showPx4Toolbox = useFlightTestStore(s => s.toolboxVisible);
-  const mcpStatus = useUpperMcp();
+  useUpperMcp(onMcpLoadScene);
   const px4ToolboxVisited = useFlightTestStore(s => s.toolboxVisited);
   const setShowPx4Toolbox = (visible: boolean) => visible ? openTestToolbox() : hideTestToolbox();
   const [showSerialAssistant, setShowSerialAssistant] = useState(false);
@@ -1471,7 +1472,6 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
       ]},
       {label:tr('助手与帮助','Assistant & help'), items:[
         {icon:'mic', label:tr('大模型语音操作','AI Voice Control'), run:() => setShowVoiceAssistant(true)},
-        ...(mcpStatus?.enabled ? [{icon:'link' as const, label:'MCP', className:'compact-mcp', run:() => setShowPx4Toolbox(true)}] : []),
         {icon:'guide', label:tr('使用说明','User Guide'), run:() => setShowJ23Guide(true)},
       ]},
     ], [
@@ -1620,7 +1620,6 @@ export default function Toolbar({ onShow3D, jsbsimLogs = [], onLog, onToggleJsbs
           <button aria-label={isZh ? '大模型语音操作' : 'AI Voice Control'} title={isZh ? '语音与文字控制上位机' : 'Voice and text control'} onClick={() => setShowVoiceAssistant(value => !value)}>
             <svg width="15" height="15" viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="8" y="2" width="6" height="12" rx="3"/><path d="M5 10a6 6 0 0 0 12 0m-6 6v4m-3 0h6"/></svg>
             <span>{isZh ? '语音' : 'Voice'}</span></button>
-          {mcpStatus?.enabled && <button className="toolbar-mcp" title={`${isZh ? 'MCP 已启用，共用上位机连接' : 'MCP enabled, using desktop connection'}\n${mcpStatus.endpointFile ?? ''}${mcpStatus.audit.length ? '\n' + mcpStatus.audit[mcpStatus.audit.length - 1].tool : ''}`} onClick={() => setShowPx4Toolbox(true)}>MCP</button>}
           <input ref={fileInputRef} type="file" accept=".xml" multiple onChange={handleImportXml} style={{ display: 'none' }} />
           <input ref={directoryInputRef} type="file" accept=".xml" multiple onChange={handleImportXml} style={{ display: 'none' }} {...({ webkitdirectory: '', directory: '' } as any)} />
         </div>

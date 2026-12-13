@@ -6,7 +6,7 @@ const setup = `
   localStorage.setItem('jsbsim-display-scale', '1');
   localStorage.setItem('jsbsim-hud-visible', 'false');
   localStorage.setItem('jsbsim-multi-model-slots-v1', JSON.stringify({
-    '01': 'Primary', '02': 'F450', '03': '', '09': 'VoliroT',
+    '01': 'Primary', '02': 'F450', '03': 'F450_PX4', '09': 'VoliroT',
   }));
   localStorage.setItem('jsbsim-last-simulation-target', JSON.stringify({ script: 'old.xml', model: 'OldModel' }));
   localStorage.setItem('jsbsim-multi-initial-overrides-v1', JSON.stringify({
@@ -94,7 +94,8 @@ const setup = `
 
 const ui = await uiBrowser("import './src/main';", { port: 5398, setup });
 const { ev, until, click } = ui;
-const status = "document.querySelector('.sim-target-status')";
+const status = "document.querySelector('.sim-runtime-metrics')";
+const statusTrigger = `${status}.querySelector('.sim-metric-trigger')`;
 const primaryControls = "document.querySelector('.sim-split-trigger[aria-label]')";
 const run = `${primaryControls}.querySelector('.sim-primary-action')`;
 const dropdown = `${primaryControls}.querySelector('.sim-dropdown-toggle')`;
@@ -117,6 +118,13 @@ async function expectStatus(id, state) {
 async function expectCommands(count) {
   await until(`window.__controls.length === ${count}`);
   return ev('window.__controls.at(-1)');
+}
+
+async function startWithInstanceSettings(id) {
+  if (!await ev("!!document.querySelector('.sim-dropdown')")) await click(dropdown);
+  const item = menuButton(`按实例 ${id} 配置启动`);
+  await until(item);
+  await click(item);
 }
 
 async function report02(state, generation = 2) {
@@ -167,17 +175,17 @@ async function configureHil(id, inherited, ports) {
 
 try {
   await until(`${primaryControls} && ${status}?.title.includes('Primary')`);
-  await until(`${fdm}?.textContent === '1.250 ms'`);
+  await until(`${fdm}?.textContent === '1250 µs'`);
   const shape = await ev(toolbarShape);
   await selectSlot('02');
   await expectStatus('02', '已停止');
   assert.deepEqual(await ev(toolbarShape), shape);
-  assert.equal(await ev(`${status}.textContent.trim()`), '');
-  await click(status);
-  await until(`${details}?.textContent.includes('F450')`);
-  assert.equal(await ev(`${details}.textContent.includes('Primary')`), false);
-  assert.ok(await ev(`${details}.textContent.includes('已连接')`));
-  await click(status);
+  assert.equal(await ev("Boolean(document.querySelector('.sim-target-status'))"), false);
+  await click(statusTrigger);
+  await until(`${details}?.querySelector('.history-plot')`);
+  assert.match(await ev(`${status}.title`), /仿真机已连接，仿真目标 F450/);
+  assert.doesNotMatch(await ev(`${details}.textContent`), /实例 02|仿真目标|仿真机|F450|Primary/);
+  await click(statusTrigger);
 
   await ev("window.__snapshots['02'].age_ms = 3000");
   await expectStatus('02', '遥测延迟');
@@ -188,7 +196,7 @@ try {
   await until(`${run}.disabled && ${run}.title === '等待仿真机连接'`);
   await ev('window.__boardConnected = true');
   await until(`!${run}.disabled`);
-  await click(run);
+  await startWithInstanceSettings('02');
   const start02 = await expectCommands(1);
   assert.deepEqual(start02, { command: 'sim_instance_control', args: {
     instanceId: '02', action: 'start', model: 'F450',
@@ -209,20 +217,25 @@ try {
   await until(`${fdm}?.textContent === '--'`);
   await ev(`window.__primary.state = 'stopped';
     Object.assign(window.__snapshots['02'], { fdm_run_ms: 0.42, timestamp: 15.24 });`);
-  await until(`${fdm}?.textContent === '0.420 ms'`);
-  await click("document.querySelector('.sim-runtime-metrics')");
-  await until("document.querySelector('.status-fdm b')?.textContent === '0.420 ms'");
-  await click("document.querySelector('.status-curve-link')");
+  await until(`${fdm}?.textContent === '420 µs'`);
+  const stopwatch = "document.querySelector('.sim-metric-fdm')";
+  assert.match(await ev(`${stopwatch}.title`), /参考刻度 2500 µs/);
+  await ev(`window.__snapshots['02'].properties = { '/02/jsbsim/simulation/dt': 0.002 }`);
+  await until(`${stopwatch}.title.includes('仿真步长 2000 µs')`);
+  assert.equal(await ev(`parseFloat(${stopwatch}.querySelector('[stroke-dasharray]').getAttribute('stroke-dasharray'))`), .21);
+  await click(stopwatch);
   await until("document.querySelector('.history-line')?.getAttribute('d')?.includes('M')");
-  await click("document.querySelector('.sim-runtime-metrics')");
+  await until("document.querySelector('.history-readings')?.textContent.includes('420 µs')");
+  await click(stopwatch);
   await ev("window.__primary.state = 'running'");
   await ev("window.__snapshots['02'].age_ms = 3000");
   await expectStatus('02', '遥测延迟');
   await until(`${fdm}?.textContent === '--'`);
   await ev("window.__snapshots['02'].age_ms = 20");
   await expectStatus('02', '运行中');
-  await until(`${fdm}?.textContent === '0.420 ms'`);
+  await until(`${fdm}?.textContent === '420 µs'`);
   await click(dropdown);
+  assert.equal(await ev("Boolean(document.querySelector('.sim-dropdown-header .sim-status-dot'))"), false);
   assert.ok(await ev(`${menuButton('脚本选择')}.disabled`));
   await click(menuButton('暂停'));
   assert.deepEqual(await expectCommands(2), { command: 'sim_instance_control', args: { instanceId: '02', action: 'pause' } });
@@ -261,12 +274,12 @@ try {
   await selectSlot('09');
   await expectStatus('09', '故障');
   await ev('window.__completeSnapshot()');
-  await click(status);
+  await click(statusTrigger);
   await until(`${details}?.textContent.includes('load_exception')`);
-  await click(status);
+  await click(statusTrigger);
   await ev("window.__snapshots['09'].age_ms = 11000");
   await expectStatus('09', '未连接');
-  await click(run);
+  await startWithInstanceSettings('09');
   const start09 = { command: 'sim_instance_control', args: {
     instanceId: '09', action: 'start', model: 'VoliroT',
   }};
@@ -275,14 +288,14 @@ try {
   await ev("Object.assign(window.__snapshots['09'], {age_ms: 20, capture_monotonic_us: 200})");
   await until("document.querySelector('.sim-dropdown .sim-error')?.textContent === 'load_exception'");
   await until(`!${run}.disabled`);
-  await click(run);
+  await startWithInstanceSettings('09');
   assert.deepEqual(await expectCommands(7), start09);
   await ev("Object.assign(window.__snapshots['09'], {state: 'running', error: ''})");
   await expectStatus('09', '运行中');
   assert.equal(await ev('window.__primary.state'), 'running');
 
   await selectSlot('01');
-  await until(`${primaryControls}?.textContent.includes('停止') && ${status}?.classList.contains('online')`);
+  await until(`${primaryControls}?.textContent.includes('停止') && ${status}?.title.includes('仿真机已连接')`);
   await ev("window.__primary.state = 'stopped'");
   await until(`${run}.textContent.includes('开始')`);
   await click(run);
@@ -295,8 +308,13 @@ try {
   await ev("Object.assign(window.__snapshots['02'], {age_ms: 20, state: 'running'})");
   await expectStatus('02', '运行中');
   await openScene();
-  const sceneState = "document.querySelector('.scene-state')";
-  const scenePause = "document.querySelector('.scene-pause-toggle')";
+  assert.equal(await ev("Boolean(document.querySelector('.scene-toolbar :is(.scene-state, .scene-pause-toggle)'))"), false);
+  const sceneState = "document.querySelector('.scene-aircraft-list button.selected small')";
+  const scenePause = "document.querySelector('.scene-more-pause-action')";
+  const pauseFromMore = async () => {
+    await click("document.querySelector('.scene-more > summary')");
+    await click(scenePause);
+  };
   const sceneSelect = "document.querySelector('.scene-aircraft-select')";
   const expectSceneState = label => until(`${sceneState}?.textContent.trim() === '${label}'`);
   assert.equal(await ev(`${sceneSelect}.value`), '02');
@@ -304,13 +322,14 @@ try {
     timestamp:1, latitude_deg:34, longitude_deg:109, altitude_m:100, roll_deg:0, pitch_deg:0, yaw_deg:0}])`);
   await until("document.querySelector('.scene-stale')?.textContent.includes('位姿遥测已过期')");
   await expectSceneState('运行中');
+  assert.equal(await ev(`Boolean(${sceneState}.querySelector('i'))`), false);
   await expectStatus('02', '运行中');
-  await ev(`${scenePause}.click()`);
+  await pauseFromMore();
   assert.deepEqual(await expectCommands(9), { command: 'sim_instance_control', args: { instanceId: '02', action: 'pause' } });
   await report02('paused');
   await expectSceneState('已暂停');
   await expectStatus('02', '已暂停');
-  await ev(`${scenePause}.click()`);
+  await pauseFromMore();
   assert.deepEqual(await expectCommands(10), { command: 'sim_instance_control', args: { instanceId: '02', action: 'resume' } });
   await report02('running');
   await expectSceneState('运行中');
@@ -349,7 +368,7 @@ try {
   await selectSlot('09');
   await expectStatus('09', '已停止');
   const network09 = await configureHil('09', '14568', ['14560', '14561', '14562']);
-  await click(run);
+  await startWithInstanceSettings('09');
   assert.deepEqual(await expectCommands(12), { command: 'sim_instance_control', args: {
     instanceId: '09', action: 'start', model: 'VoliroT', network: network09,
   }});
@@ -360,7 +379,7 @@ try {
   await ev(`${sceneSelect}.value = '01'; ${sceneSelect}.dispatchEvent(new Event('change', { bubbles: true }))`);
   await expectStatus('01', '已停止');
   const network01 = await configureHil('01', '14560', ['14610', '14611', '14612']);
-  await click(run);
+  await startWithInstanceSettings('01');
   const primaryWithOverride = { command: 'sim_instance_control', args: {
     instanceId: '01', action: 'start', model: 'Primary', network: network01,
   }};
@@ -373,7 +392,36 @@ try {
   await expectStatus('01', '正在重新运行');
   await ev("window.__snapshots['01'].tree_generation = 4");
   await expectStatus('01', '运行中');
-  console.log('Editor and scene show the same selected instance, lifecycle, and action target with stale or missing pose telemetry.');
+
+  await click("document.querySelector('.scene-breadcrumb button')");
+  await selectSlot('03');
+  await expectStatus('03', '待接入');
+  const network03 = await configureHil('03', '14562', ['14562', '14563', '14564']);
+  await click(run);
+  const base03 = { command: 'sim_instance_control', args: { instanceId: '03', action: 'start', model: 'F450_PX4', network: { modelPorts: true } } };
+  assert.deepEqual(await expectCommands(15), base03);
+  await ev("window.__snapshots['03'] = {instance_id:'03', state:'running', model:'F450_PX4', age_ms:20, tree_generation:1}");
+  await expectStatus('03', '运行中');
+  assert.equal(await ev('window.__primary.model'), 'Primary');
+  assert.equal(await ev('window.__primary.state'), 'running');
+  assert.equal(await ev(`JSON.parse(localStorage.getItem('jsbsim-multi-model-slots-v1'))['01']`), 'Primary');
+  assert.deepEqual(await ev(`JSON.parse(localStorage.getItem('jsbsim-multi-network-overrides-v1'))['03']`), network03);
+  if (!await ev("!!document.querySelector('.sim-dropdown')")) await click(dropdown);
+  await click(menuButton('重新运行'));
+  assert.deepEqual(await expectCommands(16), base03);
+  await ev("window.__snapshots['03'].tree_generation = 2");
+  await expectStatus('03', '运行中');
+
+  await selectSlot('02');
+  await expectStatus('02', '已停止');
+  await openScene();
+  await expectStatus('02', '已停止');
+  await click(run);
+  assert.deepEqual(await expectCommands(17), { command: 'sim_instance_control', args: { instanceId: '02', action: 'start', model: 'F450', network: { modelPorts: true } } });
+  await report02('running');
+  assert.equal(await ev(`${sceneSelect}.value`), '02');
+  await expectStatus('02', '运行中');
+  console.log('Editor and scene keep the selected instance for starts and restarts with model defaults or saved overrides.');
 } finally {
   await ui.close();
 }

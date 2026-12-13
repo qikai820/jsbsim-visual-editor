@@ -98,7 +98,7 @@ const canvas = model => `document.querySelector('.aircraft-flow-pane [data-id=${
 try {
   await until(`${instance('02')} && ${canvas('DesktopModel')}`);
   await ev('window.setOnline(true)');
-  await until("document.querySelector('.sim-target-status')?.classList.contains('online')");
+  await until("document.querySelector('.sim-runtime-metrics')?.title.includes('仿真机已连接')");
   assert.equal(await ev(`Boolean(${dialog})`), false, 'Stale reports cannot trigger a switch');
   await ev('window.board.age_ms = 20');
   await until(`${dialog}?.textContent.includes('实例 05 · BoardModel')`);
@@ -119,7 +119,7 @@ try {
   assert.equal(await ev("JSON.parse(localStorage.getItem('jsbsim-multi-model-slots-v1'))['05']"), 'BoardModel');
   await ev("sessionStorage.setItem('board', JSON.stringify(window.board))");
   await ui.send('Page.reload');
-  await until(`${instance('05')} && ${canvas('BoardModel')} && document.querySelector('.sim-target-status')?.classList.contains('online')`);
+  await until(`${instance('05')} && ${canvas('BoardModel')} && document.querySelector('.sim-runtime-metrics')?.title.includes('仿真机已连接')`);
   assert.equal(await ev(`Boolean(${dialog})`), false);
   assert.deepEqual(await ev('window.reads'), []);
 

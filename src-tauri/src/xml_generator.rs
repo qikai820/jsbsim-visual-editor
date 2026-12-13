@@ -1274,6 +1274,7 @@ fn build_network_camera(params: &Value) -> Result<String, String> {
         ("port", "8088", 1., 65_535., true),
         ("fps", "10", 1., 30., true),
         ("quality", "75", 1., 100., true),
+        ("anisotropy", "1", 1., 4., true),
         ("fov_deg", "78", 10., 160., false),
         ("range_m", "120", 1., 2_000., false),
         ("x_m", "0", -100., 100., false),

@@ -27,7 +27,7 @@ import{openTestToolbox,hideTestToolbox,useFlightTestStore,startFlightTest,stopFl
 import{executeMcpRequest}from'./src/flight-test/mcp';import{useSignalMonitorStore}from'./src/store/signalMonitorStore';import{encode,Parser,stringAt,view}from'./src/px4/protocol';
 import{requestPx4VoiceParameter}from'./src/px4/voiceParameters';
 window.label=location.search.includes('mock-toolbox')?'px4-toolbox':'main';window.__TAURI_INTERNALS__.metadata={currentWindow:{label:window.label},currentWebview:{label:window.label}};
-window.store=useFlightTestStore;window.openTesting=()=>openTestToolbox(true);window.startFromMain=()=>startFlightTest(true);window.stopFromMain=()=>stopFlightTest();window.mcp=executeMcpRequest;
+window.store=useFlightTestStore;window.openToolbox=()=>openTestToolbox();window.openTesting=()=>openTestToolbox(true);window.startFromMain=()=>startFlightTest(true);window.stopFromMain=()=>stopFlightTest();window.mcp=executeMcpRequest;
 if(window.label==='main'){
  window.calls=[];window.opens=0;window.sceneCalls=0;window.nshCommands=[];let nshLine='';const parser=new Parser();window.geometry={x:2100,y:100,width:1000,height:750};let channel,seq=0;
  window.px4Request=requestPx4VoiceParameter;window.parameterValue=Math.fround(.15);window.parameterPackets=[];window.voiceId=0;window.armed=false;
@@ -50,9 +50,14 @@ if(window.label==='main'){
   if(command==='plugin:webview|create_webview_window'){window.opens++;window.options=args.options;const frame=document.createElement('iframe');frame.id='toolbox-frame';frame.style.cssText='position:fixed;left:320px;top:20px;width:1020px;height:880px;border:1px solid #999';const url=new URL(args.options.url,location.href);url.pathname=location.pathname;url.searchParams.set('mock-toolbox','1');frame.src=url.href;document.body.append(frame);return;}
   if(command==='plugin:window|hide'){document.querySelector('iframe').hidden=true;return;}
   if(command==='plugin:window|show'){document.querySelector('iframe').hidden=false;return;}
+  if(command==='present_px4_toolbox'){
+   if(label!=='main'||!document.querySelector('iframe'))throw Error('invalid toolbox activation');
+   document.querySelector('iframe').hidden=false;window.toolboxMinimized=false;window.activeWindow='px4-toolbox';return;
+  }
+  if(command==='plugin:window|minimize'&&label==='px4-toolbox'){window.toolboxMinimized=true;window.activeWindow='main';return;}
   if(command==='plugin:window|is_maximized')return !!window.maximized;
   if(command==='plugin:window|toggle_maximize'){window.maximized=!window.maximized;return;}
-  if(command==='plugin:window|is_minimized')return false;
+  if(command==='plugin:window|is_minimized')return label==='px4-toolbox'&&!!window.toolboxMinimized;
   if(command==='plugin:window|outer_position')return{x:window.geometry.x,y:window.geometry.y};
   if(command==='plugin:window|inner_size')return label==='main'?{width:2100,height:1350}:{width:window.geometry.width,height:window.geometry.height};
   if(command==='plugin:window|scale_factor')return label==='main'?1.5:1;
@@ -213,13 +218,19 @@ try{
  await child(`document.querySelector('.px4-resize-SouthEast').dispatchEvent(new PointerEvent('pointerdown',{button:0,bubbles:true}))`);
  assert(await ev(`window.calls.some(c=>c.command==='plugin:window|start_dragging'&&c.args.label==='px4-toolbox')`));
  assert(await ev(`window.calls.some(c=>c.command==='plugin:window|start_resize_dragging'&&c.args.label==='px4-toolbox'&&c.args.value==='SouthEast')`));
- const focusBefore=await count('plugin:window|set_focus');await ev('window.openTesting()');
- await until(`window.calls.filter(c=>c.command==='plugin:window|set_focus').length>${focusBefore}`);
+ await childClick('#px4-tab-parameters');
+ await ev(`window.activeWindow='main';window.openToolbox()`);
+ await until(`window.activeWindow==='px4-toolbox'`);
  assert.equal(await ev('window.opens'),1,'opening an already visible window brings it to the front');
+ assert.equal(await child(`document.querySelector('#px4-tab-parameters').getAttribute('aria-selected')`),'true','opening from the menu keeps the active tab');
  assert(await ev(`window.calls.some(c=>c.command==='plugin:window|set_position'&&JSON.stringify(c.args).includes('2100'))`),'saved second-monitor position restored');
  await click(`document.querySelector('#root button')`);assert.match(await ev('document.querySelector("#root button").textContent'),/1/,'main remains interactive');
  await childClick('[data-window-action="minimize"]');
  assert.equal(await count('plugin:window|minimize'),1);
+ assert.equal(await ev('window.toolboxMinimized'),true);
+ await ev('window.openToolbox()');
+ await until(`!window.toolboxMinimized&&window.activeWindow==='px4-toolbox'`);
+ assert.equal(await ev('window.opens'),1,'opening from the menu restores the minimized window');
  await childClick('[data-window-action="maximize"]');await until('window.maximized===true');
  assert.equal(await child(`document.querySelector('[data-window-action="maximize"]').getAttribute('aria-label')`),'还原窗口');
  await childClick('[data-window-action="maximize"]');await until('window.maximized===false');
@@ -276,7 +287,10 @@ try{
  assert.equal(await count('plugin:window|destroy'),0,'OS close hides instead of destroying');
  await ev('window.stopFromMain()');
  await ev(`window.mcp({name:'upper_start_test',arguments:{source:'<script/>',dryRun:true}})`);assert.equal(await count('flight_test_start'),3);
- assert.equal(await ev('window.store.getState().runOrigin'),'mcp');await ev('window.stopFromMain()');
+ assert.equal(await ev('window.store.getState().runOrigin'),'mcp');
+ await until(`document.querySelector('iframe').contentDocument.querySelector('.ft-statusbar [role=status]')?.textContent.includes('执行中')`);
+ assert.doesNotMatch(await child(`document.querySelector('.ft-statusbar [role=status]').textContent`), /MCP/);
+ await ev('window.stopFromMain()');
  const starts=await count('flight_test_start');
  await child(`window.__emit('px4-toolbox-bridge',{kind:'command',id:'expired',deadline:Date.now()-1,action:'start',dryRun:true})`);
  assert.equal(await count('flight_test_start'),starts,'expired control never executes later');

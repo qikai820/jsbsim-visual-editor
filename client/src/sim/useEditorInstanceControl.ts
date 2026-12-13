@@ -12,6 +12,7 @@ export type EditorSimInstance = {
   snapshot?: InstanceSnapshot | null;
   initial?: FleetInitialPose;
   network?: FleetNetworkOverrides[string];
+  modelDefaults?: boolean;
 };
 
 const expectedStates = {
@@ -20,15 +21,16 @@ const expectedStates = {
 
 export function useEditorInstanceControl(onLog?: (line: string) => void) {
   const locked = useRef(new Set<string>());
-  const [commands, setCommands] = useState<Record<string, { action?: EditorInstanceAction; error?: string }>>({});
+  const [commands, setCommands] = useState<Record<string, { action?: EditorInstanceAction; error?: string; modelDefaults?: boolean }>>({});
 
   async function run(instance: EditorSimInstance, action: EditorInstanceAction, prepare?: () => Promise<void>) {
     const { id, model, initial, network, snapshot } = instance;
     const start = action === 'start' || action === 'restart';
     if (locked.current.has(id) || (start && !model)) return false;
     locked.current.add(id);
-    setCommands(previous => ({ ...previous, [id]: { action } }));
+    setCommands(previous => ({ ...previous, [id]: { action, modelDefaults: previous[id]?.modelDefaults } }));
     let error = '';
+    let started = false;
     try {
       if (prepare) await prepare();
       const baseline: InstanceSnapshot | null | undefined = snapshot ??
@@ -40,7 +42,7 @@ export function useEditorInstanceControl(onLog?: (line: string) => void) {
       const result = await simInstanceControl({
         instanceId: id,
         action: start ? 'start' : action,
-        ...(start ? { model, initial, network } : {}),
+        ...(start ? instance.modelDefaults ? { model, network: { modelPorts: true } } : { model, initial, network } : {}),
       });
       if (!result?.sent) throw new Error(uiText('命令发送失败', 'Command could not be sent'));
       const deadline = performance.now() + (start ? 35000 : 3500);
@@ -50,10 +52,16 @@ export function useEditorInstanceControl(onLog?: (line: string) => void) {
           const matchesModel = !start || report.model === model;
           const newCapture = report.capture_monotonic_us != null && report.capture_monotonic_us !== previousCapture;
           if (matchesModel && report.state === 'fault' && (newCapture || (report.error || '') !== previousFault)) {
+            if (report.error === 'hil_listen_port_in_use') {
+              throw Error(uiText('模型的 HIL 监听端口已被占用，请在实例 HIL 端口里配置独立端口。', 'The model HIL listen port is in use. Configure a separate instance HIL port.'));
+            }
             throw new Error(report.error || uiText('仿真实例故障', 'Simulation instance fault'));
           }
           const reusedFdm = previousGeneration != null && report.tree_generation === previousGeneration;
-          if (report.state === expectedStates[action] && matchesModel && !reusedFdm) return true;
+          if (report.state === expectedStates[action] && matchesModel && !reusedFdm) {
+            started = start;
+            return true;
+          }
         }
         await new Promise(resolve => window.setTimeout(resolve, 350));
       }
@@ -64,7 +72,7 @@ export function useEditorInstanceControl(onLog?: (line: string) => void) {
       return false;
     } finally {
       locked.current.delete(id);
-      setCommands(previous => ({ ...previous, [id]: { error } }));
+      setCommands(previous => ({ ...previous, [id]: { error, modelDefaults: started ? !!instance.modelDefaults : previous[id]?.modelDefaults } }));
     }
   }
 

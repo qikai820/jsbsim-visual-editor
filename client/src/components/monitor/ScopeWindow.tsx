@@ -2,6 +2,7 @@ import { uiText } from '../../i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { monitorRecord, sampleText, useSignalMonitorStore, type MonitorPoint } from '../../store/signalMonitorStore';
 import type { SignalHistory } from '../../sim/signalHistory';
+import { chartTickLabels, fitChartRange } from '../../utils/chartRange';
 import FloatInput from '../FloatInput';
 import { convertScopeValue, formatScopeValue, scopeSampleText, scopeUnits, SCOPE_UNIT_GROUPS } from './scopeUnits';
 const colors = ['#06b6d4', '#f59e0b', '#a78bfa', '#34d399', '#fb7185', '#60a5fa', '#e879f9', '#a3e635'];
@@ -55,11 +56,13 @@ export default function ScopeWindow() {
     return snapshot ? snapshot.records.get(binding.key) : (() => { const record = monitorRecord(state.instance, binding.key); return record ? { record, count: record.length } : undefined; })();
   });
   const series = records.map((entry, index) => entry ? entry.record.range(start, Math.min(end, recordEnd), 800, entry.count)
-    .map(point => ({ t: point.t, value: point.value === null ? null : convertScopeValue(point.value * (channels[index].sign ?? 1), channels[index]) })) : []);
+    .map(point => {
+      const value = point.value === null ? null : convertScopeValue(point.value * (channels[index].sign ?? 1), channels[index]);
+      return { t: point.t, value: Number.isFinite(value) ? value : null };
+    }) : []);
   const visible = series.flatMap((points, i) => hidden.includes(channels[i]?.key) ? [] : points.filter(p => p.t >= start && p.t <= end && p.value !== null).map(p => p.value!));
-  let low = autoY && visible.length ? visible.reduce((a, b) => Math.min(a, b), Infinity) : yMin, high = autoY && visible.length ? visible.reduce((a, b) => Math.max(a, b), -Infinity) : yMax;
+  let { min: low, max: high } = autoY ? fitChartRange(visible, { empty: { min: -1, max: 1 } }) : { min: yMin, max: yMax };
   if (high <= low) { low -= 1; high += 1; }
-  if (autoY) { const pad = (high - low) * 0.08; low -= pad; high += pad; }
   const W = 900, H = 360, left = 75, top = 18, width = 800, height = 295;
   const x = (t: number) => left + (t - start) / duration * width;
   const y = (v: number) => top + height - (v - low) / (high - low) * height;
@@ -107,7 +110,10 @@ export default function ScopeWindow() {
         onWheel={event => changeDuration(Math.max(0.1, Math.min(86400, duration * (event.deltaY > 0 ? 2 : 0.5))))}>
         <defs><clipPath id="monitor-plot-clip"><rect x={left} y={top} width={width} height={height} /></clipPath></defs>
         <rect x={left} y={top} width={width} height={height} fill="#0f172a" />
-        {Array.from({ length: 6 }, (_, i) => <g key={i}><line x1={left} x2={left + width} y1={top + i * height / 5} y2={top + i * height / 5} stroke="#334155" /><text x={left - 8} y={top + i * height / 5 + 4} textAnchor="end">{Number((high - i * (high - low) / 5).toPrecision(5))}</text></g>)}
+        {chartTickLabels({ min: low, max: high }, 5).map((label, i) => {
+          const row = top + height - i * height / 5;
+          return <g key={i}><line x1={left} x2={left + width} y1={row} y2={row} stroke="#334155" /><text x={left - 8} y={row + 4} textAnchor="end">{label}</text></g>;
+        })}
         {Array.from({ length: 6 }, (_, i) => <g key={i}><line x1={left + i * width / 5} x2={left + i * width / 5} y1={top} y2={top + height} stroke="#334155" /><text x={left + i * width / 5} y={top + height + 24} textAnchor="middle">{(start + i * duration / 5).toFixed(2)}</text></g>)}
         <g clipPath="url(#monitor-plot-clip)">{paths.map((path, i) => !hidden.includes(channels[i]?.key) && <path key={i} d={path} fill="none" stroke={colors[i % colors.length]} strokeWidth="1.6" strokeLinecap="round" data-testid="scope-waveform" />)}</g>
         {cursor !== null && <line x1={x(cursor)} x2={x(cursor)} y1={top} y2={top + height} stroke="#e2e8f0" strokeDasharray="4 3" />}

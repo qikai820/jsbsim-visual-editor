@@ -68,34 +68,73 @@ try {
     window.__calls = []; window.__alerts = [];
     window.__status = {external:true, connected:true, running:true, state:'running',
       healthAgeMs:20, cpuCores:[36,12], fdmRunMs:0.4,
-      fdmWindow:{averageMs:0.8,maxMs:6.5,samples:25},simulationDt:0.002};
+      fdmWindow:{averageMs:0.8,maxMs:6.5,samples:25,coreMs:0.123,ioMs:0.456,captureMs:0.012,periodMs:2},simulationDt:0.0025};
     window.__TAURI_INTERNALS__ = {
       metadata: {currentWindow:{label:'main'},currentWebview:{label:'main'}},
       transformCallback: () => 1,
       invoke: async (command,args) => {
         window.__calls.push({command,args});
-        if (command === 'sim_status') return window.__status;
+        if (command === 'sim_status') {
+          const seconds = performance.now() / 1000;
+          window.__status.network = [{name:'eth0', rxBytes:Math.floor(32768 * seconds), txBytes:Math.floor(98304 * seconds)}];
+          return window.__status;
+        }
         return {};
       }
     };
   ` });
   await send('Page.navigate', {url:baseUrl});
-  await until('document.querySelector(".sim-metric-fdm")?.textContent.includes("0.800")');
-  await evaluate('document.querySelector(".sim-runtime-metrics").click()');
-  await until('document.querySelector(".status-curve-link")');
-  await evaluate('document.querySelector(".status-curve-link").click()');
+  await until('document.querySelector(".sim-metric-fdm b")?.textContent === "800 µs"');
+  const sweep = () => evaluate('Number.parseFloat(document.querySelector(".sim-metric-fdm [stroke-dasharray]").getAttribute("stroke-dasharray"))');
+  assert.equal(await sweep(), .4, 'the stopwatch uses the reported mean / target period, not the integration step');
+  assert.match(await evaluate('document.querySelector(".sim-runtime-metrics").title'), /FDM 800 µs/);
+  await evaluate('document.querySelector(".sim-metric-fdm").click()');
   await until('document.querySelector(".history-plot")');
-  assert.match(await evaluate('document.querySelector(".history-readings").innerText'), /6.500/);
+  assert.match(await evaluate('document.querySelector(".history-readings").innerText'), /6500 µs/);
+  assert.equal(await evaluate('document.querySelector(".history-plot > text").textContent'), 'µs');
+  assert.match(await evaluate('document.querySelector(".history-plot").getAttribute("aria-valuetext")'), /6500 µs/);
   assert.equal(await evaluate('document.querySelectorAll(".history-line").length'),2);
+  const historyTicks = () => evaluate(`Array.from(document.querySelectorAll('.history-plot > g > text:first-of-type'), node => Number(node.textContent))`);
+  const initialTicks = await historyTicks();
+  assert.ok(initialTicks[0] > 0 && initialTicks[0] < 800 && initialTicks.at(-1) > 6500, 'the detail range fits both FDM traces in microseconds');
   await send('Emulation.setDeviceMetricsOverride',{width:1400,height:900,deviceScaleFactor:1,mobile:false});
   const screenshot = await send('Page.captureScreenshot',{format:'png'});
   await writeFile('/tmp/jsbsim-fdm-window.png',Buffer.from(screenshot.data,'base64'));
+
+  await evaluate('document.querySelector(".history-overview").click()');
+  await until('document.querySelector(".sim-performance-chart .fdm-peak")?.getAttribute("points")');
+  assert.equal(await evaluate('document.querySelector(".sim-performance-chart > text:nth-of-type(2)").textContent'), 'FDM µs');
+  const stats = await evaluate('Array.from(document.querySelectorAll(".sim-performance-stats b"), node => node.textContent)');
+  assert.deepEqual(stats.slice(0, 7), ['800 µs', '6500 µs', '800 µs', '123 µs', '456 µs', '12 µs', '2000 µs']);
+  const overviewTicks = axis => evaluate(`Array.from(document.querySelectorAll('.sim-performance-chart:first-of-type > g > text:nth-of-type(${axis})'), node => Number(node.textContent))`);
+  const [cpuMin] = await overviewTicks(1);
+  const [fdmMin] = await overviewTicks(2);
+  assert.ok(cpuMin > 0 && cpuMin < 12 && fdmMin > 0 && fdmMin < 800, 'CPU and FDM fit independently in the overview');
+  await evaluate('document.querySelector("button.fdm-peak").click()');
+  const meanTicks = await overviewTicks(2);
+  assert.ok(meanTicks[0] > 790 && meanTicks.at(-1) < 810, 'hiding the peak fits the axis around the remaining mean');
+  assert.equal(new Set(meanTicks).size, meanTicks.length, 'labels distinguish ticks in a narrow FDM range');
+  await until('document.querySelector(".sim-network-line.network-eth0-tx")?.getAttribute("d")');
+  const networkTicks = () => evaluate(`Array.from(document.querySelectorAll('.sim-network-chart > g > text'), node => Number(node.textContent))`);
+  const bothRates = await networkTicks();
+  assert.ok(bothRates[0] > 20 && bothRates[0] < 32 && bothRates.at(-1) > 96, 'the network axis fits both rates');
+  await evaluate('document.querySelector("button.network-eth0-tx").click()');
+  const receiveRate = await networkTicks();
+  assert.ok(receiveRate[0] > 30 && receiveRate.at(-1) < 34, 'hiding TX fits the axis around RX');
+  await evaluate('document.querySelector(".sim-performance-close").click()');
+  await until('document.querySelector(".history-plot")');
+
   await evaluate('delete window.__status.fdmWindow; window.__status.fdmRunMs=1.25');
-  await until('document.querySelector(".sim-metric-fdm")?.textContent.includes("1.250")');
+  await until('document.querySelector(".sim-metric-fdm b")?.textContent === "1250 µs"');
+  assert.equal(await sweep(), .5, 'older reports use the simulation step in seconds');
   await until('document.querySelector(".history-readings")?.textContent.includes("周期采样")');
   assert.equal(await evaluate('document.querySelectorAll(".history-line").length'),1);
+  await evaluate('window.__status.fdmRunMs=3.5');
+  await until('document.querySelector(".sim-metric-fdm b")?.textContent === "3500 µs"');
+  assert.equal(await sweep(), 1, 'only the icon saturates when the period is exceeded');
   await evaluate('window.__status.state="stopped"; window.__status.fdmRunMs=0; window.__status.fdmWindow={averageMs:0,maxMs:0,samples:0}');
-  await until('document.querySelector(".sim-metric-fdm")?.textContent.includes("0.000")');
+  await until('document.querySelector(".sim-metric-fdm b")?.textContent === "0 µs"');
+  assert.equal(await sweep(), 0);
   async function selectMetric(label) {
     await evaluate(`[...document.querySelectorAll('.history-tabs button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
   }
@@ -104,6 +143,7 @@ try {
   await until(`${readings}.includes("— %")`);
   await evaluate('window.__status.memory={total:100,used:37,free:63,percent:37}');
   await until(`${readings}.includes("37.0 %")`);
+  assert.ok((await historyTicks())[0] > 36, 'the memory axis follows a constant level');
   await selectMetric('日志');
   await evaluate('window.__status.mcap={recordedBytes:4096,recording:false}');
   await until(`${readings}.includes("4.0 KiB")`);
@@ -112,7 +152,7 @@ try {
   await evaluate('window.__status.healthAgeMs=20; window.__status.mcap.recordedBytes=0');
   await until(`${readings}.includes("0.0 KiB")`);
   assert.ok(await evaluate('document.querySelector(".history-line").getAttribute("d").split("M").length >= 3'));
-  console.log('PASS: FDM mean/peak, old-firmware fallback, stopped state, memory history, MCAP stale gap and zero after recovery. Desktop status mocked.');
+  console.log('PASS: FDM microsecond readings, axes and statistics, old-firmware fallback, stopped state, memory history, MCAP stale gap and zero after recovery. Desktop status mocked.');
 } finally {
   ws?.close();
   const stopped = new Promise(resolve => chrome.once('exit', resolve));

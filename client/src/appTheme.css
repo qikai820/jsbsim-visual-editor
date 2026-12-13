@@ -46,12 +46,12 @@ html[data-theme='dark'] {
 [data-theme='dark'] .editor-toolbar:not(.toolbar-scene) .workspace-menu-anchor { --workspace-icon-color: #85d7cf; }
 [data-theme='dark'] .editor-toolbar:not(.toolbar-scene) :is(.command-menus, .window-controls) { border-color: var(--border); }
 [data-theme='dark'] .editor-toolbar:not(.toolbar-scene) :is(.file-menu-trigger, .toolbar-right > button,
-  .native-window-controls > button, .sim-menu-wrap > :is(.sim-target-status, .sim-runtime-metrics, .sim-flight-controller, .sim-mcap-status)) {
+  .native-window-controls > button, .sim-menu-wrap > :is(.sim-runtime-metrics, .sim-flight-controller, .sim-mcap-status)) {
   color: var(--text-primary);
 }
-[data-theme='dark'] .editor-toolbar:not(.toolbar-scene) :is(.sim-runtime-metrics > svg, .sim-metric-item svg) { stroke: currentColor; }
+[data-theme='dark'] .editor-toolbar:not(.toolbar-scene) .sim-runtime-metrics svg { stroke: currentColor; }
 [data-theme='dark'] .editor-toolbar:not(.toolbar-scene) :is(.file-menu-trigger, .toolbar-right > button,
-  .native-window-controls > button:not(.window-close), .sim-menu-wrap > :is(.sim-target-status, .sim-runtime-metrics, .sim-flight-controller, .sim-mcap-status)):is(:hover, [aria-expanded='true']) {
+  .native-window-controls > button:not(.window-close), .sim-menu-wrap > :is(.sim-runtime-metrics, .sim-flight-controller, .sim-mcap-status)):is(:hover, [aria-expanded='true'], [data-open]) {
   background-color: var(--bg-hover);
 }
 [data-theme='dark'] .editor-toolbar:not(.toolbar-scene) .sim-menu-wrap :is(.sim-flight-controller.online svg, .sim-mcap-status.recording) { color: var(--success); }

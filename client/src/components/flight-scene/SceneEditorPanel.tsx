@@ -18,10 +18,11 @@ function NumberField({ label, value, min = -1e7, max = 1e7, digits = 4, step = .
     onBlur={() => setDraft(formatted)} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />;
 }
 
-export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, sceneRevision, sceneContacts, editor, groundAltitude, onGroundLoaded, onCollapse, airframeGroundCorrection, platformEnabled }: {
+export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, sceneRevision, sceneContacts, editor, groundAltitude, onSceneFile, onCollapse, airframeGroundCorrection, platformEnabled, libraryInstall }: {
   model: string; sceneLoaded: number | null; sceneRevision: number | null; sceneContacts: number | null;
   modelOrigin?: SceneModelOrigin;
-  editor: SceneEditor; groundAltitude: number | null; onGroundLoaded: (altitude: number | null) => void;
+  editor: SceneEditor; groundAltitude: number | null; onSceneFile: (file: File) => void;
+  libraryInstall?: { enabled: boolean; run: () => void; message: string; error: string };
   onCollapse?: () => void;
   airframeGroundCorrection?: number | null;
   platformEnabled?: boolean;
@@ -48,16 +49,20 @@ export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, scen
     <fieldset disabled={editor.busy}>
       <details className="scene-editor-section" open>
         <summary>{uiText("传感器场景包", "Sensor scene package")}</summary>
-        <p className="scene-muted">{model ? <>{uiText("上传目标 ", "Uploading target ")}<strong>{model}</strong></> : uiText("请选择要上传的仿真模型。", "Select the simulation model that you want to upload.")}</p>
+        {!libraryInstall && <p className="scene-muted">{model ? <>{uiText("上传目标 ", "Uploading target ")}<strong>{model}</strong></> : uiText("请选择要上传的仿真模型。", "Select the simulation model that you want to upload.")}</p>}
         {!hasGeoreference && <p className="scene-muted">{uiText("请先在“仿真碰撞地图”中设置场景原点和基准海拔。", "Set the scene site and base altitude in the Simulation Collision Map first.")}</p>}
         {!isTauri && <p className="scene-muted">{uiText("上传需要在桌面上位机中操作。", "Uploads need to be handled on the desktop slot.")}</p>}
         <div className="scene-editor-actions">
-          <button className="scene-action" disabled={!isTauri || !model || !hasGeoreference}
-            onClick={() => void editor.uploadSensorScene(model)}>{uiText("生成并上传传感器场景包", "Generate and upload sensor scenarios")}</button>
+          <button className="scene-action" disabled={libraryInstall ? !libraryInstall.enabled : !isTauri || !model || !hasGeoreference}
+            onClick={libraryInstall?.run ?? (() => void editor.uploadSensorScene(model))}>{uiText("生成并上传传感器场景包", "Generate and upload sensor scenarios")}</button>
           <button className="scene-action" disabled={!hasGeoreference}
             onClick={() => void editor.exportSensors()}>{uiText("下载 ZIP", "Download ZIP")}</button>
         </div>
-        <p className="scene-muted">{uiText("从当前布局生成摄像头 GLB 和 MID-360 碰撞地图。上传并读回校验后，重新加载目标模型以应用。", "Generates a collision map of the GLB and MID-360 cameras from the current layout. After uploading and rereading, reloading the target model for application.")}</p>
+        <p className="scene-muted">{libraryInstall
+          ? uiText("安装后，在工具栏的场景库中选择何时应用。", "After installation, use the scene library in the toolbar to apply it.")
+          : uiText("从当前布局生成相机 GLB 和 MID-360 碰撞地图。上传并校验后，重新加载目标模型以应用。", "Generates a camera GLB and MID-360 collision map from the current layout. Reload the target model after upload and verification.")}</p>
+        {libraryInstall?.error ? <p className="scene-editor-message scene-editor-error" role="alert">{libraryInstall.error}</p>
+          : libraryInstall?.message && !editor.busy && <p className="scene-muted" role="status">{libraryInstall.message}</p>}
         <p className="scene-muted">{uiText("运行端：", "Run-end: ")}{sceneLoaded === 1 ? uiText("已加载碰撞地图版本 {0} · {1} · 接触 {2}", "{0} {1} Contact {2}", sceneRevision ?? uiText("未知", "Unknown"), editor.collisionVersion !== null && editor.collisionVersion === sceneRevision ? uiText("与本次导出一致", "Consistent with this export") : uiText("当前布局尚未核对", "The current layout is not yet checked"), sceneContacts ?? uiText("未知", "Unknown")) : sceneLoaded === -1 ? uiText("地图加载失败", "Map Load Failed") : sceneLoaded === 0 ? uiText("未加载碰撞地图", "Unmounted collision maps") : uiText("状态未知 / 数据过期", "Unknown / Expiry")}</p>
       </details>
       {selected && <section>
@@ -99,7 +104,7 @@ export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, scen
         </div>
         <input ref={modelInput} aria-label={uiText("导入模型文件", "Import Model File")} type="file" multiple hidden onChange={event => { const files = [...(event.target.files ?? [])]; event.target.value = ''; if (files.length) void editor.importFiles(files); }} />
         <input ref={folderInput} aria-label={uiText("导入模型目录", "Import Model Directory")} type="file" multiple hidden onChange={event => { const files = [...(event.target.files ?? [])]; event.target.value = ''; if (files.length) void editor.importFiles(files); }} />
-        <input ref={sceneInput} aria-label={uiText("加载场景文件", "Load scene file")} type="file" accept=".json" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void editor.loadFile(file, onGroundLoaded); }} />
+        <input ref={sceneInput} aria-label={uiText("加载场景文件", "Load scene file")} type="file" accept=".json" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) onSceneFile(file); }} />
         <p className="scene-muted">{uiText("glTF 请同时选择 .bin 与贴图；有子目录时请导入目录。支持未压缩模型，单次最多 100 MB。", "GlTF selects.bin and paste at the same time; if you have a subdirectorial, import a directory. Supports uncompressed models up to 100 MB in one instance.")}</p>
         <label className="scene-editor-check"><input type="checkbox" checked={editor.document.showBase} onChange={event => editor.updateDocument({ showBase: event.target.checked })} />{uiText("显示默认试验场", "Show Default Test Site")}</label>
         <p className="scene-muted">{uiText("保存为 .scene.json，包含模型、贴图、布局与参考地面海拔；加载后替换当前场景。离开视景前请保存。", "Saves as.sense.json, which contains models, charts, layouts and reference surface elevations; replaces the current scene after loading. Save before leaving the view.")}</p>

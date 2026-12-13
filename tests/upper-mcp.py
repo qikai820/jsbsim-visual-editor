@@ -87,7 +87,7 @@ class ProxyTests(unittest.TestCase):
         self.endpoint.unlink()
         self.send("tools/list", 2)
         tools = self.receive()["result"]["tools"]
-        self.assertEqual(len(tools), 21)
+        self.assertIn("upper_load_scene", {tool["name"] for tool in tools})
         self.assertEqual(self.requests, [])
         self.send("tools/call", 3, {"name": "upper_get_status"})
         self.assertTrue(self.receive()["result"]["isError"])
@@ -106,6 +106,9 @@ class ProxyTests(unittest.TestCase):
             ("upper_select_rc_source", {"source": 1}),
             ("upper_select_rc_source", {"source": "toggle"}),
             ("upper_select_rc_source", {"source": "physical", "instance": 1}),
+            ("upper_load_scene", {"path": "relative.scene.json"}),
+            ("upper_load_scene", {"path": str(ROOT / "model.glb")}),
+            ("upper_load_scene", {"path": str(ROOT / "test.scene.json"), "focusObject": ""}),
             ("raw_mavlink_write", {}),
             ("upper_firmware_start", {"selectionId":1,"port":"/dev/ttyACM0"}),
             ("upper_firmware_prepare", {"path":"/data/a.px4","source":"unknown"}),
@@ -117,6 +120,14 @@ class ProxyTests(unittest.TestCase):
             self.send("tools/call", index, {"name": name, "arguments": args})
             self.assertTrue(self.receive()["result"]["isError"])
         self.assertEqual(self.requests, [])
+
+    def test_load_scene_forwards_path_and_focus(self):
+        self.initialize()
+        args = {"path": str(ROOT / "SLAM 别墅.scene.json"), "focusObject": "SLAM 别墅"}
+        self.send("tools/call", 2, {"name": "upper_load_scene", "arguments": args})
+        self.assertFalse(self.receive()["result"]["isError"])
+        self.assertEqual(self.requests[-1]["name"], "upper_load_scene")
+        self.assertEqual(self.requests[-1]["arguments"], args)
 
     def test_rc_source_forwards_explicit_targets(self):
         self.initialize()

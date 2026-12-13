@@ -28,6 +28,7 @@ import './components/monitor/monitor.css';
 import ScopeWindow from './components/monitor/ScopeWindow';
 import { useSignalMonitor } from './sim/useSignalMonitor';
 import { useFlightTestStore, testIsActive } from './flight-test/session';
+import type { McpSceneLoad, McpSceneLoader, McpSceneResult } from './flight-test/mcp';
 import { xcd20ObservationKeys } from './flight-test/xcd20Monitor';
 import { sceneMonitorPlan, type SceneMonitorTarget } from './sim/sceneSignals';
 import { useSignalMonitorStore } from './store/signalMonitorStore';
@@ -220,6 +221,7 @@ function AppContent() {
     return requested === 'multi' || requested === 'scene' ? requested : 'editor';
   });
   const [sceneOpened, setSceneOpened] = useState(workspace === 'scene');
+  const [mcpSceneLoad, setMcpSceneLoad] = useState<McpSceneLoad | null>(null);
   useEffect(() => { if (workspace === 'scene') setSceneOpened(true); }, [workspace]);
   const [multiConfigEdited, setMultiConfigEdited] = useState(false);
   const [fleetBusy, setFleetBusy] = useState(false);
@@ -454,12 +456,14 @@ function AppContent() {
     undoStack.current.push(snapshotProject());
     applySnapshot(next);
   }, [applySnapshot, snapshotProject]);
-  const handleCopy = useCallback(() => {
-    const text = canvasClipboard.current?.copy();
-    if (!text) return;
+  const copyCanvasText = useCallback((text: string) => {
     setClipboardError('');
     void writeCanvasClipboard(text).catch(() => setClipboardError(uiText('无法写入系统剪贴板。', 'Unable to write to the system clipboard.')));
   }, []);
+  const handleCopy = useCallback(() => {
+    const text = canvasClipboard.current?.copy();
+    if (text) copyCanvasText(text);
+  }, [copyCanvasText]);
   const handlePaste = useCallback(() => {
     const destination = canvasClipboard.current;
     if (!destination) return;
@@ -756,9 +760,34 @@ function AppContent() {
     setWorkspace(next);
   };
 
+  const loadMcpScene: McpSceneLoader = async (id, path, focusObject) => {
+    if (editorSwitchRequest || (workspace === 'multi' && multiConfigEdited)) {
+      throw Error(uiText('请先完成当前工作区的切换或保存配置。', 'Finish switching workspaces or save the current configuration first.'));
+    }
+    if (mcpSceneLoad) throw Error(uiText('正在加载场景。', 'A scene is already loading.'));
+    const controller = new AbortController();
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await new Promise<McpSceneResult>((resolve, reject) => {
+        deadline = setTimeout(() => {
+          controller.abort();
+          reject(Error(uiText('场景加载超时。', 'Scene loading timed out.')));
+        }, 120_000);
+        selectWorkspace('scene');
+        setShowLogCenter(false);
+        setMcpSceneLoad({ id, path, focusObject, signal: controller.signal, resolve, reject });
+      });
+    } finally {
+      clearTimeout(deadline);
+      controller.abort();
+      setMcpSceneLoad(null);
+    }
+  };
+
   return (
     <div className="app">
       <Toolbar onShow3D={handleShow3D} sceneToolbarRef={setSceneToolbarHost} scenePx4StatusHost={scenePx4StatusHost}
+        onMcpLoadScene={loadMcpScene}
         onShowLogCenter={() => setShowLogCenter(true)}
         workspace={workspace} onSelectWorkspace={selectWorkspace}
         fleetControls={{ connected, configuredCount: instanceIds.filter(id => !!instanceSlots[id]).length,
@@ -818,6 +847,7 @@ function AppContent() {
         {(workspace === 'scene' || sceneOpened) && (
           <Suspense fallback={workspace === 'scene' ? <div style={{ padding: 24, paddingInlineStart: 'calc(var(--workspace-menu-size) + 8px)' }}>{uiText("加载飞行视景…", "Loading Flight Scene…")}</div> : null}>
             <FlightScene active={workspace === 'scene'} slots={instanceSlots} liveInstance={sceneInstance} onSelectLiveInstance={setSceneInstance}
+              mcpSceneLoad={mcpSceneLoad}
               runtimeStatus={isTauri ? sceneRuntime : undefined}
               toolbarHost={sceneToolbarHost} px4StatusRef={setScenePx4StatusHost} monitorKeys={monitorTarget ? monitorKeys : []}
               onMonitorTargetChange={setSceneMonitorTarget}
@@ -921,7 +951,8 @@ function AppContent() {
             <Palette onDragStart={handleDragStart} collapsed={paletteCollapsed} onToggle={() => setPaletteCollapsed(value => !value)} width={paletteWidth}
               onResizeStart={e => { e.preventDefault(); paletteResize.current = { x: e.clientX, width: paletteWidth }; }} />
             <ReactFlowProvider key={`${activeInstance}:${canvasRevision}`}>
-              <Canvas dragType={dragType} onDragStart={handleDragStart} statusHost={canvasStatusHost} clipboard={canvasClipboard} />
+              <Canvas dragType={dragType} onDragStart={handleDragStart} statusHost={canvasStatusHost}
+                clipboard={canvasClipboard} onCopy={copyCanvasText} onPaste={handlePaste} />
             </ReactFlowProvider>
           </>
         )}

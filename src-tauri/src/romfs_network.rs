@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 const PROMPT: &[u8] = b"nsh> ";
 const MODEL_CHECK_READY: &[u8] = b"MODEL_CHECK_READY 1";
+const SCENE_HASH_READY: &[u8] = b"SCENE_HASH_READY 1";
 const CLEAR_EOL: &[u8] = b"\x1b[K";
 // The task machine can store 79 command bytes plus the terminator.
 const MAX_NSH_COMMAND: usize = 79;
@@ -52,9 +53,11 @@ fn read_until_progress(
             end -= CLEAR_EOL.len();
         }
         let body = &output[..end];
-        let found = if marker == MODEL_CHECK_READY {
-            body.ends_with(PROMPT) || body.trim_ascii_end().ends_with(MODEL_CHECK_READY)
-        } else { body.ends_with(marker) };
+        let found = if marker == MODEL_CHECK_READY || marker == SCENE_HASH_READY {
+            body.ends_with(PROMPT) || body.trim_ascii_end().ends_with(marker)
+        } else {
+            body.ends_with(marker)
+        };
         if found {
             output.truncate(end);
             return Ok(output);
@@ -358,6 +361,96 @@ pub(crate) fn model_check(host: Ipv4Addr, model: &str, paths: &[String],
     })
 }
 
+/// A legacy board or unavailable NSH capability probe can use FTP readback.
+/// Once support is advertised, a failed hash is a verification error.
+pub(crate) fn scene_hash(
+    host: Ipv4Addr,
+    model: &str,
+    name: &str,
+    expected_bytes: usize,
+    require_support: bool,
+) -> Result<Option<String>, String> {
+    let component = |part: &str| safe_path(part).is_ok() && part.len() <= 64
+        && !part.starts_with('.') && !part.contains('/') && !part.contains("..");
+    let scene_path = model.strip_prefix("scenes/").and_then(|path| path.split_once('/'))
+        .is_some_and(|(id, bundle)| !id.is_empty() && id.len() <= 32
+            && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && bundle.len() == 24 && bundle.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    if !component(name) || !(component(model) || scene_path) {
+        return if require_support { Err("场景校验文件名无效".into()) } else { Ok(None) };
+    }
+    let mut supported = require_support;
+    let result = with_host_session(host, |session| {
+        let capabilities = session.command_progress(
+            "jsbsim --hil-capabilities",
+            Duration::from_secs(3),
+            |_| {},
+        )?;
+        if !supports_scene_hash(&capabilities) {
+            if require_support {
+                return Err("仿真机的场景校验能力在上传期间发生变化".into());
+            }
+            return Ok(None);
+        }
+        supported = true;
+        session
+            .stream
+            .write_all(b"jsbsim --scene-hash\n")
+            .map_err(|error| error.to_string())?;
+        let ready = read_until_progress(
+            session.stream,
+            SCENE_HASH_READY,
+            Instant::now() + Duration::from_secs(3),
+            session.control,
+            |_| {},
+        )?;
+        if ready.ends_with(PROMPT) {
+            return Err("仿真机未启动场景 SHA-256 校验".into());
+        }
+        session
+            .stream
+            .write_all(format!("{model}\n{name}\n").as_bytes())
+            .map_err(|error| error.to_string())?;
+        let budget = Duration::from_secs(15 + expected_bytes.div_ceil(512 * 1024) as u64);
+        let reply = read_until_progress(
+            session.stream,
+            PROMPT,
+            Instant::now() + budget,
+            session.control,
+            |_| {},
+        )?;
+        parse_scene_hash(&parse_response(&reply, "")?).map(Some)
+    });
+    match result {
+        Err(_) if !supported => Ok(None),
+        result => result,
+    }
+}
+
+fn supports_scene_hash(output: &str) -> bool {
+    output.lines().any(|line| {
+        line.trim_ascii().strip_prefix("HIL_CAPABILITIES ").is_some_and(|options| {
+            options.split_ascii_whitespace().any(|option| option == "scene_hash=1")
+        })
+    })
+}
+
+fn parse_scene_hash(output: &str) -> Result<String, String> {
+    let mut matches = output
+        .lines()
+        .filter_map(|line| line.trim_ascii().strip_prefix("SCENE_HASH 1 "));
+    let hash = matches
+        .next()
+        .and_then(|stamp| stamp.strip_prefix('S'))
+        .filter(|hash| {
+            hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        });
+    match hash {
+        Some(hash) if matches.next().is_none() => Ok(hash.to_owned()),
+        _ => Err("仿真机未返回落盘场景文件的有效 SHA-256".into()),
+    }
+}
+
 fn romfs_read_commands(path: &str) -> Result<Vec<String>, String> {
     safe_path(path)?;
     let command = format!("cat /romfs/jsbsim/{path}");
@@ -410,6 +503,36 @@ pub(crate) fn read_text_at(host: Ipv4Addr, path: &str, control: &ReadControl) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requires_explicit_scene_hash_capability() {
+        assert!(supports_scene_hash("HIL_CAPABILITIES scene_hash=1 build=foo\n"));
+        for output in [
+            "HIL_CAPABILITIES build=old_firmware",
+            "HIL_CAPABILITIES scene_hash=10",
+            "not a capability line scene_hash=1",
+        ] {
+            assert!(!supports_scene_hash(output), "{output}");
+        }
+    }
+
+    #[test]
+    fn accepts_only_one_hash_for_the_persisted_scene_file() {
+        let hash = "0123456789abcdef".repeat(4);
+        let stamp = format!("SCENE_HASH 1 S{hash}");
+        let raw = format!("\r\n{stamp}\n\rnsh> ");
+        assert_eq!(parse_scene_hash(&parse_response(raw.as_bytes(), "").unwrap()).unwrap(), hash);
+        for output in [
+            "SCENE_HASH 1 -".to_string(),
+            "SCENE_HASH 1 !".to_string(),
+            format!("SCENE_HASH 1 R{hash}"),
+            format!("SCENE_HASH 1 S{}", "0".repeat(63)),
+            format!("SCENE_HASH 1 S{}", "G".repeat(64)),
+            format!("{stamp}\n{stamp}"),
+        ] {
+            assert!(parse_scene_hash(&output).is_err(), "{output}");
+        }
+    }
 
     #[test]
     fn splits_xcd20_propeller_read_to_fit_the_nsh_command_line() {

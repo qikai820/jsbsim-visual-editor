@@ -18,8 +18,6 @@
 .scene-toolbar{min-height:44px;padding:5px 10px;gap:7px;flex-wrap:wrap;background:var(--scene-chrome-bg);border-color:var(--scene-chrome-line);color:var(--scene-chrome-text)}
 .scene-toolbar .scene-breadcrumb{gap:5px;margin:0;font-size:12px}
 .scene-toolbar .scene-breadcrumb>button{font-size:17px}
-.scene-toolbar .scene-state{font-size:11px;white-space:nowrap;color:var(--scene-chrome-muted)}
-.scene-toolbar .scene-state.online{color:var(--scene-chrome-ready)}
 .scene-toolbar .scene-action{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:5px 8px;font-size:12px;min-height:30px}
 .scene-aircraft-select{min-width:0;max-width:170px;padding:5px 7px;min-height:30px;border:1px solid;border-radius:5px;font-size:12px!important;color-scheme:dark}
 .scene-aircraft-select option{background:var(--scene-chrome-bg);color:var(--scene-chrome-text)}
@@ -35,7 +33,7 @@
 .scene-more>div>button{display:block;width:100%;text-align:left;padding:9px;border:0;border-radius:4px;background:transparent;color:var(--scene-chrome-text);cursor:pointer;font-size:12px}
 .scene-more>div>button:hover:not(:disabled){background:var(--scene-chrome-hover)}
 .scene-toolbar button:disabled{opacity:.5;cursor:default}
-.scene-more :is(.scene-more-compact-action,.scene-more-pause-action){display:none}
+.scene-more .scene-more-compact-action{display:none}
 .toolbar.editor-toolbar.toolbar-scene{
   background-color:var(--scene-chrome-bg);
   background-color:color-mix(in srgb,var(--scene-chrome-bg) 91%,var(--toolbar-background,transparent));
@@ -43,17 +41,17 @@
   color:var(--scene-chrome-text);
 }
 .editor-toolbar.toolbar-scene :is(.command-menus,.window-controls){border-color:var(--scene-chrome-line)}
-.editor-toolbar.toolbar-scene :is(.toolbar-center>.file-menu-anchor>.file-menu-trigger,.command-menus .file-menu-trigger,.toolbar-right>button,.native-window-controls>button,.sim-menu-wrap>:is(.sim-target-status,.sim-runtime-metrics,.sim-flight-controller,.sim-mcap-status)){
+.editor-toolbar.toolbar-scene :is(.toolbar-center>.file-menu-anchor>.file-menu-trigger,.command-menus .file-menu-trigger,.toolbar-right>button,.native-window-controls>button,.sim-menu-wrap>:is(.sim-runtime-metrics,.sim-flight-controller,.sim-mcap-status)){
   background-color:#ffffff0d;color:var(--scene-chrome-text);
 }
-.editor-toolbar.toolbar-scene :is(.toolbar-center>.file-menu-anchor>.file-menu-trigger,.command-menus .file-menu-trigger,.toolbar-right>button,.native-window-controls>button,.sim-menu-wrap>:is(.sim-target-status,.sim-runtime-metrics,.sim-flight-controller,.sim-mcap-status)):is(:hover,[aria-expanded=true]):not(:disabled){
+.editor-toolbar.toolbar-scene :is(.toolbar-center>.file-menu-anchor>.file-menu-trigger,.command-menus .file-menu-trigger,.toolbar-right>button,.native-window-controls>button,.sim-menu-wrap>:is(.sim-runtime-metrics,.sim-flight-controller,.sim-mcap-status)):is(:hover,[aria-expanded=true],[data-open]):not(:disabled){
   background-color:var(--scene-chrome-hover);color:var(--scene-chrome-text);
 }
 .editor-toolbar.toolbar-scene .native-window-controls>.window-close:hover{background-color:#9d454e}
 .editor-toolbar.toolbar-scene .sim-split-trigger button{background:#286679;border-color:#286679}
 .editor-toolbar.toolbar-scene .sim-split-trigger.active button{background:#894650;border-color:#894650}
 .editor-toolbar.toolbar-scene .sim-split-trigger .sim-primary-action{border-right-color:var(--scene-chrome-line)}
-.editor-toolbar.toolbar-scene .sim-runtime-metrics>svg,.editor-toolbar.toolbar-scene .sim-metric-item svg{stroke:currentColor}
+.editor-toolbar.toolbar-scene .sim-runtime-metrics svg{stroke:currentColor}
 .editor-toolbar.toolbar-scene .sim-metric-caret{color:var(--scene-chrome-muted)}
 .editor-toolbar.toolbar-scene :is(.sim-flight-controller.online svg,.sim-mcap-status.recording){color:var(--scene-chrome-ready)}
 .editor-toolbar.toolbar-scene :is(.sim-flight-controller.stale,.sim-mcap-status.stale){color:var(--scene-chrome-warn)}
@@ -75,34 +73,31 @@
 .toolbar-scene :is(button,select,summary):focus-visible,.flight-scene-immersive :is(.scene-toolbar,.scene-status) :is(button,select,summary):focus-visible{outline:2px solid var(--scene-chrome-accent);outline-offset:-2px}
 @container command-strip (max-width:1200px){
   .toolbar-scene .toolbar-right,.toolbar-scene .sim-metric-fdm{display:none}
-  .toolbar-scene .toolbar-dropdown .compact-mcp{display:flex}
-  .toolbar-scene .sim-runtime-metrics :is(.sim-metric-cpu,.sim-metric-ram){display:inline}
+  .toolbar-scene .sim-runtime-metrics :is(.sim-metric-cpu,.sim-metric-ram){display:inline-flex}
 }
 @container command-strip (max-width:1090px){
   .toolbar-scene .command-menus .compact-menu-anchor{display:none}
   .toolbar-scene .command-menu-triggers > .file-menu-anchor > .file-menu-trigger{display:inline-flex}
 }
 @container command-strip (max-width:1000px){
-  .toolbar-scene .scene-breadcrumb > strong,.toolbar-scene .scene-toolbar .scene-state,
+  .toolbar-scene .scene-breadcrumb > strong,
   .toolbar-scene .sim-runtime-metrics :is(.sim-metric-cpu,.sim-metric-ram){display:none}
   .toolbar-scene .sim-runtime-metrics .metric-compact{display:inline}
 }
 @container command-strip (max-width:760px){
   .toolbar-scene .scene-toolbar-embedded{gap:4px}
-  .toolbar-scene .scene-toolbar-right > button,.toolbar-scene .scene-pause-toggle :is(.scene-pause-label,small){display:none}
+  .toolbar-scene .scene-toolbar-right > button{display:none}
   .toolbar-scene .scene-more .scene-more-compact-action{display:block}
   .toolbar-scene .scene-more > div{left:0;right:auto}
 }
 @container command-strip (max-width:460px){
   .toolbar-scene .scene-toolbar-embedded{gap:3px}
-  .toolbar-scene .scene-breadcrumb,.toolbar-scene .sim-runtime-metrics .metric-compact{display:none}
+  .toolbar-scene .scene-breadcrumb{display:none}
   .toolbar-scene .scene-aircraft-select{min-width:48px}
   .toolbar-scene .scene-more > summary{width:24px;padding-inline:0}
   .toolbar-scene .command-menu-triggers > .file-menu-anchor > .file-menu-trigger{width:26px;padding:0;gap:2px}
   .toolbar-scene .command-menus .file-menu-trigger > span{display:none}
   .toolbar-scene .command-menus .file-menu-trigger > .command-icon{display:block}
-  .toolbar-scene .scene-pause-toggle{display:none}
-  .toolbar-scene .scene-more .scene-more-pause-action{display:block}
 }
 @container command-strip (max-width:360px){
   .toolbar-scene .scene-aircraft-select{min-width:44px;padding-inline:3px}
@@ -240,7 +235,7 @@
 }
 @media(max-width:1180px){.scene-round-hud text,.scene-round-hud .scene-hud-heading{font-size:20px}}
 @media(max-width:760px){
-  .scene-toolbar .scene-state{display:none}.scene-toolbar{gap:5px}.scene-aircraft-select{max-width:140px}.scene-toolbar-right{margin-left:auto}
+  .scene-toolbar{gap:5px}.scene-aircraft-select{max-width:140px}.scene-toolbar-right{margin-left:auto}
   .scene-panel-docked>.scene-main{margin-right:0}
   .flight-scene-immersive .scene-inspector,.scene-editor-container{width:min(310px,calc(100% - 60px))}
   .scene-trend-drawer{height:135px}

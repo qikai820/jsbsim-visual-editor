@@ -21,6 +21,7 @@ mod nsh_validation;
 mod sim_validation;
 
 const MAX_REQUEST: usize = 8 * 1024 * 1024;
+const MAX_SCENE_BYTES: u64 = 140 * 1024 * 1024;
 const BUILTIN: &str =
     include_str!("../../examples/flight-tests/morphquad-attitude/10_four_mode_complete.xml");
 const XCD20_NORMAL:&str=include_str!("../../examples/flight-tests/xcd20-takeoff/XCD20_NormalTakeoff.xml");
@@ -103,6 +104,69 @@ pub fn mcp_complete_request(
     }
     Ok(())
 }
+
+fn scene_path(args: &Value) -> Result<PathBuf, String> {
+    arguments(args, &["path", "focusObject"])?;
+    if args.get("focusObject").is_some_and(|value| {
+        !value.as_str().is_some_and(|text| !text.is_empty() && text.chars().count() <= 200)
+    }) {
+        return Err("focusObject must be a scene object ID or name".into());
+    }
+    let path = args["path"].as_str().filter(|path| {
+        path.chars().count() <= 4096 && !path.contains('\0')
+            && path.to_ascii_lowercase().ends_with(".scene.json")
+    }).map(PathBuf::from).filter(|path| path.is_absolute());
+    path.ok_or_else(|| "需要上位机本地 .scene.json 文件的绝对路径".into())
+}
+
+// This IPC command takes no path from the webview. It can only read the file
+// chosen by an authenticated MCP caller for a currently claimed scene request.
+#[tauri::command]
+pub async fn mcp_read_scene(id: u64, window: tauri::WebviewWindow) -> Result<tauri::ipc::Response, String> {
+    if window.label() != "main" {
+        return Err("仅主窗口可以读取 MCP 场景".into());
+    }
+    let path = {
+        let service = SERVICE.get().ok_or("MCP bridge not running")?;
+        let pending = service.pending.lock().map_err(|error| error.to_string())?;
+        let request = pending.get(&id)
+            .filter(|pending| pending.claimed && pending.request["name"] == "upper_load_scene")
+            .ok_or("MCP 场景请求已失效")?;
+        scene_path(&request.request["arguments"])?
+    };
+    let bytes = crate::run_blocking(move || read_scene(&path)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+fn read_scene(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+
+    let read_error = |error| format!("读取场景文件失败：{error}");
+    if !std::fs::symlink_metadata(path).map_err(read_error)?.is_file() {
+        return Err("场景路径必须是普通文件".into());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).map_err(read_error)?;
+    let metadata = file.metadata().map_err(read_error)?;
+    if !metadata.is_file() {
+        return Err("场景路径必须是普通文件".into());
+    }
+    if metadata.len() > MAX_SCENE_BYTES {
+        return Err("场景文件超过 140 MiB".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_SCENE_BYTES + 1).read_to_end(&mut bytes).map_err(read_error)?;
+    if bytes.len() as u64 > MAX_SCENE_BYTES {
+        return Err("场景文件超过 140 MiB".into());
+    }
+    Ok(bytes)
+}
 fn audit(name: &str, ok: bool) {
     if let Some(s) = SERVICE.get() {
         if let Ok(mut a) = s.audit.lock() {
@@ -149,6 +213,9 @@ async fn ui_request(app: &tauri::AppHandle, name: &str, arguments: Value) -> Res
                 .is_some_and(|p| p.claimed);
             if !claimed {
                 s.pending.lock().map_err(|e| e.to_string())?.remove(&id);
+                if name == "upper_load_scene" {
+                    return Err("上位机主窗口未接收请求，场景未加载".into());
+                }
                 return Err("上位机界面未接收请求；未执行控制操作，请打开工具箱后重试".into());
             }
             tokio::time::timeout(Duration::from_secs(145), rx).await
@@ -169,6 +236,16 @@ fn arguments(value: &Value, allowed: &[&str]) -> Result<(), String> {
 }
 async fn dispatch(app: tauri::AppHandle, name: &str, args: Value) -> Result<Value, String> {
     match name {
+        "upper_load_scene" => {
+            scene_path(&args)?;
+            let result = ui_request(&app, name, args).await?;
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+            Ok(result)
+        }
         "upper_firmware_library"=>{
             arguments(&args,&[])?;
             crate::run_blocking(||Ok(json!(crate::px4_firmware::library_list()?))).await

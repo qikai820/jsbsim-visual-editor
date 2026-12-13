@@ -20,6 +20,7 @@ type Props = {
   mode: CameraMode; layers: SceneLayers; onFps: (fps: number) => void; groundAltitude: number | null;
   cameraVersion: number;
   editor: SceneEditor;
+  hiddenRoof?: string;
   alignGroundStarts: boolean;
   selectedModelGround: number | undefined;
 };
@@ -129,14 +130,14 @@ function Aircraft({ id, feed, layers, onSelect, groundY, groundKnown, alignGroun
   </>;
 }
 
-function Rig({ feed, selected, mode, onFps, cameraVersion, groundY, editor }: Props & { groundY: number }) {
+function Rig({ feed, selected, mode, onFps, cameraVersion, groundY, editor, hiddenRoof }: Props & { groundY: number }) {
   const controls = useRef<any>(null);
   const previous = useRef(new Vector3());
   const reset = useRef(true);
   const fps = useRef({ elapsed: 0, frames: 0 });
   const focus = useRef(-1);
   const radialVector = isRadialVectorQuad(feed.aircraft.get(selected)?.latest.model ?? '');
-  useEffect(() => { reset.current = true; }, [selected, mode, cameraVersion, feed.origin, radialVector]);
+  useEffect(() => { reset.current = true; }, [selected, mode, cameraVersion, feed.origin, radialVector, hiddenRoof]);
   useEffect(() => { if (mode === 'ground') reset.current = true; }, [mode, groundY]);
   useFrame(({ camera, clock, scene }, dt) => {
     fps.current.elapsed += dt; fps.current.frames++;
@@ -172,6 +173,10 @@ function Rig({ feed, selected, mode, onFps, cameraVersion, groundY, editor }: Pr
         if (radialVector && (mode === 'follow' || mode === 'free')) offset.multiplyScalar(.30);
         if (sample && mode === 'follow') offset.applyAxisAngle(new Vector3(0, 1, 0), -sample.pose.yaw * Math.PI / 180);
         let focus = target;
+        if (mode === 'free' && hiddenRoof && !editor.enabled) {
+          focus = new Vector3(0, groundY, 0);
+          offset = new Vector3(38, 98, 49);
+        }
         if (mode === 'fleet') {
           const positions = [...feed.aircraft.keys()].flatMap(id => {
             const position = feed.sample(id, clock.oldTime)?.position;
@@ -215,7 +220,7 @@ export default function FlightSceneCanvas(props: Props) {
     <SceneSky maps={maps} />
     <hemisphereLight args={['#d6e7f5', '#74795e', 1.7]} /><directionalLight position={[-30, 60, 20]} intensity={2} color="#fff1d6" />
     <Field grid={props.layers.grid} groundY={groundY} maps={maps} scenery={props.editor.document.showBase} />
-    <SceneObjects editor={props.editor} groundY={groundY} maps={maps} feed={props.feed} instance={props.selected} />
+    <SceneObjects editor={props.editor} groundY={groundY} maps={maps} feed={props.feed} instance={props.selected} hiddenObject={props.hiddenRoof} />
     {[...props.feed.aircraft].filter(([, entry]) => entry.latest.platformEnabled !== false && entry.latest.platform).map(([id, entry]) =>
       <MovingPlatformScene key={`${id}:${entry.latest.model}:${entry.latest.generation}`} feed={props.feed} id={id} reading={entry.latest.platform!}
         surfaceAltitude={baseline === null ? null : baseline + visualOffset} />)}
