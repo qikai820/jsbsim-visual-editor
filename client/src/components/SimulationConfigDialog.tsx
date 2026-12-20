@@ -106,6 +106,94 @@ function SimulationRateField({ dt, label, onChange }: { dt: number; label: strin
 function SelectField({ label, value, onChange, children }: any) {
   return <label className="sim-config-field"><span>{label}</span><select value={value} onChange={e => onChange(e.target.value)}>{children}</select></label>;
 }
+type Vector3 = [number, number, number];
+type DynamicsConfig = {
+  backend: 'jsbsim' | 'bullet' | 'combined';
+  model?: string;
+  substeps?: number;
+  fixed_base?: boolean;
+  aircraft?: string;
+  physics?: string;
+  attachments?: {type: string; model: string; position_m?: Vector3}[];
+  table_height_m?: number;
+  payload?: {mass_kg: number; size_m?: Vector3; position_m?: Vector3};
+};
+
+function dynamicsError(d: DynamicsConfig | undefined, model: string, zh: boolean) {
+  if (d === undefined || d?.backend === 'jsbsim') return;
+  const combined = d?.backend === 'combined';
+  const mount = d?.attachments?.[0];
+  if (!combined && d?.backend !== 'bullet')
+    return zh ? '请选择动力学后端。' : 'Choose a dynamics backend.';
+  if (combined && (d.attachments?.length !== 1 || mount?.type !== 'manipulator' ||
+    (d.aircraft !== undefined && d.aircraft !== model) || (d.physics !== undefined && d.physics !== 'bullet')))
+    return zh ? '组合模式需要当前机型、Bullet 和一个机械臂。' : 'Combined mode requires the current aircraft, Bullet and one manipulator.';
+  const file = (combined ? mount?.model : d.model) ?? '';
+  if (!/^[A-Za-z0-9_.-]+\.urdf$/.test(file) || file.includes('..'))
+    return zh ? '请输入机型目录内的 URDF 文件名，例如 arm.urdf。' : 'Enter a local URDF filename such as arm.urdf.';
+  const steps = d.substeps ?? 2;
+  if (!Number.isInteger(steps) || steps < 1 || steps > 8)
+    return zh ? '物理子步数须为 1 至 8 的整数。' : 'Physics substeps must be an integer from 1 to 8.';
+  const vector = (v?: Vector3) => v === undefined || Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  if (combined && !vector(mount?.position_m) || !vector(d.payload?.position_m) || !vector(d.payload?.size_m) ||
+      d.payload?.size_m?.some(n => n <= 0) || d.payload && (!Number.isFinite(d.payload.mass_kg) || d.payload.mass_kg < 0) ||
+      !Number.isFinite(d.table_height_m ?? 0) || (d.table_height_m ?? 0) < 0)
+    return zh ? '请检查安装位置、载荷质量、尺寸和桌面高度。' : 'Check the mount, payload mass and size, and table height.';
+}
+
+function DynamicsFields({ value, model, isZh, onChange }: {
+  value?: DynamicsConfig; model: string; isZh: boolean; onChange: (value: DynamicsConfig) => void;
+}) {
+  const tr = (zh: string, en: string) => isZh ? zh : en;
+  const d = value ?? { backend: 'jsbsim' };
+  const combined = d.backend === 'combined';
+  const attachment = d.attachments?.[0] ?? { type: 'manipulator', model: 'arm.urdf' };
+  const offset = attachment.position_m ?? [0, 0, 0];
+  const update = (change: Partial<DynamicsConfig>) => onChange({ ...d, ...change });
+  const choose = (backend: DynamicsConfig['backend']) => {
+    if (backend === 'combined') update({backend, aircraft: model, physics: 'bullet',
+      attachments: [{...attachment, type: 'manipulator', position_m: attachment.position_m ?? [0, 0, .1]}]});
+    else if (backend === 'bullet') update({backend, model: d.model ?? 'rover.urdf'});
+    else update({backend});
+  };
+  return <>
+    <div className="sim-config-grid">
+      <SelectField label={tr('动力学后端', 'Dynamics backend')} value={d.backend} onChange={choose}>
+        <option value="jsbsim">JSBSim</option>
+        <option value="bullet">{tr('Bullet 小车或机械臂', 'Bullet rover or arm')}</option>
+        <option value="combined">{tr('JSBSim + Bullet 机载机械臂', 'JSBSim + Bullet aerial arm')}</option>
+      </SelectField>
+      {(combined || d.backend === 'bullet') && <>
+        <NumberField label={tr('每步物理子步数', 'Physics substeps')} value={d.substeps ?? 2} min={1} max={8}
+          onChange={(substeps: number) => update({substeps})} />
+        <label className="sim-config-field"><span>{tr('URDF 文件名', 'URDF filename')}</span>
+          <div><input value={(combined ? attachment.model : d.model) ?? ''} onChange={e => {
+            const file = e.target.value;
+            update(combined ? {attachments: [{...attachment, model: file}]} : {model: file});
+          }} /></div>
+        </label>
+        {combined ? [tr('安装位置 X 向前', 'Mount X forward'),tr('安装位置 Y 向右', 'Mount Y right'),tr('安装位置 Z 向下', 'Mount Z down')].map((label, i) =>
+          <NumberField key={i} label={label} value={offset[i]} unit="m" step={.01} commit
+            onChange={(v: number) => {
+              const position: Vector3 = [...offset];
+              position[i] = v;
+              update({attachments: [{...attachment, position_m: position}]});
+            }} />)
+          : <label className="sim-config-check"><input type="checkbox" checked={d.fixed_base ?? false}
+              onChange={e => update({fixed_base: e.target.checked})} />{tr('固定基座', 'Fixed base')}</label>}
+        <NumberField label={tr('桌面高度，0 为地面', 'Table height, 0 for ground')} unit="m" min={0} step={.01}
+          value={d.table_height_m ?? 0} onChange={(table_height_m: number) => update({table_height_m})} />
+        <NumberField label={tr('抓取物质量，0 为空载', 'Payload mass, 0 for unloaded')} unit="g" min={0} step={50}
+          value={(d.payload?.mass_kg ?? 0)*1000}
+          onChange={(grams: number) => update({payload: {...d.payload, mass_kg: grams/1000}})} />
+      </>}
+    </div>
+    {d.backend !== 'jsbsim' && <p style={{marginTop: 14}}>{tr(
+      '仿真机需启用 Bullet。将 URDF 放入机型目录，按桌面高度设置初始离地高度。安装位置相对裸机重心。',
+      'Enable Bullet on the simulator and place the URDF in the aircraft folder. Adjust the starting height for the table. Mount offsets are relative to the bare aircraft CG.')}</p>}
+  </>;
+}
+
 const integratorOptions = (isZh: boolean) => <>{[['0',isZh?'冻结':'Freeze'],['1',isZh?'矩形欧拉':'Rectangular Euler'],['2',isZh?'梯形':'Trapezoidal'],['3','Adams–Bashforth 2'],['4','Adams–Bashforth 3'],['5','Adams–Bashforth 4']].map(([v,n]) => <option key={v} value={v}>{n}</option>)}</>;
 
 const formatBuildTime = (value: string | undefined, isZh: boolean) => {
@@ -625,6 +713,8 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
 
   const save = async () => {
     if (!modelEdited || saving) return;
+    const dynamicsIssue = dynamicsError(config.dynamics, model, isZh);
+    if (dynamicsIssue) { setStatus(dynamicsIssue); return; }
     if (config.environment.windProfile) {
       const error = windProfileError(config.environment.windProfile, isZh);
       if (error) { setStatus(error); return; }
@@ -827,9 +917,12 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
             <p>{tr('0 为逐包发送；1～200 Hz 为上位机转发上限。本机设置立即生效，无需保存到仿真机。', '0 sends every packet; 1–200 Hz caps forwarding from this computer. Applies immediately and does not require saving to the simulator.')}</p>
             {plotRateStatus && <small role="status">{plotRateStatus}</small>}
           </div></section>}
-          {modelReady && tab === '数值积分' && <section><h3>{tr('数值积分','Numerical Integration')}</h3><p>{tr('修改后需重新加载模型。','Reload the model to apply changes.')}</p><div className="sim-config-grid">
+          {modelReady && tab === '数值积分' && <section><h3>{tr('数值积分','Numerical Integration')}</h3><p>{tr('修改后需重新加载模型。','Reload the model to apply changes.')}</p>
+            <DynamicsFields model={model} isZh={isZh} value={config.dynamics}
+              onChange={dynamics => setConfig((current: any) => ({...current, dynamics}))} />
+            {(!config.dynamics || config.dynamics.backend === 'jsbsim') && <div className="sim-config-grid">
             {([['rotationalRate',tr('旋转角速度','Rotational rate')],['translationalRate',tr('平移速度','Translational rate')],['rotationalPosition',tr('旋转姿态','Rotational position')],['translationalPosition',tr('平移位置','Translational position')]] as const).map(([key,label]) => <SelectField key={key} label={label} value={String(config.integrators[key])} onChange={(v:any)=>set('integrators',key,Number(v))}>{integratorOptions(isZh)}</SelectField>)}
-          </div></section>}
+          </div>}</section>}
           {tab === '全局默认' && <section><h3>{tr(...systemPages.全局默认)}</h3>
             <p>{tr('模型缺少对应字段时使用全局默认。启动位置也可由实例覆盖指定。', 'Global defaults fill missing model settings. Instance overrides can set the starting position.')}</p>
             {globalDefaults && <div className="sim-config-grid">{([
