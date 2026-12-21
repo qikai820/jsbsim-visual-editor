@@ -152,7 +152,7 @@ export function restoreModelBaseline(current: ModelProject, baseline: ModelProje
     const live = current.xmlFiles?.find(candidate => candidate.path === file.path);
     const source = file.currentXml || file.originalXml || live?.originalXml;
     if (!source) throw new Error(uiText("无法恢复 {0}：缺少原始 XML，请重新加载模型。", "Could not restore {0}: The original XML is missing, please reload the model.", file.path));
-    return { ...file, originalXml: source, currentXml: source, dirty: false };
+    return { ...file, userModel: live?.userModel, originalXml: source, currentXml: source, dirty: false };
   });
   return restored;
 }

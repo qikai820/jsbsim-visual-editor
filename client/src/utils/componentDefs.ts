@@ -1,9 +1,11 @@
 import { movingPlatformDefinition } from './movingPlatformConfig';
-import { ComponentDef } from '../types';
+import type { ComponentDef } from '../types';
 import { SERIAL_SENSOR_DEVICES } from './serialDevices';
 
 export const AIRCRAFT_PROPERTY_INPUT = { id: 'property-in', label: 'JSBSim 属性' };
 export const AIRCRAFT_PROPERTY_OUTPUT = { id: 'property-out', label: 'JSBSim 属性' };
+
+export const isMid360ImuProperty = (key: string) => key.startsWith('imu_') && key.endsWith('_property');
 
 export const componentDefs: ComponentDef[] = [
   movingPlatformDefinition,
@@ -17,6 +19,7 @@ export const componentDefs: ComponentDef[] = [
     params: {
       ip: { label: '监听 IPv4', type: 'string', default: '0.0.0.0' },
       port: { label: '视频端口', type: 'integer', default: 8088 },
+      cpu: { label: 'CPU 核心（留空自动）', type: 'string', default: '' },
       codec: { label: '编码格式', type: 'select', options: ['mjpeg', 'h264', 'h265'], default: 'mjpeg' },
       resolution: { label: '分辨率', type: 'select', options: ['160x120', '320x240', '640x480', '1920x1080'], default: '1920x1080' },
       fps: { label: '帧率', type: 'integer', default: 10, unit: '帧/秒' },
@@ -45,8 +48,16 @@ export const componentDefs: ComponentDef[] = [
     params: {
       ip: { label: '仿真机本地 IPv4', type: 'string', default: '' },
       serial: { label: '虚拟雷达序列号', type: 'string', default: 'JSBSIM-MID360' },
+      cpu: { label: 'CPU 核心（留空自动）', type: 'string', default: '' },
       point_rate: { label: '射线频率', type: 'integer', default: 20000, unit: '点/秒' },
       range_m: { label: '最大量程', type: 'number', default: 40, unit: 'm' },
+      imu_rate_hz: { label: 'IMU 采样率', type: 'integer', default: 200, unit: 'Hz' },
+      imu_gyro_x_property: { label: '陀螺仪 X', type: 'string', default: 'sensor/imu/gyroX_rps' },
+      imu_gyro_y_property: { label: '陀螺仪 Y', type: 'string', default: 'sensor/imu/gyroY_rps' },
+      imu_gyro_z_property: { label: '陀螺仪 Z', type: 'string', default: 'sensor/imu/gyroZ_rps' },
+      imu_accel_x_property: { label: '加速度计 X', type: 'string', default: 'sensor/imu/accelX_mps2' },
+      imu_accel_y_property: { label: '加速度计 Y', type: 'string', default: 'sensor/imu/accelY_mps2' },
+      imu_accel_z_property: { label: '加速度计 Z', type: 'string', default: 'sensor/imu/accelZ_mps2' },
       x_m: { label: '安装位置 · 前为正', type: 'number', default: 0, unit: 'm' },
       y_m: { label: '安装位置 · 右为正', type: 'number', default: 0, unit: 'm' },
       z_m: { label: '安装位置 · 下为正', type: 'number', default: 0, unit: 'm' },

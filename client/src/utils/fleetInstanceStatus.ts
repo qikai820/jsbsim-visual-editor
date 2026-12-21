@@ -5,6 +5,13 @@ import { FLEET_INSTANCE_IDS } from './fleetModelGroups';
 export const INSTANCE_FRESH_MS = 2000;
 const INSTANCE_DISCONNECTED_MS = 10000;
 
+// A stopped simulator keeps publishing the last loaded model and its pose.
+// While running or paused, the actual aircraft can differ from the next preset.
+export function fleetInstanceModel(binding: string | undefined, report?: { model?: string; state?: string } | null): string {
+  if (report?.state === 'running' || report?.state === 'paused') return report.model || binding || '';
+  return binding || report?.model || '';
+}
+
 export type InstanceModel = { id: string; model: string };
 
 export function startupSimulatorInstance(items: SimInstanceSummary[], desktop: InstanceModel): InstanceModel | null {

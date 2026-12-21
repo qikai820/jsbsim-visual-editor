@@ -53,29 +53,33 @@ pub fn scan_model_directory(selected: &Path) -> Result<ModelImport, String> {
 /// Keep asset paths on the native side so binary geometry and textures never
 /// pass through XML parsing or browser localStorage.
 pub fn scan_model_assets(directory: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    scan_assets(directory, false)
+}
+
+pub(crate) fn scan_assets(directory: &Path, all: bool) -> Result<Vec<(String, PathBuf)>, String> {
     let directory = directory.canonicalize().map_err(|e| e.to_string())?;
     if !directory.is_dir() { return Err("模型源目录不存在".into()); }
     let mut assets = Vec::new();
     let mut bytes = 0u64;
-    collect_assets(&directory, &directory, &mut assets, &mut bytes)?;
+    collect_assets(&directory, &directory, &mut assets, &mut bytes, all)?;
     assets.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(assets)
 }
 
-fn collect_assets(root: &Path, directory: &Path, assets: &mut Vec<(String, PathBuf)>, bytes: &mut u64) -> Result<(), String> {
+fn collect_assets(root: &Path, directory: &Path, assets: &mut Vec<(String, PathBuf)>, bytes: &mut u64, all: bool) -> Result<(), String> {
     for entry in std::fs::read_dir(directory).map_err(|e| format!("{}: {e}", directory.display()))? {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') { continue; }
         let kind = entry.file_type().map_err(|e| e.to_string())?;
         let path = entry.path();
-        if !kind.is_dir() && !is_model_asset(&path) { continue; }
+        if !kind.is_dir() && !all && !is_model_asset(&path) { continue; }
         if !name.split('.').all(|part| !part.is_empty()) ||
             !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')) {
             return Err(format!("模型资源文件名不支持：{name}"));
         }
         if kind.is_dir() {
-            collect_assets(root, &path, assets, bytes)?;
+            collect_assets(root, &path, assets, bytes, all)?;
         } else if kind.is_file() {
             *bytes += entry.metadata().map_err(|e| e.to_string())?.len();
             if assets.len() >= 2000 || *bytes > 64 * 1024 * 1024 {
@@ -127,11 +131,11 @@ fn collect_xml(root: &Path, directory: &Path, files: &mut Vec<ImportXml>, bytes:
 pub async fn pick_model(window: tauri::WebviewWindow, directory: bool, initial_directory: Option<String>, language: DialogLanguage) -> Result<Option<ModelImport>, String> {
     use gtk::prelude::*;
     let (sender, receiver) = tokio::sync::oneshot::channel::<Result<Option<PathBuf>, String>>();
-    let parent = window.clone();
+    let dialog_window = window.clone();
     window.run_on_main_thread(move || {
         gtk::glib::MainContext::default().spawn_local(async move {
             let result = async {
-                let parent = parent.gtk_window().map_err(|e| e.to_string())?;
+                let parent = dialog_window.gtk_window().map_err(|e| e.to_string())?;
                 let dialog = gtk::FileChooserNative::new(
                     Some(if directory { language.text("选择模型目录（扫描全部 XML）", "Select model folder (scan all XML files)") } else { language.text("选择主模型 XML（自动关联同目录 XML）", "Select main model XML (include related XML files)") }),
                     Some(&parent),
@@ -153,9 +157,7 @@ pub async fn pick_model(window: tauri::WebviewWindow, directory: bool, initial_d
                     }
                     dialog.add_filter(filter);
                 }
-                let response = dialog.run_future().await;
-                let selected = if response == gtk::ResponseType::Accept { dialog.filename() } else { None };
-                dialog.destroy();
+                let selected = crate::file_dialog::choose_path(&dialog_window, dialog).await;
                 Ok(selected)
             }.await;
             let _ = sender.send(result);

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useLanguage } from '../i18n';
 import { useSignalIndex } from '../hooks/useSignalIndex';
+import type { SignalEntry } from '../utils/signalIndex';
 import './signalPathInput.css';
 
 interface Props {
@@ -17,9 +18,10 @@ interface Props {
   multiple?: boolean;
   readOnly?: boolean;
   preferTail?: boolean;
+  browseTree?: boolean;
 }
 
-export default function SignalPathInput({ value, onChange, placeholder, style, className, title, inputLabel, autoFocus, invalid, multiple, readOnly, preferTail }: Props) {
+export default function SignalPathInput({ value, onChange, placeholder, style, className, title, inputLabel, autoFocus, invalid, multiple, readOnly, preferTail, browseTree }: Props) {
   const { isZh } = useLanguage();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -91,17 +93,62 @@ export default function SignalPathInput({ value, onChange, placeholder, style, c
       {value && <span className="signal-path-tail-preview" dir="rtl" aria-hidden="true"><bdi dir="ltr">{value}</bdi></span>}
     </div> : field}
     {!readOnly && <button type="button" className="signal-path-trigger"
-      title={isZh ? '从全局信号索引选择' : 'Choose from the Signal Index'}
-      aria-label={isZh ? '选择信号' : 'Choose Signal'} aria-expanded={open}
+      title={browseTree ? (isZh ? '从变量树选择' : 'Choose from the Variable Tree')
+        : (isZh ? '从全局信号索引选择' : 'Choose from the Signal Index')}
+      aria-label={browseTree ? (isZh ? '打开变量树' : 'Open Variable Tree')
+        : (isZh ? '选择信号' : 'Choose Signal')} aria-expanded={open}
       onClick={() => { placeMenu(); setOpen(!open); }}>⌕</button>}
-    {open && createPortal(<SignalPathMenu menu={menu} position={menuPosition} onChoose={choose} />, document.body)}
+    {open && createPortal(<SignalPathMenu menu={menu} position={menuPosition} onChoose={choose} browseTree={browseTree} />, document.body)}
   </div>;
 }
 
-function SignalPathMenu({ menu, position, onChoose }: {
+interface SignalBranch {
+  folders: Map<string, SignalBranch>;
+  signals: SignalEntry[];
+}
+
+function buildSignalTree(signals: SignalEntry[]) {
+  const root: SignalBranch = { folders: new Map(), signals: [] };
+  for (const signal of signals) {
+    let branch = root;
+    for (const part of signal.path.split('/').filter(Boolean).slice(0, -1)) {
+      let folder = branch.folders.get(part);
+      if (!folder) {
+        folder = { folders: new Map(), signals: [] };
+        branch.folders.set(part, folder);
+      }
+      branch = folder;
+    }
+    branch.signals.push(signal);
+  }
+  return root;
+}
+
+function SignalTreeContents({ branch, renderSignal }: { branch: SignalBranch; renderSignal: (signal: SignalEntry) => ReactNode }) {
+  return <>
+    {Array.from(branch.folders, ([name, folder]) =>
+      <SignalTreeFolder key={name} name={name} branch={folder} renderSignal={renderSignal} />)}
+    {branch.signals.map(renderSignal)}
+  </>;
+}
+
+function SignalTreeFolder({ name, branch, renderSignal }: {
+  name: string;
+  branch: SignalBranch;
+  renderSignal: (signal: SignalEntry) => ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  return <details onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary>{name}</summary>
+    {expanded && <SignalTreeContents branch={branch} renderSignal={renderSignal} />}
+  </details>;
+}
+
+function SignalPathMenu({ menu, position, onChoose, browseTree }: {
   menu: RefObject<HTMLDivElement>;
   position: { top: number; left: number; width: number };
   onChoose: (path: string) => void;
+  browseTree?: boolean;
 }) {
   const { isZh } = useLanguage();
   const tr = (zh: string, en: string) => isZh ? zh : en;
@@ -114,20 +161,24 @@ function SignalPathMenu({ menu, position, onChoose }: {
   };
   const signals = useSignalIndex();
   const [query, setQuery] = useState('');
-  const search = query.toLowerCase();
+  const search = query.trim().toLowerCase();
   const visible = useMemo(() => signals.filter(signal => signal.path.toLowerCase().includes(search)).slice(0, 100), [signals, search]);
-  return <div ref={menu} className="signal-path-menu" role="dialog" aria-label={tr('全局信号索引', 'Signal Index')} style={position}>
+  const tree = useMemo(() => browseTree ? buildSignalTree(signals) : null, [browseTree, signals]);
+  const renderSignal = (signal: SignalEntry) => <button type="button" key={signal.path}
+    title={signal.origins.map(origin => `${origin.source} · ${originKinds[origin.kind]}`).join('\n')}
+    onClick={() => onChoose(signal.path)}>
+    <code>{signal.path}</code>
+    <small>{signal.origins.some(origin => origin.kind === 'graph-output' || origin.kind === 'xml-definition')
+      ? tr('工程定义', 'Project Definition') : signal.origins.some(origin => origin.kind === 'graph-input' || origin.kind === 'xml-reference')
+        ? tr('工程引用', 'Project Reference') : tr('运行缓存', 'Runtime Cache')}</small>
+  </button>;
+  return <div ref={menu} className="signal-path-menu" role="dialog"
+    aria-label={browseTree ? tr('变量树', 'Variable Tree') : tr('全局信号索引', 'Signal Index')} style={position}>
     <input autoFocus type="search" value={query} placeholder={tr('搜索当前工程和已发现信号', 'Search project and discovered signals')}
       onChange={event => setQuery(event.target.value)} />
     <div className="signal-path-count">{tr(`${signals.length} 条信号 · 可继续手动填写`, `${signals.length} signals · Manual entry available`)}</div>
     <div className="signal-path-results">
-      {visible.map(signal => <button type="button" key={signal.path} title={signal.origins.map(origin => `${origin.source} · ${originKinds[origin.kind]}`).join('\n')}
-        onClick={() => onChoose(signal.path)}>
-        <code>{signal.path}</code>
-        <small>{signal.origins.some(origin => origin.kind === 'graph-output' || origin.kind === 'xml-definition')
-          ? tr('工程定义', 'Project Definition') : signal.origins.some(origin => origin.kind === 'graph-input' || origin.kind === 'xml-reference')
-            ? tr('工程引用', 'Project Reference') : tr('运行缓存', 'Runtime Cache')}</small>
-      </button>)}
+      {tree && !search ? <SignalTreeContents branch={tree} renderSignal={renderSignal} /> : visible.map(renderSignal)}
       {!visible.length && <p>{tr('没有匹配信号，可手动输入新路径', 'No matching signals. Enter a new path manually.')}</p>}
     </div>
   </div>;

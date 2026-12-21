@@ -1,0 +1,28 @@
+<?xml version="1.0" ?>
+
+<!--
+  MorphQuad2 metrics: 0.500 m front/rear motor spacing and 0.550 m
+  left/right motor spacing, with 15-inch propellers.
+-->
+<metrics>
+    <wingarea unit="M2">0.275</wingarea>
+    <wingspan unit="M">0.55</wingspan>
+    <chord unit="M">0.50</chord>
+    <location name="AERORP" unit="M">
+        <x>0.0</x>
+        <y>0.0</y>
+        <z>0.0</z>
+    </location>
+
+    <location name="EYEPOINT" unit="M">
+        <x>0.0</x>
+        <y>0.0</y>
+        <z>0.0</z>
+    </location>
+
+    <location name="VRP" unit="M">
+        <x>0.0</x>
+        <y>0.0</y>
+        <z>0.0</z>
+    </location>
+</metrics>

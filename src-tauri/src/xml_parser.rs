@@ -7,6 +7,7 @@ use crate::expression_xml::{
     extract_functions, extract_tables, find_child, find_children, get_attr, get_text, parse_xml_tree, xml_to_expr,
     ExprNode, XmlElement,
 };
+use crate::xml_generator::MID360_IMU_PROPERTIES;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -792,6 +793,18 @@ fn parse_propulsion(
                 "true" | "1" => config["unlimitedEndurance"] = json!(true),
                 "false" | "0" => config["unlimitedEndurance"] = json!(false),
                 _ => (),
+            }
+        }
+        if let Some(supply) = find_child(battery, "unlimited-endurance-voltage-v") {
+            if let Ok(voltage) = get_text(supply).trim().parse::<f64>() {
+                if voltage.is_finite() {
+                    config["unlimitedEnduranceVoltageV"] = json!(voltage);
+                }
+            }
+            if let Some(instances) = get_attr(supply, "instances") {
+                let decoded = quick_xml::escape::unescape(instances)
+                    .map(|text| text.into_owned()).unwrap_or_else(|_| instances.to_owned());
+                config["unlimitedEnduranceInstances"] = json!(decoded);
             }
         }
         aircraft["battery"] = config;
@@ -2037,9 +2050,22 @@ pub fn parse_xml(xml: &str, file_map: &HashMap<String, String>) -> Result<Value,
             "ip": get_attr(element, "ip").unwrap_or(""),
             "serial": get_attr(element, "serial").unwrap_or("JSBSIM-MID360")
         });
-        for key in ["point_rate", "range_m", "x_m", "y_m", "z_m", "roll_deg", "pitch_deg", "yaw_deg"] {
+        if let Some(cpu) = get_attr(element, "cpu") {
+            params["cpu"] = json!(cpu);
+        }
+        for key in MID360_IMU_PROPERTIES {
+            if let Some(path) = get_attr(element, key) {
+                params[key] = json!(path);
+            }
+        }
+        for key in [
+            "point_rate", "range_m", "imu_rate_hz", "x_m", "y_m", "z_m", "roll_deg", "pitch_deg", "yaw_deg",
+        ] {
             if let Some(value) = get_attr(element, key) {
-                params[key] = value.parse::<f64>().map(|value| json!(value)).unwrap_or_else(|_| json!(value));
+                params[key] = match value.parse::<f64>() {
+                    Ok(parsed) if parsed.is_finite() => json!(parsed),
+                    _ => json!(value),
+                };
             }
         }
         if element.disabled { params["disabled"] = json!(true); }
@@ -2054,7 +2080,7 @@ pub fn parse_xml(xml: &str, file_map: &HashMap<String, String>) -> Result<Value,
             "ip": get_attr(element, "ip").unwrap_or("0.0.0.0"),
             "resolution": get_attr(element, "resolution").unwrap_or("160x120")
         });
-        for key in ["renderer", "dma"] {
+        for key in ["renderer", "dma", "cpu"] {
             if let Some(value) = get_attr(element, key) {
                 params[key] = json!(value);
             }
@@ -2160,8 +2186,8 @@ mod ownership_tests {
             let dma = if codec == "mjpeg" { "off" } else { "on" };
             let xml = format!(r#"<fdm_config name="Sensors" version="2.0">
           <network_camera version="1" codec="{codec}" port="8091" resolution="1920x1080"
-                          x_m="0.5" fps="12" pitch_deg="-25" renderer="raster" dma="{dma}" anisotropy="4" />
-          <mid360 version="1" ip="127.0.0.2" y_m="0.25" />
+                          x_m="0.5" fps="12" pitch_deg="-25" renderer="raster" dma="{dma}" anisotropy="4" cpu="0" />
+          <mid360 version="1" ip="127.0.0.2" y_m="0.25" cpu="6" />
         </fdm_config>"#);
             let graph = parse_xml(&xml, &HashMap::new()).unwrap();
             let saved = crate::xml_generator::generate_xml(&graph).unwrap();
@@ -2177,6 +2203,54 @@ mod ownership_tests {
             assert_eq!(camera["params"]["port"].as_f64(), Some(8091.));
             assert_eq!(camera["params"]["pitch_deg"].as_f64(), Some(-25.));
             assert_eq!(lidar["params"]["y_m"].as_f64(), Some(0.25));
+            assert_eq!(camera["params"]["cpu"], "0");
+            assert_eq!(lidar["params"]["cpu"], "6");
+        }
+    }
+
+    #[test]
+    fn mid360_imu_rate_and_properties_round_trip() {
+        let parse = |attrs: &str| {
+            parse_xml(&format!(r#"<fdm_config name="Sensors" version="2.0">
+              <mid360 version="1" ip="127.0.0.2" {attrs} />
+            </fdm_config>"#), &HashMap::new()).unwrap()
+        };
+        for (attrs, expected) in [("", 200.), (r#"imu_rate_hz="500" imu_gyro_bias_x="0.01"
+            imu_gyro_y_property=" /fixture/imu/gyro-y " imu_accel_x_property="fixture/imu/accel-x[2]"
+            imu_accel_z_property="  ""#, 500.)] {
+            let saved = crate::xml_generator::generate_xml(&parse(attrs)).unwrap();
+            assert!(!saved.contains("imu_gyro_bias_x"));
+            let graph = parse_xml(&saved, &HashMap::new()).unwrap();
+            let params = &node(&graph, "mid360")["data"]["params"];
+            assert_eq!(params["imu_rate_hz"].as_f64(), Some(expected));
+            assert!(params.get("imu_accel_z_property").is_none());
+            if expected == 500. {
+                assert_eq!(params["imu_gyro_y_property"], "/fixture/imu/gyro-y");
+                assert_eq!(params["imu_accel_x_property"], "fixture/imu/accel-x[2]");
+            }
+        }
+
+        for value in ["0", "201.5", "1001", "NaN"] {
+            let graph = parse(&format!(r#"imu_rate_hz="{value}""#));
+            let message = crate::xml_generator::generate_xml(&graph).unwrap_err();
+            assert!(message.contains("imu_rate_hz"), "{message}");
+        }
+    }
+
+    #[test]
+    fn sensor_cpu_is_optional_and_rejects_invalid_core_numbers() {
+        let xml = r#"<fdm_config name="Sensors" version="2.0">
+          <network_camera version="1" />
+          <mid360 version="1" ip="127.0.0.2" cpu="" />
+        </fdm_config>"#;
+        let graph = parse_xml(xml, &HashMap::new()).unwrap();
+        assert!(!crate::xml_generator::generate_xml(&graph).unwrap().contains("cpu="));
+
+        for invalid in ["-1", "1.5", "abc", "2147483648"] {
+            let xml = xml.replace("cpu=\"\"", &format!("cpu=\"{invalid}\""));
+            let graph = parse_xml(&xml, &HashMap::new()).unwrap();
+            let message = crate::xml_generator::generate_xml(&graph).unwrap_err();
+            assert!(message.contains("MID-360 CPU"), "{message}");
         }
     }
 

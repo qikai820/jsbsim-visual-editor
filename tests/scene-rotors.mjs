@@ -22,7 +22,7 @@ try {
   assert.ok(visible/40>.05 && visible/40<Math.PI/3);
   assert.ok(visibleRotorVelocity(-physical)<0);assert.equal(visibleRotorVelocity(0),0);
   assert.equal(visibleRotorVelocity(2),2,'low-speed rotation stays at actual speed');
-  assert.equal(rotorCount('voliro_t'),5);assert.equal(rotorCount('F450_PX4'),4);assert.equal(rotorCount('c172p'),1);
+  assert.equal(rotorCount('voliro_t'),5);assert.equal(rotorCount('F450_PX4'),4);assert.equal(rotorCount('F210'),4);assert.equal(rotorCount('c172p'),1);
   assert.equal(rotorLabel('voliro_t',0),'M1 · 右上');
   const packet=demoPackets(10)[0];
   // Current Voliro has ESC/thrust signals but no RPM state.
@@ -62,5 +62,11 @@ try {
   const quadPose=decodeScenePose(quad,2000);
   assert.equal(quadPose.rpm[0],3000);assert.equal(rotorReading(quadPose,0,2000).angularVelocity,-100*Math.PI);
   assert.equal(rotorReading(quadPose,1,2000).source,'none','other aircraft never use Voliro bench estimates');
+  const f210Properties = Object.fromEntries(Array.from({ length: 4 }, (_, i) =>
+    [`propulsion/engine[${i}]/propeller-rpm`, 3000 + 100 * i]));
+  const f210 = decodeScenePose({ ...quad, model: 'F210', properties: f210Properties,
+    scene_property_age_ms: Object.fromEntries(Object.keys(f210Properties).map(key => [key, 0])) }, 2000);
+  assert.deepEqual(f210.rpm, [3000, 3100, 3200, 3300]);
+  assert.deepEqual(f210.rpm.map((_, i) => Math.sign(rotorReading(f210, i, 2000).angularVelocity)), [1, 1, -1, -1]);
   console.log('Rotor RPM: bench interpolation, signed/model RPM, true zero, coaxial directions, tail indication, pause/expiry, instance isolation and reload passed.');
 } finally { await rm(directory,{recursive:true,force:true}); }

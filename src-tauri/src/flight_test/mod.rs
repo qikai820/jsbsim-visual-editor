@@ -716,10 +716,10 @@ fn validate_attitude_model(engine: &Engine, model: &str) -> Result<(), String> {
             return Err("Voliro-T 手动/定高姿态激励使用普通主杆输入".into());
         }
     } else if (engine.needs_attitude() || engine.needs_vector_rates())
-        && !model.eq_ignore_ascii_case("MorphQuad")
+        && !["MorphQuad", "MorphQuadFlex"].iter().any(|name| model.eq_ignore_ascii_case(name))
         && !(engine.needs_vector_rates() && model.eq_ignore_ascii_case("RadialVectorQuad"))
     {
-        return Err("姿态扫描支持 MorphQuad；RadialVectorQuad 使用矢量速率，Voliro-T 使用专用模板".into());
+        return Err("姿态扫描支持 MorphQuad 和 MorphQuadFlex；RadialVectorQuad 使用矢量速率，Voliro-T 使用专用模板".into());
     }
     Ok(())
 }
@@ -2196,6 +2196,17 @@ mod four_mode_parameter_tests {
         assert!(validate_script_parameters(&e,&t).unwrap_err().contains("COM_RC_IN_MODE"));
         t.params.get_mut("COM_RC_IN_MODE").unwrap().0=0.;t.params.get_mut("MAN_DEADZONE").unwrap().2=now-Duration::from_secs(6);assert!(validate_script_parameters(&e,&t).unwrap_err().contains("MAN_DEADZONE"));
         t.params.get_mut("MAN_DEADZONE").unwrap().2=now;t.params.get_mut("MPC_MAN_Y_MAX").unwrap().0=0.;assert!(validate_script_parameters(&e,&t).unwrap_err().contains("MPC_MAN_Y_MAX"));
+    }
+
+    #[test]
+    fn morphquad_flex_uses_the_morphquad_vector_rate_template() {
+        let engine = Engine::new(xml::parse(include_str!(
+            "../../../examples/flight-tests/morphquad-attitude/15_roll_level_90.xml"
+        )).unwrap());
+        assert!(engine.needs_vector_rates());
+        validate_attitude_model(&engine, "MorphQuad").unwrap();
+        validate_attitude_model(&engine, "MorphQuadFlex").unwrap();
+        assert!(validate_attitude_model(&engine, "UnknownFlex").is_err());
     }
 
     #[test]

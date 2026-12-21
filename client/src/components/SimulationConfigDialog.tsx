@@ -1,3 +1,4 @@
+import { readRemoteBaseline } from '../utils/modelChanges';
 import { useFlowStore } from '../store/flowStore';
 import FloatInput from './FloatInput';
 import WindProfileEditor from './WindProfileEditor';
@@ -6,18 +7,19 @@ import { withoutAutomaticRuntimeTuning } from '../sim/runtimeTuningOrigin';
 import { environmentEdits, environmentFields, projectModelNames } from '../sim/runtimeParameters';
 import { submitRuntimeEdits, useRuntimeTuningStore, refreshRuntimeSnapshot, runtimeTuningNotice } from '../store/runtimeTuningStore';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { firmwareRollback, firmwareInfo, type FirmwareInfo, firmwareApply, firmwareReboot, firmwareStage, firmwareStageFile, selectFirmwareFile, isTauri, ftpDownloadSimConfig, ftpUploadSimConfig, MODEL_COMMIT_NOTE_LIMIT, simInstanceSnapshot, ftpGetSimulatorVersion, listenFirmwareProgress, getPlotJugglerRate, setPlotJugglerRate, readSimulatorNetwork, setSimulatorNetwork, SimulatorVersion, type FirmwareSelection, type SimulatorNetworkInterface } from '../utils/tauriApi';
+import { firmwareRollback, firmwareInfo, type FirmwareInfo, firmwareApply, firmwareReboot, firmwareStage, firmwareStageFile, selectFirmwareFile, isTauri, saveUserModelFiles, ftpDownloadSimConfig, ftpUploadSimConfig, MODEL_COMMIT_NOTE_LIMIT, simInstanceSnapshot, ftpGetSimulatorVersion, listenFirmwareProgress, getPlotJugglerRate, setPlotJugglerRate, readSimulatorNetwork, setSimulatorNetwork, SimulatorVersion, type FirmwareSelection, type SimulatorNetworkInterface } from '../utils/tauriApi';
 import { useLanguage } from '../i18n';
 import { useSimSocket } from '../sim/useSimSocket';
 import { fleetSlotIds, modelGeocentricToGpsLatitude } from '../utils/fleetModelGroups';
 import { cacheLocalText, tryStoreLocalText } from '../utils/browserCache';
 import { FleetHilOverrideFields, FleetInitialOverrideFields, useFleetInstanceOverrides, type FleetOverrideProps } from './FleetInstanceOverrides';
+import { FleetInstancePowerFields, useFleetInstancePower } from './FleetInstancePower';
 import './MultiSimPanel.css';
 
 const systemPages = { 系统设置: ['仿真机网口', 'Simulator Ethernet'], 全局默认: ['全局默认', 'Global Defaults'],
   固件升级: ['固件与版本', 'Firmware & Versions'], 本机转发: ['PlotJuggler 转发', 'PlotJuggler Forwarding'] } as const;
 const overridePages = { 初始覆盖: ['初始位置与姿态', 'Initial Position & Attitude'],
-  HIL覆盖: ['HIL 输入与输出', 'HIL Input & Output'] } as const;
+  HIL覆盖: ['HIL 输入与输出', 'HIL Input & Output'], 供电: ['供电', 'Power Supply'] } as const;
 const modelPages = { 初始状态: ['模型初始状态', 'Model Initial State'], 运行与时间: ['运行与时间', 'Runtime & Time'],
   数值积分: ['数值积分', 'Integration'], 环境模型: ['环境模型', 'Environment'],
   MCAP日志: ['MCAP 日志', 'MCAP Logging'], 性能与安全: ['性能与安全', 'Performance & Safety'] } as const;
@@ -125,7 +127,7 @@ const formatBuildTime = (value: string | undefined, isZh: boolean) => {
 
 export default function SimulationConfigDialog({ model, instanceId, slots, initialInstancePage, onSelectInstance, onClose, ...fleet }: FleetOverrideProps & {
   model: string; instanceId: string; slots: Record<string, string>;
-  initialInstancePage?: InstancePage;
+  initialInstancePage?: InstancePage; allowUsb?: boolean;
   onSelectInstance: (id: string) => void | Promise<void>; onClose: () => void;
 }) {
   const { isZh } = useLanguage();
@@ -135,17 +137,22 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
   const safeModel = (model || 'default').replace(/[^a-zA-Z0-9_.-]/g, '_');
   const variableCacheKey = `jsbsim-mcap-variables:${safeModel}`;
   const path = `config/models/${safeModel}.json`;
+  const copy = useFlowStore(state => state.xmlFiles.find(file =>
+    file.category === 'main' && file.path === `aircraft/${safeModel}/${safeModel}.xml`)?.userModel);
+  const localOnly = !!copy && !readRemoteBaseline(safeModel);
   const [scope, setScope] = useState<'system' | 'instance'>(model ? 'instance' : 'system');
   const [systemPage, setSystemPage] = useState<SystemPage>('系统设置');
   const [instancePage, setInstancePage] = useState<InstancePage>(initialInstancePage ?? '初始覆盖');
   const tab = scope === 'system' ? systemPage : instancePage;
   const initialPage = tab === '初始覆盖';
   const hilPage = tab === 'HIL覆盖';
-  const overridePage = initialPage || hilPage;
+  const powerPage = tab === '供电';
+  const overridePage = initialPage || hilPage || powerPage;
   const modelPage = scope === 'instance' && !overridePage;
   const scopeId = useId();
   const overrides = useFleetInstanceOverrides({ ...fleet, model, instanceId,
     loadInitial: initialPage, loadHil: hilPage });
+  const power = useFleetInstancePower(instanceId, connected && !!model);
   const [networkInterfaces, setNetworkInterfaces] = useState<SimulatorNetworkInterface[]>([]);
   const [networkEdits, setNetworkEdits] = useState<Record<string, NetworkEdits>>({});
   const [networkOperation, setNetworkOperation] = useState<'reading' | 'saving' | null>('reading');
@@ -206,9 +213,9 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
   const serialized = useMemo(() => JSON.stringify(config, null, 2), [config]);
   const modelReady = !!model && loadedModelPath === path && !switchingInstance;
   const modelEdited = modelReady && serialized !== (baseline || JSON.stringify(defaults, null, 2));
-  const overrideEdited = initialPage ? overrides.initialEdited : overrides.hilEdited;
+  const overrideEdited = initialPage ? overrides.initialEdited : hilPage ? overrides.hilEdited : power.edited;
   const operationInProgress = saving || firmwareUpdating || globalDefaultsSaving || plotRateSaving ||
-    networkOperation === 'saving' || switchingInstance;
+    networkOperation === 'saving' || switchingInstance || power.saving;
   const set = (group: string, key: string, value: any) => {
     const fixed = group === 'environment' && ['windNorthFps', 'windEastFps', 'windDownFps'].includes(key) && config.environment.windProfile
       ? { ...config.environment.windProfile, active: 0 as const } : null;
@@ -343,14 +350,15 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
     setVariableFilter('');
     setStatus(tr('正在读取仿真机配置…', 'Reading simulator configuration…'));
     if (!model) return;
-    ftpDownloadSimConfig(path).then(result => {
+    const request = localOnly ? Promise.resolve({ content: copy.config || '{}' }) : ftpDownloadSimConfig(path);
+    request.then(result => {
       if (!active) return;
       const loaded = merge(JSON.parse(result.content));
       setBaseline(JSON.stringify(loaded, null, 2));
       const profile = draft();
       setConfig(profile ? { ...loaded, environment: { ...loaded.environment, windProfile: profile } } : loaded);
       setLoadedModelPath(path);
-      setStatus(tr('已从仿真机读取', 'Loaded from simulator'));
+      setStatus(localOnly ? tr('已读取本机用户模型配置', 'Loaded local user model settings') : tr('已从仿真机读取', 'Loaded from simulator'));
     }).catch(() => {
       if (!active) return;
       const profile = draft();
@@ -359,7 +367,7 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
       setStatus(tr('未找到模型配置，当前使用默认值', 'No model configuration found; using defaults'));
     });
     return () => { active = false; };
-  }, [path, model]);
+  }, [path, model, localOnly, copy?.key]);
 
   useEffect(() => {
     let active = true;
@@ -644,14 +652,27 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
       return;
     }
     const changedGroups = Object.keys(defaults).filter(key => key !== 'version' && JSON.stringify((config as any)[key]) !== JSON.stringify((baseline ? JSON.parse(baseline) : defaults as any)[key]));
-    if (!window.confirm(isZh
+    if (localOnly) {
+      if (!window.confirm(tr('保存到本机用户模型？配置将在模型同步时一并写入仿真机。', 'Save locally and include these settings in the next model sync?'))) return;
+    } else if (!window.confirm(isZh
       ? `保存 ${safeModel} 的共享模型配置？\n/mnt/sdcard/jsbsim/${path}\n\n变更分组：${changedGroups.join('、') || '无'}\n同模型实例下次加载时使用这份配置。环境参数也可实时应用。`
       : `Save the shared configuration for ${safeModel}?\n/mnt/sdcard/jsbsim/${path}\n\nChanged groups: ${changedGroups.join(', ') || 'None'}\nInstances of this model use these settings on the next load. Environment settings also support live updates.`)) return;
     setSaving(true);
     setStatus(tr('正在写入仿真机SD卡并回读校验…', 'Writing to simulator SD card and verifying…'));
     try {
-      const { revision } = await ftpUploadSimConfig(path, serialized, false, commitNote.trim());
+      const revision = localOnly ? null : (await ftpUploadSimConfig(path, serialized, false, commitNote.trim())).revision;
+      if (copy) {
+        const state = useFlowStore.getState();
+        const name = state.aircraft.name;
+        await saveUserModelFiles(copy.key, safeModel, name, { [path]: serialized });
+        useFlowStore.setState(current => ({ xmlFiles: current.xmlFiles.map(file =>
+          file.userModel?.key === copy.key ? { ...file, userModel: { ...file.userModel, config: serialized } } : file) }));
+      }
       setBaseline(serialized);
+      if (localOnly) {
+        setStatus(tr('已保存到本机用户模型，等待同步到仿真机', 'Saved locally, pending simulator sync'));
+        return;
+      }
       setCommitNote('');
       const saved = tr('已保存并回读校验', 'Saved and verified');
       const version = revision?.number ? ` · ${tr('已提交', 'Committed')} v${revision.number}` : '';
@@ -686,14 +707,14 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
 
   const closeConfig = () => {
     if (operationInProgress) return;
-    const dirty = modelEdited || overrides.initialEdited || overrides.hilEdited || globalEdited ||
+    const dirty = modelEdited || overrides.initialEdited || overrides.hilEdited || power.edited || globalEdited ||
       networkChanges.length > 0 || plotRateInput !== String(plotRateApplied);
     if (!dirty || window.confirm(tr('仿真配置有未保存的修改。放弃修改并关闭？', 'Discard unsaved simulation settings and close?'))) onClose();
   };
 
   const switchInstance = async (id: string) => {
     if (id === instanceId || !slots[id] || operationInProgress) return;
-    const dirty = overrides.initialEdited || overrides.hilEdited || modelEdited && slots[id] !== model;
+    const dirty = overrides.initialEdited || overrides.hilEdited || power.edited || modelEdited && slots[id] !== model;
     if (dirty && !window.confirm(tr('切换实例会放弃当前未保存的修改。继续吗？', 'Switch instances and discard unsaved changes for the current selection?'))) return;
     setSwitchingInstance(true);
     try { await onSelectInstance(id); }
@@ -711,7 +732,7 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
     modelPage ? tr(`同模型共享 · ${safeModel}`, `Shared by model · ${safeModel}`) :
     tab === '本机转发' ? tr('上位机本机', 'This computer') : tr('仿真机级', 'Simulator-wide');
   const tabStatus = scope === 'instance' ? !model ? tr('请先选择已绑定模型的实例。', 'Select an instance with an assigned model.') :
-    overridePage ? (initialPage ? overrides.initialStatus : overrides.hilStatus) + ' · ' +
+    overridePage ? (initialPage ? overrides.initialStatus : hilPage ? overrides.hilStatus : power.summary) + ' · ' +
       tr(`随实例 ${instanceId} 下次启动应用`, `Applies on next start of instance ${instanceId}`) : status :
     tab === '系统设置' ? networkStatus : tab === '全局默认' ? globalDefaultsMessage || tr('模型下次加载时读取全局默认。', 'Global defaults apply on the next model load.') :
     tab === '本机转发' ? plotRateStatus || tr('应用后在上位机立即生效。', 'Applies immediately on this computer.') : firmwareStatus;
@@ -758,10 +779,11 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
             {(scope === 'system' || model) && <span className={modelPage ? 'sim-config-scope-label shared' : 'sim-config-scope-label'}>{scopeLabel}</span>}
           </div>
           {overridePage && model && <section className="sim-config-override">
-            <h3>{initialPage ? tr(...overridePages.初始覆盖) : tr(...overridePages.HIL覆盖)}</h3>
-            {initialPage ? <FleetInitialOverrideFields editor={overrides} /> : <FleetHilOverrideFields editor={overrides} />}
+            <h3>{initialPage ? tr(...overridePages.初始覆盖) : hilPage ? tr(...overridePages.HIL覆盖) : tr(...overridePages.供电)}</h3>
+            {initialPage ? <FleetInitialOverrideFields editor={overrides} /> : hilPage ? <FleetHilOverrideFields editor={overrides} />
+              : <FleetInstancePowerFields power={power} />}
           </section>}
-          {modelPage && model && <div className="sim-config-path">{tr('SD 卡路径', 'SD card path')} · /mnt/sdcard/jsbsim/{path}</div>}
+          {modelPage && model && <div className="sim-config-path">{localOnly ? tr('本机用户模型', 'Local user model') : tr('SD 卡路径', 'SD card path') + ' · /mnt/sdcard/jsbsim/'}{localOnly ? ' · ' : ''}{path}</div>}
           {modelPage && model && !modelReady && <p>{tr('正在读取模型配置…', 'Reading model configuration…')}</p>}
           {tab === '系统设置' && <section className="sim-config-network">
             <div className="sim-config-network-head">
@@ -972,13 +994,13 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
         </div>}
         {overridePage && model && <div>
           <button type="button" className="primary" disabled={!overrideEdited || switchingInstance ||
-            (initialPage ? overrides.initialLoading : overrides.hilLoading)}
-            onClick={initialPage ? overrides.saveInitial : overrides.saveHil}>
+            (initialPage ? overrides.initialLoading : hilPage ? overrides.hilLoading : !power.ready || !power.valid)}
+            onClick={initialPage ? overrides.saveInitial : hilPage ? overrides.saveHil : () => void power.save()}>
             {tr(`保存实例 ${instanceId} 覆盖`, `Save Instance ${instanceId} Override`)}
           </button>
         </div>}
         {modelPage && model && <>
-          {modelEdited && <label className="model-commit-note">
+          {modelEdited && !localOnly && <label className="model-commit-note">
             <span>{tr('提交说明（选填）', 'Commit message (optional)')}</span>
             <input value={commitNote} disabled={saving} maxLength={MODEL_COMMIT_NOTE_LIMIT}
               placeholder={tr('例如调整仿真步长', 'For example, adjust the time step')}

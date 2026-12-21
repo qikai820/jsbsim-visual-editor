@@ -225,7 +225,7 @@ try {
   await evaluate(`document.querySelector('.property-panel .signal-path-trigger').click()`);
   await until(`!document.querySelector('.signal-path-menu')`);
   const dockLayout = () => evaluate(`Object.fromEntries(
-    Object.entries({ content: '.main-content', sidebar: '.right-sidebar', hud: '.jsbsim-hud-window', log: '.jsbsim-log-detached' })
+    Object.entries({ content: '.main-content', sidebar: '.right-sidebar', hud: '.jsbsim-hud-window' })
       .map(([name, selector]) => [name, document.querySelector(selector)?.getBoundingClientRect().toJSON() ?? null])
   )`);
   const atWorkspaceTop = (panel, layout) => {
@@ -242,26 +242,12 @@ try {
   atWorkspaceTop('hud', layout);
   assert.ok(layout.sidebar.top >= layout.hud.bottom);
   await toggleDisplay('JSBSim 信息');
-  await until(`document.querySelector('.jsbsim-log-detached')`);
-  layout = await dockLayout();
-  assert.ok(layout.log.top >= layout.hud.bottom && layout.sidebar.top >= layout.log.bottom);
+  await until(`document.querySelector('#jsbsim-console-popover')`);
+  assert.equal((await dockLayout()).sidebar.top, layout.sidebar.top, 'The console popover does not move the property sidebar');
+  await evaluate(`document.querySelector('[aria-label="关闭 JSBSim 信息"]').click()`);
+  await until(`!document.querySelector('#jsbsim-console-popover')`);
   await evaluate(`document.querySelector('[aria-label="隐藏 HUD"]').click()`);
   await until(`!document.querySelector('.jsbsim-hud-window')`);
-  atWorkspaceTop('log', await dockLayout());
-  const dragLog = async delta => {
-    const { log } = await dockLayout();
-    const x = log.left + 45, y = log.top + 12;
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + delta, y, buttons: 1 });
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + delta, y, button: 'left', buttons: 0, clickCount: 1 });
-  };
-  await dragLog(-340);
-  await until(`document.querySelector('.jsbsim-log-detached').style.position === 'absolute'`);
-  atWorkspaceTop('sidebar', await dockLayout());
-  await dragLog(340);
-  await until(`!document.querySelector('.jsbsim-log-detached').style.position`);
-  await evaluate(`document.querySelector('[aria-label="关闭 JSBSim 信息"]').click()`);
-  await until(`!document.querySelector('.jsbsim-log-detached')`);
   atWorkspaceTop('sidebar', await dockLayout());
   await send('Emulation.setDeviceMetricsOverride', { width: 600, height: 720, deviceScaleFactor: 1, mobile: false });
   await until(`innerWidth === 600`);

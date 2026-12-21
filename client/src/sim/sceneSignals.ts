@@ -7,6 +7,7 @@ import { isXcd20 } from './sceneXcd20';
 import { PLATFORM_SIGNAL_KEYS } from './sceneMovingPlatform';
 
 const COLLISION_KEYS = ['scene/loaded', 'scene/revision', 'scene/contact-count'];
+export const GROUND_FORCE_KEY = 'forces/fbz-gear-lbs';
 const GROUND_HEIGHT_KEYS = ['position/h-agl-ft', 'position/terrain-elevation-asl-ft'];
 const RADIAL_VECTOR_GIMBALS = RADIAL_VECTOR_ARMS.flatMap((_, i) => [gimbalKey(i, 'outer'), gimbalKey(i, 'inner')]);
 
@@ -36,8 +37,14 @@ export function sceneSignalKeys(model: string): string[] {
 
 /** Keep pose/ground intact, then reserve room for explicitly configured values. */
 export function sceneMonitorKeys(model: string, extraKeys: string[] = []): string[] {
-  if (!extraKeys.length) return sceneSignalKeys(model);
-  const keys = [...SCENE_POSE_KEYS, ...GROUND_HEIGHT_KEYS, ...extraKeys, ...sceneSignalKeys(model)];
+  const base = sceneSignalKeys(model);
+  // Reserve the extra slot ahead of static metadata, not a live thrust or RPM channel.
+  const metadata = base.filter(key => key.includes('/rpm-model/') || key.endsWith('/propeller-sense'));
+  const signals = base.filter(key => !metadata.includes(key));
+  signals.splice(signals.indexOf(GROUND_HEIGHT_KEYS[1]) + 1, 0, GROUND_FORCE_KEY);
+  const keys = extraKeys.length
+    ? [...SCENE_POSE_KEYS, ...GROUND_HEIGHT_KEYS, ...extraKeys, GROUND_FORCE_KEY, ...signals, ...metadata]
+    : [...signals, ...metadata];
   const seen = new Set<string>();
   return keys.filter(key => { const canonical = canonicalMonitorProperty(key); if (seen.has(canonical)) return false; seen.add(canonical); return true; });
 }

@@ -138,8 +138,8 @@ export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, scen
         <p className="scene-muted">{platformEnabled
           ? uiText("所选模型使用移动平台，机体与甲板的相对高度来自遥测。", "Telemetry sets the height of the selected aircraft relative to the deck.")
           : airframeGroundCorrection != null
-            ? uiText("所选机体的自动贴地修正 {0} m", "Automatic visual ground correction for the selected aircraft: {0} m", airframeGroundCorrection.toFixed(3))
-            : uiText("每架飞机在地面启动并稳定后，自动校正一次机体外形高度。", "Each aircraft adjusts its visual height once it settles after a ground start.")}</p>
+            ? uiText("所选机体的自动贴地修正 {0} m（停稳时）", "Automatic visual ground correction when parked, {0} m", airframeGroundCorrection.toFixed(3))
+            : uiText("自动贴地已开启，等待机体在地面停稳。", "Automatic ground alignment is on. Waiting for the aircraft to settle on the ground.")}</p>
         <button className="scene-action" onClick={editor.exportCollision}>{uiText("导出仿真碰撞地图", "Export Simulation Collision Map")}</button>
         <p className="scene-muted">{uiText("CG 球形包络，起落架保留原接地点；不是精确机体或损伤模型。导出不代表已加载。物体编辑后必须重新导出并加载。远景背景、阴影与网格辅助线不参与碰撞。", "CG Sphere Convey, with the landing gear remaining in place; it is not a precise body or damage model. Export does not mean that it has been loaded. The object must be edited and re-exported and loaded. Vision background, shadows and grid guides do not collide.")}</p>
       </details>

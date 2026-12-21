@@ -97,6 +97,18 @@ try {
   const historyTicks = () => evaluate(`Array.from(document.querySelectorAll('.history-plot > g > text:first-of-type'), node => Number(node.textContent))`);
   const initialTicks = await historyTicks();
   assert.ok(initialTicks[0] > 0 && initialTicks[0] < 800 && initialTicks.at(-1) > 6500, 'the detail range fits both FDM traces in microseconds');
+  async function assertTimeoutLine(chart, ticks, bottom, height, thresholdUs) {
+    const line = await evaluate(`(() => {
+      const line = document.querySelector('${chart} .fdm-timeout-line');
+      return { y1: Number(line.getAttribute('y1')), y2: Number(line.getAttribute('y2')),
+        label: document.querySelector('${chart} .fdm-timeout-label').textContent.trim() };
+    })()`);
+    assert.equal(line.label, `超时阈值 ${thresholdUs} µs`);
+    assert.equal(line.y1, line.y2, 'the timeout line is horizontal');
+    const expectedY = bottom - (thresholdUs - ticks[0]) * height / (ticks.at(-1) - ticks[0]);
+    assert.ok(Math.abs(line.y1 - expectedY) < .2, 'the red line is positioned on the FDM axis at the reported period');
+  }
+  await assertTimeoutLine('.history-plot', initialTicks, 128, 103, 2000);
   await send('Emulation.setDeviceMetricsOverride',{width:1400,height:900,deviceScaleFactor:1,mobile:false});
   const screenshot = await send('Page.captureScreenshot',{format:'png'});
   await writeFile('/tmp/jsbsim-fdm-window.png',Buffer.from(screenshot.data,'base64'));
@@ -112,8 +124,12 @@ try {
   assert.ok(cpuMin > 0 && cpuMin < 12 && fdmMin > 0 && fdmMin < 800, 'CPU and FDM fit independently in the overview');
   await evaluate('document.querySelector("button.fdm-peak").click()');
   const meanTicks = await overviewTicks(2);
-  assert.ok(meanTicks[0] > 790 && meanTicks.at(-1) < 810, 'hiding the peak fits the axis around the remaining mean');
-  assert.equal(new Set(meanTicks).size, meanTicks.length, 'labels distinguish ticks in a narrow FDM range');
+  assert.ok(meanTicks[0] > 0 && meanTicks[0] < 800 && meanTicks.at(-1) > 2000 && meanTicks.at(-1) < 6500,
+    'hiding the peak fits the FDM axis around the mean and timeout threshold');
+  await assertTimeoutLine('.sim-performance-chart', meanTicks, 122, 96, 2000);
+  await evaluate('window.__status.fdmWindow.periodMs=4');
+  await until('document.querySelector(".sim-performance-chart .fdm-timeout-label")?.textContent.includes("4000 µs")');
+  await assertTimeoutLine('.sim-performance-chart', await overviewTicks(2), 122, 96, 4000);
   await until('document.querySelector(".sim-network-line.network-eth0-tx")?.getAttribute("d")');
   const networkTicks = () => evaluate(`Array.from(document.querySelectorAll('.sim-network-chart > g > text'), node => Number(node.textContent))`);
   const bothRates = await networkTicks();
@@ -129,6 +145,7 @@ try {
   assert.equal(await sweep(), .5, 'older reports use the simulation step in seconds');
   await until('document.querySelector(".history-readings")?.textContent.includes("周期采样")');
   assert.equal(await evaluate('document.querySelectorAll(".history-line").length'),1);
+  assert.equal(await evaluate('document.querySelectorAll(".fdm-timeout-line").length'), 0, 'the integration step does not substitute for an unreported timeout');
   await evaluate('window.__status.fdmRunMs=3.5');
   await until('document.querySelector(".sim-metric-fdm b")?.textContent === "3500 µs"');
   assert.equal(await sweep(), 1, 'only the icon saturates when the period is exceeded');

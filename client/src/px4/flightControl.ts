@@ -1,16 +1,19 @@
 import { validateNshRequest } from '../flight-test/mcpNsh';
 import { uiText } from '../i18n';
 import { delay } from './connection';
+import { flightControllerIpPlan, validUnicastIp } from './flightControllerIp';
 import type { Px4Shell } from './shell';
 
 export type FlightControlAction =
   | { kind: 'mavlink'; listen: number; host: string; peer: number }
   | { kind: 'ekf2' }
+  | { kind: 'ipv4'; address: string; stagingId: string }
   | { kind: 'custom'; commands: string[] };
 
 export type ControlReply = Awaited<ReturnType<Px4Shell['runCommand']>>;
 export type ControlProgress = (command: string, reply?: ControlReply) => void;
 export type ControlOutcome = { state: 'done' | 'failed' | 'unconfirmed'; message: string };
+type NshFlightControlAction = Exclude<FlightControlAction, { kind: 'ipv4' }>;
 
 const MAVLINK_STATUS = 'mavlink status';
 const EKF2_STATUS = 'ekf2 status';
@@ -22,9 +25,7 @@ export function validControlPort(value: string) {
 }
 
 export function validControlHost(value: string) {
-  const octets = value.split('.');
-  return octets.length === 4 && octets.every(octet => /^(0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255)
-    && Number(octets[0]) > 0 && Number(octets[0]) < 224;
+  return validUnicastIp(value, true);
 }
 
 export function controlCommands(action: FlightControlAction): string[] {
@@ -36,6 +37,8 @@ export function controlCommands(action: FlightControlAction): string[] {
       return [MAVLINK_STATUS, `mavlink start -u ${action.listen} -t ${action.host} -o ${action.peer} -r 100000`, MAVLINK_STATUS];
     case 'ekf2':
       return [EKF2_STATUS, EKF2_STOP, EKF2_STATUS, EKF2_START, EKF2_STATUS];
+    case 'ipv4':
+      return Object.values(flightControllerIpPlan(action.address, action.stagingId).commands);
     case 'custom':
       if (!action.commands.length) throw Error(uiText('至少添加一条 NSH 命令。', 'Add at least one NSH command.'));
       return action.commands.map(command => validateNshRequest({ command }).command);
@@ -54,7 +57,7 @@ function ekf2Instances(output: string) {
 }
 
 export async function executeFlightControl(
-  action: FlightControlAction,
+  action: NshFlightControlAction,
   execute: (command: string) => Promise<ControlReply>,
   progress: ControlProgress,
   signal: AbortSignal,

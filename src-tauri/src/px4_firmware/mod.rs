@@ -383,12 +383,12 @@ pub async fn px4_firmware_pick(window: tauri::WebviewWindow, language: Option<Di
         let language = language.unwrap_or_default();
         let (sender, receiver) =
             tokio::sync::oneshot::channel::<Result<Option<std::path::PathBuf>, String>>();
-        let parent = window.clone();
+        let dialog_window = window.clone();
         window
             .run_on_main_thread(move || {
                 gtk::glib::MainContext::default().spawn_local(async move {
                     let result = async {
-                        let parent = parent.gtk_window().map_err(|e| e.to_string())?;
+                        let parent = dialog_window.gtk_window().map_err(|e| e.to_string())?;
                         let dialog = gtk::FileChooserNative::new(
                             Some(language.text("选择 PX4 固件", "Select PX4 firmware")),
                             Some(&parent),
@@ -403,13 +403,7 @@ pub async fn px4_firmware_pick(window: tauri::WebviewWindow, language: Option<Di
                             filter.add_pattern(pattern);
                         }
                         dialog.add_filter(filter);
-                        let response = dialog.run_future().await;
-                        let path = if response == gtk::ResponseType::Accept {
-                            dialog.filename()
-                        } else {
-                            None
-                        };
-                        dialog.destroy();
+                        let path = crate::file_dialog::choose_path(&dialog_window, dialog).await;
                         Ok(path)
                     }
                     .await;

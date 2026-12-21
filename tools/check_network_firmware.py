@@ -8,7 +8,8 @@ from pathlib import Path
 import subprocess,tempfile,sys,os
 root=Path(__file__).resolve().parents[1];src=root/'src-tauri/src';deps=root/'src-tauri/target/debug/deps'
 ftp=(src/'ftp_sync.rs').read_text()
-upload=ftp[ftp.index('pub(crate) fn upload_firmware('):]
+upload_start=ftp.index('pub(crate) fn upload_firmware(')
+upload=ftp[upload_start:ftp.index('#[cfg(test)]', upload_start)]
 auth=ftp[ftp.index('fn credentials()'):ftp.index('fn safe_component(')]
 # These stubs can never write a USB device; the production network branch is
 # selected explicitly and the entire actual firmware_update module is included.
@@ -21,12 +22,15 @@ mod transport {
 mod usb_file {
  pub fn crc32(b:&[u8])->u32{let mut c=u32::MAX;for x in b{c^=*x as u32;for _ in 0..8{c=(c>>1)^(0xedb88320u32 & 0u32.wrapping_sub(c&1));}}!c}
  pub struct Entry{pub directory:bool,pub size:u64}
+ #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+ pub struct UsbDeviceAddress;
  pub enum FirmwareUpdatePhase{Write,Verify}
  pub struct Progress{pub phase:FirmwareUpdatePhase,pub completed:u64,pub total:u64}
- pub fn ping()->Result<String,String>{Err("USB disabled".into())}
+ pub fn ping_device()->Result<(UsbDeviceAddress,String),String>{Err("USB disabled".into())}
+ pub fn reboot(_device:UsbDeviceAddress)->Result<(),String>{Err("USB disabled".into())}
  pub fn stat(_p:&str)->Result<Entry,String>{Err("USB disabled".into())}
  pub fn write_all_with_progress(_p:&str,_b:&[u8],_f:impl FnMut(u64,u64))->Result<(),String>{Err("USB disabled".into())}
- pub fn apply_firmware_with_progress(_p:&str,_f:impl FnMut(Progress))->Result<String,String>{Err("USB disabled".into())}
+ pub fn apply_firmware_with_progress(_device:UsbDeviceAddress,_p:&str,_f:impl FnMut(Progress))->Result<String,String>{Err("USB disabled".into())}
 }
 mod ftp_sync {
  use std::io::Write;use std::sync::Mutex;use std::time::Duration;

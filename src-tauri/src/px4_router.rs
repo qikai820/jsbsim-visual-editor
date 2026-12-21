@@ -24,6 +24,7 @@ pub struct Snapshot {
     pub source: Option<String>,
     pub log_cache: bool,
     pub log_usb: bool,
+    pub fleet_ports: bool,
     pub config: Config,
     pub active_config: Config,
     pub routes: Vec<Route>,
@@ -96,7 +97,8 @@ fn parse_status(host: Ipv4Addr, status: &str, original: String) -> Result<Snapsh
     let config=parse_config(&original)?;
     let log_cache=fields.get("log_cache")==Some(&"1");
     let log_usb=fields.get("log_usb")==Some(&"1");
-    Ok(Snapshot{simulator:host.to_string(),state:state.into(),source,log_cache,log_usb,config,active_config,routes,original})
+    let fleet_ports=fields.get("fleet_ports")==Some(&"1");
+    Ok(Snapshot{simulator:host.to_string(),state:state.into(),source,log_cache,log_usb,fleet_ports,config,active_config,routes,original})
 }
 trait Board {
     fn snapshot(&mut self) -> Result<Snapshot,String>;
@@ -132,6 +134,43 @@ fn runtime_at(simulator:&str)->Result<Runtime,String> {
 }
 pub fn read()->Result<Snapshot,String> {
     let _guard=OPERATIONS.lock().map_err(|_|"转发设置锁异常")?;runtime()?.snapshot()
+}
+
+fn idle_usb_map(ports: &[u8]) -> Result<String, String> {
+    let mut used = [false; 32];
+    if ports.len() != used.len() { return Err("多机 USB 配置须包含 32 个槽位".into()); }
+    let mut encoded = String::with_capacity(ports.len());
+    for &port in ports {
+        if port != 0 {
+            let Some(assigned) = used.get_mut(usize::from(port - 1)) else {
+                return Err("多机 USB 端口超出范围".into());
+            };
+            if *assigned { return Err("多机 USB 端口重复".into()); }
+            *assigned = true;
+        }
+        encoded.push(char::from_digit(u32::from(port), 36).unwrap());
+    }
+    Ok(encoded)
+}
+
+pub fn sync_idle_usb(ports: Vec<u8>) -> Result<(), String> {
+    let encoded = idle_usb_map(&ports)?;
+    let _guard = OPERATIONS.lock().map_err(|_| "转发设置锁异常")?;
+    let board = runtime()?;
+    crate::romfs_network::with_host_session(board.host, |session| {
+        let status = terminal(&session.command("jsbsim router status")?);
+        let Some(line) = status.lines().find_map(|line| line.strip_prefix("MAVLINK_ROUTER ")) else {
+            return Ok(());
+        };
+        let fields: std::collections::HashMap<_, _> = line.split_whitespace()
+            .filter_map(|field| field.split_once('=')).collect();
+        let Some(current) = fields.get("fleet_usb_idle") else { return Ok(()); };
+        if fields.get("state") != Some(&"running") || *current == encoded.as_str() { return Ok(()); }
+        let response = terminal(&session.command(&format!("jsbsim router fleetusb {encoded}"))?);
+        let acknowledged = format!("MAVLINK_FLEET_USB accepted={encoded}");
+        if response.lines().any(|line| line.trim() == acknowledged) { Ok(()) }
+        else { Err("仿真机未确认空闲飞控端口绑定".into()) }
+    })
 }
 fn apply_on(board:&mut impl Board,config:Config,expected:Config)->Result<Snapshot,String> {
     validate(&config)?;
@@ -178,7 +217,7 @@ mod tests {
     use super::*;
     fn config()->Config {Config{device:"/dev/ttyACM0".into(),baud:921600,host:"192.168.3.109".into(),qgc_port:14550,toolbox_port:14553}}
     fn snapshot(state:&str)->Snapshot {
-        let c=config();Snapshot{simulator:"192.168.3.82".into(),state:state.into(),source:None,log_cache:false,log_usb:false,config:c.clone(),active_config:c.clone(),routes:vec![],original:serialize(&c)}
+        let c=config();Snapshot{simulator:"192.168.3.82".into(),state:state.into(),source:None,log_cache:false,log_usb:false,fleet_ports:false,config:c.clone(),active_config:c.clone(),routes:vec![],original:serialize(&c)}
     }
     struct Mock { value:Snapshot, calls:Vec<String>, fail_start:bool, fail_after_start:bool }
     impl Board for Mock {
@@ -187,17 +226,34 @@ mod tests {
         fn command(&mut self,action:&str)->Result<(),String>{self.calls.push(action.into());if action=="start"&&self.fail_start {self.fail_start=false;return Err("start failed".into());}self.value.state=if action=="start"{"running"}else{"stopped"}.into();if action=="start"{self.value.active_config=self.value.config.clone();if self.fail_after_start{self.fail_after_start=false;return Err("start reply lost".into());}}Ok(())}
     }
     fn mock(state:&str)->Mock {Mock{value:snapshot(state),calls:vec![],fail_start:false,fail_after_start:false}}
+    #[test]
+    fn idle_usb_map_preserves_explicit_slots_and_rejects_aliases() {
+        let mut ports = [0u8; 32];
+        ports[0] = 1;
+        ports[1] = 2;
+        ports[31] = 32;
+        let encoded = idle_usb_map(&ports).unwrap();
+        assert_eq!(encoded, format!("12{}w", "0".repeat(29)));
+        assert!(format!("jsbsim router fleetusb {encoded}\n").len() < 80);
+        ports[2] = 2;
+        assert!(idle_usb_map(&ports).is_err());
+        ports[2] = 33;
+        assert!(idle_usb_map(&ports).is_err());
+        assert!(idle_usb_map(&ports[..31]).is_err());
+    }
     #[test] fn ansi_status_and_strict_configuration() {
         let text="\x1b[KMAVLINK_ROUTER state=running device=/dev/ttyACM0 baud=921600 host=192.168.3.109 qgc_port=14550 toolbox_port=14553\nMAVLINK_ROUTE name=qgc rx_bytes=1234 tx_bytes=56 errors=0 last_error=0\nMAVLINK_ROUTE name=px4-toolbox rx_bytes=1234 tx_bytes=7 errors=2 last_error=98\n";
         let s=parse_status("192.168.3.82".parse().unwrap(),text,serialize(&config())).unwrap();assert_eq!(s.routes[1].last_error,98);assert_eq!(s.config,config());
         assert_eq!(s.source,None);
         assert!(!s.log_cache);
         assert!(!s.log_usb);
-        let udp=text.replace("state=running", "state=running source=udp log_cache=1 log_usb=1");
+        assert!(!s.fleet_ports);
+        let udp=text.replace("state=running", "state=running source=udp log_cache=1 log_usb=1 fleet_ports=1");
         let s=parse_status("192.168.3.82".parse().unwrap(),&udp,serialize(&config())).unwrap();
         assert_eq!(s.source.as_deref(),Some("udp"));
         assert!(s.log_cache);
         assert!(s.log_usb);
+        assert!(s.fleet_ports);
         assert!(parse_status("192.168.3.82".parse().unwrap(),"Unknown option",serialize(&config())).is_err());
         assert!(parse_config(&(serialize(&config())+"host=192.168.3.1\n")).is_err());
         for change in ["qgc_port=14553","host=0.0.0.0","device=/dev/ttyACM0;reboot","baud=12"] {

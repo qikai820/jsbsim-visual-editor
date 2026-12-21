@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { ArrowHelper, BoxGeometry, Color, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from 'three';
 import { bodyToSceneBasis, propertyAgeMs, STALE_MS, type FlightSceneFeed } from '../../sim/flightSceneState';
-import { rotorReading } from '../../sim/sceneRotors';
+import { isF210, rotorReading } from '../../sim/sceneRotors';
 import { isMorphQuad, MORPHQUAD_ARMS, MORPHQUAD_GEOMETRY } from '../../sim/sceneMorphQuad';
 import { createMorphQuadModel } from '../../sim/sceneMorphQuadVisual';
 import { isXcd20, XCD20_ROTORS } from '../../sim/sceneXcd20';
@@ -11,6 +11,7 @@ import { createVoliroTModel, VOLIRO_T_GEOMETRY } from '../../sim/sceneVoliroT';
 import { createPropellerBlade, createPropellerHub } from '../../sim/scenePropeller';
 import { isRadialVectorQuad, RADIAL_VECTOR_ARMS, RADIAL_VECTOR_GEOMETRY } from '../../sim/sceneRadialVectorQuad';
 import { createRadialVectorModel } from '../../sim/sceneRadialVectorVisual';
+import F210Airframe from './F210Airframe';
 
 const Rotor = memo(function Rotor({ x, y, z, radius = .28, feed, id, index, blades = 2, showMotor = true, bladeOffset = .029, pitch, handedness = 1, bladeColor, phase = 0 }: {
   x: number; y: number; z: number; radius?: number; feed: FlightSceneFeed; id: string; index: number; blades?: number; showMotor?: boolean; bladeOffset?: number; pitch?: number; handedness?: number; bladeColor?: string; phase?: number;
@@ -192,6 +193,10 @@ export function SceneAirframe({ model, color, feed, id, showThrust, showAxes }: 
     if (measured?.tilt != null && (propertyAgeMs(measured.tiltSampleAt) ?? Infinity) < STALE_MS) lastTilt.current = measured.tilt;
     for (const pivot of pivots.current) if (pivot) pivot.rotation.x = -lastTilt.current;
   });
+  if (isF210(model)) return <group name={`scene-f210-${id}`}>
+    <F210Airframe key={latest?.generation} feed={feed} id={id} />
+    {showAxes && <axesHelper args={[1]} quaternion={bodyToSceneBasis()} />}
+  </group>;
   return <group>
     {!voliro && !radialVector && !isMorphQuad(model) && !isXcd20(model) && <><mesh><boxGeometry args={[.16, .09, .22]} /><meshStandardMaterial color="#d9e1e8" roughness={.65} /></mesh>
       <mesh position={[0, .048, -.065]}><boxGeometry args={[.12, .008, .04]} /><meshBasicMaterial color={color} /></mesh></>}

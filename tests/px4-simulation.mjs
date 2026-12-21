@@ -24,7 +24,8 @@ try {
       const param = name => {
         const p = new Uint8Array(25); view(p).setInt32(0, params.get(name), true); view(p).setUint16(4, 2, true); view(p).setUint16(6, name === 'SYS_HITL' ? 0 : 1, true); p.set(new TextEncoder().encode(name), 8); p[24] = 6; emit(link, 22, p);
       };
-      link.send = async (id, p) => {
+      link.send = async (id, p, beforeSend) => {
+        beforeSend?.();
         if (id === 20) { const name = stringAt(p, 4, 16); events.push(['read', name]); if (params.has(name)) param(name); }
         if (id === 23) { const name = stringAt(p, 6, 16); events.push(['write', name, view(p).getInt32(0, true)]); if (!rejectWrite) params.set(name, view(p).getInt32(0, true)); param(name); }
         if (id === 76 && view(p).getUint16(28, true) === 512 && view(p).getFloat32(0, true) === 148) { const r = new Uint8Array(78); view(r).setBigUint64(8, hardwareUid, true); emit(link, 148, r); }
@@ -70,6 +71,17 @@ try {
     await assert.rejects(rebootFlightController(f.options(false)), reason);
     assert.equal(reboots(f).length, settings.armed ? 0 : 1); assert.equal(writes(f).length, 0);
   }
+  const armed = fixture({ armed: true });
+  assert.match(await rebootFlightController({ ...armed.options(false), allowArmed: true }), /飞控已重启并重新连接/);
+  assert.equal(reboots(armed).length, 1);
+  assert.equal(writes(armed).length, 0);
+  const armedDenied = fixture({ armed: true, rebootResult: 2 });
+  await assert.rejects(rebootFlightController({ ...armedDenied.options(false), allowArmed: true }), /飞控拒绝重启/);
+  assert.equal(reboots(armedDenied).length, 1);
+  const armedStale = fixture({ armed: true });
+  armedStale.link.lastHeartbeat = Date.now() - 3000;
+  await assert.rejects(rebootFlightController({ ...armedStale.options(false), allowArmed: true }), /最新心跳/);
+  assert.equal(reboots(armedStale).length, 0);
   for (const settings of [{}, { sameLink: true }, { lostAck: true }]) {
     const f = fixture(settings);
     await rebootFlightController({ ...f.options(false), requireBootReset: true });

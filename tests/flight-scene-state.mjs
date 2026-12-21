@@ -11,6 +11,28 @@ try {
   await build({ entryPoints: [fileURLToPath(new URL('../client/src/sim/flightSceneState.ts', import.meta.url))], outfile: output, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent' });
   const { FlightSceneFeed, decodeScenePose, sceneProperty, propertyAgeMs, localPosition, sceneAttitude, bodyToSceneBasis, demoPackets, geocentricLatitude } = createRequire(import.meta.url)(output);
   const packet = (t, extra = {}) => ({ ...demoPackets(t)[0], ...extra });
+  const fleet = new FlightSceneFeed();
+  const old = { model: 'f450_usb', state: 'stopped', tree_generation: 1 };
+  fleet.ingest(packet(1, old), 1000);
+  fleet.setSlots({ '01': 'XCD20_FlightIdentified', '02': 'XCD20_FlightIdentified' });
+  fleet.ingest(packet(1, { ...old, instance_id: '02' }), 1000);
+  assert.equal(fleet.aircraft.size, 0, 'old stopped poses do not follow the new preset');
+  assert.equal(fleet.sample('01', 1100), null);
+  fleet.ingest(packet(2, { ...old, state: 'running' }), 2000);
+  fleet.ingest(packet(2, { ...old, instance_id: '02', state: 'paused' }), 2000);
+  assert.equal(fleet.aircraft.get('01').latest.model, 'f450_usb');
+  assert.equal(fleet.aircraft.get('02').latest.model, 'f450_usb');
+  fleet.ingest(packet(2, old), 2000);
+  assert.equal(fleet.aircraft.has('01'), false, 'a stop can reuse the last pose timestamp');
+  assert.equal(fleet.aircraft.has('02'), true);
+  fleet.ingest(packet(3, { model: 'XCD20_FlightIdentified', state: 'running', tree_generation: 2 }), 3000);
+  fleet.ingest(packet(4, { ...old, state: 'running' }), 4000);
+  assert.equal(fleet.aircraft.get('01').latest.model, 'XCD20_FlightIdentified', 'retired generation stays retired');
+  assert.equal(fleet.aircraft.get('01').trail.length, 1);
+  fleet.setSlots({});
+  fleet.ingest(packet(5, { ...old, instance_id: '02' }), 5000);
+  assert.equal(fleet.aircraft.get('02').latest.model, 'f450_usb', 'unbound instances retain their reported model');
+
   const pose = decodeScenePose(packet(1), 1000);
   assert.equal(pose.id, '01'); assert.equal(pose.motors.length, 5); assert.ok(pose.tilt > 0);
   for (const bad of [NaN, Infinity, '34']) assert.equal(decodeScenePose(packet(1, { latitude_deg: bad }), 1000), null);

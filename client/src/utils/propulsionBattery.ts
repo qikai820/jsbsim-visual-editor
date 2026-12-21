@@ -41,6 +41,14 @@ export function batteryValidationError(battery?: PropulsionBattery): string | un
   const rate = battery.dischargeCRate;
   if (rate !== undefined && (rate < 0 || !Number.isFinite(rate * (battery.capacityAh ?? 1))))
     return uiText('放电倍率须大于等于 0，且限流值须为有限数。', 'Discharge C-rate must be nonnegative and produce a finite current limit.');
+  const fixedVoltage = battery.unlimitedEnduranceVoltageV;
+  if (fixedVoltage !== undefined && (!Number.isFinite(fixedVoltage) || fixedVoltage <= 0))
+    return uiText('固定供电电压须大于 0。', 'Fixed supply voltage must be positive.');
+  const instances = battery.unlimitedEnduranceInstances;
+  if (instances !== undefined && !instances.trim().split(/\s+/).every(
+    id => /^\d+$/.test(id) && Number(id) >= 1 && Number(id) <= 32,
+  ))
+    return uiText('请填写 01～32 的实例编号，多个编号用空格分隔。', 'Enter instance IDs from 01 to 32, separated by spaces.');
 
   const valid = (value: number | undefined, minimum: number, inclusive: boolean) =>
     value === undefined ? !!battery.file : Number.isFinite(value) && (inclusive ? value >= minimum : value > minimum);

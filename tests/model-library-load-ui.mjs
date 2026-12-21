@@ -99,6 +99,37 @@ try {
         if(command==='model_versions_catalog')return {voliro_t:revision()};
         if(command==='model_versions_list')return args.model==='voliro_t'?[revision()]:[];
         if(command==='model_versions_note')return '更新悬停前馈';
+        if(command==='open_user_model'){
+          if(window.__copyFailure)throw 'copy failed';
+          const {model,name,key}=args;
+          const sourceXml='<fdm_config name="'+name+'"/>';
+          const referenceFiles=[{name:'aircraft/'+model+'/Engines/motor.xml',xml:'<electric_engine/>'},
+            {name:'aircraft/'+model+'/reset.xml',xml:'<initialize/>'}];
+          const xmlFiles=[{name:'aircraft/'+model+'/'+model+'.xml',xml:sourceXml},...referenceFiles].map(
+            (item,i)=>({id:item.name,path:item.name,category:i?'engine':'main',originalXml:item.xml,currentXml:item.xml,dirty:false}));
+          return {model,aircraft:{name},nodes:[],edges:[],sourceXml,referenceFiles,xmlFiles,
+            userModel:{key:key||'user-abcdefghijklmnop',config:'{"version":1,"initial":{"altitudeM":567}}',
+              serial:'<serial_outputs/>',pwm:'<pwm_inputs/>',assets:[{name:'visual/demo.glb',size:32}],
+              parameters:JSON.stringify({version:1,model,profiles:[]})}};
+        }
+        if(command==='model_editor_layout_read')return null;
+        if(window.__newTarget){
+          const dest = window.__newTarget;
+          if(command==='missing_user_model_files')return window.__legacyChecks?[]:args.paths.filter(path=>!(path in dest));
+          if(command==='ftp_upload_file'||command==='ftp_upload_sim_config'){
+            dest[args.path]=args.content; return {uploaded:true,saved:true};
+          }
+          if(command==='ftp_upload_model_assets'){
+            const files=args.expectedFiles.map(f=>'aircraft/'+args.model+'/'+f);
+            files.forEach(f=>dest[f]='binary');
+            return {files:files.map(f=>'/mnt/sdcard/jsbsim/'+f)};
+          }
+          if(command==='ftp_download_xml'||command==='ftp_download_sim_config'){
+            if(!(args.path in dest))throw 'missing';
+            return {content:dest[args.path]};
+          }
+          if(command==='ftp_list_xml_parent')return {exists:true,files:Object.keys(dest).filter(f=>f.startsWith(args.parent+'/')).map(f=>f.slice(args.parent.length+1))};
+        }
         if(command==='load_aircraft'){
           if(window.__holdModel)await new Promise(resolve=>{
             window.__release=resolve; window.__releases[args.requestId]=resolve;
@@ -220,6 +251,98 @@ try {
   await until('!document.querySelector(".library-modal")');
   assert.equal(await target(),'voliro_t');
   assert.deepEqual(await evaluate('window.__alerts'),[]);
+  // Copy, rename and reload must use private inputs and their own target.
+  const detailButton = text => evaluate(`[...document.querySelectorAll(".library-detail button")].find(b=>b.textContent.includes(${JSON.stringify(text)})).click()`);
+  const catalog = () => evaluate('JSON.parse(localStorage.getItem("jsbsim-user-models")||"[]")');
+  await openLibrary();
+  await evaluate('window.prompt=()=>"VOLIRO_T"');
+  await detailButton('复制到用户模型');
+  await until('document.querySelector(".library-load-error")?.textContent.includes("冲突")');
+  assert.deepEqual(await catalog(),[]);
+  await evaluate('window.__copyFailure=true;window.prompt=()=>"MyQuad"');
+  await detailButton('复制到用户模型');
+  await until('document.querySelector(".library-load-error")?.textContent.includes("copy failed")');
+  assert.deepEqual(await catalog(),[]);
+  await evaluate('window.__copyFailure=false');
+  await detailButton('复制到用户模型');
+  await until('document.querySelector(".library-detail h3")?.textContent==="MyQuad"');
+  assert.equal(await target(),'voliro_t','copy itself does not change the active model');
+  assert.equal((await catalog())[0].sourceId,undefined);
+  assert.equal((await catalog())[0].filePath,'aircraft/MyQuad/MyQuad.xml');
+  assert.equal(await evaluate('window.__calls.filter(c=>c.command==="open_user_model").at(-1).args.source'),'voliro_t');
+  assert.equal(await evaluate('!!document.querySelector(".library-version-badge")'),false);
+  await evaluate('window.prompt=()=>"QuadB";window.__calls=[]');
+  await detailButton('重命名');
+  await until('document.querySelector(".library-detail h3")?.textContent==="QuadB"');
+  await detailButton('选择为待运行模型');
+  await until('!document.querySelector(".library-modal")');
+  assert.equal(await target(),'QuadB');
+  assert.equal(await evaluate('localStorage.getItem("jsbsim-raw-xml")'),'<fdm_config name="QuadB"/>');
+  assert.equal(await evaluate('JSON.parse(localStorage.getItem("jsbsim-project")).aircraft.name'),'QuadB');
+  assert.equal(await evaluate('localStorage.getItem("jsbsim-remote-baseline:QuadB")'),null);
+  assert.equal(await evaluate('window.__calls.filter(c=>c.command==="open_user_model").length'),1,'reuse parsed project after rename');
+  assert.equal(await evaluate('window.__calls.filter(c=>c.command==="open_user_model").every(c=>c.args.key&&!c.args.source)'),true);
+  assert.equal(await evaluate('window.__calls.some(c=>["load_aircraft","ftp_download_xml","ftp_download_sim_config"].includes(c.command))'),false);
+  await until('document.querySelector(".model-sync-save")');
+  await evaluate('localStorage.setItem("jsbsim-remote-upload-enabled","true");window.__newTarget={};window.__calls=[];document.querySelector(".model-sync-save").click()');
+  await until('document.querySelector(".model-sync-review-footer")');
+  const paths=await evaluate('window.__calls.find(c=>c.command==="missing_user_model_files").args.paths.filter(p=>!p.endsWith("/editor.layout.json"))');
+  assert.equal(await evaluate('window.__calls.some(c=>["ftp_download_xml","ftp_download_sim_config","ftp_list_xml_parent"].includes(c.command))'),false);
+  // A destination created after the preview must still block this save.
+  await evaluate(`window.__newTarget["aircraft/QuadB/reset.xml"]="<initialize name='other'/>";document.querySelector(".model-sync-review-footer .primary").click()`);
+  await until('document.querySelector(".model-sync-error")?.textContent.includes("reset.xml")');
+  assert.equal(await evaluate('window.__calls.some(c=>c.command.startsWith("ftp_upload"))'),false);
+  // Unsupported batch checks must fall back to reading every candidate.
+  await evaluate('window.__legacyChecks=true;window.__newTarget={};window.__calls=[];document.querySelector(".model-sync-save").click()');
+  await until('document.querySelector(".model-sync-review-footer")');
+  const individual=await evaluate('window.__calls.filter(c=>["ftp_download_xml","ftp_download_sim_config"].includes(c.command)).map(c=>c.args.path)');
+  assert.deepEqual(individual.sort(),paths.sort());
+  await evaluate('document.querySelector(".model-sync-review-footer button:not(.primary)").click()');
+  await until('!document.querySelector(".model-sync-review-footer")');
+  await evaluate('window.__legacyChecks=false;window.__newTarget={};window.__calls=[];document.querySelector(".model-sync-save").click()');
+  await until('document.querySelector(".model-sync-review-footer")');
+  assert.deepEqual(paths.sort(),['aircraft/QuadB/QuadB.xml','aircraft/QuadB/Engines/motor.xml','aircraft/QuadB/reset.xml','config/models/QuadB.json','config/models/QuadB.pwm.xml','config/models/QuadB.serial.xml','aircraft/QuadB/px4.params.json'].sort());
+  assert.ok(await evaluate('document.body.innerText.includes("visual/demo.glb")'));
+  assert.equal(await evaluate('window.__calls.some(c=>c.command.startsWith("ftp_upload"))'),false);
+  await evaluate('document.querySelector(".model-sync-review-footer .primary").click()');
+  await until('!document.querySelector(".model-sync-bar")');
+  assert.equal(await evaluate('window.__calls.filter(c=>c.command==="missing_user_model_files").length'),2);
+  const written=await evaluate('window.__newTarget');
+  assert.deepEqual(Object.keys(written).sort(),[...paths,'aircraft/QuadB/editor.layout.json','aircraft/QuadB/visual/demo.glb'].sort());
+  assert.equal(JSON.parse(written['config/models/QuadB.json']).initial.altitudeM,567);
+  assert.equal(await evaluate('window.__calls.find(c=>c.command==="save_user_model").args.model'),'QuadB');
+  // Old links are upgraded exactly once, with non-ASCII display name intact.
+  await evaluate(`localStorage.setItem('jsbsim-user-models', JSON.stringify([{id:'user-123',sourceId:'voliro_t',remote:true,name:'测试 副本',size:0,subFiles:[]}]))`);
+  const legacy = async (failFirst = false) => {
+    await openLibrary();
+    await evaluate('[...document.querySelectorAll(".library-resource-tabs button")].find(b=>b.textContent.includes("用户模型")).click()');
+    await until('document.querySelector(".library-item-name")?.textContent==="测试 副本"');
+    await evaluate('document.querySelector(".library-item").click()');
+    await until('document.querySelector(".library-load-btn")');
+    if (failFirst) {
+      await evaluate('window.__copyFailure=true');
+      await start();
+      await until('document.querySelector(".library-load-error")?.textContent.includes("copy failed")');
+      assert.equal((await catalog())[0].sourceId,'voliro_t');
+      assert.equal(await target(),'QuadB');
+      await evaluate('window.__copyFailure=false');
+    }
+    await start();
+    await until('!document.querySelector(".library-modal")');
+  };
+  await legacy(true);
+  const upgraded=(await catalog())[0];
+  assert.equal(upgraded.sourceId,undefined);
+  assert.ok(upgraded.snapshotKey);
+  assert.match(upgraded.id,/^user_[a-f0-9]+$/);
+  assert.equal(await target(),upgraded.id);
+  assert.equal(await evaluate('document.querySelector(".editor-instance-model").textContent'),'测试 副本');
+  await evaluate('window.__calls=[]');
+  await legacy();
+  assert.equal(await target(),upgraded.id);
+  assert.equal(await evaluate('window.__calls.find(c=>c.command==="open_user_model").args.source'),undefined);
+  console.log('PASS: private save and readback, legacy copy migration and Unicode names.');
+  console.log('PASS: independent copy, name collisions, rename, local load, launch target and private sync preview.');
   console.log('PASS: pending and resolved model types, category filters, model versions, and model load recovery. Desktop IPC mocked.');
 } finally {
   ws?.close();

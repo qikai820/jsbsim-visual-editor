@@ -1,5 +1,5 @@
 import { getLanguage, uiText, useLanguage } from '../i18n';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Px4Connection } from '../px4/connection';
 import { metadataLabel, parseMetadata, type MetadataCatalog } from '../px4/metadata';
@@ -7,11 +7,12 @@ import { downloadLog, downloadSimulatorLogBackup, downloadUsbLog, loadVehicleMet
 import { Px4Shell, type TerminalChannel } from '../px4/shell';
 import { isMicoAirApplication, rebootFirmwareTarget, type FirmwareUsbTarget } from '../px4/firmwareBootloader';
 import { executeFlightControl, type ControlProgress, type FlightControlAction } from '../px4/flightControl';
+import { updateFlightControllerIp } from '../px4/flightControllerIp';
 import { Px4Messages as Px4MessageBuffer } from '../px4/messages';
 import { rebootFlightController, switchSimulationMode } from '../px4/simulation';
-import { selectSimulatorPx4Source, simulatorPx4AttachError, simulatorPx4Sources } from '../px4/simulatorSource';
-import { useFlowStore } from '../store/flowStore';
+import { simulatorPx4AttachError, simulatorPx4Sources } from '../px4/simulatorSource';
 import { useSignalMonitorStore } from '../store/signalMonitorStore';
+import { FLEET_INSTANCE_IDS } from '../utils/fleetModelGroups';
 import NshTerminal from './NshTerminal';
 import Px4RouterSettings from './Px4RouterSettings';
 import Px4ParameterEditor from './Px4ParameterEditor';
@@ -42,6 +43,10 @@ type ToolboxGesture = {
 
 type LibraryItem = { path: string; name: string; size: number; source: 'downloaded' | 'local'; stamp?: string };
 type LogDownloadPath = 'simulator' | 'ethernet' | 'usb' | 'forwarded' | 'waiting';
+type LogDownloadProgress = {
+  id: number; received: number; total: number; index: number; count: number;
+  phase: LogDownloadPhase; startedAt: number; cachedOnSimulator: boolean; completed: boolean;
+};
 const logStamp = (log: LogEntry, key: string) => [key, log.id, log.time, log.size].join(':');
 const matchedBackup = (backups: SimulatorLogBackup[], log: LogEntry, uid?: string) =>
   backups.find(item => item.hardwareUid === uid && item.id === log.id && item.time === log.time && item.size === log.size);
@@ -58,7 +63,7 @@ function flightControlTarget(link: Px4Connection | null, source: string): string
     link.uid, link.bootGeneration, link.heartbeatGeneration]);
 }
 
-export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpenVoice, nativeWindow = false, windowControls, onWindowDrag, onWindowMaximize }: { onClose: () => void; visible?: boolean; onShowScene?: () => void; onOpenVoice?: () => void; nativeWindow?: boolean; windowControls?:ReactNode; onWindowDrag?:(event:PointerEvent<HTMLElement>)=>void; onWindowMaximize?:()=>void }) {
+export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpenVoice, nativeWindow = false, windowControls, onWindowDrag, onWindowMaximize, defaultInstance, instanceIds = ['01'] }: { onClose: () => void; visible?: boolean; onShowScene?: () => void; onOpenVoice?: () => void; nativeWindow?: boolean; windowControls?:ReactNode; onWindowDrag?:(event:PointerEvent<HTMLElement>)=>void; onWindowMaximize?:()=>void; defaultInstance?: string; instanceIds?: string[] }) {
   const panelRef = useRef<HTMLElement>(null);
   const connectionRef = useRef<HTMLDivElement>(null);
   const connectionTrigger = useRef<HTMLButtonElement>(null);
@@ -101,19 +106,21 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     if (gesture.current?.pointerId === event.pointerId) gesture.current = null;
   };
 
-  const nodes = useFlowStore(s => s.nodes), selectedInstance = useSignalMonitorStore(s => s.instance);
+  const [selectedInstance, setSelectedInstance] = useState(() => {
+    const current = defaultInstance ?? useSignalMonitorStore.getState().instance;
+    return FLEET_INSTANCE_IDS.includes(current) ? current : '01';
+  });
   const sourceSwitching = useFlightTestStore(s=>s.rcSourceSwitching);
   const testRunning = useFlightTestStore(sessionIsActive), runInstance = useFlightTestStore(s => s.runInstance);
   const testingRequest = useFlightTestStore(s => s.toolboxTestingRequest);
   const instance = (testRunning||sourceSwitching) && runInstance !== null ? String(runInstance).padStart(2, '0') : selectedInstance;
   const router = usePx4Router();
+  useLanguage();
   const routeConfig = router.snapshot?.state==='running' ? router.snapshot.active_config : router.snapshot?.config;
-  const { language } = useLanguage();
-  const sources = useMemo(() => simulatorPx4Sources(nodes, routeConfig, router.snapshot?.state !== 'stopped'), [nodes,JSON.stringify(routeConfig),router.snapshot?.state,language]);
-  const [sourceKey, setSourceKey] = useState('');
-  const source = selectSimulatorPx4Source(sources, sourceKey);
+  const [source] = simulatorPx4Sources([], routeConfig, router.snapshot?.state !== 'stopped', instance, router.snapshot?.fleet_ports);
+  const instanceChoices = [...new Set([...instanceIds, instance])].sort();
   const routerReady=!!router.snapshot||!!router.error;
-  const nextSourceIdentity = JSON.stringify([routerReady, router.snapshot?.simulator, source.service ? 'service' : instance,
+  const nextSourceIdentity = JSON.stringify([routerReady, router.snapshot?.simulator, instance,
     source.key, source.id, source.port, source.enabled, source.bidirectional, source.fingerprint]);
   const sourceLease = useRef(nextSourceIdentity);
   // Selecting another aircraft only changes the view during a run. Rebuilding
@@ -143,6 +150,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
   const [error, setError] = useState(''), [message, setMessage] = useState('');
   const [, refresh] = useState(0);
   const mounted = useRef(true), linkRef = useRef<Px4Connection | null>(null), shellRef = useRef<Px4Shell | null>(null);
+  const retiringConnection = useRef(Promise.resolve());
   const metadataAbort = useRef<AbortController>(), operation = useRef<AbortController>();
   const beforeTestRun = useCallback(async () => {
     if (firmwareBusyRef.current) throw Error(uiText("PX4 固件升级进行中", "PX4 Solidware Upgrading under way"));
@@ -183,23 +191,24 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
   const [simulatorBackups, setSimulatorBackups] = useState<{ simulator: string; entries: SimulatorLogBackup[] }>();
   const [library, setLibrary] = useState<LibraryItem[]>(() => { const value = stored<unknown>('px4-log-library-v1', []); return Array.isArray(value) ? value.filter(l => l && typeof l.path === 'string' && typeof l.name === 'string' && typeof l.size === 'number' && ['downloaded','local'].includes(l.source)).slice(0,64) : []; });
   const [summary, setSummary] = useState<UlogSummary>(), [detailTab, setDetailTab] = useState('overview'), [summaryBusy, setSummaryBusy] = useState(false);
-  const [downloadProgress, setDownloadProgress] = useState<{ id: number; received: number; total: number; index: number; count: number; phase: LogDownloadPhase; cachedOnSimulator: boolean }>();
+  const [downloadProgress, setDownloadProgress] = useState<LogDownloadProgress>();
   const [activeLogPath, setActiveLogPath] = useState<LogDownloadPath>('waiting');
   const [preferLogRelay, setPreferLogRelay] = useState(true);
   const mcpDownload=useRef<{id:number;abort:AbortController;done:Promise<void>}>();
-  const downloadClock=useRef(0);
   const summaryGeneration = useRef(0);
   const link = linkRef.current, shell = shellRef.current, alive = link?.alive || false;
   const snapshot = router.snapshot;
-  const ethernetLogReady = snapshot?.state === 'running' && snapshot.source === 'udp'
+  // Legacy USB and staging gateways follow the board-wide router source.
+  // Scoped sessions must list and download onboard logs through their own link.
+  const ethernetLogReady = !source.scoped && source.enabled && snapshot?.state === 'running' && snapshot.source === 'udp'
     && snapshot.simulator === link?.expectedHost && alive && source.bidirectional;
-  const usbLogHost = !ethernetLogReady && snapshot?.state === 'running' && snapshot.log_usb ? snapshot.simulator : undefined;
+  const usbLogHost = !source.scoped && source.enabled && !ethernetLogReady && snapshot?.state === 'running' && snapshot.log_usb ? snapshot.simulator : undefined;
   const logPath: LogDownloadPath = usbLogHost ? 'usb' : ethernetLogReady ? 'ethernet'
-    : alive && source.bidirectional && snapshot?.source !== 'none'
-      ? (snapshot?.source === 'usb' && snapshot.simulator === link?.expectedHost ? 'usb' : 'forwarded')
+    : alive && source.bidirectional && (source.scoped || snapshot?.source !== 'none')
+      ? (!source.scoped && snapshot?.source === 'usb' && snapshot.simulator === link?.expectedHost ? 'usb' : 'forwarded')
       : 'waiting';
-  const backupHost = snapshot?.log_cache ? snapshot.simulator : undefined;
-  const logRelayHost = snapshot?.state === 'running' && snapshot.log_cache
+  const backupHost = !source.scoped && instance === '01' && snapshot?.log_cache ? snapshot.simulator : undefined;
+  const logRelayHost = !source.scoped && source.enabled && snapshot?.state === 'running' && snapshot.log_cache
     && snapshot.simulator === link?.expectedHost ? snapshot.simulator : undefined;
   const logDownloadHost = preferLogRelay ? logRelayHost : undefined;
   const [usbLogTarget, setUsbLogTarget] = useState<{ simulator: string; target: Omit<UsbLogList, 'logs'> }>();
@@ -223,16 +232,20 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
   useEffect(() => {
     setLogs([]); setLogExpected(null); setSelectedLogs([]); setSelectedLog(''); setUsbLogTarget(undefined);
   }, [usbLogHost]);
+  useEffect(() => {
+    if (!backupHost && logSource === 'simulator') setLogSource('onboard');
+  }, [backupHost, logSource]);
   const simulationStateKnown = alive && typeof link?.hilEnabled === 'boolean' && typeof link?.armed === 'boolean';
   const controllerRestarting = busy === 'simulation' || busy === 'reboot';
-  const controllerUnavailable = controllerRestarting ? controllerProgress || uiText("正在重启飞控…", "Restarting flight controller…")
+  const rebootUnavailable = controllerRestarting ? controllerProgress || uiText("正在重启飞控…", "Restarting flight controller…")
     : !source.enabled ? uiText("转发服务未启动，请在“转发设置”中启动服务", "Start the router in Forwarding Settings.")
     : !alive ? uiText("等待飞控心跳，请检查飞控连接与转发服务", "Waiting for a flight controller heartbeat. Check the connection and router.")
-    : !source.bidirectional ? uiText("当前转发链路为单向，无法发送切换指令", "The router link is one-way and cannot send a mode switch command.")
-    : typeof link?.armed !== 'boolean' ? uiText("正在读取飞控解锁状态…", "Reading arming state…")
-    : link?.armed ? uiText("飞控已解锁，请先上锁后操作", "Disarm the flight controller before continuing.")
+    : !source.bidirectional ? uiText("当前转发链路为单向，无法发送飞控指令", "The one-way router link cannot send commands to PX4.")
     : busy ? uiText("其他飞控操作进行中，请等待完成或取消后操作", "Complete or cancel the current flight controller operation first.")
     : '';
+  const controllerUnavailable = rebootUnavailable || (typeof link?.armed !== 'boolean' ? uiText("正在读取飞控解锁状态…", "Reading arming state…")
+    : link?.armed ? uiText("飞控已解锁，请先上锁后操作", "Disarm the flight controller before continuing.")
+    : '');
   const simulationUnavailable = controllerUnavailable || (!simulationStateKnown ? uiText("正在读取飞控模式和解锁状态…", "Reading the flight mode and arming state…") : '');
   const simulationButtonLabel = busy === 'simulation' ? uiText("正在切换…", "Switching…") : !simulationStateKnown ? uiText("等待飞控状态", "Waiting for flight controller status") : link?.hilEnabled ? uiText("退出仿真", "Exit Simulation") : uiText("进入仿真", "Enter Simulation");
   useEffect(() => {
@@ -254,34 +267,39 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     catch (e) { if (mounted.current && !abort.signal.aborted && linkRef.current === connection) setMetadataError(uiText("飞控元数据未取得，使用参考库：{0}", "Flight control metadata not obtained, using reference library: {0}", String(e))); }
     finally { if (mounted.current && metadataAbort.current === abort) setMetadataBusy(false); }
   };
-  useEffect(() => {
-    let disposed = false, opening = false, owned: Px4Connection | null = null, unsubscribeMessages: (() => void) | undefined;
+  useLayoutEffect(() => {
+    let disposed = false, opening = false, owned: Px4Connection | null = null, terminal: Px4Shell | null = null, unsubscribeMessages: (() => void) | undefined;
+    const previousConnection = retiringConnection.current;
     setSourceProblem(undefined);
     px4Messages.clear();
     if (operation.current !== independentLogOperation.current) operation.current?.abort();
     metadataAbort.current?.abort(); setParameters([]); setSelectedParam(''); setExpected(null); setParameterComplete(false); setCatalog(bundled.current);
-    if (!currentLogRoute.current.usbHost) { setLogs([]); setLogExpected(null); setSelectedLogs([]); setSelectedLog(''); setSummary(undefined); }
+    if (!currentLogRoute.current.usbHost) { setLogs([]); setLogExpected(null); setSelectedLogs([]); setSelectedLog(''); setSummary(undefined); ++summaryGeneration.current; setSummaryBusy(false); }
     const attach = async () => {
       if (disposed || opening || !routerReady) return;
       // Fast Refresh can preserve a connection created before heartbeat state was added.
       // Recreate incompatible instances instead of leaving the mode action disabled forever.
       const compatible = owned instanceof Px4Connection && (!owned.lastHeartbeat || typeof owned.heartbeatMode === 'number');
       if (owned?.connected && compatible && (!owned.lastHeartbeat || Date.now()-owned.lastHeartbeat<5000)) return;
+      if (!source.bidirectional) { setSourceProblem(() => () => uiText('当前仿真机固件不支持按实例转发', 'The simulator firmware does not support instance-specific forwarding.')); return; }
       if (!source.enabled) { setSourceProblem(() => () => uiText("仿真机 MAVLink 转发已关闭", "Simulator MAVLink forwarding is off.")); return; }
       if (!Number.isInteger(source.port) || source.port<1 || source.port>65535) { setSourceProblem(() => () => uiText("MAVLink 转发端口无效", "Invalid MAVLink forwarding port.")); return; }
       opening = true;
       try {
+        await previousConnection;
+        if (disposed) return;
         unsubscribeMessages?.(); px4Messages.resetAssembly();
+        await terminal?.close(false).catch(() => {});
         await owned?.close();
         if (owned) {
           if (!rebootOperation.current && operation.current !== independentLogOperation.current) operation.current?.abort();
           metadataAbort.current?.abort(); setParameters([]); setSelectedParam(''); setExpected(null); setParameterComplete(false); setCatalog(bundled.current);
           if (!currentLogRoute.current.usbHost) { setLogs([]); setLogExpected(null); setSelectedLogs([]); }
         }
-        const host = await invoke<string|null>('simulator_network_target_get').catch(()=>null);
+        const host = router.snapshot?.simulator ?? await invoke<string|null>('simulator_network_target_get').catch(()=>null);
         if (disposed) return;
-        const connection = new Px4Connection({system:0,component:0},host||undefined), terminal = new Px4Shell(connection); let initialized = false;
-        owned = connection; linkRef.current = connection; shellRef.current = terminal;
+        const connection = new Px4Connection({system:0,component:0},host||undefined), nextShell = new Px4Shell(connection); let initialized = false;
+        owned = connection; terminal = nextShell; linkRef.current = connection; shellRef.current = nextShell;
         unsubscribeMessages = connection.subscribe(frame => px4Messages.receive(frame));
         connection.onChange = () => {
           if (disposed || !mounted.current) return; refresh(v=>v+1);
@@ -290,16 +308,32 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
             if (source.bidirectional&&!firmwareBusyRef.current) { void connection.requestMessage(148).catch(e=>{if(!disposed)setError(String(e));}); void loadMetadata(connection); }
           }
         };
-        connection.onError = terminal.onError = e=>{if(!disposed&&mounted.current&&!rebootOperation.current)setError(e);};
-        terminal.onChange = ()=>{if(!disposed&&mounted.current)refresh(v=>v+1);};
+        connection.onError = nextShell.onError = e=>{if(!disposed&&mounted.current&&!rebootOperation.current)setError(e);};
+        nextShell.onChange = ()=>{if(!disposed&&mounted.current)refresh(v=>v+1);};
         await connection.open({network:{mode:'udp',host:'',port:source.port,localHost:'0.0.0.0',localPort:source.port}});
         if (disposed) {await connection.close();return;}
         setSourceProblem(undefined); refresh(v=>v+1);
       } catch(e) { if(!disposed&&mounted.current)setSourceProblem(() => () => simulatorPx4AttachError(source.port, e)); }
       finally { opening=false; }
     };
-    void attach(); const timer=setInterval(()=>void attach(),2500);
-    return ()=>{disposed=true;clearInterval(timer);unsubscribeMessages?.();px4Messages.resetAssembly();if(operation.current!==independentLogOperation.current)operation.current?.abort();metadataAbort.current?.abort();const terminal=shellRef.current;void terminal?.close(false).catch(()=>{});void owned?.close().catch(()=>{});if(linkRef.current===owned){linkRef.current=null;shellRef.current=null;}};
+    let attaching: Promise<void> | undefined;
+    const poll = () => { if (!attaching) attaching = attach().finally(() => { attaching = undefined; }); };
+    poll(); const timer = setInterval(poll, 2500);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      unsubscribeMessages?.();
+      px4Messages.resetAssembly();
+      if (operation.current !== independentLogOperation.current) operation.current?.abort();
+      metadataAbort.current?.abort();
+      if (linkRef.current === owned) { linkRef.current = null; shellRef.current = null; }
+      const pending = attaching;
+      retiringConnection.current = previousConnection.then(async () => {
+        await pending;
+        await terminal?.close(true, false).catch(() => {});
+        await owned?.close().catch(() => {});
+      });
+    };
   }, [sourceIdentity, Px4Connection, Px4Shell, px4Messages]);
   useEffect(()=>{
     if(visible&&tab==='nsh'&&alive&&source.bidirectional&&shell&&!shell.active&&!busy)void shell.open().catch(e=>{if(mounted.current)setError(String(e));});
@@ -309,6 +343,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     if (firmwareBusyRef.current || sessionIsActive(state) || state.rcSourceSwitching || (operation.current && !operation.current.signal.aborted))
       throw Error(uiText("其他飞控操作进行中，请等待完成", "Other flight operations in progress, please wait for completion."));
     const abort = new AbortController(); operation.current = abort; setBusy(kind); setError(''); setMessage('');
+    if (kind === 'download') setDownloadProgress(undefined);
     if (independentLogs) independentLogOperation.current = abort;
     try { return await task(abort.signal); } catch (e) {
       if (mounted.current) { if (abort.signal.aborted) setMessage(uiText("操作已取消", "Operation cancelled")); else setError(String(e)); }
@@ -316,7 +351,13 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     }
     finally {
       if (independentLogOperation.current === abort) independentLogOperation.current = undefined;
-      if (operation.current === abort) { operation.current = undefined; if (mounted.current) setBusy(''); }
+      if (operation.current === abort) {
+        operation.current = undefined;
+        if (mounted.current) {
+          setBusy('');
+          if (kind === 'download') setDownloadProgress(progress => progress?.completed ? progress : undefined);
+        }
+      }
     }
   }, []);
   const run = async (kind: string, task: (signal: AbortSignal) => Promise<void>, independentLogs = false) => {
@@ -336,6 +377,19 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     return runExclusive('flight-control', async signal => {
       assertTarget();
       metadataAbort.current?.abort();
+      if (action.kind === 'ipv4') {
+        rebootOperation.current = true;
+        try {
+          return await updateFlightControllerIp(action.address, action.stagingId, {
+            link: connection, shell: terminal, signal, assertTarget, commandProgress: progress,
+            getLink: () => linkRef.current, getShell: () => shellRef.current,
+            progress: value => { if (mounted.current && !signal.aborted) setControllerProgress(value); },
+          });
+        } finally {
+          rebootOperation.current = false;
+          if (mounted.current) setControllerProgress('');
+        }
+      }
       return executeFlightControl(action, async command => {
         assertTarget();
         const result = await terminal.runCommand(command, 10000, signal, assertTarget);
@@ -370,7 +424,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     const abort=new AbortController();operation.current=abort;metadataAbort.current?.abort();setBusy('mcp-nsh');setError('');setMessage('');
     const identity = {target:{...connection.target},sessionId:connection.transport.sessionId!};
     try {
-      if (bootloaderReboot) {
+      if (bootloaderReboot && instance === '01') {
         const started = performance.now();
         const ports = await invoke<FirmwareUsbTarget[]>('px4_firmware_ports');
         const target = ports.find(port => port.simulator === connection.expectedHost && isMicoAirApplication(port));
@@ -402,11 +456,11 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     });
   };
   const restartFlightController = () => {
-    if (busy || !source.bidirectional || !linkRef.current?.alive || (operation.current && !operation.current.signal.aborted)) return;
+    if (rebootUnavailable || !linkRef.current?.alive || (operation.current && !operation.current.signal.aborted)) return;
     rebootOperation.current = true;
     void run('reboot', async signal => {
       try {
-        const result = await rebootFlightController({ getLink: () => linkRef.current, signal,
+        const result = await rebootFlightController({ getLink: () => linkRef.current, signal, allowArmed: true,
           progress: value => { if (mounted.current && !signal.aborted) setControllerProgress(value); },
         });
         if (mounted.current && !signal.aborted) setMessage(result);
@@ -500,7 +554,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
   };
   const addGroup = () => { const name = newGroup.trim(); if (!name || name === '__proto__') return; if (Object.prototype.hasOwnProperty.call(custom,name)) { setError(uiText("分组名称已存在", "Group name already exists")); return; }
     setCustom(c => ({ ...c,[name]:[] })); setMode('custom'); setGroup(name); setAssignGroup(name); setAddingGroup(false); setNewGroup(''); };
-  const deviceKey = link?.uid && link.uid !== '0' ? link.uid : `${source.service?'service':instance}:${source.id}:${source.port}:${link?.target.system??0}:${link?.target.component??0}`;
+  const deviceKey = link?.uid && link.uid !== '0' ? link.uid : `${instance}:${source.id}:${source.port}:${link?.target.system??0}:${link?.target.component??0}`;
   const localFor = (log:LogEntry) => library.find(l => l.stamp===logStamp(log, usbLogHost ? usbLogTarget?.target.hardwareUid ?? '' : deviceKey));
   const addLibrary = (s:UlogSummary, source:'downloaded'|'local', log?:LogEntry, key = deviceKey) => {
     const item: LibraryItem = { path:s.path,name:s.name,size:s.size,source,stamp:log?logStamp(log, key):undefined };
@@ -523,31 +577,35 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     finally { if (mounted.current && generation === summaryGeneration.current) setSummaryBusy(false); }
   };
   const openLog = async () => { try { const s = await invoke<UlogSummary|null>('px4_log_pick', { language: getLanguage() }); if (s && mounted.current) { summaryGeneration.current++; addLibrary(s,'local'); setLogSource('local'); } } catch (e) { setError(String(e)); } };
-  const trackDownload = (log: LogEntry, index: number, count: number, initialPhase: LogDownloadPhase) => {
+  const trackDownload = (log: LogEntry, index: number, count: number, initialPhase: LogDownloadPhase, signal: AbortSignal) => {
     let phase = initialPhase;
     let received = 0;
-    downloadClock.current = Date.now();
+    let startedAt = performance.now();
     const update = (n: number, next: LogDownloadPhase, cachedOnSimulator = false) => {
-      if (!mounted.current || (phase === 'copying' && next === 'staging') || (next === phase && n < received)) return;
-      if (next !== phase) downloadClock.current = Date.now();
+      if (!mounted.current || signal.aborted || operation.current?.signal !== signal) return;
+      if ((phase === 'copying' && next === 'staging') || (next === phase && n < received)) return;
+      if (next !== phase) startedAt = performance.now();
       phase = next;
       received = n;
-      setDownloadProgress({ id: log.id, total: log.size, received, index, count, phase, cachedOnSimulator });
+      setDownloadProgress({ id: log.id, total: log.size, received, index, count, phase, startedAt, cachedOnSimulator, completed: false });
     };
     update(0, phase, phase === 'copying');
     return update;
+  };
+  const completeDownload = (result: UlogSummary, log: LogEntry, signal: AbortSignal, hardwareUid?: string) => {
+    if (!mounted.current || operation.current?.signal !== signal) return;
+    summaryGeneration.current++;
+    addLibrary(result, 'downloaded', log, hardwareUid);
+    setDownloadProgress(progress => progress && { ...progress, received: progress.total, completed: true });
+    setMessage(uiText('日志已保存：', 'Log saved:') + result.path);
   };
   const canDownloadOnboard = (log: LogEntry) => !!backupFor(log) || (logListReady && !relayNeedsIdentity);
   const downloadBackup = (backup: SimulatorLogBackup) => {
     if (!backupHost) return;
     void run('download', async signal => {
       setActiveLogPath('simulator');
-      const result = await downloadSimulatorLogBackup(backupHost, backup, signal, trackDownload(backup, 1, 1, 'copying'));
-      if (result && mounted.current && !signal.aborted) {
-        summaryGeneration.current++;
-        addLibrary(result, 'downloaded', backup, backup.hardwareUid);
-        setMessage(uiText('日志已保存：', 'Log saved:') + result.path);
-      }
+      const result = await downloadSimulatorLogBackup(backupHost, backup, signal, trackDownload(backup, 1, 1, 'copying', signal));
+      if (result) completeDownload(result, backup, signal, backup.hardwareUid);
     }, true);
   };
   const download = (ids:number[]) => {
@@ -558,24 +616,24 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     const cacheHost = backupHost === (usb?.simulator ?? current?.expectedHost) ? backupHost : undefined;
     void run('download', async signal => {
       setActiveLogPath(backupFor(queue[0]) ? 'simulator' : logPath);
-      setDownloadProgress(undefined);
       const available = cacheHost ? await refreshSimulatorBackups(cacheHost, signal).catch(() => []) : [];
       let staged = false;
       for (let i = 0; i < queue.length && !signal.aborted; i++) {
         const log = queue[i];
         const backup = matchedBackup(available, log, onboardUid);
         setActiveLogPath(backup ? 'simulator' : logPath);
+        const phase = backup ? 'copying' : usb || logDownloadHost ? 'staging' : 'direct';
+        const progress = trackDownload(log, i + 1, queue.length, phase, signal);
         let result: UlogSummary | null = null;
         if (backup && cacheHost) {
           const abort = operation.current;
           if (abort?.signal === signal) independentLogOperation.current = abort;
           try {
-            result = await downloadSimulatorLogBackup(cacheHost, backup, signal, trackDownload(log, i + 1, queue.length, 'copying'));
+            result = await downloadSimulatorLogBackup(cacheHost, backup, signal, progress);
           } finally {
             if (!usb && independentLogOperation.current === abort) independentLogOperation.current = undefined;
           }
         } else {
-          const progress = trackDownload(log, i + 1, queue.length, usb || logDownloadHost ? 'staging' : 'direct');
           if (usb) result = await downloadUsbLog(usb.simulator, usb.target, log, signal, progress);
           else if (current?.alive && linkRef.current === current) {
             if (logDownloadHost) { metadataAbort.current?.abort(); await shellRef.current?.close(); }
@@ -583,11 +641,9 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
           } else throw Error(uiText('仿真机没有该日志的副本，飞控日志链路不可用', 'No simulator copy is available and the flight controller log link is offline'));
           staged ||= !!result && !!(usb || logDownloadHost);
         }
-        if (result && mounted.current && !signal.aborted) {
-          summaryGeneration.current++;
-          addLibrary(result, 'downloaded', log, backup?.hardwareUid ?? usb?.target.hardwareUid);
+        if (result && mounted.current && operation.current?.signal === signal) {
+          completeDownload(result, log, signal, backup?.hardwareUid ?? usb?.target.hardwareUid);
           setSelectedLogs(ids => ids.filter(id => id !== log.id));
-          setMessage(uiText('日志已保存：', 'Log saved:') + result.path);
         }
       }
       if (staged && cacheHost && !signal.aborted) void refreshSimulatorBackups(cacheHost, signal).catch(() => {});
@@ -611,11 +667,17 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     const forwarded = connection?.alive && bidirectional && connection.armed === false ? connection : null;
     if(!usbLogHost && !forwarded)throw Error(uiText("读取日志需要新鲜、上锁的双向飞控连接", "Reading logs requires a live, disarmed, bidirectional flight controller link"));
     const abort=new AbortController();operation.current=abort;metadataAbort.current?.abort();setBusy(valid.action==='list'?'mcp-logs':'download');setTab('logs');setLogSource('onboard');setError('');
-    if (valid.action === 'download') { setActiveLogPath(path); setDownloadProgress(undefined); }
+    if (valid.action === 'download') { setActiveLogPath(path); setDownloadProgress(undefined); setMessage(''); }
     if (usbLogHost) independentLogOperation.current = abort;
     const release=()=>{
       if (independentLogOperation.current === abort) independentLogOperation.current = undefined;
-      if(operation.current===abort){operation.current=undefined;if(mounted.current){setBusy('');setDownloadProgress(undefined);}}
+      if (operation.current === abort) {
+        operation.current = undefined;
+        if (mounted.current) {
+          setBusy('');
+          if (valid.action === 'download') setDownloadProgress(progress => progress?.completed ? progress : undefined);
+        }
+      }
     };
     try{
       type Identity = { sessionId: number | null; target: { system: number; component: number }; hardwareUid: string };
@@ -650,7 +712,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
         setActiveLogPath('simulator');
         independentLogOperation.current = abort;
       }
-      const progress = trackDownload(log, 1, 1, backup ? 'copying' : usbLogHost || logDownloadHost ? 'staging' : 'direct');
+      const progress = trackDownload(log, 1, 1, backup ? 'copying' : usbLogHost || logDownloadHost ? 'staging' : 'direct', abort.signal);
       let readyResolve!:(v:unknown)=>void,readyReject!:(e:unknown)=>void;
       const ready=new Promise<unknown>((resolve,reject)=>{readyResolve=resolve;readyReject=reject;});
       const active={id:0,abort,done:Promise.resolve()};mcpDownload.current=active;
@@ -662,7 +724,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
           const result = backup && cacheHost ? await downloadSimulatorLogBackup(cacheHost, backup, abort.signal, progress, { ...managed, target })
             : usbLogHost ? await downloadUsbLog(usbLogHost, target, log, abort.signal, progress, managed)
             : forwarded && await downloadLog(forwarded,log,abort.signal,progress,managed,logDownloadHost);
-          if(result&&mounted.current){addLibrary(result,'downloaded',log,identity.hardwareUid);setMessage(uiText("日志已保存：", "Log saved:")+result.path);}
+          if (result) completeDownload(result, log, abort.signal, identity.hardwareUid);
           if (result && !backup && cacheHost && (usbLogHost || logDownloadHost) && !abort.signal.aborted)
             void refreshSimulatorBackups(cacheHost, abort.signal).catch(() => {});
         }catch(e){readyReject(e);if(mounted.current){if(abort.signal.aborted)setMessage(uiText("日志下载已取消", "Log download canceled"));else setError(String(e));}}
@@ -671,9 +733,11 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
       return await ready;
     }catch(e){release();throw e;}
   }),[sourceIdentity,deviceKey,refreshSimulatorBackups]);
-  const downloadElapsed=Math.max(.001,(Date.now()-downloadClock.current)/1000);
-  const downloadRate=downloadProgress?downloadProgress.received/downloadElapsed:0;
-  const downloadEta=downloadProgress&&downloadRate>0?Math.ceil((downloadProgress.total-downloadProgress.received)/downloadRate):null;
+  const downloadPhaseComplete = !!downloadProgress && downloadProgress.received >= downloadProgress.total;
+  const downloadRate = downloadProgress && !downloadPhaseComplete && operationBusy === 'download'
+    ? downloadProgress.received / Math.max(.001, (performance.now() - downloadProgress.startedAt) / 1000) : 0;
+  const downloadEta = downloadProgress && downloadRate > 0
+    ? Math.ceil((downloadProgress.total - downloadProgress.received) / downloadRate) : null;
   const localLogLocation = uiText('本地电脑', 'This computer');
   const onboardLogLocation = uiText('飞控机', 'Flight controller');
   const simulatorLogLocation = uiText('仿真机', 'Simulator');
@@ -693,15 +757,20 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     : uiText('等待 PX4', 'Waiting for PX4');
   const simulationMode = !simulationStateKnown ? uiText('模式待确认', 'Mode pending')
     : link?.hilEnabled ? 'HIL' : uiText('正常模式', 'Normal mode');
-  const sourceLabel = source.service ? uiText('常驻服务', 'Resident service') : uiText('实例 {0}', 'Instance {0}', instance);
+  const sourceLabel = source.scoped ? source.name : uiText('常驻服务', 'Resident service');
   const targetLabel = link?.target.system ? `SYS ${link.target.system} / COMP ${link.target.component}` : '';
   const versionLabel = link?.version ? `PX4 ${link.version}` : '';
   const connectionSummary = [sourceLabel, targetLabel, versionLabel].filter(Boolean).join(' · ');
   const simulationHint = simulationUnavailable || uiText('切换模式后自动重启飞控', 'The flight controller restarts after switching mode.');
-  const downloadStage = shownLogPath === 'simulator' ? uiText('从仿真机下载到电脑', 'Copying from simulator to this computer')
-    : downloadProgress?.phase === 'staging'
-    ? downloadProgress.received > 0 ? uiText('接收到任务机', 'Caching on the simulator') : uiText('正在建立下载连接', 'Opening the download connection')
-    : uiText('下载到电脑', 'Downloading to this computer');
+  let downloadStage = '';
+  if (downloadProgress?.completed) downloadStage = uiText('下载完成', 'Download complete');
+  else if (downloadProgress?.phase === 'staging') {
+    if (downloadPhaseComplete) downloadStage = uiText('任务机已接收，等待复制到电脑', 'Received by the simulator, waiting to copy to this computer');
+    else if (downloadProgress.received > 0) downloadStage = uiText('接收到任务机', 'Caching on the simulator');
+    else downloadStage = uiText('正在建立下载连接', 'Opening the download connection');
+  } else if (downloadPhaseComplete) downloadStage = uiText('正在保存日志…', 'Saving log…');
+  else if (shownLogPath === 'simulator') downloadStage = uiText('从仿真机下载到电脑', 'Copying from simulator to this computer');
+  else downloadStage = uiText('下载到电脑', 'Downloading to this computer');
   const visibleRemote = logs.filter(l => (`${l.id} ${logTime(l.time)}`).includes(logSearch.trim()));
   const visibleBackups = backups.filter(l => `${l.id} ${logTime(l.time)} ${l.name}`.includes(logSearch.trim().toLowerCase()));
   const visibleLocal = library.filter(l => l.source===logSource && l.name.toLowerCase().includes(logSearch.toLowerCase()));
@@ -731,7 +800,14 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
       <header className="px4-toolbox-head" onPointerDown={nativeWindow ? onWindowDrag : event => beginGesture(event, 'move')}
         onDoubleClick={event => { if (!(event.target as HTMLElement).closest('button,input,select')) onWindowMaximize?.(); }}>
         <div className="px4-title-identity">
-          <h2>{uiText('PX4 工具箱', 'PX4 Toolbox')}</h2><small>{uiText('实例 {0}', 'Instance {0}', instance)}</small>
+          <h2>{uiText('PX4 工具箱', 'PX4 Toolbox')}</h2>
+          <select aria-label={uiText('PX4 工具箱实例', 'PX4 Toolbox instance')} value={instance} disabled={!!busy || router.busy}
+            onChange={event => {
+              if (busy || operation.current && !operation.current.signal.aborted) return;
+              setError(''); setMessage(''); setSelectedInstance(event.target.value);
+            }}>
+            {instanceChoices.map(id => <option key={id} value={id}>{uiText('实例 {0}', 'Instance {0}', id)}</option>)}
+          </select>
         </div>
         <div className="px4-title-connection" ref={connectionRef}>
           <div className="px4-title-status">
@@ -759,10 +835,6 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
                 <dt>{uiText('飞控版本', 'Firmware version')}</dt><dd>{versionLabel || '—'}</dd>
                 <dt>{uiText('日志下载', 'Log download')}</dt><dd>{logPathLabel}</dd>
               </dl>
-              {sources.length > 1 && <select disabled={!!busy} aria-label={uiText('仿真机转发来源', 'Simulator forward source')}
-                value={source.key} onChange={event => setSourceKey(event.target.value)}>
-                {sources.map(item => <option key={item.key} value={item.key}>{item.name} · {item.id}</option>)}
-              </select>}
               {connectionProblem && <small className="px4-muted" aria-live="polite">{connectionProblem}</small>}
               {showSimulationActions && <small id="px4-simulation-hint" aria-live="polite">{simulationHint}</small>}
             </section>
@@ -772,9 +844,9 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
                   const current = linkRef.current;
                   if (typeof current?.hilEnabled === 'boolean') switchSimulation(!current.hilEnabled);
                 }}><span>{simulationButtonLabel}</span></button>
-              <button type="button" aria-label={uiText('重启飞控', 'Restart Flight Controller')} disabled={!!controllerUnavailable}
-                aria-describedby={controllerUnavailable ? 'px4-simulation-hint' : undefined} aria-busy={busy === 'reboot'}
-                title={controllerUnavailable || uiText('重启当前连接的飞控', 'Restart the connected flight controller')} onClick={restartFlightController}>
+              <button type="button" aria-label={uiText('重启飞控', 'Restart Flight Controller')} disabled={!!rebootUnavailable}
+                aria-describedby={rebootUnavailable ? 'px4-simulation-hint' : undefined} aria-busy={busy === 'reboot'}
+                title={rebootUnavailable || uiText('重启当前连接的飞控', 'Restart the connected flight controller')} onClick={restartFlightController}>
                 <span>{busy === 'reboot' ? uiText('正在重启…', 'Restarting…') : uiText('重启飞控', 'Restart Flight Controller')}</span>
               </button>
             </div>}
@@ -786,7 +858,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
             title={uiText('隐藏工具箱，测试继续运行', 'Hide the toolbox while the test continues')} onClick={onClose}>×</button>}</div>
         </div>
       </header>
-      {tab!=='sitl'&&tab!=='firmware'&&tab!=='identification'&&!source.bidirectional&&<div className="px4-notice">{uiText("当前仿真机转发为单向，无法请求参数、日志或发送 NSH 输入。", "The current simulator forwards in a one-way way, and cannot request parameters, logs or send NSH input.")}</div>}
+      {tab!=='sitl'&&tab!=='firmware'&&tab!=='identification'&&!source.bidirectional&&<div className="px4-notice">{uiText('当前仿真机固件不支持连接实例 {0} 的飞控。', 'The simulator firmware cannot connect to the controller bound to instance {0}.', instance)}</div>}
       <nav className="px4-tabs" role="tablist" aria-label={uiText("PX4 功能", "PX4 Tools")}>{(['parameters','logs','messages','nsh','control','testing','identification','sitl','firmware','forwarding'] as const).map(t=><button disabled={!!busy&&t==='forwarding'} key={t} type="button" role="tab" id={'px4-tab-'+t} aria-controls={'px4-panel-'+t} aria-selected={tab===t} onClick={()=>{setConnectionOpen(false);setTab(t);if(t==='sitl')setSitlOpened(true);if(t==='firmware')setFirmwareOpened(true);}}>{({parameters:uiText('参数','Parameters'),logs:uiText('日志','Logs'),messages:uiText('PX4 打印','PX4 Messages'),nsh:uiText('NSH 控制台','NSH Console'),control:uiText('飞控控制','Flight Control'),testing:uiText('仿真测试','Simulation Tests'),identification:uiText('模型辨识','Model Identification'),sitl:uiText('软件飞控','SITL'),firmware:uiText('固件升级',"Firmware Update"),forwarding:uiText('转发设置','Forwarding')})[t]}</button>)}</nav>
       {tab!=='identification' && error && <div className="px4-notice error" role="alert">{error}<button aria-label={uiText("关闭错误提示", "Close Error Hint")} onClick={()=>setError('')}>×</button></div>}
       {tab!=='identification' && message && <div className="px4-notice" role="status">{message}<button aria-label={uiText("关闭状态提示", "Close Status Hint")} onClick={()=>setMessage('')}>×</button></div>}
@@ -876,7 +948,16 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
               </tr>)}
             </tbody></table>{(logSource==='onboard'?!visibleRemote.length:logSource==='simulator'?!visibleBackups.length:!visibleLocal.length)&&<div className="px4-empty">{logSource==='onboard'?uiText("仿真机数据就绪后刷新板载日志列表", "List of simulator data refreshed while refreshing board logs"):logSource==='simulator'?uiText('暂无匹配的仿真机日志', 'No matching simulator logs'):uiText("暂无本地日志", "No local log at this time")}</div>}</div>
             <div className="px4-list-footer"><span>{logSource==='onboard'?uiText("{0}/{1} 个板载日志", "{0} / {1} board logs", logs.length, logExpected??'?'):uiText('{0} 个文件', '{0} files', logSource==='simulator'?visibleBackups.length:visibleLocal.length)}</span><span>ULog · .ulg</span></div>
-            {downloadProgress&&<div className="px4-download"><div><span>{uiText("日志 #", "Log # ")}{downloadProgress.id}{uiText(" · 队列 ", " • Queue ")}{downloadProgress.index}/{downloadProgress.count}{busy==='download'&&(' · '+downloadStage)}</span>{busy==='download'&&<button onClick={()=>operation.current?.abort()}>{uiText("取消下载", "Cancel Download")}</button>}</div><progress max={downloadProgress.total} value={downloadProgress.received}/><small>{bytes(downloadProgress.received)} / {bytes(downloadProgress.total)} · {bytes(downloadRate)}/s{downloadEta!==null?uiText(" · 预计剩余 {0} 秒", " • Projected remaining {0} seconds", downloadEta):""}</small></div>}
+            {downloadProgress && <div className="px4-download">
+              <div>
+                <span>{uiText('日志 #', 'Log # ')}{downloadProgress.id}{uiText(' · 队列 ', ' • Queue ')}{downloadProgress.index}/{downloadProgress.count} · {downloadStage}</span>
+                {operationBusy === 'download' && !downloadProgress.completed && <button onClick={() => operation.current?.abort()}>{uiText('取消下载', 'Cancel Download')}</button>}
+              </div>
+              <progress max={downloadProgress.total} value={downloadProgress.received} />
+              <small>{bytes(downloadProgress.received)} / {bytes(downloadProgress.total)}
+                {downloadEta !== null && <> · {bytes(downloadRate)}/s{uiText(' · 预计剩余 {0} 秒', ' • Projected remaining {0} seconds', downloadEta)}</>}
+              </small>
+            </div>}
           </div>
           <aside className="px4-details"><h3>{uiText("日志详情", "Log Details")}</h3>{summaryBusy?<p>{uiText("正在读取 ULog…", "Reading ULog...")}</p>:summary?<><code className="px4-detail-name">{summary.name}</code><div className="px4-log-detail-tabs">{[['overview','概览'],['topics','主题'],['parameters','参数快照']].map(([k,label])=><button key={k} aria-pressed={detailTab===k} onClick={()=>setDetailTab(k)}>{label}</button>)}</div>
             {detailTab==='overview'&&<><dl><dt>{uiText("时长", "Length")}</dt><dd>{summary.duration===null?uiText("未知", "Unknown"):summary.duration.toFixed(1)+' s'}</dd><dt>{uiText("大小", "Size")}</dt><dd>{bytes(summary.size)}</dd><dt>{uiText("主题数", "Number of topics")}</dt><dd>{summary.topics.length}</dd><dt>{uiText("丢失记录", "Lost records")}</dt><dd>{summary.dropoutCount}{uiText(" 次 / ", " Subsistence/ ")}{summary.dropoutMs} ms</dd></dl>{Object.entries(summary.info).filter(([k])=>/ver_|sys_|hardware|software/.test(k)).map(([k,v])=><p className="px4-log-info" key={k}><small>{k}</small><code>{v}</code></p>)}{summary.truncated&&<p className="px4-error-text">{uiText("文件尾部不完整；概览仅包含已解析部分。", "The end of the document is incomplete; the overview contains only the section that has been analysed.")}</p>}<small className="px4-muted">{summary.path}</small></>}
@@ -895,15 +976,15 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
         <Px4FlightControl active={visible&&tab==='control'} online={alive&&source.bidirectional} armed={link?.armed}
           hilEnabled={link?.hilEnabled} target={flightControlTarget(link, sourceIdentity)}
           targetLabel={[targetLabel, link?.uid && link.uid !== '0' ? `UID ${link.uid}` : ''].filter(Boolean).join(' · ')}
-          unavailable={controllerUnavailable || (link && Date.now() - link.lastHeartbeat > 2500
+          unavailable={controllerProgress || controllerUnavailable || (link && Date.now() - link.lastHeartbeat > 2500
             ? uiText('等待新的飞控心跳。', 'Waiting for a fresh PX4 heartbeat.') : '')} execute={runFlightControl}/>
       </section>
-      <section role="tabpanel" id="px4-panel-nsh" aria-labelledby="px4-tab-nsh" hidden={tab!=='nsh'} className="px4-panel px4-nsh-panel"><div className="px4-nsh-heading"><div><b>{uiText("NuttX NSH 控制台", "NuttX NSH Console")}</b><small>{uiText("仿真机转发 · PX4 ", "Simulator forwarding PX4 ")}{link?.target.system?'SYS '+link.target.system+' / COMP '+link.target.component:uiText("等待识别", "Waiting for recognition")} · MAVLink Shell</small></div>{busy==='mcp-nsh'&&<button onClick={()=>operation.current?.abort()}>{uiText("取消命令", "Cancel command")}</button>}<small>{busy==='mcp-nsh'?uiText("命令执行中，终端输入暂不可用", "Command in progress. Terminal input is temporarily unavailable."):controllerRestarting?uiText("飞控操作进行中，终端输入暂不可用", "Flight operations are ongoing, terminal input is not available for now."):shell?.active&&alive?uiText("交互会话已就绪", "Interactive session is ready"):uiText("等待仿真机终端数据", "Waiting for simulation terminal data")}</small></div><NshTerminal channel={shell||EMPTY_CHANNEL} connected={!!shell?.active&&alive&&!busy} historyKey={`px4-nsh-history-${link?.target.system??0}-${link?.target.component??0}`}/></section>
+      <section role="tabpanel" id="px4-panel-nsh" aria-labelledby="px4-tab-nsh" hidden={tab!=='nsh'} className="px4-panel px4-nsh-panel"><div className="px4-nsh-heading"><div><b>{uiText("NuttX NSH 控制台", "NuttX NSH Console")}</b><small>{uiText("仿真机转发 · PX4 ", "Simulator forwarding PX4 ")}{link?.target.system?'SYS '+link.target.system+' / COMP '+link.target.component:uiText("等待识别", "Waiting for recognition")} · MAVLink Shell</small></div>{busy==='mcp-nsh'&&<button onClick={()=>operation.current?.abort()}>{uiText("取消命令", "Cancel command")}</button>}<small>{busy==='mcp-nsh'?uiText("命令执行中，终端输入暂不可用", "Command in progress. Terminal input is temporarily unavailable."):controllerRestarting?uiText("飞控操作进行中，终端输入暂不可用", "Flight operations are ongoing, terminal input is not available for now."):shell?.active&&alive?uiText("交互会话已就绪", "Interactive session is ready"):uiText("等待仿真机终端数据", "Waiting for simulation terminal data")}</small></div><NshTerminal channel={shell||EMPTY_CHANNEL} connected={!!shell?.active&&alive&&!busy} historyKey={`px4-nsh-history-${source.scoped ? instance + '-' : ''}${link?.target.system??0}-${link?.target.component??0}`}/></section>
       <section role="tabpanel" id="px4-panel-testing" aria-labelledby="px4-tab-testing" hidden={tab!=='testing'} className="px4-panel ft-panel"><Px4FlightTest link={link||null} instance={Number(instance)} bidirectional={source.bidirectional} disabled={!!operationBusy||firmwareBusy} beforeRun={beforeTestRun} onAllocatorAb={runAllocatorAb} onShowScene={onShowScene} onFocusChange={setTestFocus}/></section>
       <section role="tabpanel" id="px4-panel-identification" aria-labelledby="px4-tab-identification" hidden={tab!=='identification'} className="px4-panel"><Px4ModelIdentification nativeWindow={nativeWindow}/></section>
       <section role="tabpanel" id="px4-panel-forwarding" aria-labelledby="px4-tab-forwarding" hidden={tab!=='forwarding'} className="px4-panel"><Px4RouterSettings router={router} disabled={!!busy}/></section>
       <section role="tabpanel" id="px4-panel-sitl" aria-labelledby="px4-tab-sitl" hidden={tab!=='sitl'} className="px4-panel">{sitlOpened&&<Px4Sitl disabled={!!busy}/>}</section>
-      <section role="tabpanel" id="px4-panel-firmware" aria-labelledby="px4-tab-firmware" hidden={tab!=='firmware'} className="px4-panel">{firmwareOpened&&<Px4Firmware disabled={!!busy&&busy!=='firmware'} beforeOperation={beforeFirmwareOperation} onBusyChange={firmwareBusyChanged} onSoftwareReboot={source.bidirectional&&alive?softwareFirmwareReboot:undefined}/>}</section>
+      <section role="tabpanel" id="px4-panel-firmware" aria-labelledby="px4-tab-firmware" hidden={tab!=='firmware'} className="px4-panel">{firmwareOpened&&<Px4Firmware disabled={!!busy&&busy!=='firmware'} beforeOperation={beforeFirmwareOperation} onBusyChange={firmwareBusyChanged} onSoftwareReboot={instance==='01'&&source.bidirectional&&alive?softwareFirmwareReboot:undefined}/>}</section>
       <footer className="px4-toolbox-footer" hidden={tab==='identification'||tab==='control'||managingParameters}>{tab==='firmware'&&<span>{uiText("仿真机 USB 飞控升级", "Simulator USB flight controller upgrade")}</span>}<span>{tab==='firmware'?uiText("本地 / 仿真机固件 · USB Bootloader", "Local / Simulator Solid. USB Bootloader"):tab==='sitl'?uiText("本机 PX4 · 独立运行目录", "This machine PX4. Independent Run Directory"):tab==='parameters'?uiText("参数值来自飞控；分组与注释来自元数据", "Parameter values from flight control; grouping and comment from metadata"):tab==='logs'?uiText("完整接收并验证后保存 .ulg 文件", "Fully receive and validate.ulg files and save them"):tab==='messages'?uiText("飞控实时打印 · MAVLink STATUSTEXT", "Flying Real Time Printing. MAVLink STATUSTEXT"):tab==='forwarding'?uiText("仿真机独立服务 · 开机自动启动", "Autostart."):tab==='testing'?uiText("后台执行 · JSBSim XML · 仿真机转发", "Backstage execution of JSBSim XML Simulator forward"):uiText("持续交互会话 · 终端输出由飞控返回", "Continue interactive session. Terminal output returned from flight")}</span></footer>
       {!nativeWindow && <div className="px4-panel-resize-handle" aria-hidden="true" onPointerDown={event => beginGesture(event, 'resize')} />}
     </section>

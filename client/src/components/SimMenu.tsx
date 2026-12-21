@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, type MouseEvent as ReactMouseEvent } from 'react';
+import { useState, useEffect, useRef, useCallback, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { uiText, useLanguage } from '../i18n';
 import {
@@ -11,6 +11,8 @@ import {
   getLocalSimulator,
   simListTests,
   simListModels,
+  simListInstances,
+  listSimulatorUsbSerialPorts,
   type FlightControllerStatus,
   type FdmWindowStats,
   type McapStatus,
@@ -24,7 +26,7 @@ import { validateXmlSource, showXmlDiagnostic } from '../utils/xmlDiagnostics';
 import { chartTickLabels, fitChartRange } from '../utils/chartRange';
 import { FDM_TIME_UNIT, formatFdmTime, millisecondsToMicroseconds } from '../utils/fdmTime';
 import { MAX_PERFORMANCE_PERIOD_SECONDS, readPerformancePeriod } from '../utils/performanceSettings';
-import { fleetInstanceStatus, type InstanceModel } from '../utils/fleetInstanceStatus';
+import { fleetInstanceModel, fleetInstanceStatus, INSTANCE_FRESH_MS, type InstanceModel } from '../utils/fleetInstanceStatus';
 import type { EditorInstanceAction, EditorSimInstance } from '../sim/useEditorInstanceControl';
 
 import StatusHistoryChart, { type BoardHistory, type HistorySelection } from './StatusHistoryChart';
@@ -37,8 +39,7 @@ type StatusView = 'chart' | 'overview' | StatusDetail;
 type StatusPanel = { source: StatusSource; anchor: HTMLElement; selection: HistorySelection; view: StatusView };
 const statusCurves: Record<StatusSource, HistorySelection> = {
   cpu: {tab: 'cpu'}, ram: {tab: 'memory'}, fdm: {tab: 'fdm'}, charts: {tab: 'fdm'},
-  'cpu-temperature': {tab: 'temperature', sensor: 'cpuC'},
-  'ssd-temperature': {tab: 'temperature', sensor: 'ssdC'},
+  temperature: {tab: 'temperature'},
   link: {tab: 'network'}, log: {tab: 'log'},
 };
 
@@ -70,6 +71,8 @@ interface SimMenuProps {
   onSceneRuntimeChange?: (status: SceneRuntimeStatus | null) => void;
   fleetControls?: FleetControls;
   statusOnly?: boolean;
+  flightControllerInstance?: string;
+  flightControllerBindings?: Record<string, { model: string; endpoint?: string }>;
   selectedInstance?: EditorSimInstance;
   onOpenInstanceHil?: () => void;
   instanceCommand?: { action?: EditorInstanceAction; error?: string; modelDefaults?: boolean };
@@ -84,6 +87,7 @@ interface SimMenuProps {
     confirmDesktop: () => void;
   };
   loading?: boolean;
+  messageControl?: ReactNode;
   onLog?: (message: string) => void;
   onOpenRemoteModel?: (model: string) => Promise<void>;
   onSyncRemoteModel?: (model: string) => Promise<boolean>;
@@ -398,11 +402,12 @@ function formatNetworkRate(bytesPerSecond: number): string {
   return `${(bytesPerSecond / 1024).toFixed(1)} KiB/s`;
 }
 
-export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onSceneRuntimeChange, statusOnly = false, selectedInstance, onOpenInstanceHil, instanceCommand, onInstanceCommand, checkingStartupInstance, startupInstanceSync, loading: parentLoading = false, onLog, fleetControls, onOpenRemoteModel, onSyncRemoteModel, selectedModelFromLibrary = '' }: SimMenuProps) {
+export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onSceneRuntimeChange, statusOnly = false, flightControllerInstance, flightControllerBindings = {}, selectedInstance, onOpenInstanceHil, instanceCommand, onInstanceCommand, checkingStartupInstance, startupInstanceSync, loading: parentLoading = false, messageControl, onLog, fleetControls, onOpenRemoteModel, onSyncRemoteModel, selectedModelFromLibrary = '' }: SimMenuProps) {
   const { isZh } = useLanguage();
   const tr = (zh: string, en: string) => isZh ? zh : en;
   const scopedInstance = selectedInstance && selectedInstance.id !== '01' ? selectedInstance : undefined;
-  const usesInstanceFdm = !!scopedInstance;
+  const scopedInstanceId = scopedInstance?.id;
+  const usesInstanceFdm = !!scopedInstanceId;
   const usesPrimaryRuntime = !statusOnly && !scopedInstance;
   const { telemetry } = useSimSocket();
   const savedTargetRef = useRef(readSavedSimulationTarget());
@@ -418,13 +423,57 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
   const [statusReceived, setStatusReceived] = useState(false);
   const [cpuLoad, setCpuLoad] = useState<number | null>(null);
   const [cpuCores, setCpuCores] = useState<number[]>([]);
-  const [flightController, setFlightController] = useState<FlightControllerStatus | null>(null);
+  const [flightControllers, setFlightControllers] = useState<Record<string, FlightControllerStatus>>({});
+  const [reportedModels, setReportedModels] = useState<Record<string, string>>({});
+  const [usbPorts, setUsbPorts] = useState<Set<string> | null>(null);
+  const currentFlightInstance = flightControllerInstance ?? selectedInstance?.id ?? '01';
+  const [cardInstance, setCardInstance] = useState(currentFlightInstance);
+  const flightController = flightControllers[currentFlightInstance] ?? null;
+  const cardBinding = flightControllerBindings[cardInstance];
+  const controllerChoices = [...new Set([currentFlightInstance, cardInstance,
+    ...Object.keys(flightControllerBindings), ...Object.keys(reportedModels), ...Object.keys(flightControllers)])].sort();
   const [panel, setPanel] = useState<StatusPanel | null>(null);
+  const flightCardOpen = panel?.source === 'link';
+  const probeUsbPorts = flightCardOpen && external && connected && Object.entries(flightControllerBindings).some(([id, binding]) =>
+    binding.endpoint?.startsWith('/dev/ttyACM') && (!flightControllers[id] || flightControllers[id].status_stale));
+  useEffect(() => {
+    setUsbPorts(null);
+    if (!probeUsbPorts) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      const ports = await listSimulatorUsbSerialPorts().catch(() => null);
+      if (!active) return;
+      setUsbPorts(ports);
+      timer = setTimeout(poll, 2000);
+    };
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [probeUsbPorts]);
+  const usbPortMissing = (id: string) => {
+    const endpoint = flightControllerBindings[id]?.endpoint;
+    const report = flightControllers[id];
+    return !!(probeUsbPorts && usbPorts && endpoint?.startsWith('/dev/ttyACM') &&
+      (!report || report.status_stale) && !usbPorts.has(endpoint));
+  };
+  const cardUsbMissing = usbPortMissing(cardInstance);
+  const cardController = cardUsbMissing ? null : flightControllers[cardInstance] ?? null;
+  useEffect(() => {
+    if (!flightCardOpen) return;
+    let active = true;
+    setReportedModels({});
+    void simListInstances().then(instances => {
+      if (active) setReportedModels(Object.fromEntries(instances.flatMap(instance =>
+        instance.model ? [[instance.instance_id, instance.model]] : [])));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [flightCardOpen]);
   const detailView = panel ? statusDetail(panel.source) : undefined;
-  const openStatus = (source: StatusSource, anchor: HTMLElement) => {
+  const openStatus = (source: StatusSource, anchor: HTMLElement, selection = statusCurves[source]) => {
     setOpen(false);
+    if (source === 'link') setCardInstance(currentFlightInstance);
     setPanel(current => current?.anchor === anchor ? null : {
-      source, anchor, selection: statusCurves[source], view: statusDetail(source) ?? 'chart',
+      source, anchor, selection, view: statusDetail(source) ?? 'chart',
     });
   };
   const showStatusView = (view: StatusView) => setPanel(current => current && {...current, view});
@@ -442,9 +491,9 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
   const detailChartLink = <button type="button" className="status-curve-link" onClick={openDetailChart}>
     {tr('查看曲线详情', 'View Curve Details')}<span aria-hidden="true">→</span>
   </button>;
-  const metricAction = (kind: RuntimeMetricKind) => ({
+  const metricAction = (kind: RuntimeMetricKind, selection?: HistorySelection) => ({
     expanded: panel?.source === kind,
-    onClick: (event: ReactMouseEvent<HTMLButtonElement>) => openStatus(kind, event.currentTarget),
+    onClick: (event: ReactMouseEvent<HTMLButtonElement>) => openStatus(kind, event.currentTarget, selection),
   });
   const [mcapStatus, setMcapStatus] = useState<McapStatus | null>(null);
   const [mcapRate, setMcapRate] = useState<number | null>(null);
@@ -474,7 +523,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
     });
   }, []);
   const [memory, setMemory] = useState<{ total: number; used: number; free: number; percent: number } | null>(null);
-  const [primaryFdmRunMs, setPrimaryFdmRunMs] = useState<number | null>(null);
+  const [fdmRunMs, setFdmRunMs] = useState<number | null>(null);
   const [fdmIsWindow, setFdmIsWindow] = useState(false);
   const [fdmDetails, setFdmDetails] = useState<FdmWindowStats | null>(null);
   const fdmSampleKeyRef = useRef<string | null>(null);
@@ -559,8 +608,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
   const logSink = useRef(onLog);
   useEffect(() => { logSink.current = onLog; }, [onLog]);
   const appendLog = useCallback((message: string) => {
-    const stamp = new Date().toLocaleTimeString();
-    logSink.current?.(`[${stamp}] ${message}`);
+    logSink.current?.(message);
   }, []);
 
   useEffect(() => {
@@ -630,13 +678,13 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
       console.error('[SimMenu] Failed to load lists:', err);
       const message = err?.message || String(err) || uiText("无法读取 NuttX 模型目录", "Unable to read NuttX model directory");
       setError(uiText("模型/脚本列表加载失败: {0}", "Failed to load model/script list: {0}", message));
-      onLog?.(uiText("[{0}] FTP 列表加载失败: {1}", "[{0}] FTP list failed to load: {1}", new Date().toLocaleTimeString(), message));
+      onLog?.(uiText("FTP 列表加载失败: {0}", "FTP list failed to load: {0}", message));
     }
   }, [onLog]);
 
   const checkStatus = useCallback(async (active: () => boolean) => {
     try {
-      const status = await simGetStatus();
+      const status = await simGetStatus(scopedInstanceId);
       if (!active()) return;
       setExternal(!!status.external);
       setStatusReceived(true);
@@ -649,7 +697,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
       // A short loss of the desktop transport must not erase the board's
       // independently reported flight-controller state. The backend marks a
       // cached record stale once it has genuinely aged out.
-      setFlightController(status.flightController || null);
+      setFlightControllers(status.flightControllers ?? (status.flightController ? { '01': status.flightController } : {}));
       const fresh = !!status.connected && typeof status.healthAgeMs === 'number' && status.healthAgeMs >= 0 &&
         status.healthAgeMs <= 1500;
       setHealthFresh(fresh);
@@ -726,13 +774,36 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
       setMemory(validMemory);
       const bytes = mcap && Number.isSafeInteger(mcap.recordedBytes) && mcap.recordedBytes >= 0 ? mcap.recordedBytes : null;
       recordResources(fresh && validMemory ? validMemory.percent : null, bytes, fresh);
-      if (!usesInstanceFdm) {
+      if (usesInstanceFdm) {
+        const instance = status.connected ? status.instanceFdm : null;
+        const window = instance?.fdmWindow;
+        const running = instance?.state === 'running' && instance.ageMs >= 0 && instance.ageMs < INSTANCE_FRESH_MS;
+        const value = window ? (window.samples > 0 ? window.averageMs : null) : instance?.fdmRunMs;
+        const usableValue = typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+        setFdmRunMs(running ? usableValue : null);
+        if (running) {
+          setFdmIsWindow(!!window);
+          const source = `${scopedInstanceId}:${instance.model}:${instance.treeGeneration ?? ''}:${window ? 'window' : 'sample'}`;
+          if (source !== fdmSampleSourceRef.current) {
+            fdmSampleSourceRef.current = source;
+            fdmSampleKeyRef.current = null;
+            setFdmHistory([]);
+          }
+          const sequence = window ? window.sequence : instance.timestamp;
+          const peak = window?.maxMs ?? usableValue;
+          if (usableValue != null && peak != null && Number.isFinite(peak) && peak >= usableValue &&
+              sequence != null && String(sequence) !== fdmSampleKeyRef.current) {
+            fdmSampleKeyRef.current = String(sequence);
+            appendFdmSample(usableValue, peak, window?.samples ?? 1);
+          }
+        }
+      } else {
         const window = status.fdmWindow;
         const validWindow = window && window.samples > 0 && Number.isFinite(window.averageMs) && Number.isFinite(window.maxMs)
           ? window : null;
         const value = validWindow?.averageMs ?? status.fdmRunMs;
         const usableValue = typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
-        setPrimaryFdmRunMs(fresh ? usableValue : null);
+        setFdmRunMs(fresh ? usableValue : null);
         const running = status.state === 'running';
         setFdmDetails(fresh && running ? validWindow : null);
         if (!fresh || !running) {
@@ -801,15 +872,16 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
       setHealthFresh(false);
       recordResources(null, null, false);
       setMcapStatus(null);
-      setPrimaryFdmRunMs(null);
-      setFlightController(previous => previous && !previous.status_stale ? {...previous, status_stale: true} : previous);
+      setFdmRunMs(null);
+      setFlightControllers(previous => Object.fromEntries(Object.entries(previous).map(([id, controller]) =>
+        [id, {...controller, status_stale: true}])));
       mcapCounterRef.current = null;
       networkCounterRef.current = {};
       networkSeenRef.current = {};
       setNetworkRates({});
       recordTemperatures({ cpuC: null, ssdC: null });
     }
-  }, [appendLog, recordTemperatures, recordResources, usesInstanceFdm, appendFdmSample]);
+  }, [appendLog, recordTemperatures, recordResources, usesInstanceFdm, scopedInstanceId, appendFdmSample]);
 
   // Refresh the remote lists only when the menu is opened.
   useEffect(() => {
@@ -907,7 +979,10 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
       launchModel !== 'F450_PX4' ? selectedInstance : undefined);
   const visibleModel = boundTarget ? selectedInstance.model || '' : selectedModel;
   const activeName = launchScript || launchModel || (!scopedInstance && (currentScript || currentModel)) || '';
-  const displayName = activeName.split('/').pop()?.replace(/\.xml$/i, '') || '';
+  const localName = useFlowStore(state => state.xmlFiles.some(file =>
+    file.category === 'main' && file.userModel && file.path === `aircraft/${activeName}/${activeName}.xml`)
+    ? state.aircraft.name : '');
+  const displayName = localName || activeName.split('/').pop()?.replace(/\.xml$/i, '') || '';
   const scriptStart = Number.parseFloat(scriptEditor.start);
   const scriptEnd = Number.parseFloat(scriptEditor.end);
   const totalSimulationTime = Number.isFinite(scriptStart) && Number.isFinite(scriptEnd) && scriptEnd >= scriptStart
@@ -1275,34 +1350,15 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
     (awaitingReloadTelemetry ? uiText("重载中", "Reloading") : uiText("等待连接", "Waiting for connection"));
   const instanceSnapshot = scopedInstance?.snapshot ?? null;
   const instanceStatus = scopedInstance ? fleetInstanceStatus(instanceSnapshot, connected) : null;
-  const instanceFdmSample = instanceSnapshot?.fdm_run_ms;
-  const instanceFdmRunMs = instanceStatus?.fresh && instanceSnapshot?.state === 'running' &&
-    typeof instanceFdmSample === 'number' && Number.isFinite(instanceFdmSample) && instanceFdmSample >= 0
-    ? instanceFdmSample : null;
-  const fdmRunMs = usesInstanceFdm ? instanceFdmRunMs : primaryFdmRunMs;
-  const instanceFdmSource = instanceSnapshot
-    ? `${instanceSnapshot.instance_id}:${instanceSnapshot.model ?? ''}:${instanceSnapshot.tree_generation ?? ''}` : null;
-  const instanceFdmTime = instanceSnapshot?.timestamp;
-  useEffect(() => {
-    if (!instanceFdmSource) return;
-    if (instanceFdmSource !== fdmSampleSourceRef.current) {
-      fdmSampleSourceRef.current = instanceFdmSource;
-      fdmSampleKeyRef.current = null;
-      setFdmHistory([]);
-    }
-    if (instanceFdmRunMs == null || instanceFdmTime == null) return;
-    const sampleKey = String(instanceFdmTime);
-    if (sampleKey !== fdmSampleKeyRef.current) {
-      fdmSampleKeyRef.current = sampleKey;
-      appendFdmSample(instanceFdmRunMs, instanceFdmRunMs, 1);
-    }
-  }, [instanceFdmSource, instanceFdmTime, instanceFdmRunMs, appendFdmSample]);
   const isPaused = scopedInstance ? instanceSnapshot?.state === 'paused' : paused;
   const isRunning = scopedInstance ? instanceSnapshot?.state === 'running' || isPaused : running;
   const displayPhase = instanceCommand?.action ? COMMAND_PHASE[instanceCommand.action]
     : scopedInstance ? (loading ? 'loading' : isPaused ? 'paused' : isRunning ? 'running' : 'idle') : phase;
   const statusText = instanceCommand?.action ? phaseText[displayPhase] : instanceStatus?.name ?? primaryStatusText;
-  const statusTarget = instanceStatus?.fresh && instanceSnapshot?.model || activeName;
+  const sceneModel = inFlightScene && selectedInstance
+    ? fleetInstanceModel(selectedInstance.model, scopedInstance ? instanceSnapshot
+      : { state: remoteState, model: currentModel ?? undefined }) : '';
+  const statusTarget = sceneModel || (instanceStatus?.fresh && instanceSnapshot?.model) || activeName;
   const instanceCanControl = !instanceLaunchTarget || (external && connected);
   const canUseInstanceState = !scopedInstance || !instanceSnapshot || !!instanceStatus?.fresh;
   const stopWithStaleState = isRunning && !canUseInstanceState;
@@ -1323,6 +1379,9 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
   const showBoardStatus = !!selectedInstance || statusOnly || inFlightScene || external;
   const fdmLoading = usesInstanceFdm ? instanceCommand?.action === 'start' || instanceCommand?.action === 'restart'
     : external && (launchInProgressRef.current || remoteState === 'loading');
+  const periodMs = usesInstanceFdm ? null : fdmDetails?.periodMs;
+  const hasPeriod = periodMs != null && Number.isFinite(periodMs) && periodMs > 0;
+  const fdmTimeoutMs = healthFresh && !fdmLoading && hasPeriod ? periodMs : null;
   const chartNow = Date.now();
   const fdmVisibleHistory = performancePopupOpen ? fdmHistory.filter(sample => chartNow - sample.at <= fdmWindow * 1000) : [];
   const cpuVisibleHistory = performancePopupOpen ? cpuHistory.filter(sample => chartNow - sample.at <= fdmWindow * 1000) : [];
@@ -1343,8 +1402,10 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
     { minSpan: 1, limits: [0, 100], empty: { min: 0, max: 5 } });
   const showFdmMean = !fdmLoading && !hiddenPerformanceSeries['fdm-mean'];
   const showFdmPeak = !fdmLoading && fdmIsWindow && !hiddenPerformanceSeries['fdm-peak'];
-  const fdmRange = fitChartRange(fdmVisibleHistory.flatMap(sample => [showFdmMean ? sample.value : null, showFdmPeak ? sample.peak : null]),
-    { minSpan: .004, limits: [0, Infinity], empty: { min: 0, max: .1 } });
+  const fdmRange = fitChartRange([
+    ...fdmVisibleHistory.flatMap(sample => [showFdmMean ? sample.value : null, showFdmPeak ? sample.peak : null]),
+    fdmTimeoutMs,
+  ], { minSpan: .004, limits: [0, Infinity], empty: { min: 0, max: .1 } });
   const fdmValues = fdmVisibleHistory.map(sample => sample.value);
   const fdmSampleCount = fdmVisibleHistory.reduce((sum, sample) => sum + sample.samples, 0);
   const fdmAverage = fdmSampleCount ? fdmVisibleHistory.reduce((sum, sample) => sum + sample.value * sample.samples, 0) / fdmSampleCount : 0;
@@ -1357,6 +1418,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
   const chartX = (at: number) => 40 + (1 - Math.min(fdmWindow * 1000, Math.max(0, chartNow - at)) / (fdmWindow * 1000)) * 280;
   const chartY = (value: number, { min, max }: { min: number; max: number }, bottom: number, height: number) =>
     bottom - (value - min) * height / (max - min);
+  const fdmTimeoutY = fdmTimeoutMs == null ? null : chartY(fdmTimeoutMs, fdmRange, 122, 96);
   const fdmTickLabels = chartTickLabels({
     min: millisecondsToMicroseconds(fdmRange.min), max: millisecondsToMicroseconds(fdmRange.max),
   });
@@ -1495,18 +1557,23 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
   const dt = scopedInstance
     ? properties?.[`/${scopedInstance.id}/jsbsim/simulation/dt`] ?? properties?.['/jsbsim/simulation/dt']
     : simulationDt;
-  const periodMs = usesInstanceFdm ? null : fdmDetails?.periodMs;
-  const hasPeriod = periodMs != null && Number.isFinite(periodMs) && periodMs > 0;
   const hasStep = dt != null && Number.isFinite(dt) && dt > 0;
   const fdmScale = hasPeriod ? periodMs : hasStep ? dt * 1000 : 2.5;
   const fdmScaleLabel = hasPeriod ? tr('目标周期', 'Target period')
     : hasStep ? tr('仿真步长', 'Time step') : tr('参考刻度', 'Reference scale');
   const unavailable = tr('不可用', 'Unavailable');
-  const cpuTemperature = healthFresh && temperatures.cpuC != null ? `${temperatures.cpuC.toFixed(1)}°C` : unavailable;
-  const ssdTemperature = healthFresh && temperatures.ssdC != null ? `${temperatures.ssdC.toFixed(1)}°C` : unavailable;
+  const cpuC = healthFresh ? temperatures.cpuC : null;
+  const ssdC = healthFresh ? temperatures.ssdC : null;
+  const cpuTemperature = cpuC != null ? `${cpuC.toFixed(1)}°C` : unavailable;
+  const ssdTemperature = ssdC != null ? `${ssdC.toFixed(1)}°C` : unavailable;
+  const ssdIsHotter = ssdC != null && (cpuC == null || ssdC > cpuC);
+  const hottestTemperature = ssdIsHotter ? ssdC : cpuC;
+  const temperatureLabel = hottestTemperature == null ? tr('温度', 'Temperature')
+    : ssdIsHotter ? tr('SSD 温度', 'SSD temperature') : tr('CPU 温度', 'CPU temperature');
+  const temperatureDescription = `${temperatureLabel} ${ssdIsHotter ? ssdTemperature : cpuTemperature}`;
   const metricsDescription = isZh
-    ? `CPU 最高核心 ${cpuSummary}${healthFresh && cpuCores.length > 0 ? `（${cpuCores.map((value, index) => `${index}: ${value.toFixed(1)}%`).join('，')}）` : ''}；内存 ${memorySummary}${memory ? `（已用 ${(memory.used / 1048576).toFixed(1)} / ${(memory.total / 1048576).toFixed(1)} MiB）` : ''}；FDM ${fdmLoading ? '加载中' : fdmRunMs == null ? '等待更新' : fdmSummary}；CPU 温度 ${cpuTemperature}（处理器温区最高值）；SSD 温度 ${ssdTemperature}。点击查看性能曲线`
-    : `Peak CPU core ${cpuSummary}, RAM ${memorySummary}, FDM ${fdmSummary}, CPU temperature ${cpuTemperature}, SSD temperature ${ssdTemperature}. Open performance charts.`;
+    ? `CPU 最高核心 ${cpuSummary}${healthFresh && cpuCores.length > 0 ? `（${cpuCores.map((value, index) => `${index}: ${value.toFixed(1)}%`).join('，')}）` : ''}；内存 ${memorySummary}${memory ? `（已用 ${(memory.used / 1048576).toFixed(1)} / ${(memory.total / 1048576).toFixed(1)} MiB）` : ''}；FDM ${fdmLoading ? '加载中' : fdmRunMs == null ? '等待更新' : fdmSummary}；${temperatureDescription}。点击查看性能曲线`
+    : `Peak CPU core ${cpuSummary}, RAM ${memorySummary}, FDM ${fdmSummary}, ${temperatureDescription}. Open performance charts.`;
   const metricsTitle = `${connectionDescription} · ${metricsDescription}`;
   const mcapState = !healthFresh || !mcapStatus ? uiText("待更新", "Awaiting update")
     : mcapStatus.stopping ? uiText("保存中", "Saving") : mcapStatus.bufferFull ? uiText("缓存已满", "Buffer Full")
@@ -1596,6 +1663,12 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
             {visibleCores.map(core => <polyline key={core} points={cpuChartPoints(core)} className={`sim-performance-line core-${core}`} />)}
             {showFdmMean && <polyline points={fdmChartPoints('value')} className="sim-performance-line fdm-mean" />}
             {showFdmPeak && <polyline points={fdmChartPoints('peak')} className="sim-performance-line fdm-peak" />}
+            {fdmTimeoutY != null && <>
+              <line x1="40" x2="320" y1={fdmTimeoutY} y2={fdmTimeoutY} className="fdm-timeout-line" />
+              <text x="316" y={fdmTimeoutY - 5} textAnchor="end" className="fdm-timeout-label">
+                {uiText('超时阈值 {0}', 'Timeout threshold {0}', formatFdmTime(fdmTimeoutMs))}
+              </text>
+            </>}
             <text x="40" y="145">-{fdmWindow}s</text><text x="320" y="145" textAnchor="end">{uiText("现在", "Now.")}</text>
           </svg>
           <svg className="sim-performance-chart sim-network-chart" viewBox="0 0 360 128" role="img" aria-label={uiText("eth0 与 eth1 接收和发送速率曲线，纵轴单位 {0}", "Eth0 and eth1 receiving and transmitting rate curves in vertical axis {0}", networkUnitLabel)}>
@@ -1745,13 +1818,12 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
         <div className="sim-runtime-metrics" role="group" title={metricsTitle} aria-label={metricsTitle}
           data-open={panel?.anchor.closest('.sim-runtime-metrics') ? true : undefined}>
           <RuntimeMetric kind="cpu" {...metricAction('cpu')} label={tr('CPU 最高核心占用', 'Peak CPU core')} value={cpuPeak} />
-          <RuntimeMetric kind="cpu-temperature" {...metricAction('cpu-temperature')} label={tr('CPU 温度', 'CPU temperature')}
-            value={healthFresh ? temperatures.cpuC : null} empty={tr('不可用', 'N/A')} />
+          <RuntimeMetric kind="temperature" {...metricAction('temperature', hottestTemperature == null ? undefined
+            : {tab: 'temperature', sensor: ssdIsHotter ? 'ssdC' : 'cpuC'})}
+            label={temperatureLabel} value={hottestTemperature} temperatureSource={ssdIsHotter ? 'ssd' : 'cpu'} empty={tr('不可用', 'N/A')} />
           <RuntimeMetric kind="ram" {...metricAction('ram')} label={tr('内存占用', 'Memory usage')} value={memoryPercent} />
           <RuntimeMetric kind="fdm" {...metricAction('fdm')} label={`FDM (${fdmScaleLabel} ${formatFdmTime(fdmScale)})`}
             value={fdmLoading ? null : fdmRunMs} scale={fdmScale} empty={fdmLoading ? '…' : '--'} />
-          <RuntimeMetric kind="ssd-temperature" {...metricAction('ssd-temperature')} label={tr('SSD 温度', 'SSD temperature')}
-            value={healthFresh ? temperatures.ssdC : null} empty={tr('不可用', 'N/A')} />
           <button type="button" className="sim-metric-trigger" aria-label={tr('查看性能曲线', 'Open performance charts')}
             aria-expanded={panel?.source === 'charts'} onClick={e => openStatus('charts', e.currentTarget)}>
             <svg className="metric-compact" viewBox="0 0 22 22" aria-hidden="true"><path d="M2 12h4l3-7 4 13 3-8 2 2h2"/></svg>
@@ -1764,6 +1836,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
           <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6"/><circle cx="10" cy="10" r="3"/></svg>
         </button>
       </>}
+      {messageControl}
       {panel && <StatusPopover anchor={panel.anchor.closest<HTMLElement>('.sim-runtime-metrics') ?? panel.anchor}
         wide={panel.view === 'chart' || performancePopupOpen}
         label={{chart: tr('状态曲线', 'Status Curve'), overview: tr('性能总览', 'Performance Overview'),
@@ -1774,7 +1847,8 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
           onTab={tab => setPanel(current => current && {...current, selection: {tab}})}
           onClose={leaveChart} returnToDetails={detailView !== undefined} onOverview={() => showStatusView('overview')} now={chartNow}
           fault={instanceStatus?.fresh && instanceSnapshot?.state === 'fault' ? instanceSnapshot.error : undefined}
-          fresh={usesInstanceFdm && panel.selection.tab === 'fdm' ? instanceFdmRunMs != null : healthFresh}
+          fresh={usesInstanceFdm && panel.selection.tab === 'fdm' ? fdmRunMs != null : healthFresh}
+          fdmTimeoutMs={fdmTimeoutMs}
           windowStats={fdmIsWindow} history={{fdm:fdmHistory,cpu:cpuHistory,temperature:temperatureHistory,network:networkHistory,resources:resourceHistory}}/>
         : panel.view === 'link' ? (
             <div id="sim-flight-controller-popover" className="sim-flight-controller-popover" role="region" aria-label={uiText("飞控详细状态", "Flying Detail Status")}>
@@ -1782,29 +1856,52 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
                 <strong>{uiText("飞控信息", "Flight Information")}</strong>
                 <button type="button" autoFocus aria-label={uiText("关闭飞控信息", "Close Flight Controller Details")} onClick={closeStatus}>×</button>
               </div>
-              {!flightController && <p>{uiText("等待仿真机上报飞控状态", "Waiting for flight control to be reported on the Simulator")}</p>}
-              {flightController && <>
-                {flightController.status_stale && <p>{uiText("状态上报已中断 ", "Status reported interrupted. ")}{((flightController.status_age_ms ?? 0) / 1000).toFixed(1)}{uiText(" 秒，等待更新", " Sec, waiting for update")}</p>}
+              <label className="sim-flight-controller-select">
+                <span>{tr('选择飞控', 'Flight controller')}</span>
+                <select value={cardInstance} onChange={event => setCardInstance(event.target.value)}>
+                  {controllerChoices.map(id => {
+                    const controller = flightControllers[id];
+                    const binding = flightControllerBindings[id];
+                    const port = controller?.network_configured ? controller.network_peer : controller?.device_path;
+                    const missing = usbPortMissing(id);
+                    const configured = binding?.endpoint?.replace(/^\/dev\//, '') || binding?.model || reportedModels[id];
+                    const label = controller && !missing
+                      ? [flightControllerModel(controller), port?.replace(/^\/dev\//, '') || configured,
+                        !controller.status_stale && !controller.network_configured && !controller.usb_connected ? tr('USB 未连接', 'USB disconnected') : undefined]
+                      : [configured, missing ? tr('USB 未连接', 'USB disconnected') : tr('待上报', 'Awaiting status')];
+                    return <option key={id} value={id}>{[uiText('实例 {0}', 'Instance {0}', id), ...label].filter(part => part && part !== '--').join(' · ')}</option>;
+                  })}
+                </select>
+              </label>
+              {!cardController && <p role="status">{cardUsbMissing
+                ? tr('仿真机未检测到该 USB 端口上的飞控', 'No flight controller detected on this simulator USB port')
+                : tr('等待仿真机上报飞控状态', 'Waiting for flight controller status')}</p>}
+              {!cardController && cardBinding?.endpoint && <dl>
+                <dt>{tr('配置端点', 'Configured endpoint')}</dt><dd>{cardBinding.endpoint}</dd>
+                {cardUsbMissing && <><dt>{tr('USB 连接', 'USB connection')}</dt><dd>{tr('未连接', 'Disconnected')}</dd></>}
+              </dl>}
+              {cardController && <>
+                {cardController.status_stale && <p>{uiText("状态上报已中断 ", "Status reported interrupted. ")}{((cardController.status_age_ms ?? 0) / 1000).toFixed(1)}{uiText(" 秒，等待更新", " Sec, waiting for update")}</p>}
                 <dl>
-                  <dt>{uiText("当前链路", "Current link")}</dt><dd>{flightController?.network_configured ? uiText("网口（UDP HIL）", "Ethernet (UDP HIL)") : flightController ? 'USB' : uiText("飞控", "Flight Controller")}</dd>
-                  <dt>{uiText("网口连接", "Internet connection")}</dt><dd>{flightController.status_stale ? uiText("待更新", "Awaiting update") : flightController.network_configured == null ? uiText("未上报", "Not reported") : flightController.network_connected ? uiText("已连接", "Connected") : flightController.network_configured ? uiText("等待飞控数据", "Waiting for flight data") : uiText("未启用", "Not enabled")}</dd>
-                  {flightController.network_configured && <>
-                    <dt>{uiText("飞控地址", "Flying Address")}</dt><dd>{!flightController.status_stale && flightController.network_connected && flightController.network_peer?.trim() || '--'}</dd>
-                    <dt>{uiText("本地 HIL 端口", "Local HIL Port")}</dt><dd>{!flightController.status_stale && flightController.network_local_port || '--'}</dd>
+                  <dt>{uiText("当前链路", "Current link")}</dt><dd>{cardController?.network_configured ? uiText("网口（UDP HIL）", "Ethernet (UDP HIL)") : cardController ? 'USB' : uiText("飞控", "Flight Controller")}</dd>
+                  <dt>{uiText("网口连接", "Internet connection")}</dt><dd>{cardController.status_stale ? uiText("待更新", "Awaiting update") : cardController.network_configured == null ? uiText("未上报", "Not reported") : cardController.network_connected ? uiText("已连接", "Connected") : cardController.network_configured ? uiText("等待飞控数据", "Waiting for flight data") : uiText("未启用", "Not enabled")}</dd>
+                  {cardController.network_configured && <>
+                    <dt>{uiText("飞控地址", "Flying Address")}</dt><dd>{!cardController.status_stale && cardController.network_connected && cardController.network_peer?.trim() || '--'}</dd>
+                    <dt>{uiText("本地 HIL 端口", "Local HIL Port")}</dt><dd>{!cardController.status_stale && cardController.network_local_port || '--'}</dd>
                   </>}
-                  <dt>{uiText("飞控型号", "Flying Control Model")}</dt><dd>{flightControllerModel(flightController)}</dd>
-                  <dt>Board ID</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale && flightController.board_id_available && flightController.board_id != null ? `0x${flightController.board_id.toString(16).toUpperCase().padStart(4, '0')} (${flightController.board_id})` : '--'}</dd>
-                  <dt>{uiText("USB 产品名", "USB Product Name")}</dt><dd>{(!flightController.status_stale && flightController.usb_connected && flightController.usb_product?.trim()) || '--'}</dd>
-                  <dt>USB VID:PID</dt><dd>{flightControllerUsbId(flightController)}</dd>
-                  <dt>{uiText("USB 设备路径", "USB Device Path")}</dt><dd>{(!flightController.status_stale && flightController.usb_connected && flightController.device_path?.trim()) || '--'}</dd>
-                  <dt>{uiText("飞控固件", "Flying Solids")}</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? flightControllerFirmware(flightController.autopilot) : '--'}</dd>
-                  <dt>{uiText("USB 连接", "USB Connection")}</dt><dd>{flightController.status_stale ? uiText("待更新", "Awaiting update") : flightController.usb_connected ? uiText("已连接", "Connected") : uiText("未连接", "Disconnected")}</dd>
-                  <dt>{uiText("心跳", "Heart rate.")}</dt><dd>{flightController.status_stale ? uiText("待更新", "Awaiting update") : flightController.heartbeat_alive ? uiText("在线", "Online") : uiText("离线", "Offline")}</dd>
-                  <dt>{uiText("已接收心跳", "Heart beats received")}</dt><dd>{flightController.heartbeat_count}{uiText(" 包", " Package")}</dd>
-                  <dt>{uiText("最近心跳", "My heart's been beating lately.")}</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? uiText("{0} ms 前", "{0} ms", flightController.heartbeat_age_ms) : '--'}</dd>
-                  <dt>HIL_ACTUATOR_CONTROLS</dt><dd>{!flightController.status_stale && flightController.actuator_rate_available && Number.isFinite(flightController.actuator_rate_hz) ? `${flightController.actuator_rate_hz!.toFixed(1)} Hz` : '--'}</dd>
-                  <dt>{uiText("解锁状态", "Unlock Status")}</dt><dd>{flightController.heartbeat_alive && !flightController.status_stale ? (flightController.armed ? uiText("已解锁", "Armed") : uiText("未解锁", "Un unlocked")) : uiText("未知", "Unknown")}</dd>
-                  <dt>{uiText("模式", "Mode")}</dt><dd>{flightMode(flightController)}</dd>
+                  <dt>{uiText("飞控型号", "Flying Control Model")}</dt><dd>{flightControllerModel(cardController)}</dd>
+                  <dt>Board ID</dt><dd>{cardController.heartbeat_alive && !cardController.status_stale && cardController.board_id_available && cardController.board_id != null ? `0x${cardController.board_id.toString(16).toUpperCase().padStart(4, '0')} (${cardController.board_id})` : '--'}</dd>
+                  <dt>{uiText("USB 产品名", "USB Product Name")}</dt><dd>{(!cardController.status_stale && cardController.usb_connected && cardController.usb_product?.trim()) || '--'}</dd>
+                  <dt>USB VID:PID</dt><dd>{flightControllerUsbId(cardController)}</dd>
+                  <dt>{uiText("USB 设备路径", "USB Device Path")}</dt><dd>{(!cardController.status_stale && cardController.usb_connected && cardController.device_path?.trim()) || '--'}</dd>
+                  <dt>{uiText("飞控固件", "Flying Solids")}</dt><dd>{cardController.heartbeat_alive && !cardController.status_stale ? flightControllerFirmware(cardController.autopilot) : '--'}</dd>
+                  <dt>{uiText("USB 连接", "USB Connection")}</dt><dd>{cardController.status_stale ? uiText("待更新", "Awaiting update") : cardController.usb_connected ? uiText("已连接", "Connected") : uiText("未连接", "Disconnected")}</dd>
+                  <dt>{uiText("心跳", "Heart rate.")}</dt><dd>{cardController.status_stale ? uiText("待更新", "Awaiting update") : cardController.heartbeat_alive ? uiText("在线", "Online") : uiText("离线", "Offline")}</dd>
+                  <dt>{uiText("已接收心跳", "Heart beats received")}</dt><dd>{cardController.heartbeat_count}{uiText(" 包", " Package")}</dd>
+                  <dt>{uiText("最近心跳", "My heart's been beating lately.")}</dt><dd>{cardController.heartbeat_alive && !cardController.status_stale ? uiText("{0} ms 前", "{0} ms", cardController.heartbeat_age_ms) : '--'}</dd>
+                  <dt>HIL_ACTUATOR_CONTROLS</dt><dd>{!cardController.status_stale && cardController.actuator_rate_available && Number.isFinite(cardController.actuator_rate_hz) ? `${cardController.actuator_rate_hz!.toFixed(1)} Hz` : '--'}</dd>
+                  <dt>{uiText("解锁状态", "Unlock Status")}</dt><dd>{cardController.heartbeat_alive && !cardController.status_stale ? (cardController.armed ? uiText("已解锁", "Armed") : uiText("未解锁", "Un unlocked")) : uiText("未知", "Unknown")}</dd>
+                  <dt>{uiText("模式", "Mode")}</dt><dd>{flightMode(cardController)}</dd>
                 </dl>
               </>}
               {detailChartLink}
@@ -1842,7 +1939,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
           <div className="sim-dropdown-header">
             <div className="sim-status-info">
               <span className="sim-status-text">{statusText}</span>
-              {displayName && <span className="sim-status-target" title={activeName}>{displayName}</span>}
+              {(sceneModel || displayName) && <span className="sim-status-target" title={sceneModel || activeName}>{sceneModel || displayName}</span>}
               {displayPhase !== 'idle' && (
                 <span className="sim-status-target sim-runtime-time">{uiText("⏱ 已运行 ", "Elapsed ")}{elapsedSimulationTime == null ? '--' : `${elapsedSimulationTime.toFixed(1)} s`}
                   {uiText(" / 总计 ", " Total ")}

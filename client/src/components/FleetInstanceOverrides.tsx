@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { uiText } from '../i18n';
 import { useFlowStore } from '../store/flowStore';
-import { modelGeocentricToGpsLatitude, normalizeFleetNetworkOverrides,
+import { instanceNetwork, usbConflict, modelGeocentricToGpsLatitude, normalizeFleetNetworkOverrides,
   type FleetInitialOverrides, type FleetInitialPose, type FleetNetworkOverrides } from '../utils/fleetModelGroups';
-import { readHilEndpoints, readHilEndpointsFromNodes, type HilEndpointKey, type HilEndpoints } from '../utils/hilEndpoints';
+import { readFleetUsbDevice, readHilEndpoints, readHilEndpointsFromNodes, type HilEndpointKey, type HilEndpoints } from '../utils/hilEndpoints';
 import { ftpDownloadModel, ftpDownloadSimConfig, isTauri } from '../utils/tauriApi';
 
 export interface FleetOverrideProps {
@@ -66,16 +66,20 @@ function instanceModelEndpoints(endpoints: HilEndpoints, id: string): HilEndpoin
 
 export function useFleetInstanceOverrides({
   instanceId, model, initialOverrides, onInitialOverridesChange, networkOverrides, onNetworkOverridesChange,
-  loadInitial = true, loadHil = true,
+  loadInitial = true, loadHil = true, allowUsb = false,
 }: FleetOverrideProps & {
-  instanceId: string; model: string; loadInitial?: boolean; loadHil?: boolean;
+  instanceId: string; model: string; loadInitial?: boolean; loadHil?: boolean; allowUsb?: boolean;
 }) {
   const identity = instanceId + ':' + model;
   const initialPath = `config/models/${model.replace(/[^a-zA-Z0-9_.-]/g, '_')}.json`;
   const initialOverride = initialOverrides[instanceId];
-  const networkOverride = networkOverrides[instanceId];
+  const stored = networkOverrides[instanceId];
+  const networkOverride = instanceNetwork(stored);
+  const [usbEdit, setUsbEdit] = useState<number | null>();
+  const usbPort = usbEdit === undefined ? stored?.usbPort : usbEdit ?? undefined;
+  const usbEdited = allowUsb && usbPort !== stored?.usbPort;
   const [initialSource, setInitialSource] = useState<{ identity: string; pose: FleetInitialPose; terrainAltitudeM?: number; error?: string }>();
-  const [hilSource, setHilSource] = useState<{ identity: string; display: HilEndpoints | null; editorDirty?: boolean; error?: string }>();
+  const [hilSource, setHilSource] = useState<{ identity: string; display: HilEndpoints | null; usbDevice?: string | null; editorDirty?: boolean; error?: string }>();
   const [initialEdit, setInitialEdit] = useState<{ enabled: boolean; values: InitialDraft }>();
   const [hilEdit, setHilEdit] = useState<{ enabled: boolean; values: HilEndpoints }>();
   const [initialMessage, setInitialMessage] = useState('');
@@ -88,7 +92,7 @@ export function useFleetInstanceOverrides({
   const [hilReading, setHilReading] = useState(false);
 
   useEffect(() => {
-    setInitialEdit(undefined); setHilEdit(undefined);
+    setInitialEdit(undefined); setHilEdit(undefined); setUsbEdit(undefined);
     setInitialMessage(''); setHilMessage('');
     setInitialError(''); setHilError('');
   }, [identity]);
@@ -126,7 +130,12 @@ export function useFleetInstanceOverrides({
     }
     void ftpDownloadModel(model).then(result => {
       if (!active) return;
-      const remote = readHilEndpoints(result.xml);
+      const usbDevice = readFleetUsbDevice(result.xml);
+      const remote = readHilEndpoints(result.xml, !!usbDevice);
+      if (usbDevice && !Object.values(remote).some(Boolean)) {
+        setHilSource({ identity, display: null, usbDevice });
+        return;
+      }
       const state = useFlowStore.getState();
       const mainPath = `aircraft/${model}/${model}.xml`;
       let display = remote;
@@ -135,7 +144,7 @@ export function useFleetInstanceOverrides({
         display = { input: remote.input && (editor.input || remote.input),
           sensor: remote.sensor && (editor.sensor || remote.sensor), gps: remote.gps && (editor.gps || remote.gps) };
       }
-      setHilSource({ identity, display: instanceModelEndpoints(display, instanceId),
+      setHilSource({ identity, usbDevice, display: instanceModelEndpoints(display, instanceId),
         editorDirty: JSON.stringify(display) !== JSON.stringify(remote) });
     }).catch(error => {
       if (active) setHilSource({ identity, display: null, error: uiText("读取 {0} 的模型 XML 失败：{1}", "Failed to read model XML for {0}: {1}", model, String(error)) });
@@ -145,16 +154,18 @@ export function useFleetInstanceOverrides({
 
   const initialBase = initialSource?.identity === identity ? initialSource : undefined;
   const hilBase = hilSource?.identity === identity ? hilSource : undefined;
+  const modelSerialDevice = hilBase?.display === null ? hilBase.usbDevice : undefined;
   const initialStored = initialOverride || initialBase?.pose;
   const hilStored = networkOverride || hilBase?.display;
   const initialEnabled = initialEdit?.enabled ?? !!initialOverride;
-  const hilEnabled = hilEdit?.enabled ?? !!networkOverride;
+  const hilEnabled = !modelSerialDevice && (hilEdit?.enabled ?? !!networkOverride);
   const initialValues = initialEnabled && initialEdit ? initialEdit.values :
     !initialEnabled && initialBase ? initialDraft(initialBase.pose) : initialStored && initialDraft(initialStored);
-  const hilDraft = hilEnabled && hilEdit ? hilEdit.values : !hilEnabled && hilBase?.display ? hilBase.display : hilStored;
+  const hilDraft = modelSerialDevice ? null :
+    hilEnabled && hilEdit ? hilEdit.values : !hilEnabled && hilBase?.display ? hilBase.display : hilStored;
   const initialEdited = !!initialEdit && (initialEdit.enabled !== !!initialOverride ||
     initialEdit.enabled && JSON.stringify(initialEdit.values) !== JSON.stringify(initialStored && initialDraft(initialStored)));
-  const hilEdited = !!hilEdit && (hilEdit.enabled !== !!networkOverride ||
+  const hilEdited = usbEdited || !!hilEdit && (hilEdit.enabled !== !!networkOverride ||
     hilEdit.enabled && JSON.stringify(hilEdit.values) !== JSON.stringify(hilStored));
 
   function changeInitial(enabled: boolean, values: InitialDraft) {
@@ -186,20 +197,28 @@ export function useFleetInstanceOverrides({
   }
 
   function saveHil() {
-    if (!hilEdit || !hilEdited || hilReading) return;
-    const value = hilEdit.enabled ? normalizeFleetNetworkOverrides({ [instanceId]: hilEdit.values })[instanceId] : undefined;
-    if (hilEdit.enabled && !value) {
+    if (!hilEdited || hilReading) return;
+    if (allowUsb && usbPort != null) {
+      const conflict = usbConflict(networkOverrides, instanceId, usbPort);
+      if (conflict) { setHilError(conflict); return; }
+    }
+    const value = hilEdit ? (hilEdit.enabled ? normalizeFleetNetworkOverrides({ [instanceId]: hilEdit.values })[instanceId] : undefined)
+      : networkOverride;
+    if (hilEdit?.enabled && !value) {
       setHilError(uiText("请检查 IP 和端口；端口须为 1～65535。", "Check IP and port. Ports must be within 1–65535."));
       return;
     }
     onNetworkOverridesChange(current => {
       const next = { ...current };
-      if (value) next[instanceId] = value;
+      if (usbPort != null) next[instanceId] = { input: null, sensor: null, gps: null, ...value, usbPort };
+      else if (value) next[instanceId] = value;
       else delete next[instanceId];
       return next;
     });
-    setHilEdit(undefined);
-    setHilMessage(value
+    setHilEdit(undefined); setUsbEdit(undefined);
+    setHilMessage(allowUsb && usbPort != null
+      ? uiText("已保存实例 {0} 的 USB 端口 /dev/ttyACM{1}，下次多机启动生效。", "Saved /dev/ttyACM{1} for instance {0} on the next fleet start.", instanceId, usbPort)
+      : value
       ? uiText("实例 {0} 的 HIL 端口已保存，下次启动生效。", "HIL ports saved for instance {0}. They apply on the next start.", instanceId)
       : uiText("已恢复使用模型 HIL 输入与输出。", "Model HIL settings restored."));
     setHilError('');
@@ -216,8 +235,16 @@ export function useFleetInstanceOverrides({
         ? { ...initialValues, altitudeM: String(terrainAltitudeM) } : initialValues;
       changeInitial(enabled, values);
     },
+    allowUsb, usbPort, modelSerialDevice, networkOverrides,
+    changeUsb: (port: number | null) => {
+      if (port != null) setHilEdit(undefined);
+      setUsbEdit(port);
+      setHilError(''); setHilMessage('');
+    },
     initialStatus: sourceLabel(initialEdited, initialEnabled),
     hilStatus: hilEdited ? uiText("有未保存修改", "Unsaved changes")
+      : allowUsb && usbPort != null ? `USB · /dev/ttyACM${usbPort}`
+      : modelSerialDevice ? uiText("继承模型串口 · {0}", "Inherited model serial port · {0}", modelSerialDevice)
       : hilEnabled ? uiText("实例独立配置", "Instance-specific settings") : uiText("继承模型端口", "Inherited model ports"),
     reloadInitial: () => { setInitialEdit(undefined); setInitialRevision(value => value + 1); },
     reloadHil: () => { setHilEdit(undefined); setHilRevision(value => value + 1); },
@@ -288,7 +315,31 @@ export function FleetHilOverrideFields({ editor }: { editor: Editor }) {
     </div>
     {hilLoading && <p role="status">{uiText("正在读取模型 XML…", "Reading model XML…")}</p>}
     {editor.hilBase?.editorDirty && <p className="multi-sim-hil-note">{uiText("基础值包含模型编辑器中尚未写入仿真机的修改。", "Model defaults include editor changes pending upload.")}</p>}
-    {hilDraft && <>
+    {!editor.allowUsb && editor.modelSerialDevice && <div className="multi-sim-usb">
+      <strong>{uiText("模型 HIL 串口", "Model HIL serial port")}</strong> <code>{editor.modelSerialDevice}</code>
+      <p className="multi-sim-hil-note">{uiText("在多机仿真中可以为实例指定 USB 飞控端口。", "Use the fleet workspace to assign a USB flight controller port to this instance.")}</p>
+    </div>}
+    {editor.allowUsb && (editor.hilBase?.usbDevice || editor.networkOverrides[instanceId]?.usbPort != null) &&
+      <div className="multi-sim-usb">
+        <label>{uiText("USB 飞控端口", "USB flight controller")}
+          <select aria-label={uiText("实例 {0} USB 端口", "Instance {0} USB port", instanceId)}
+            disabled={hilLoading} value={editor.usbPort ?? ''}
+            onChange={event => editor.changeUsb(event.target.value === '' ? null : Number(event.target.value))}>
+            <option value="">{hilEnabled ? uiText("使用下方网口配置", "Use UDP settings below")
+              : uiText("继承模型设置", "Use model settings") + (editor.hilBase?.usbDevice ? ` · ${editor.hilBase.usbDevice}` : '')}</option>
+            {Array.from({ length: 32 }, (_, port) => {
+              const owner = Object.keys(editor.networkOverrides).find(id => id !== instanceId && editor.networkOverrides[id]?.usbPort === port);
+              return <option key={port} value={port} disabled={!!owner || !editor.hilBase?.usbDevice}>
+                /dev/ttyACM{port}{owner ? uiText(" · 实例 {0} 已选", " · assigned to {0}", owner) : ''}
+              </option>;
+            })}
+          </select>
+        </label>
+        <p className="multi-sim-hil-note">{uiText("仅多机仿真生效。指定端口后，执行器、传感器和 GPS 共用该 USB 设备，保留模型波特率。", "Fleet only. Actuators, sensors and GPS share this USB device at the model baud rate.")}</p>
+        {editor.usbPort != null && usbConflict(editor.networkOverrides, instanceId, editor.usbPort) &&
+          <p className="multi-sim-error" role="alert">{usbConflict(editor.networkOverrides, instanceId, editor.usbPort)}</p>}
+      </div>}
+    {hilDraft && (!editor.allowUsb || editor.usbPort == null) && <>
       <label className="multi-sim-override-toggle">
         <input type="checkbox" checked={hilEnabled} disabled={hilLoading || !Object.values(hilDraft).some(Boolean)}
           onChange={event => editor.changeHil(event.target.checked, hilDraft)} />
@@ -306,8 +357,8 @@ export function FleetHilOverrideFields({ editor }: { editor: Editor }) {
             onChange={event => change(key, 'port', event.target.value)} /></label>
         </> : <span>{uiText("模型 XML 未配置此通道", "Channel absent from the model XML")}</span>}</div>;
       })}</div>
+      <p className="multi-sim-hil-note">{uiText("独立配置使用填写的实际端口，下次启动或重新运行时生效。PX4 的执行器回传端口须与仿真机监听端口对应。", "Instance-specific ports are used as entered on the next start or restart. The PX4 actuator return port must match the simulator listen port.")}</p>
     </>}
-    <p className="multi-sim-hil-note">{uiText("独立配置使用填写的实际端口，下次启动或重新运行时生效。PX4 的执行器回传端口须与仿真机监听端口对应。", "Instance-specific ports are used as entered on the next start or restart. The PX4 actuator return port must match the simulator listen port.")}</p>
     {editor.hilBase?.error && <p className="multi-sim-error" role="alert">{editor.hilBase.error}</p>}
     {editor.hilError && <p className="multi-sim-error" role="alert">{editor.hilError}</p>}
     {editor.hilMessage && <p className="multi-sim-hil-success" role="status">{editor.hilMessage}</p>}

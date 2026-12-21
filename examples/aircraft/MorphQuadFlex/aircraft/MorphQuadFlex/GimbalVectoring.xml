@@ -1,0 +1,258 @@
+<?xml version="1.0" ?>
+<!--
+  MorphQuad - Gimbal (thrust-vectoring) approximation
+  THIS IS THE "MORPHING" APPROXIMATION requested for the model.
+
+  Each rotor system sits on a two-axis gimbal (outer angle alpha_i, inner
+  angle beta_i) that can point its thrust in (almost) any direction. JSBSim
+  thrusters have a FIXED native axis, but their orientation can be changed at
+  runtime through the tied properties
+      propulsion/engine[i]/pitch-angle-rad   and   .../yaw-angle-rad
+  (calling FGForce::SetPitch/SetYaw, which rebuilds the body transform each
+  frame). So we vector the thrust by writing those properties.
+
+  WHY THE atan2 CONVERSION (and not just pitch=90+beta, yaw=alpha):
+  The thruster orientation is an Euler sequence (roll,pitch,yaw). At the
+  nominal hover pose (pitch = 90 deg, thrust straight up) the "yaw" Euler
+  angle degenerates into a spin about the thrust axis (gimbal lock) and can
+  NOT tilt the thrust sideways. To get true two-axis vectoring we therefore
+  build the desired unit thrust vector n = (tx, ty, nz) with the same
+  convention used by PX4 ActuatorEffectivenessMorphQuad:
+      tx = sin(alpha_i) * cos(beta_i)
+      ty = sin(beta_i)
+      nz = -cos(alpha_i) * cos(beta_i)
+  then convert to the Euler pair the thruster expects:
+      pitch-angle = atan2( -nz , h )              with h = sqrt(tx^2+ty^2)
+      yaw-angle   = atan2( ty , tx )
+  Keeping the sign of nz is required for alpha=pi,beta=0 to point thrust
+  downward. Using sqrt(1-h^2) here loses that sign and always points up.
+  Both rotors of a coaxial pair share the same gimbal, so we write the same
+  pitch/yaw to engine[2i] and engine[2i+1] (the latter via a pass-through
+  pure_gain). Note SetPitch/SetYaw assign the angle ABSOLUTELY (not relative
+  to <orient>), and at gimbal=0 this computes pitch=PI/2 == the <orient
+  pitch="90"> base, so thrust points straight up by default.
+
+  INTERFACE (set from a script / high-level controller to morph the vehicle):
+      fcs/gimbal-outer-rad[0..3]   (alpha_i, outer gimbal axis)
+      fcs/gimbal-inner-rad[0..3]   (beta_i,  inner gimbal axis)
+  Default 0 -> thrust points straight up (nominal hover configuration).
+
+  Order note: this system must execute BEFORE <propulsion> in the fdm_config
+  so the orientation is updated the same frame it is used.
+
+  NOTE: math must be written as <fcs_function> (wrapping a <function>); the
+  bare <function> element is not recognized as a channel component.
+-->
+<system name="GimbalVectoring">
+
+
+  <!-- Use the moving frame angle, keeping the original actuator properties as diagnostics. -->
+  <channel name="Gimbal to thruster orientation">
+
+	    <!-- ===================== Arm 0 (engines 0 top, 1 bottom) ===================== -->
+	    <fcs_function name="fcs/_gv_tx[0]">
+	      <function>
+	        <product>
+	          <sin><property>fcs/cframe/actual-alpha-rad[0]</property></sin>
+	          <cos><property>fcs/gimbal-inner-rad[0]</property></cos>
+	        </product>
+	      </function>
+	    </fcs_function>
+    <fcs_function name="fcs/_gv_ty[0]">
+      <function>
+        <sin><property>fcs/gimbal-inner-rad[0]</property></sin>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/_gv_h2[0]">
+      <clipto><min>0.0</min><max>0.9999</max></clipto>
+      <function>
+        <sum>
+          <product><property>fcs/_gv_tx[0]</property><property>fcs/_gv_tx[0]</property></product>
+          <product><property>fcs/_gv_ty[0]</property><property>fcs/_gv_ty[0]</property></product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[0]/pitch-angle-rad">
+      <function>
+        <atan2>
+          <product>
+            <cos><property>fcs/cframe/actual-alpha-rad[0]</property></cos>
+            <cos><property>fcs/gimbal-inner-rad[0]</property></cos>
+          </product>
+          <sqrt><property>fcs/_gv_h2[0]</property></sqrt>
+        </atan2>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[0]/yaw-angle-rad">
+      <function>
+        <atan2>
+          <property>fcs/_gv_ty[0]</property>
+          <property>fcs/_gv_tx[0]</property>
+        </atan2>
+      </function>
+    </fcs_function>
+    <pure_gain name="propulsion/engine[1]/pitch-angle-rad">
+      <input>propulsion/engine[0]/pitch-angle-rad</input>
+      <gain>1.0</gain>
+    </pure_gain>
+    <pure_gain name="propulsion/engine[1]/yaw-angle-rad">
+      <input>propulsion/engine[0]/yaw-angle-rad</input>
+      <gain>1.0</gain>
+    </pure_gain>
+
+	    <!-- ===================== Arm 1 (engines 2 top, 3 bottom) ===================== -->
+	    <fcs_function name="fcs/_gv_tx[1]">
+	      <function>
+	        <product>
+	          <sin><property>fcs/cframe/actual-alpha-rad[1]</property></sin>
+	          <cos><property>fcs/gimbal-inner-rad[1]</property></cos>
+	        </product>
+	      </function>
+	    </fcs_function>
+    <fcs_function name="fcs/_gv_ty[1]">
+      <function>
+        <sin><property>fcs/gimbal-inner-rad[1]</property></sin>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/_gv_h2[1]">
+      <clipto><min>0.0</min><max>0.9999</max></clipto>
+      <function>
+        <sum>
+          <product><property>fcs/_gv_tx[1]</property><property>fcs/_gv_tx[1]</property></product>
+          <product><property>fcs/_gv_ty[1]</property><property>fcs/_gv_ty[1]</property></product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[2]/pitch-angle-rad">
+      <function>
+        <atan2>
+          <product>
+            <cos><property>fcs/cframe/actual-alpha-rad[1]</property></cos>
+            <cos><property>fcs/gimbal-inner-rad[1]</property></cos>
+          </product>
+          <sqrt><property>fcs/_gv_h2[1]</property></sqrt>
+        </atan2>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[2]/yaw-angle-rad">
+      <function>
+        <atan2>
+          <property>fcs/_gv_ty[1]</property>
+          <property>fcs/_gv_tx[1]</property>
+        </atan2>
+      </function>
+    </fcs_function>
+    <pure_gain name="propulsion/engine[3]/pitch-angle-rad">
+      <input>propulsion/engine[2]/pitch-angle-rad</input>
+      <gain>1.0</gain>
+    </pure_gain>
+    <pure_gain name="propulsion/engine[3]/yaw-angle-rad">
+      <input>propulsion/engine[2]/yaw-angle-rad</input>
+      <gain>1.0</gain>
+    </pure_gain>
+
+	    <!-- ===================== Arm 2 (engines 4 top, 5 bottom) ===================== -->
+	    <fcs_function name="fcs/_gv_tx[2]">
+	      <function>
+	        <product>
+	          <sin><property>fcs/cframe/actual-alpha-rad[2]</property></sin>
+	          <cos><property>fcs/gimbal-inner-rad[2]</property></cos>
+	        </product>
+	      </function>
+	    </fcs_function>
+    <fcs_function name="fcs/_gv_ty[2]">
+      <function>
+        <sin><property>fcs/gimbal-inner-rad[2]</property></sin>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/_gv_h2[2]">
+      <clipto><min>0.0</min><max>0.9999</max></clipto>
+      <function>
+        <sum>
+          <product><property>fcs/_gv_tx[2]</property><property>fcs/_gv_tx[2]</property></product>
+          <product><property>fcs/_gv_ty[2]</property><property>fcs/_gv_ty[2]</property></product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[4]/pitch-angle-rad">
+      <function>
+        <atan2>
+          <product>
+            <cos><property>fcs/cframe/actual-alpha-rad[2]</property></cos>
+            <cos><property>fcs/gimbal-inner-rad[2]</property></cos>
+          </product>
+          <sqrt><property>fcs/_gv_h2[2]</property></sqrt>
+        </atan2>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[4]/yaw-angle-rad">
+      <function>
+        <atan2>
+          <property>fcs/_gv_ty[2]</property>
+          <property>fcs/_gv_tx[2]</property>
+        </atan2>
+      </function>
+    </fcs_function>
+    <pure_gain name="propulsion/engine[5]/pitch-angle-rad">
+      <input>propulsion/engine[4]/pitch-angle-rad</input>
+      <gain>1.0</gain>
+    </pure_gain>
+    <pure_gain name="propulsion/engine[5]/yaw-angle-rad">
+      <input>propulsion/engine[4]/yaw-angle-rad</input>
+      <gain>1.0</gain>
+    </pure_gain>
+
+	    <!-- ===================== Arm 3 (engines 6 top, 7 bottom) ===================== -->
+	    <fcs_function name="fcs/_gv_tx[3]">
+	      <function>
+	        <product>
+	          <sin><property>fcs/cframe/actual-alpha-rad[3]</property></sin>
+	          <cos><property>fcs/gimbal-inner-rad[3]</property></cos>
+	        </product>
+	      </function>
+	    </fcs_function>
+    <fcs_function name="fcs/_gv_ty[3]">
+      <function>
+        <sin><property>fcs/gimbal-inner-rad[3]</property></sin>
+      </function>
+    </fcs_function>
+    <fcs_function name="fcs/_gv_h2[3]">
+      <clipto><min>0.0</min><max>0.9999</max></clipto>
+      <function>
+        <sum>
+          <product><property>fcs/_gv_tx[3]</property><property>fcs/_gv_tx[3]</property></product>
+          <product><property>fcs/_gv_ty[3]</property><property>fcs/_gv_ty[3]</property></product>
+        </sum>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[6]/pitch-angle-rad">
+      <function>
+        <atan2>
+          <product>
+            <cos><property>fcs/cframe/actual-alpha-rad[3]</property></cos>
+            <cos><property>fcs/gimbal-inner-rad[3]</property></cos>
+          </product>
+          <sqrt><property>fcs/_gv_h2[3]</property></sqrt>
+        </atan2>
+      </function>
+    </fcs_function>
+    <fcs_function name="propulsion/engine[6]/yaw-angle-rad">
+      <function>
+        <atan2>
+          <property>fcs/_gv_ty[3]</property>
+          <property>fcs/_gv_tx[3]</property>
+        </atan2>
+      </function>
+    </fcs_function>
+    <pure_gain name="propulsion/engine[7]/pitch-angle-rad">
+      <input>propulsion/engine[6]/pitch-angle-rad</input>
+      <gain>1.0</gain>
+    </pure_gain>
+    <pure_gain name="propulsion/engine[7]/yaw-angle-rad">
+      <input>propulsion/engine[6]/yaw-angle-rad</input>
+      <gain>1.0</gain>
+    </pure_gain>
+
+  </channel>
+
+</system>

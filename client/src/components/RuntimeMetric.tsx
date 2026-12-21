@@ -1,7 +1,7 @@
 import type { CSSProperties, MouseEvent } from 'react';
 import { FDM_TIME_UNIT, millisecondsToMicroseconds } from '../utils/fdmTime';
 
-export type RuntimeMetricKind = 'cpu' | 'cpu-temperature' | 'ram' | 'fdm' | 'ssd-temperature';
+export type RuntimeMetricKind = 'cpu' | 'temperature' | 'ram' | 'fdm';
 
 // These are display gradients, independent of the board's alarm settings.
 function metricTone(level: number) {
@@ -14,7 +14,7 @@ function metricTone(level: number) {
   return `color-mix(in srgb, var(--metric-high) ${(level - .80) / .13 * 100}%, var(--metric-warm))`;
 }
 
-function MetricGlyph({ kind, level }: { kind: RuntimeMetricKind; level: number }) {
+function MetricGlyph({ kind, level }: { kind: RuntimeMetricKind | 'ssd-temperature'; level: number }) {
   switch (kind) {
     case 'cpu': return <>
       <rect x="4" y="4" width="16" height="16" rx="2.5" />
@@ -22,7 +22,7 @@ function MetricGlyph({ kind, level }: { kind: RuntimeMetricKind; level: number }
       <rect x="7" y="7" width="10" height="10" rx="1" fill="currentColor" stroke="none" opacity=".12" />
       <rect x="7" y={17 - 10 * level} width="10" height={10 * level} rx="1" fill="currentColor" stroke="none" />
     </>;
-    case 'cpu-temperature': return <>
+    case 'temperature': return <>
       <path d="M9.5 14.2V4.5a2.5 2.5 0 0 1 5 0v9.7a4.4 4.4 0 1 1-5 0Z" />
       <circle cx="12" cy="17.8" r="2.3" fill="currentColor" stroke="none" />
       <path d={`M12 17.8V${17.8 - 13 * level}`} strokeWidth="2.2" />
@@ -51,7 +51,7 @@ function MetricGlyph({ kind, level }: { kind: RuntimeMetricKind; level: number }
   }
 }
 
-export default function RuntimeMetric({ kind, label, value, expanded, onClick, scale = 100, empty = '--' }: {
+export default function RuntimeMetric({ kind, label, value, expanded, onClick, scale = 100, empty = '--', temperatureSource }: {
   kind: RuntimeMetricKind;
   label: string;
   value: number | null;
@@ -59,8 +59,10 @@ export default function RuntimeMetric({ kind, label, value, expanded, onClick, s
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   scale?: number;
   empty?: string;
+  temperatureSource?: 'cpu' | 'ssd';
 }) {
-  const temperature = kind === 'cpu-temperature' || kind === 'ssd-temperature';
+  const temperature = kind === 'temperature';
+  const glyph = temperature && temperatureSource === 'ssd' ? 'ssd-temperature' : kind;
   const level = value == null ? 0 : Math.min(1, Math.max(0, value / scale));
   const digits = value == null ? empty : kind === 'fdm' ? millisecondsToMicroseconds(value).toFixed(0) : value.toFixed(1);
   const unit = value == null ? '' : temperature ? '°C' : kind === 'fdm' ? ` ${FDM_TIME_UNIT}` : '%';
@@ -69,11 +71,11 @@ export default function RuntimeMetric({ kind, label, value, expanded, onClick, s
     '--metric-tint': `${Math.min(100, 32 + Math.max(0, level - .58) * 68 / .19)}%`,
   } as CSSProperties;
   return (
-    <button type="button" className={`sim-metric-item sim-metric-${kind}${temperature ? ' sim-metric-temperature' : ''}`}
+    <button type="button" className={`sim-metric-item sim-metric-${kind}`}
       style={style} data-testid={temperature ? kind : undefined} title={`${label} ${digits}${unit}`}
       aria-label={`${label} ${digits}${unit}`} aria-expanded={expanded} onClick={onClick}
       data-unavailable={value == null || undefined}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><MetricGlyph kind={kind} level={level} /></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><MetricGlyph kind={glyph} level={level} /></svg>
       <b>{digits}{unit && <small>{unit}</small>}</b>
     </button>
   );

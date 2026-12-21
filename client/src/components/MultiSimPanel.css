@@ -56,7 +56,10 @@
 .multi-sim-state.fault { background: var(--theme-error-bg, #ffe5e5); color: var(--theme-error, #a84646); }
 .multi-sim-config { display: grid; grid-template-columns: 70px minmax(150px, 270px) minmax(0, 1fr); align-items: center; gap: 8px; padding: 11px 0; border-top: 1px solid var(--theme-line-soft, #edf1f4); border-bottom: 1px solid var(--theme-line-soft, #edf1f4); }
 .multi-sim-config label { color: var(--theme-muted, #5b7081); font-size: 11px; }
-.multi-sim-config select { height: 32px; padding: 0 8px; border: 1px solid var(--theme-line, #cbd9e2); border-radius: 6px; background: var(--theme-surface, #fff); color: var(--theme-text, #27445a); }
+.multi-sim-usb { margin: 10px 0; }
+.multi-sim-usb label { display: flex; gap: 12px; align-items: center; font-size: 12px; font-weight: 600; }
+.multi-sim-usb select { flex: 1; min-width: 0; font-size: 12px; }
+.multi-sim-usb select, .multi-sim-config select { height: 32px; padding: 0 8px; border: 1px solid var(--theme-line, #cbd9e2); border-radius: 6px; background: var(--theme-surface, #fff); color: var(--theme-text, #27445a); }
 .multi-sim-config small { color: var(--theme-muted, #8a9baa); font-size: 10px; }
 .multi-sim-config .multi-sim-error { grid-column: 2 / -1; color: var(--theme-warning, #a75348); }
 .multi-sim-hil { padding: 13px 0; border-bottom: 1px solid var(--theme-line-soft, #edf1f4); }

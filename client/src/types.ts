@@ -75,7 +75,17 @@ export interface AircraftNodeData {
 
 export type XmlFileCategory = 'main' | 'engine' | 'thruster' | 'system';
 
+export interface UserModelSnapshot {
+  key: string;
+  config: string | null;
+  parameters: string | null;
+  serial: string | null;
+  pwm: string | null;
+  assets: Array<{ name: string; size: number }>;
+}
+
 export interface ProjectXmlFile {
+  userModel?: UserModelSnapshot; // Only the main file owns the local snapshot.
   id: string;
   path: string;
   category: XmlFileCategory;
@@ -172,6 +182,8 @@ export interface PropulsionBattery {
   internalResistanceOhm?: number;
   dischargeCRate?: number;
   unlimitedEndurance?: boolean;
+  unlimitedEnduranceVoltageV?: number;
+  unlimitedEnduranceInstances?: string;
 }
 
 export interface AircraftProjectInfo {

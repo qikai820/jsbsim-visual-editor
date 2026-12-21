@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import type { JsbsimLogSink } from '../components/JsbsimConsole';
 import { uiText } from '../i18n';
 import { INSTANCE_FRESH_MS } from '../utils/fleetInstanceStatus';
 import { simInstanceControl, simInstanceSnapshot, type SimInstanceSummary } from '../utils/tauriApi';
@@ -18,8 +19,9 @@ export type EditorSimInstance = {
 const expectedStates = {
   start: 'running', restart: 'running', resume: 'running', stop: 'stopped', pause: 'paused',
 };
+const modelPortsUnsupported = '当前仿真机固件缺少实例原始端口支持。请升级固件后按模型原配置启动。';
 
-export function useEditorInstanceControl(onLog?: (line: string) => void) {
+export function useEditorInstanceControl(onLog?: JsbsimLogSink) {
   const locked = useRef(new Set<string>());
   const [commands, setCommands] = useState<Record<string, { action?: EditorInstanceAction; error?: string; modelDefaults?: boolean }>>({});
 
@@ -68,7 +70,17 @@ export function useEditorInstanceControl(onLog?: (line: string) => void) {
       throw new Error(uiText('等待实例 {0} 确认运行状态超时', 'Timed out waiting for instance {0} to confirm its state', id));
     } catch (reason) {
       error = reason instanceof Error ? reason.message : String(reason);
-      onLog?.(`[${new Date().toLocaleTimeString()}] ${uiText('实例 {0}：{1}', 'Instance {0}: {1}', id, error)}`);
+      const missingModelPorts = error === modelPortsUnsupported;
+      onLog?.({
+        tone: 'warning',
+        title: missingModelPorts
+          ? uiText('固件缺少实例原始端口支持', 'Firmware lacks model port support')
+          : uiText('实例操作失败', 'Instance command failed'),
+        context: uiText('实例 {0}', 'Instance {0}', id),
+        detail: missingModelPorts
+          ? uiText('请升级固件后按模型原配置启动。', 'Update the firmware and start with the model’s original port configuration.')
+          : error,
+      });
       return false;
     } finally {
       locked.current.delete(id);

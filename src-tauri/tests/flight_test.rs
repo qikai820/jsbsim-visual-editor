@@ -12,6 +12,9 @@ where
 mod serial_assistant;
 #[path = "../src/dialog_language.rs"]
 mod dialog_language;
+#[cfg(target_os = "linux")]
+#[path = "../src/file_dialog.rs"]
+mod file_dialog;
 mod tool_transport {
     pub fn manager() -> &'static crate::serial_assistant::SerialManager {
         static M: std::sync::OnceLock<crate::serial_assistant::SerialManager> =
@@ -54,7 +57,12 @@ mod mcp;
 mod local_sim {
     pub fn mcp_status() -> serde_json::Value { serde_json::json!({"active":false,"bundled":false,"ready":false}) }
 }
-fn sim_status(_:tauri::AppHandle)->Result<serde_json::Value,String>{Ok(serde_json::json!({}))}
+fn sim_status(
+    _: tauri::AppHandle,
+    _: Option<String>,
+) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({}))
+}
 mod mcp_logs {
     #[derive(serde::Serialize)] pub struct Status{pub job_id:u64}
     pub struct Request{pub id:u16,pub expected_size:u32,pub expected_time:u32}

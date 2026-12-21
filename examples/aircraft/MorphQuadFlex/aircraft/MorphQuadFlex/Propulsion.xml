@@ -1,0 +1,272 @@
+<?xml version='1.0' encoding='utf-8'?>
+<propulsion>
+  <!-- Provisional simulation correction from real ULogs #50, #51, #52 and #58.
+       Relative-altitude bin medians (0.50, 0.75, 1.10 m) mapped to each hub's h/R using
+       the nominal parked geometry; both rotors share the inferred vehicle-level factor.
+       Unity outside the observed altitude range. Exploratory command-based fit;
+       cross-flight holdout did not improve on unity. -->
+  <!-- Relative strength of the inter-arm wake model. Set to 0 for the original
+       propulsion behavior. 0.18 is provisional pending MorphQuad measurements.
+       Group IDs correspond to each coaxial assembly (FR, FL, RL, RR); the
+       existing coaxial pair calibration already covers baseline pair thrust. -->
+  <property value="0.18">propulsion/rotor-wake-strength-norm</property>
+  <property value="1">propulsion/engine[0]/wake-group</property>
+  <property value="1">propulsion/engine[1]/wake-group</property>
+  <property value="2">propulsion/engine[2]/wake-group</property>
+  <property value="2">propulsion/engine[3]/wake-group</property>
+  <property value="3">propulsion/engine[4]/wake-group</property>
+  <property value="3">propulsion/engine[5]/wake-group</property>
+  <property value="4">propulsion/engine[6]/wake-group</property>
+  <property value="4">propulsion/engine[7]/wake-group</property>
+
+  <!-- The locations are the neutral disk centers. CFrameDynamics writes the
+       instantaneous disk centers to x/y/z-position for the moving hubs. -->
+  <!-- ===== Arm 0: RF/FR (body +x, +y; structural -x, +y) ===== -->
+  <engine file="MorphQuad2_400KV" name="FR top">
+    <thruster file="EFLUXER_PRO_15x5">
+      <location unit="M">
+        <x>-0.250</x>
+        <y> 0.275</y>
+        <z>0.0275</z>
+      </location>
+      <orient unit="DEG">
+        <roll>0</roll>
+        <pitch>90</pitch>
+        <yaw>0</yaw>
+      </orient>
+      <sense>-1.0</sense>
+      <p_factor>0.0</p_factor>
+      <moving-hub/>
+      <disk-drag-coefficient>0.01</disk-drag-coefficient>
+      <ground-effect max-crossflow-ratio="0.15">
+        <table name="THRUST_FACTOR" type="internal">
+          <tableData>
+            0.000000  1.0000
+            2.559055  1.0000
+            3.083990  0.9585
+            4.396325  0.9830
+            6.233596  0.9932
+            7.283465  1.0000
+          </tableData>
+        </table>
+      </ground-effect>
+    </thruster>
+  </engine>
+  <engine file="MorphQuad2_400KV" name="FR bottom">
+    <thruster file="EFLUXER_PRO_15x5">
+      <location unit="M">
+        <x>-0.250</x>
+        <y> 0.275</y>
+        <z>-0.0275</z>
+      </location>
+      <orient unit="DEG">
+        <roll>0</roll>
+        <pitch>90</pitch>
+        <yaw>0</yaw>
+      </orient>
+      <sense> 1.0</sense>
+      <p_factor>0.0</p_factor>
+      <moving-hub/>
+      <disk-drag-coefficient>0.01</disk-drag-coefficient>
+      <ground-effect max-crossflow-ratio="0.15">
+        <table name="THRUST_FACTOR" type="internal">
+          <tableData>
+            0.000000  1.0000
+            2.270341  1.0000
+            2.795276  0.9585
+            4.107612  0.9830
+            5.944882  0.9932
+            6.994751  1.0000
+          </tableData>
+        </table>
+      </ground-effect>
+    </thruster>
+  </engine>
+  <!-- ===== Arm 1: LF/FL (body +x, -y; structural -x, -y) ===== -->
+  <engine file="MorphQuad2_400KV" name="FL top">
+    <thruster file="EFLUXER_PRO_15x5">
+      <location unit="M">
+        <x>-0.250</x>
+        <y>-0.275</y>
+        <z>0.0275</z>
+      </location>
+      <orient unit="DEG">
+        <roll>0</roll>
+        <pitch>90</pitch>
+        <yaw>0</yaw>
+      </orient>
+      <sense> 1.0</sense>
+      <p_factor>0.0</p_factor>
+      <moving-hub/>
+      <disk-drag-coefficient>0.01</disk-drag-coefficient>
+      <ground-effect max-crossflow-ratio="0.15">
+        <table name="THRUST_FACTOR" type="internal">
+          <tableData>
+            0.000000  1.0000
+            2.559055  1.0000
+            3.083990  0.9585
+            4.396325  0.9830
+            6.233596  0.9932
+            7.283465  1.0000
+          </tableData>
+        </table>
+      </ground-effect>
+    </thruster>
+  </engine>
+  <engine file="MorphQuad2_400KV" name="FL bottom">
+    <thruster file="EFLUXER_PRO_15x5">
+      <location unit="M">
+        <x>-0.250</x>
+        <y>-0.275</y>
+        <z>-0.0275</z>
+      </location>
+      <orient unit="DEG">
+        <roll>0</roll>
+        <pitch>90</pitch>
+        <yaw>0</yaw>
+      </orient>
+      <sense>-1.0</sense>
+      <p_factor>0.0</p_factor>
+      <moving-hub/>
+      <disk-drag-coefficient>0.01</disk-drag-coefficient>
+      <ground-effect max-crossflow-ratio="0.15">
+        <table name="THRUST_FACTOR" type="internal">
+          <tableData>
+            0.000000  1.0000
+            2.270341  1.0000
+            2.795276  0.9585
+            4.107612  0.9830
+            5.944882  0.9932
+            6.994751  1.0000
+          </tableData>
+        </table>
+      </ground-effect>
+    </thruster>
+  </engine>
+  <!-- ===== Arm 2: LB/RL (body -x, -y; structural +x, -y) ===== -->
+  <engine file="MorphQuad2_400KV" name="RL top">
+    <thruster file="EFLUXER_PRO_15x5">
+      <location unit="M">
+        <x> 0.250</x>
+        <y>-0.275</y>
+        <z>0.0275</z>
+      </location>
+      <orient unit="DEG">
+        <roll>0</roll>
+        <pitch>90</pitch>
+        <yaw>0</yaw>
+      </orient>
+      <sense>-1.0</sense>
+      <p_factor>0.0</p_factor>
+      <moving-hub/>
+      <disk-drag-coefficient>0.01</disk-drag-coefficient>
+      <ground-effect max-crossflow-ratio="0.15">
+        <table name="THRUST_FACTOR" type="internal">
+          <tableData>
+            0.000000  1.0000
+            2.559055  1.0000
+            3.083990  0.9585
+            4.396325  0.9830
+            6.233596  0.9932
+            7.283465  1.0000
+          </tableData>
+        </table>
+      </ground-effect>
+    </thruster>
+  </engine>
+  <engine file="MorphQuad2_400KV" name="RL bottom">
+    <thruster file="EFLUXER_PRO_15x5">
+      <location unit="M">
+        <x> 0.250</x>
+        <y>-0.275</y>
+        <z>-0.0275</z>
+      </location>
+      <orient unit="DEG">
+        <roll>0</roll>
+        <pitch>90</pitch>
+        <yaw>0</yaw>
+      </orient>
+      <sense> 1.0</sense>
+      <p_factor>0.0</p_factor>
+      <moving-hub/>
+      <disk-drag-coefficient>0.01</disk-drag-coefficient>
+      <ground-effect max-crossflow-ratio="0.15">
+        <table name="THRUST_FACTOR" type="internal">
+          <tableData>
+            0.000000  1.0000
+            2.270341  1.0000
+            2.795276  0.9585
+            4.107612  0.9830
+            5.944882  0.9932
+            6.994751  1.0000
+          </tableData>
+        </table>
+      </ground-effect>
+    </thruster>
+  </engine>
+  <!-- ===== Arm 3: RB (body -x, +y; structural +x, +y) ===== -->
+  <engine file="MorphQuad2_400KV" name="RB top">
+    <thruster file="EFLUXER_PRO_15x5">
+      <location unit="M">
+        <x> 0.250</x>
+        <y> 0.275</y>
+        <z>0.0275</z>
+      </location>
+      <orient unit="DEG">
+        <roll>0</roll>
+        <pitch>90</pitch>
+        <yaw>0</yaw>
+      </orient>
+      <sense> 1.0</sense>
+      <p_factor>0.0</p_factor>
+      <moving-hub/>
+      <disk-drag-coefficient>0.01</disk-drag-coefficient>
+      <ground-effect max-crossflow-ratio="0.15">
+        <table name="THRUST_FACTOR" type="internal">
+          <tableData>
+            0.000000  1.0000
+            2.559055  1.0000
+            3.083990  0.9585
+            4.396325  0.9830
+            6.233596  0.9932
+            7.283465  1.0000
+          </tableData>
+        </table>
+      </ground-effect>
+    </thruster>
+  </engine>
+  <engine file="MorphQuad2_400KV" name="RB bottom">
+    <thruster file="EFLUXER_PRO_15x5">
+      <location unit="M">
+        <x> 0.250</x>
+        <y> 0.275</y>
+        <z>-0.0275</z>
+      </location>
+      <orient unit="DEG">
+        <roll>0</roll>
+        <pitch>90</pitch>
+        <yaw>0</yaw>
+      </orient>
+      <sense>-1.0</sense>
+      <p_factor>0.0</p_factor>
+      <moving-hub/>
+      <disk-drag-coefficient>0.01</disk-drag-coefficient>
+      <ground-effect max-crossflow-ratio="0.15">
+        <table name="THRUST_FACTOR" type="internal">
+          <tableData>
+            0.000000  1.0000
+            2.270341  1.0000
+            2.795276  0.9585
+            4.107612  0.9830
+            5.944882  0.9932
+            6.994751  1.0000
+          </tableData>
+        </table>
+      </ground-effect>
+    </thruster>
+  </engine>
+  <coaxial-pair first="0" second="1" strength="1" max-flow-ratio="0.15"/>
+  <coaxial-pair first="2" second="3" strength="1" max-flow-ratio="0.15"/>
+  <coaxial-pair first="4" second="5" strength="1" max-flow-ratio="0.15"/>
+  <coaxial-pair first="6" second="7" strength="1" max-flow-ratio="0.15"/>
+</propulsion>

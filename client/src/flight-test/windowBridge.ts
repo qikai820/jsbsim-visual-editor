@@ -11,7 +11,8 @@ export const TOOLBOX_WINDOW = 'px4-toolbox';
 const EVENT = 'px4-toolbox-bridge';
 type ContextSummary = { instance: number; disabled: boolean; bidirectional: boolean; link: { alive: boolean; hilEnabled: boolean | undefined; armed: boolean | undefined; target: { system: number; component: number }; transport: { sessionId: number | null }; expectedHost?: string; uid: string; version: string } | null };
 export type SessionMirror = Pick<SessionState, 'snapshot'|'starting'|'stopping'|'error'|'statusError'|'runInstance'|'runOrigin'|'rcSource'|'rcSourceSwitching'|'rcSourceError'|'rcSourceStatusError'> & Partial<Pick<SessionState,'workspace'|'runDocument'|'runProgress'|'timingHistory'|'allocatorAb'>> & { context: ContextSummary | null };
-type WindowView = { visible: boolean; instance: string; display: SessionState['display']; testingRequest: number };
+export type ToolboxInstances = { instance: string; instanceIds: string[] };
+type WindowView = ToolboxInstances & { visible: boolean; display: SessionState['display']; testingRequest: number };
 type ToolboxCommand = { action: 'start'; dryRun: boolean; source?: string; origin?: 'ui' | 'mcp' } |
   { action: 'stop' } | { action: 'select-rc-source'; source: RcSource };
 type ToolboxResult = TestSnapshot | RcSourceStatus | undefined;
@@ -42,12 +43,12 @@ function applyMirror(s: SessionMirror) {
     context:s.context ? { ...s.context, link:s.context.link as Px4Connection | null, beforeRun:async()=>{} } : null }));
 }
 const send = (label: string, message: Message) => emitTo(label, EVENT, message);
-export function sendToolboxView() {
+export function sendToolboxView(instances: ToolboxInstances) {
   const s = useFlightTestStore.getState();
-  return send(TOOLBOX_WINDOW, { kind:'view', view:{visible:s.toolboxVisible, instance:useSignalMonitorStore.getState().instance, display:s.display, testingRequest:s.toolboxTestingRequest} });
+  return send(TOOLBOX_WINDOW, { kind:'view', view:{...instances, visible:s.toolboxVisible, display:s.display, testingRequest:s.toolboxTestingRequest} });
 }
 
-export async function installToolboxHost(onReady: () => void, onScene: () => void, onVoice: () => void) {
+export async function installToolboxHost(onReady: () => void, onScene: () => void, onVoice: () => void, instances: () => ToolboxInstances) {
   let disposed = false;
   const voicePending = new Map<string, { resolve:(value:Px4VoiceParameterResult)=>void; reject:(error:Error)=>void; timer:ReturnType<typeof setTimeout> }>();
   const voiceParameter = (request: Px4VoiceParameterRequest) => new Promise<Px4VoiceParameterResult>((resolve, reject) => {
@@ -104,7 +105,7 @@ export async function installToolboxHost(onReady: () => void, onScene: () => voi
           return result;
         },
       });
-      if(m.kind==='ready'){onReady();void sendToolboxView();}
+      if(m.kind==='ready'){onReady();void sendToolboxView(instances());}
     }
     if(m.kind==='state')applyMirror(m.state);
     if(m.kind==='hidden')hideTestToolbox();
@@ -142,11 +143,10 @@ export async function installToolboxHost(onReady: () => void, onScene: () => voi
       if(m.error)item.reject(Error(m.error));else item.resolve(m.result);
     }
   });
-  const sync=()=>{void sendToolboxView().catch(()=>{});};
+  const sync=()=>{void sendToolboxView(instances()).catch(()=>{});};
   const stopSession=useFlightTestStore.subscribe((s,p)=>{if(s.toolboxVisible!==p.toolboxVisible||s.toolboxTestingRequest!==p.toolboxTestingRequest||s.display!==p.display)sync();});
-  const stopInstance=useSignalMonitorStore.subscribe((s,p)=>{if(s.instance!==p.instance)sync();});
   return()=>{
-    disposed=true;unlisten();stopSession();stopInstance();setRemoteTestController(null);setRemoteNshHandler(null);setRemoteLogHandler(null);setRemotePx4VoiceParameters();
+    disposed=true;unlisten();stopSession();setRemoteTestController(null);setRemoteNshHandler(null);setRemoteLogHandler(null);setRemotePx4VoiceParameters();
     for(const requests of [logPending,pending,nshPending,voicePending]){
       for(const item of requests.values()){clearTimeout(item.timer);item.reject(Error('工具箱会话已关闭'));}
       requests.clear();

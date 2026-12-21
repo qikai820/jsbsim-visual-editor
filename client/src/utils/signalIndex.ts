@@ -1,6 +1,6 @@
 import type { Node } from '@xyflow/react';
 import type { AircraftNodeData, ProjectXmlFile, SubFile, SystemDef } from '../types';
-import { getComponentDef } from './componentDefs';
+import { getComponentDef, isMid360ImuProperty } from './componentDefs';
 import { aircraftComponentName } from './componentPresentation';
 
 export type SignalOriginKind = 'xml-definition' | 'xml-reference' | 'graph-output' | 'graph-input' | 'runtime';
@@ -114,7 +114,8 @@ export function indexGraphSignals(nodes: Node<AircraftNodeData>[], isZh = true):
     for (const [key, raw] of Object.entries(params)) {
       if (key === 'properties' && node.data.componentType === 'system') continue;
       if (key === 'properties' || key.endsWith('_properties') || key.startsWith('hil_imu_') ||
-          key.startsWith('hil_pressure_') || key.startsWith('hil_gps_')) {
+          key.startsWith('hil_pressure_') || key.startsWith('hil_gps_') ||
+          (node.data.componentType === 'mid360' && isMid360ImuProperty(key))) {
         addList(index, raw, 'graph-input', source);
       }
     }

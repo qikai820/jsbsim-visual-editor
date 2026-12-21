@@ -75,6 +75,7 @@ pub struct InstanceNetwork {
     pub gps: Option<InstanceNetworkEndpoint>,
     #[serde(default)]
     pub model_ports: bool,
+    pub usb_port: Option<u8>,
 }
 pub const MAX_SIM_INSTANCES: u8 = 32;
 #[cfg(not(test))]
@@ -122,6 +123,14 @@ fn instance_command_packet(id: u8, action: u8, model: Option<&str>, host: Option
         } else { None };
         packet.extend_from_slice(model.as_bytes());
         if let Some(network) = network {
+            if let Some(minor) = network.usb_port {
+                if minor >= 32 || network.model_ports || !host.is_empty() || port.is_some() ||
+                    network.input.is_some() || network.sensor.is_some() || network.gps.is_some() {
+                    return Err(std::io::Error::other("invalid fleet USB port or conflicting HIL settings"));
+                }
+                packet.extend_from_slice(format!("|||{}|usb:{minor}", pose.unwrap_or_default()).as_bytes());
+                return Ok(packet);
+            }
             if network.model_ports {
                 if !host.is_empty() || port.is_some() || pose.is_some() || network.input.is_some()
                     || network.sensor.is_some() || network.gps.is_some() {
@@ -201,6 +210,7 @@ struct SimClientInner {
     latest_task_top: Option<Value>,
     latest_flight_controller: Option<Value>,
     last_flight_controller_time: Option<Instant>,
+    instance_flight_controllers: HashMap<u8, (Value, Instant)>,
     /// Receipt time of the latest CPU/RAM/FDM health frame, excluding task
     /// table slices which can arrive even when live CPU samples have stopped.
     last_health_packet_time: Option<Instant>,
@@ -284,6 +294,17 @@ fn frame_instance_id(frame: &Value) -> Option<u8> {
         _ => return None,
     };
     (1..=MAX_SIM_INSTANCES).contains(&number).then_some(number)
+}
+
+fn primary_simulation_timestamp(frame: &Value) -> Option<f64> {
+    // Health packets also have a timestamp, which is zero while stopped.
+    // Only aircraft telemetry can report progress of the simulation clock.
+    frame.get("model")?.as_str()?;
+    frame.get("state")?.as_str()?;
+    if frame_instance_id(frame) != Some(1) {
+        return None;
+    }
+    frame.get("timestamp")?.as_f64()
 }
 
 #[derive(Default)]
@@ -407,6 +428,23 @@ fn combined_telemetry(
         object.insert("task_top".to_owned(), task_top.clone());
     }
     Some(snapshot)
+}
+
+fn fdm_window_from_frame(frame: &Value) -> Option<Value> {
+    Some(json!({
+        "averageMs": frame.get("fdm_avg_ms")?,
+        "maxMs": frame.get("fdm_max_ms")?,
+        "samples": frame.get("fdm_samples")?,
+        "sequence": frame.get("fdm_seq"),
+        "coreMs": frame.get("fdm_core_ms"),
+        "ioMs": frame.get("fdm_io_ms"),
+        "captureMs": frame.get("fdm_capture_ms"),
+        "workMs": frame.get("fdm_work_ms"),
+        "periodMs": frame.get("fdm_period_ms"),
+        "realtimeFactor": frame.get("fdm_rtf"),
+        "overruns": frame.get("fdm_overruns"),
+        "windowMs": frame.get("fdm_window_ms"),
+    }))
 }
 
 fn merge_task_top_packet(existing: &mut Option<Value>, incoming: &Value) {
@@ -585,6 +623,7 @@ impl SimClient {
                 latest_task_top: None,
                 latest_flight_controller: None,
                 last_flight_controller_time: None,
+                instance_flight_controllers: HashMap::new(),
                 last_health_packet_time: None,
                 task_list_assembler: TaskListAssembler::default(),
                 last_complete_task_list_time: None,
@@ -648,6 +687,13 @@ impl SimClient {
                                                 continue;
                                             }
 
+                                            if val.get("kind").and_then(Value::as_str) == Some("instance_flight_controller") {
+                                                if let Some(id) = val.get("instance_id").and_then(Value::as_u64)
+                                                    .filter(|id| (1..=u64::from(MAX_SIM_INSTANCES)).contains(id)) {
+                                                    state.instance_flight_controllers.insert(id as u8, (val, Instant::now()));
+                                                }
+                                                continue;
+                                            }
                                             let xml_diagnostic = val.get("kind").and_then(Value::as_str) == Some("xml_diagnostic");
                                             let flight_controller = val.get("kind").and_then(Value::as_str) == Some("flight_controller");
                                             if flight_controller {
@@ -717,7 +763,7 @@ impl SimClient {
                                                     state.commanded_lifecycle_state = None;
                                                 }
                                             }
-                                            if let Some(timestamp) = val.get("timestamp").and_then(Value::as_f64).filter(|_| primary_frame) {
+                                            if let Some(timestamp) = primary_simulation_timestamp(&val) {
                                                 match state.last_simulation_timestamp {
                                                     Some(previous) if timestamp > previous + 1e-6 => {
                                                         state.last_simulation_progress = Some(Instant::now());
@@ -1023,6 +1069,21 @@ impl SimClient {
         Some(snapshot)
     }
 
+    /// Read FDM timing at the status poll rate without copying the property tree.
+    pub fn instance_fdm_status(&self, id: u8) -> Option<Value> {
+        let state = self.inner.lock().unwrap();
+        let (frame, seen) = state.instance_frames.get(&id)?;
+        Some(json!({
+            "ageMs": seen.elapsed().as_millis().min(u128::from(u32::MAX)),
+            "state": frame.get("state"),
+            "model": frame.get("model"),
+            "treeGeneration": frame.get("tree_generation"),
+            "timestamp": frame.get("timestamp"),
+            "fdmRunMs": frame.get("fdm_run_ms"),
+            "fdmWindow": fdm_window_from_frame(frame),
+        }))
+    }
+
     /// Read only the numeric property paths selected for fleet list cards.
     /// Sending the complete tree for all instances every second would
     /// copy substantially more data than the list needs.
@@ -1100,6 +1161,22 @@ impl SimClient {
             state.latest_flight_controller.as_ref(),
             state.last_flight_controller_time.map(|at| at.elapsed()),
         )
+    }
+
+    pub fn instance_flight_controller_statuses(&self) -> serde_json::Map<String, Value> {
+        let state = self.inner.lock().unwrap();
+        if state.instance_flight_controllers.is_empty() {
+            // Older firmware has only the original primary-link report.
+            return crate::flight_controller_status::snapshot(
+                state.latest_flight_controller.as_ref(),
+                state.last_flight_controller_time.map(|at| at.elapsed()),
+            ).map(|status| ("01".into(), status)).into_iter().collect();
+        }
+        state.instance_flight_controllers.iter().filter_map(|(id, (packet, at))| {
+            if packet.get("bound").and_then(Value::as_bool) != Some(true) { return None; }
+            crate::flight_controller_status::snapshot(Some(packet), Some(at.elapsed()))
+                .map(|status| (format!("{id:02}"), status))
+        }).collect()
     }
 
     /// Whether the reported JSBSim simulation clock advanced in the recent
@@ -1190,21 +1267,7 @@ impl SimClient {
     /// Board-side window statistics; older firmware may omit these fields.
     pub fn fdm_window_stats(&self) -> Option<Value> {
         let state = self.inner.lock().unwrap();
-        let top = state.latest_task_top.as_ref()?.get("task_top")?;
-        Some(serde_json::json!({
-            "averageMs": top.get("fdm_avg_ms")?,
-            "maxMs": top.get("fdm_max_ms")?,
-            "samples": top.get("fdm_samples")?,
-            "sequence": top.get("fdm_seq"),
-            "coreMs": top.get("fdm_core_ms"),
-            "ioMs": top.get("fdm_io_ms"),
-            "captureMs": top.get("fdm_capture_ms"),
-            "workMs": top.get("fdm_work_ms"),
-            "periodMs": top.get("fdm_period_ms"),
-            "realtimeFactor": top.get("fdm_rtf"),
-            "overruns": top.get("fdm_overruns"),
-            "windowMs": top.get("fdm_window_ms"),
-        }))
+        fdm_window_from_frame(state.latest_task_top.as_ref()?.get("task_top")?)
     }
 
     /// Effective JSBSim integration step reported by the running FDM.
@@ -1441,6 +1504,18 @@ mod tests {
     }
 
     #[test]
+    fn stopped_health_packet_does_not_reset_the_simulation_clock() {
+        let visual = json!({"instance_id":"01", "model":"MorphQuad", "state":"stopped", "timestamp":2045.43125});
+        let health = json!({"kind":"task_top", "timestamp":0.0, "task_top":{"fdm_run_ms":0.0}});
+        let other_aircraft = json!({"instance_id":"02", "model":"MorphQuad", "state":"running", "timestamp":2.0});
+        let legacy_restart = json!({"model":"MorphQuad", "state":"running", "timestamp":0.0});
+
+        let samples: Vec<_> = [&visual, &health, &visual, &other_aircraft, &legacy_restart]
+            .into_iter().filter_map(primary_simulation_timestamp).collect();
+        assert_eq!(samples, [2045.43125, 2045.43125, 0.0]);
+    }
+
+    #[test]
     fn instance_start_carries_independent_initial_override() {
         let initial = InstanceInitial { latitude_deg: 47.0, longitude_deg: 8.0,
             altitude_m: 0.0, roll_deg: -3.0, pitch_deg: 2.0, yaw_deg: 90.0 };
@@ -1454,15 +1529,33 @@ mod tests {
             input: Some(InstanceNetworkEndpoint { ip: "0.0.0.0".into(), port: "14561".into() }),
             sensor: Some(InstanceNetworkEndpoint { ip: "192.168.3.101".into(), port: "14560".into() }),
             gps: Some(InstanceNetworkEndpoint { ip: "192.168.3.102".into(), port: "14570".into() }),
-            model_ports: false,
+            model_ports: false, usb_port: None,
         };
         let packet = instance_command_packet(2, 1, Some("F450"), None, None, Some(&initial), Some(&network)).unwrap();
         assert_eq!(&packet[7..], b"F450|||47,8,0,-3,2,90|0.0.0.0,14561,192.168.3.101,14560,192.168.3.102,14570");
     }
 
     #[test]
+    fn usb_port_is_explicit_and_only_used_for_fleet_start() {
+        let mut usb: InstanceNetwork = serde_json::from_value(json!({"usbPort":0})).unwrap();
+        let packet = |action, value: &InstanceNetwork| instance_command_packet(2, action, Some("F450"), None, None, None, Some(value));
+        assert_eq!(packet(1, &usb).unwrap(), b"VCMD\x0a\x02\x01F450||||usb:0");
+        assert_eq!(packet(3, &usb).unwrap(), b"VCMD\x0a\x02\x03");
+        usb.usb_port = Some(31);
+        let pose = InstanceInitial { latitude_deg: 1., longitude_deg: 2., altitude_m: 3., roll_deg: 0., pitch_deg: 0., yaw_deg: 0. };
+        assert_eq!(&instance_command_packet(1, 1, Some("F450"), None, None, Some(&pose), Some(&usb)).unwrap()[7..],
+            b"F450|||1,2,3,0,0,0|usb:31");
+        usb.model_ports = true;
+        assert!(packet(1, &usb).is_err());
+        usb.model_ports = false;
+        usb.usb_port = Some(32);
+        assert!(packet(1, &usb).is_err());
+        assert_eq!(lifecycle_packet(1), *b"VCMD\x01");
+    }
+
+    #[test]
     fn model_ports_use_the_selected_instance_without_overrides() {
-        let network = InstanceNetwork { input: None, sensor: None, gps: None, model_ports: true };
+        let network = InstanceNetwork { input: None, sensor: None, gps: None, model_ports: true, usb_port: None };
         let packet = instance_command_packet(3, 1, Some("F450_PX4"), None, None, None, Some(&network)).unwrap();
         assert_eq!(packet, b"VCMD\x0a\x03\x01F450_PX4||||model-ports");
         assert!(instance_command_packet(3, 1, Some("F450_PX4"), None, Some(14562), None, Some(&network)).is_err());
@@ -1473,10 +1566,18 @@ mod tests {
         let mut instances = HashMap::new();
         let mut trackers = HashMap::new();
         merge_instance_frame(&mut instances, &mut trackers, &json!({"instance_id":"01", "model":"H7", "state":"running", "tree_generation":1, "properties":{"/01/jsbsim/fcs/a":1}}));
-        merge_instance_frame(&mut instances, &mut trackers, &json!({"instance_id":"02", "model":"F450", "state":"running", "tree_generation":1, "properties":{"/02/jsbsim/fcs/a":2}}));
+        merge_instance_frame(&mut instances, &mut trackers, &json!({"instance_id":"02", "model":"F450", "state":"running", "tree_generation":1,
+            "fdm_seq":3, "fdm_samples":25, "fdm_avg_ms":0.8, "fdm_max_ms":2.0, "fdm_window_ms":100,
+            "properties":{"/02/jsbsim/fcs/a":2}}));
         merge_instance_frame(&mut instances, &mut trackers, &json!({"instance_id":"01", "model":"H7", "state":"running", "tree_generation":1, "properties":{"/01/jsbsim/fcs/b":3}}));
         assert_eq!(instances[&1].0["properties"].as_object().unwrap().len(), 2);
         assert_eq!(instances[&2].0["properties"].as_object().unwrap().len(), 1);
+        assert!(fdm_window_from_frame(&instances[&1].0).is_none());
+        let timing = fdm_window_from_frame(&instances[&2].0).unwrap();
+        assert_eq!(timing["sequence"], 3);
+        assert_eq!(timing["samples"], 25);
+        assert_eq!(timing["averageMs"], 0.8);
+        assert_eq!(timing["maxMs"], 2.0);
         merge_instance_frame(&mut instances, &mut trackers, &json!({"instance_id":"01", "model":"C172", "state":"running", "tree_generation":2, "properties":{"/01/jsbsim/fcs/c":4}}));
         assert_eq!(instances[&1].0["properties"].as_object().unwrap().len(), 1);
         assert!(instances[&1].0["properties"].get("/01/jsbsim/fcs/a").is_none());

@@ -298,6 +298,26 @@ fn parse_hex(output: &str, expected: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+// The read-only ROMFS is outside the managed, writable file volumes.
+/// Read binary model resources without converting them through NSH text.
+pub(crate) fn romfs_asset(path: &str, limit: usize, control: &crate::model_read::ReadControl) -> Result<Vec<u8>, String> {
+    crate::romfs_network::safe_path(path)?;
+    with_session(|session| {
+        let target = set_path(session, 'A', &format!("/romfs/jsbsim/{path}"))?;
+        let listing = parse_listing(&checked(session, &format!("ls -l {target}"))?)?;
+        let [info] = listing.as_slice() else { return Err(format!("无法读取模型资源 {path}")); };
+        if info.directory || info.size > limit as u64 { return Err(format!("模型资源过大或不是文件 {path}")); }
+        let mut bytes = Vec::new();
+        while bytes.len() < info.size as usize {
+            control.check()?;
+            let count = (info.size as usize - bytes.len()).min(READ_CHUNK);
+            let output = checked(session, &format!("hexdump {target} skip={} count={count}", bytes.len()))?;
+            bytes.extend(parse_hex(&output, count)?);
+        }
+        Ok(bytes)
+    })
+}
+
 fn read_into(session: &mut FileSession<'_, '_>, path: &str, writer: &mut impl Write, limit: u64) -> Result<(u64, u32), String> {
     let info = stat_in(session, path)?;
     if info.directory { return Err("请选择普通文件".into()); }

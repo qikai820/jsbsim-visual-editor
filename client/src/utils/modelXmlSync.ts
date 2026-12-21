@@ -173,7 +173,11 @@ export async function prepareModelXml(current: ModelProject, baseline: ModelProj
   ];
   for (const sidecar of sidecars) {
     const path = `config/models/${model}.${sidecar.suffix}.xml`;
-    if (sidecar.content !== null || baseline.nodes.some(node => node.data.componentType === sidecar.type)) {
+    const copy = current.xmlFiles?.find(file => file.category === 'main')?.userModel;
+    const original = sidecar.suffix === 'serial' ? copy?.serial : copy?.pwm;
+    if (original && !paths.includes(path)) {
+      documents.set(path, { path, content: original, category: 'hardware', dirty: false });
+    } else if (sidecar.content !== null || baseline.nodes.some(node => node.data.componentType === sidecar.type)) {
       const content = sidecar.content || `<?xml version="1.0"?>\n<${sidecar.root} version="1"/>\n`;
       if (documents.has(path)) put(path, content, 'hardware');
       else documents.set(path, { path, content, category: 'hardware', dirty: paths.includes(path) });

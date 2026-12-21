@@ -354,7 +354,7 @@ pub(crate) async fn choose_paths(
 ) -> Result<Vec<PathBuf>, String> {
     use gtk::prelude::*;
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let parent = window.clone();
+    let dialog_window = window.clone();
     let title = title.to_string();
     let name = name.to_string();
     let patterns: Vec<String> = patterns.iter().map(|p| p.to_string()).collect();
@@ -362,7 +362,7 @@ pub(crate) async fn choose_paths(
         .run_on_main_thread(move || {
             gtk::glib::MainContext::default().spawn_local(async move {
                 let result = async {
-                    let parent = parent.gtk_window().map_err(|e| e.to_string())?;
+                    let parent = dialog_window.gtk_window().map_err(|e| e.to_string())?;
                     let dialog = gtk::FileChooserNative::new(
                         Some(&title),
                         Some(&parent),
@@ -385,13 +385,7 @@ pub(crate) async fn choose_paths(
                         filter.add_pattern(&pattern);
                     }
                     dialog.add_filter(filter);
-                    let selected = if dialog.run_future().await == gtk::ResponseType::Accept {
-                        if multiple { dialog.filenames() }
-                        else { dialog.filename().into_iter().collect() }
-                    } else {
-                        Vec::new()
-                    };
-                    dialog.destroy();
+                    let selected = crate::file_dialog::choose_paths(&dialog_window, dialog).await;
                     Ok::<_, String>(selected)
                 }
                 .await;

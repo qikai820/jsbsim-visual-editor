@@ -317,7 +317,7 @@ async fn dispatch(app: tauri::AppHandle, name: &str, args: Value) -> Result<Valu
             arguments(&args, &[])?;
             Ok(
                 json!({"connection":crate::flight_test::connection_snapshot(),"test":crate::flight_test::status(),
-                "scene":crate::scene_telemetry::snapshots(),"simulation":crate::sim_status(app.clone())?,"localSimulation":crate::local_sim::mcp_status(),"logDownload":crate::mcp_logs::status(),"bridge":mcp_bridge_status()}),
+                "scene":crate::scene_telemetry::snapshots(),"simulation":crate::sim_status(app.clone(), None)?,"localSimulation":crate::local_sim::mcp_status(),"logDownload":crate::mcp_logs::status(),"bridge":mcp_bridge_status()}),
             )
         }
         "upper_select_rc_source" => {

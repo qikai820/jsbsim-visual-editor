@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { Box3, BufferGeometry, Color, Float32BufferAttribute, Vector3, type Group } from 'three';
@@ -110,7 +110,9 @@ export default function FlightHudAircraft({ instance, model, telemetry, connecte
       <OrbitControls enabled={!editing} enablePan={false} enableZoom={false} target={[0, -.11, 0]} />
       <ReferenceGrid />
       <group name="hud-airframe-pose" quaternion={orientation}>
-        <ScaledAirframe model={model} instance={instance} feed={feed} />
+        <Suspense fallback={null}>
+          <ScaledAirframe model={model} instance={instance} feed={feed} />
+        </Suspense>
       </group>
     </Canvas>
   </div>;

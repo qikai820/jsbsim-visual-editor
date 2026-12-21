@@ -53,11 +53,11 @@ pub fn list_downloaded_logs(configured_directory: Option<&str>) -> Result<Vec<Lo
 pub async fn pick_log(window: tauri::WebviewWindow, language: DialogLanguage) -> Result<Option<LogSelection>, String> {
     use gtk::prelude::*;
     let (sender, receiver) = tokio::sync::oneshot::channel::<Result<Option<PathBuf>, String>>();
-    let parent = window.clone();
+    let dialog_window = window.clone();
     window.run_on_main_thread(move || {
         gtk::glib::MainContext::default().spawn_local(async move {
             let result = async {
-                let parent = parent.gtk_window().map_err(|e| e.to_string())?;
+                let parent = dialog_window.gtk_window().map_err(|e| e.to_string())?;
                 let dialog = gtk::FileChooserNative::new(
                     Some(language.text("选择 MCAP 日志", "Select MCAP log")), Some(&parent), gtk::FileChooserAction::Open,
                     Some(language.text("打开", "Open")), Some(language.text("取消", "Cancel")),
@@ -68,9 +68,7 @@ pub async fn pick_log(window: tauri::WebviewWindow, language: DialogLanguage) ->
                 filter.add_pattern("*.mcap");
                 filter.add_pattern("*.MCAP");
                 dialog.add_filter(filter);
-                let response = dialog.run_future().await;
-                let selected = if response == gtk::ResponseType::Accept { dialog.filename() } else { None };
-                dialog.destroy();
+                let selected = crate::file_dialog::choose_path(&dialog_window, dialog).await;
                 Ok(selected)
             }.await;
             let _ = sender.send(result);

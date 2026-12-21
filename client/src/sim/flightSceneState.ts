@@ -1,5 +1,6 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
-import { SCENE_POSE_KEYS, sceneSignalKeys } from './sceneSignals';
+import { fleetInstanceModel } from '../utils/fleetInstanceStatus';
+import { GROUND_FORCE_KEY, SCENE_POSE_KEYS, sceneSignalKeys } from './sceneSignals';
 import { rotorCount, rotorRpmKey } from './sceneRotors';
 import { ScenePlaybackClock } from './scenePlayback';
 import { gimbalKey, isMorphQuad, MORPHQUAD_ARMS } from './sceneMorphQuad';
@@ -17,6 +18,7 @@ export type ScenePose = {
   receivedAt: number; state: string; latitude: number; longitude: number; altitude: number;
   roll: number; pitch: number; yaw: number; speed: number | null; verticalSpeed: number | null;
   sceneStatusSampleAt?: number | null; sceneLoaded?: number | null; sceneRevision?: number | null; sceneContacts?: number | null;
+  gearForce?: { lbs: number; at: number };
   agl: number | null; ground: number | null; tilt: number | null;
   motors: (number | null)[]; thrust: number | null;
   rpm: (number | null)[]; rpmSampleAt: (number | null)[]; rpmSense: (number | null)[];
@@ -46,7 +48,7 @@ export const bodyToSceneBasis = () => basis.clone();
 export const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const number = (...values: unknown[]) => values.find(finite) as number | undefined;
 const canonical = (path: string) => path.replace(/\[0\]/g, '').replace(/^\/(?:\d+\/)?jsbsim\//, '/');
-const scenePropertyKeys = new Set([...sceneSignalKeys('voliro_t'), ...sceneSignalKeys('F450'), ...sceneSignalKeys('MorphQuad'), ...PLATFORM_SIGNAL_KEYS].map(key => canonical('/' + key)));
+const scenePropertyKeys = new Set([GROUND_FORCE_KEY, ...sceneSignalKeys('voliro_t'), ...sceneSignalKeys('F450'), ...sceneSignalKeys('MorphQuad'), ...PLATFORM_SIGNAL_KEYS].map(key => canonical('/' + key)));
 
 export interface ScenePropertyReading { value: number; age: number; source: 'monitor' | 'tree'; time?: number; timeInferred?: boolean }
 /** Keep measured values separate from freshness; a rotating tree is not a 2 s stream. */
@@ -125,6 +127,7 @@ export function decodeScenePose(packet: ScenePacket, now: number): ScenePose | n
   const sceneLoaded = sceneProperty(packet, 'scene/loaded') ?? null;
   const sceneRevision = sceneProperty(packet, 'scene/revision') ?? null;
   const sceneContacts = sceneProperty(packet, 'scene/contact-count') ?? null;
+  const force = scenePropertyReading(packet, GROUND_FORCE_KEY);
   const groundFeet = scenePropertyReading(packet, 'position/terrain-elevation-asl-ft');
   const aglFeet = scenePropertyReading(packet, 'position/h-agl-ft');
   const ground = groundFeet === undefined ? null : groundFeet.value * .3048;
@@ -172,6 +175,7 @@ export function decodeScenePose(packet: ScenePacket, now: number): ScenePose | n
     tiltSampleAt: tilt ? now - tilt.age : null, motorSampleAt: motors.map(reading => reading ? now - reading.age : null),
     thrustSampleAt: thrust !== null ? now - Math.max(...thrusts.map(reading => reading!.age)) : null,
     wind, windSampleAt: windComplete ? now - Math.max(...windAges) : null,
+    gearForce: force ? { lbs: force.value, at: now - force.age } : undefined,
     groundSampleAt: groundFeet || aglFeet ? now - (groundFeet ?? aglFeet)!.age : null, tiltSource: tilt?.source ?? null,
   };
 }
@@ -198,7 +202,26 @@ export function sceneAttitude(pose: Pick<ScenePose, 'roll' | 'pitch' | 'yaw'>): 
 }
 
 export class FlightSceneFeed {
+  // Keep ordering and generation checks even for hidden, previously stopped aircraft.
+  private readonly tracks = new Map<string, SceneAircraft>();
   readonly aircraft = new Map<string, SceneAircraft>();
+  private slots: Record<string, string> = {};
+
+  setSlots(slots: Record<string, string>) {
+    this.slots = slots;
+    for (const entry of this.tracks.values()) this.updateVisibility(entry);
+  }
+
+  private updateVisibility(entry: SceneAircraft) {
+    const pose = entry.latest;
+    if (fleetInstanceModel(this.slots[pose.id], pose) !== pose.model) {
+      this.aircraft.delete(pose.id);
+      return;
+    }
+    this.aircraft.set(pose.id, entry);
+    if (!this.origin) this.recenter(pose.id);
+  }
+
   private monitor = new Map<string, { generation: string; revision: unknown; sequence: number; poseSequence: number; restart: boolean;
     platformAvailable?: boolean; values: Map<string, { value: number; seen: number; time: number; sequence: number }> }>();
   origin: SceneOrigin | null = null;
@@ -207,7 +230,7 @@ export class FlightSceneFeed {
     const instance = Number(frame.instance_id ?? 1);
     if (!Number.isInteger(instance) || instance < 1 || instance > 32 || typeof frame.model !== 'string') return false;
     const id = String(instance).padStart(2, '0');
-    const entry = this.aircraft.get(id), monitor = frame.monitor as any;
+    const entry = this.tracks.get(id), monitor = frame.monitor as any;
     if (!monitor || monitor.version !== 1 || !Number.isSafeInteger(monitor.sequence) || !finite(frame.timestamp)) return false;
     const generation = `${frame.model}:${frame.tree_generation ?? ''}`;
     if (entry && generation !== `${entry.latest.model}:${entry.latest.generation}`) return false;
@@ -298,6 +321,7 @@ export class FlightSceneFeed {
       platform: platformEnabled === false ? null : fast.platform && (!pose.platform || fast.platform.sampleAt >= pose.platform.sampleAt) ? fast.platform : pose.platform,
       ...(scene ? { sceneStatusSampleAt: fast.sceneStatusSampleAt, sceneLoaded: fast.sceneLoaded, sceneRevision: fast.sceneRevision, sceneContacts: fast.sceneContacts } : {}), ...(tilt ? { tilt: fast.tilt, tiltSampleAt: fast.tiltSampleAt, tiltSource: fast.tiltSource } : {}),
       ...(thrust ? { thrust: fast.thrust, thrustSampleAt: fast.thrustSampleAt } : {}),
+      gearForce: fast.gearForce && fast.gearForce.at >= (pose.gearForce?.at ?? -Infinity) ? fast.gearForce : pose.gearForce,
       ...(ground ? { ground: fast.ground ?? pose.ground, agl: fast.agl ?? pose.agl, groundSampleAt: fast.groundSampleAt } : {}),
       ...(wind ? { wind: fast.wind, windSampleAt: fast.windSampleAt } : {}),
       motors: pose.motors.map((value, i) => prefer(fast.motorSampleAt[i], pose.motorSampleAt[i]) ? fast.motors[i] : value),
@@ -318,7 +342,7 @@ export class FlightSceneFeed {
   ingest(packet: ScenePacket, now = performance.now(), source: 'scene' | 'fallback' = 'scene'): boolean {
     let pose = decodeScenePose(packet, now);
     if (!pose) return false;
-    const existing = this.aircraft.get(pose.id);
+    const existing = this.tracks.get(pose.id);
     // Ordinary telemetry is compatibility input. Once this aircraft has a
     // dedicated scene stream, its pose/property cache and ages are authoritative.
     // Mixing newer fallback poses with it briefly blanks all optional fields.
@@ -342,6 +366,7 @@ export class FlightSceneFeed {
       pose = { ...pose, wind: previous.wind, windSampleAt: previous.windSampleAt };
     }
     if (previous && !changed && !rewound) pose = { ...pose,
+      gearForce: pose.gearForce ?? previous.gearForce,
       platformAvailable: pose.platformAvailable ?? previous.platformAvailable,
       platformEnabled: pose.platformEnabled ?? previous.platformEnabled,
       platformEnabledAt: pose.platformEnabledAt ?? previous.platformEnabledAt,
@@ -358,14 +383,17 @@ export class FlightSceneFeed {
             sceneStatusSampleAt: pose.sceneStatusSampleAt, sceneLoaded: pose.sceneLoaded, sceneRevision: pose.sceneRevision, sceneContacts: pose.sceneContacts,
             thrust: pose.thrust, ground: pose.ground, agl: pose.agl, tiltSampleAt: pose.tiltSampleAt,
             motorSampleAt: pose.motorSampleAt, thrustSampleAt: pose.thrustSampleAt,
-            groundSampleAt: pose.groundSampleAt, tiltSource: pose.tiltSource,
+            gearForce: pose.gearForce, groundSampleAt: pose.groundSampleAt, tiltSource: pose.tiltSource,
             rpm: pose.rpm, rpmSampleAt: pose.rpmSampleAt, rpmSense: pose.rpmSense,
             gimbals: pose.gimbals,
             platformAvailable: pose.platformAvailable, platformEnabled: pose.platformEnabled, platformEnabledAt: pose.platformEnabledAt, platform: pose.platform,
             wind: pose.wind, windSampleAt: pose.windSampleAt,
             rpmModelVersion: pose.rpmModelVersion, rpmTailCalibrated: pose.rpmTailCalibrated }, now);
           this.observePlatform(existing!, now);
+        } else if (pose.state !== previous.state) {
+          existing!.latest = { ...previous, state: pose.state };
         }
+        this.updateVisibility(existing!);
         return false;
       }
     }
@@ -398,8 +426,8 @@ export class FlightSceneFeed {
     const last = entry.trail[entry.trail.length - 1];
     if (!last || (pose.time > last.time + .15 && localPosition(pose, { ...last }).distanceTo(new Vector3()) > .08)) entry.trail.push(pose);
     if (entry.trail.length > 600) entry.trail.shift();
-    this.aircraft.set(pose.id, entry);
-    if (!this.origin) this.recenter(pose.id);
+    this.tracks.set(pose.id, entry);
+    this.updateVisibility(entry);
   }
   private observePlatform(entry: SceneAircraft, now: number) {
     if (entry.latest.platformEnabled === false) {
@@ -432,7 +460,7 @@ export class FlightSceneFeed {
     if (pose) this.origin = { latitude: pose.latitude, longitude: pose.longitude,
       altitude: pose.ground ?? (pose.agl === null ? pose.altitude : pose.altitude - pose.agl) };
   }
-  clearTrails() { for (const item of this.aircraft.values()) item.trail = []; }
+  clearTrails() { for (const item of this.tracks.values()) item.trail = []; }
   platformDisplayLift(id: string) {
     const entry = this.aircraft.get(id);
     return entry?.latest.platformEnabled === false ? 0 : entry?.visualPlatformLiftM ?? 0;

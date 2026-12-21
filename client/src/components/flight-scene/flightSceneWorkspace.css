@@ -41,10 +41,10 @@
   color:var(--scene-chrome-text);
 }
 .editor-toolbar.toolbar-scene :is(.command-menus,.window-controls){border-color:var(--scene-chrome-line)}
-.editor-toolbar.toolbar-scene :is(.toolbar-center>.file-menu-anchor>.file-menu-trigger,.command-menus .file-menu-trigger,.toolbar-right>button,.native-window-controls>button,.sim-menu-wrap>:is(.sim-runtime-metrics,.sim-flight-controller,.sim-mcap-status)){
+.editor-toolbar.toolbar-scene :is(.toolbar-center>.file-menu-anchor>.file-menu-trigger,.command-menus .file-menu-trigger,.toolbar-right>button,.native-window-controls>button,.sim-menu-wrap>:is(.sim-runtime-metrics,.sim-flight-controller,.sim-mcap-status,.sim-jsbsim-messages)){
   background-color:#ffffff0d;color:var(--scene-chrome-text);
 }
-.editor-toolbar.toolbar-scene :is(.toolbar-center>.file-menu-anchor>.file-menu-trigger,.command-menus .file-menu-trigger,.toolbar-right>button,.native-window-controls>button,.sim-menu-wrap>:is(.sim-runtime-metrics,.sim-flight-controller,.sim-mcap-status)):is(:hover,[aria-expanded=true],[data-open]):not(:disabled){
+.editor-toolbar.toolbar-scene :is(.toolbar-center>.file-menu-anchor>.file-menu-trigger,.command-menus .file-menu-trigger,.toolbar-right>button,.native-window-controls>button,.sim-menu-wrap>:is(.sim-runtime-metrics,.sim-flight-controller,.sim-mcap-status,.sim-jsbsim-messages)):is(:hover,[aria-expanded=true],[data-open]):not(:disabled){
   background-color:var(--scene-chrome-hover);color:var(--scene-chrome-text);
 }
 .editor-toolbar.toolbar-scene .native-window-controls>.window-close:hover{background-color:#9d454e}

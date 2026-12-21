@@ -35,6 +35,8 @@ export default function PropulsionBatteryPanel({ standalone = false }: { standal
       inline: current ? current.inline : true,
       initialSoc: current?.initialSoc,
       unlimitedEndurance: current?.unlimitedEndurance,
+      unlimitedEnduranceVoltageV: current?.unlimitedEnduranceVoltageV,
+      unlimitedEnduranceInstances: current?.unlimitedEnduranceInstances,
     };
     if (selected) {
       setBattery({ ...settings, name: selected.sku, ...presetBatteryValues(selected) });
@@ -84,10 +86,26 @@ export default function PropulsionBatteryPanel({ standalone = false }: { standal
     </div>
     {battery && <div key={choice}>
       <div className="field-row inspector-inline-field">
-        <label htmlFor={`${id}-unlimited`}>{tr('无限续航（固定 16.2 V）', 'Unlimited endurance (fixed 16.2 V)')}</label>
+        <label htmlFor={`${id}-unlimited`}>{tr('无限续航', 'Unlimited endurance')}</label>
         <input id={`${id}-unlimited`} type="checkbox" checked={battery.unlimitedEndurance ?? false}
           onChange={event => patchBattery({ unlimitedEndurance: event.target.checked })} />
       </div>
+      {(battery.unlimitedEndurance || battery.unlimitedEnduranceVoltageV !== undefined) &&
+        numberField('fixed-voltage', tr('固定供电电压（V）', 'Fixed supply voltage (V)'), battery.unlimitedEnduranceVoltageV,
+          unlimitedEnduranceVoltageV => patchBattery(unlimitedEnduranceVoltageV === undefined
+            ? { unlimitedEnduranceVoltageV, unlimitedEnduranceInstances: undefined }
+            : { unlimitedEnduranceVoltageV }), '16.2',
+          tr('无限续航开启时生效。留空使用默认 16.2 V。', 'Applies when unlimited endurance is enabled. Leave blank for the 16.2 V default.'))}
+      {battery.unlimitedEnduranceVoltageV !== undefined &&
+        <div className="field-row inspector-inline-field">
+          <label htmlFor={`${id}-fixed-instances`}>{tr('固定电压适用实例', 'Instances using fixed voltage')}</label>
+          <input id={`${id}-fixed-instances`} type="text"
+            value={battery.unlimitedEnduranceInstances ?? ''}
+            placeholder={tr('所有实例', 'All instances')}
+            title={tr('多个编号用空格分隔，例如 01 02。其余实例使用默认 16.2 V。',
+              'Separate IDs with spaces, for example 01 02. Other instances use the 16.2 V default.')}
+            onChange={event => patchBattery({ unlimitedEnduranceInstances: event.target.value || undefined })} />
+        </div>}
       {custom && <>
         <div className="field-row inspector-inline-field">
           <label htmlFor={`${id}-name`}>{tr('名称（可选）', 'Name (optional)')}</label>

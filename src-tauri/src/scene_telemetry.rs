@@ -135,15 +135,16 @@ impl SceneTelemetry {
             }
             return;
         }
-        // A board reboot reuses model/tree_generation while CLOCK_MONOTONIC
-        // starts over. After a real gap, require two advancing packets from the
-        // lower clock before starting another epoch; single delayed packets and
-        // repeated snapshots must still be rejected.
+        // After a board reboot, the reused generation can remain retired even
+        // if the new uptime already exceeds the last cached capture. Require
+        // two advancing poses after a gap before reopening that generation.
         let mut restarted = false;
         if let Some(entry) = self.entries.get_mut(&id) {
             if let (Some(old), Some(new), Some(time)) = (entry.frame["capture_monotonic_us"].as_f64(),
                 packet["capture_monotonic_us"].as_f64(), frame_time(packet)) {
-                if new < old && now.duration_since(entry.received) >= Duration::from_secs(2) {
+                let retired_on_newer_clock = new > old && entry.retired.contains(&identity(packet));
+                if (new < old || retired_on_newer_clock)
+                    && now.duration_since(entry.received) >= Duration::from_secs(2) {
                     restarted = entry.restart_candidate.as_ref().is_some_and(|candidate|
                         candidate.identity == identity(packet) && new > candidate.capture && time >= candidate.time
                             && now.duration_since(candidate.received) <= Duration::from_secs(1));
@@ -462,6 +463,36 @@ mod tests {
         let snapshots=cache.snapshots();
         assert_eq!(snapshots[0]["scene_epoch"],1);assert_eq!(snapshots[0]["timestamp"],0.14);
         assert_eq!(snapshots[1]["scene_epoch"],0);assert_eq!(snapshots[1]["timestamp"],40.0);
+    }
+    #[test]
+    fn reused_generation_recovers_when_uptime_already_exceeds_previous_capture() {
+        let mut cache = SceneTelemetry::default();
+        cache.ingest(&frame(20.0, 1));
+        let mut stopped = frame(41.4, 2);
+        stopped["state"] = json!("stopped");
+        stopped["capture_monotonic_us"] = json!(287_204_900_u64);
+        stopped["properties"] = json!({"/fcs/esc-out": 0.7});
+        cache.ingest(&stopped);
+
+        let mut live = frame(0.00125, 1);
+        live["capture_monotonic_us"] = json!(1_968_606_000_u64);
+        cache.ingest(&live);
+        assert_eq!(cache.snapshots()[0]["tree_generation"], 2);
+
+        cache.entries.get_mut(&1).unwrap().received -= Duration::from_secs(3);
+        cache.ingest(&live);
+        cache.ingest(&live);
+        assert_eq!(cache.snapshots()[0]["tree_generation"], 2);
+
+        live["timestamp"] = json!(0.0425);
+        live["capture_monotonic_us"] = json!(1_968_646_900_u64);
+        cache.ingest(&live);
+        let snapshot = &cache.snapshots()[0];
+        assert_eq!(snapshot["tree_generation"], 1);
+        assert_eq!(snapshot["timestamp"], 0.0425);
+        assert_eq!(snapshot["scene_epoch"], 1);
+        assert_eq!(snapshot["state"], "running");
+        assert_eq!(snapshot["properties"], json!({}));
     }
     #[test]
     fn morphquad_gimbals_and_eight_rotors_keep_age_and_instance() {

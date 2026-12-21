@@ -4,7 +4,8 @@ import { isRadialVectorQuad, RADIAL_VECTOR_ARMS } from './sceneRadialVectorQuad'
 import { isXcd20, XCD20_ROTORS } from './sceneXcd20';
 
 export const isVoliro = (model: string) => /voliro/i.test(model);
-export const isQuadrotor = (model: string) => isXcd20(model) || /f450|quad|multi|h7|morph/i.test(model);
+export const isF210 = (model: string) => /^f210$/i.test(model);
+export const isQuadrotor = (model: string) => isF210(model) || isXcd20(model) || /f450|quad|multi|h7|morph/i.test(model);
 export const rotorCount = (model: string) => isVoliro(model) ? 5 : isMorphQuad(model) || isXcd20(model) ? 8 : isQuadrotor(model) ? 4 : 1;
 export const rotorRpmKey = (model: string, index: number) => isVoliro(model)
   ? `fcs/voliro_t/rpm[${index}]` : `propulsion/engine[${index}]/propeller-rpm`;
@@ -51,7 +52,8 @@ export function rotorReading(pose: ScenePose, index: number, now = performance.n
   // Front motor order and reaction-torque signs match voliro_t.xml.
   const sense = voliro ? [1, -1, -1, 1, 1][index] : pose.rpmSense?.[index]
     ?? (isXcd20(pose.model) ? XCD20_ROTORS[index]?.sense ?? 1 : isRadialVectorQuad(pose.model) ? RADIAL_VECTOR_ARMS[index]?.sense ?? 1
-      : isMorphQuad(pose.model) ? MORPHQUAD_ARMS[Math.floor(index / 2)].senses[index % 2] : 1);
+      : isMorphQuad(pose.model) ? MORPHQUAD_ARMS[Math.floor(index / 2)].senses[index % 2]
+      : isF210(pose.model) && index >= 2 ? -1 : 1);
   const active = pose.state === 'running' && sampleAt != null && now - sampleAt < 2000;
   const omega = value == null ? source === 'visual' ? (motor ?? 0) * 50 : 0 : value * (Math.PI / 30);
   return { rpm: value, sampleAt, source, angularVelocity: active ? omega * sense : 0,

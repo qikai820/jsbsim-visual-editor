@@ -8,7 +8,7 @@ import { displayNumber } from '../utils/displayNumber';
 import { Fragment, memo, useEffect, useId, useState, type CSSProperties } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useFlowStore } from '../store/flowStore';
-import { getComponentDef } from '../utils/componentDefs';
+import { getComponentDef, isMid360ImuProperty } from '../utils/componentDefs';
 import { aircraftComponentName, aircraftPropertyName, systemComponentTitle } from '../utils/componentPresentation';
 import { useLanguage } from '../i18n';
 import { getUnitOptions, convertUnit } from '../utils/unitConverter';
@@ -546,12 +546,15 @@ export default memo(function PropertyPanel() {
         );
       }
       case 'string': {
-        const signal = isSignalField(key);
+        const mid360Property = def.type === 'mid360' && isMid360ImuProperty(key);
+        const signal = isSignalField(key) || mid360Property;
         return (
           <div key={key} className={signal ? 'field-row' : 'field-row inspector-inline-field'}>
             <label htmlFor={signal ? undefined : id}>{label}</label>
             {signal
               ? <SignalPathInput value={String(raw ?? '')} inputLabel={label}
+                  browseTree={mid360Property}
+                  placeholder={mid360Property ? String(paramDef.default) : undefined}
                   onChange={value => handleChange(key, value)}
                   multiple={key === 'properties' || key.endsWith('_properties')} />
               : <input id={id} type="text" value={raw}
@@ -672,6 +675,7 @@ export default memo(function PropertyPanel() {
         busy={windTuning?.busy} message={windTuning?.message} error={windTuning?.error} />}
       {Object.entries(def.params)
         .filter(([key]) => {
+          if (def.type === 'mid360' && isMid360ImuProperty(key)) return false;
           if (key === 'imu_rotation') {
             return node.data.componentType === 'serial_hil' ||
               (node.data.componentType === 'output' && node.data.params.type === 'HIL_SENSOR');
@@ -716,6 +720,18 @@ export default memo(function PropertyPanel() {
           return true;
         })
         .map(([key, paramDef]) => {
+          if (def.type === 'mid360' && key === 'imu_rate_hz') {
+            return <Fragment key={key}>
+              {renderField(key, paramDef)}
+              <details className="inspector-disclosure">
+                <summary>{tr('IMU 变量', 'IMU Variables')}</summary>
+                <small>{tr('选择或填写六轴变量。角速度用 rad/s，加速度用 m/s²。留空使用默认路径。',
+                  'Select or enter the six-axis variables. Use rad/s for angular velocity and m/s² for acceleration. A blank field uses its default path.')}</small>
+                {Object.entries(def.params).filter(([name]) => isMid360ImuProperty(name))
+                  .map(([name, field]) => renderField(name, field))}
+              </details>
+            </Fragment>;
+          }
           if (key === 'imu_rotation') {
             return <HilImuRotationField key={node.id} value={String(node.data.params[key] ?? '')}
               onChange={value => updateNodeParams(node.id, { [key]: value })} />;

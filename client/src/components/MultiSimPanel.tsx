@@ -1,11 +1,13 @@
 import { uiText } from '../i18n';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { isTauri, listenSimInstances, simInstanceControl, simInstanceSnapshot, simListModels, type SimInstanceSummary } from '../utils/tauriApi';
-import { buildFleetInitialGrid, fleetSlotIds, nextFleetSlotId, type FleetInitialPose, type FleetNetworkOverrides } from '../utils/fleetModelGroups';
+import { fleetNetwork, usbConflict, buildFleetInitialGrid, fleetSlotIds, nextFleetSlotId, type FleetInitialPose, type FleetNetworkOverrides } from '../utils/fleetModelGroups';
 import type { Telemetry } from '../sim/useSimSocket';
+import { fleetInstanceModel, INSTANCE_FRESH_MS } from '../utils/fleetInstanceStatus';
 import MultiSimMap from './MultiSimMap';
 import FleetInstanceList from './FleetInstanceList';
 import { FleetInitialOverrideFields, FleetHilOverrideFields, parseInitialDraft, useFleetInstanceOverrides, type FleetOverrideProps } from './FleetInstanceOverrides';
+import { FleetInstancePowerFields, useFleetInstancePower } from './FleetInstancePower';
 import './MultiSimPanel.css';
 
 const FLEET_SPLIT_RATIO_KEY = 'jsbsim-fleet-split-ratio-v1';
@@ -55,7 +57,6 @@ function number(value: unknown, digits = 1, unit = ''): string {
   return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(digits)}${unit}` : '—';
 }
 
-const INSTANCE_FRESH_MS = 2000;
 const INSTANCE_DISCONNECTED_MS = 10000;
 
 function stateLabel(state: string | undefined, ageMs: number | undefined, connected: boolean): string {
@@ -189,14 +190,16 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
   const selectedModel = slots[selected] || '';
   useEffect(() => { setGridValues(gridDraft(initialOverrides[firstId])); }, [firstId, initialOverrides[firstId]]);
   const overrides = useFleetInstanceOverrides({
-    instanceId: selected, model: selectedModel, initialOverrides, onInitialOverridesChange,
+    instanceId: selected, model: selectedModel, allowUsb: true, initialOverrides, onInitialOverridesChange,
     networkOverrides, onNetworkOverridesChange,
   });
   const { hilEdited, initialEdited } = overrides;
-  useEffect(() => onPendingChange(hilEdited || initialEdited), [hilEdited, initialEdited, onPendingChange]);
+  const power = useFleetInstancePower(selected, connected && !!selectedModel);
+  const settingsEdited = hilEdited || initialEdited || power.edited;
+  useEffect(() => onPendingChange(settingsEdited || power.saving), [settingsEdited, power.saving, onPendingChange]);
   useEffect(() => () => onPendingChange(false), [onPendingChange]);
-  const discardDraft = () => !(hilEdited || initialEdited) ||
-    window.confirm(uiText("当前仿真组配置尚未保存，离开后会丢失本页修改。继续吗？", "Unsaved fleet settings will be lost. Continue?"));
+  const discardDraft = () => !power.saving && (!settingsEdited ||
+    window.confirm(uiText("当前实例配置尚未保存，离开后会丢失本页修改。继续吗？", "Unsaved instance settings will be lost. Continue?")));
 
   function applyInitialGrid() {
     if (!discardDraft()) return;
@@ -275,13 +278,14 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
 
   function copySlot() {
     if (hilEdited || initialEdited) {
-      setSlotActionMessage(uiText("请先保存当前槽位的初始状态和网口配置，再复制。", "Save this slot’s initial state and network settings before copying."));
+      setSlotActionMessage(uiText("请先保存当前槽位的初始状态和 HIL 端口配置，再复制。", "Save this slot’s initial state and network settings before copying."));
       return;
     }
     const network = networkOverrides[selected];
     setCopiedSlot({ sourceId: selected, model: slots[selected] || '',
       initial: initialOverrides[selected] ? { ...initialOverrides[selected] } : undefined,
       network: network ? {
+        ...network,
         input: network.input ? { ...network.input } : null,
         sensor: network.sensor ? { ...network.sensor } : null,
         gps: network.gps ? { ...network.gps } : null,
@@ -303,6 +307,7 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
     onNetworkOverridesChange(current => {
       const next = { ...current };
       if (copiedSlot.network) next[selected] = {
+        ...copiedSlot.network,
         input: copiedSlot.network.input ? { ...copiedSlot.network.input } : null,
         sensor: copiedSlot.network.sensor ? { ...copiedSlot.network.sensor } : null,
         gps: copiedSlot.network.gps ? { ...copiedSlot.network.gps } : null,
@@ -310,10 +315,11 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
       else delete next[selected];
       return next;
     });
-    setSlotActionMessage(uiText("已将槽位 {0} 的配置粘贴到 {1}；重新启动实例后生效。", "Pasted settings from slot {0} into {1}. Changes take effect on restart.", copiedSlot.sourceId, selected) + (copiedSlot.initial || copiedSlot.network ? uiText("初始位置和网口参数按原值复制，请在同时运行前检查。", " Review the copied initial position and network settings before running both instances.") : ''));
+    setSlotActionMessage(uiText("已将槽位 {0} 的配置粘贴到 {1}；重新启动实例后生效。", "Pasted settings from slot {0} into {1}. Changes take effect on restart.", copiedSlot.sourceId, selected) + (copiedSlot.initial || copiedSlot.network ? uiText("初始位置和 HIL 端口已复制。请为不同实例分配不同端口。", " Review the copied position and choose distinct HIL ports for each instance.") : ''));
   }
 
   const fallback = connected && singleTelemetry && summaries.length === 0
+    && (singleTelemetry.instance_id == null || Number(singleTelemetry.instance_id) === 1)
     ? { ...singleTelemetry, instance_id: '01', age_ms: 0,
         properties: Object.fromEntries(Object.entries(singleTelemetry)
           .filter(([path, value]) => path.startsWith('/') && typeof value === 'number')),
@@ -351,14 +357,18 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
   async function sendInstance(id: string, action: Action) {
     if (action === 'start' && !slots[id]) throw new Error(uiText("{0} 未选择模型", "{0} No model selected", id));
     return simInstanceControl({ instanceId: id, action,
-      ...(action === 'start' ? { model: slots[id], initial: initialOverrides[id], network: networkOverrides[id] } : {}) });
+      ...(action === 'start' ? { model: slots[id], initial: initialOverrides[id], network: fleetNetwork(networkOverrides[id]) } : {}) });
   }
 
   async function runCommands(ids: string[], action: Action) {
     if (busy) return;
-    if (action === 'start' && (hilEdited || initialEdited) && ids.includes(selected)) {
-      setCommandMessage(uiText("请先保存当前实例的网口与初始状态覆盖，再启动实例。", "Save the network and initial state overrides before starting this instance."));
+    if (action === 'start' && (settingsEdited || power.saving) && ids.includes(selected)) {
+      setCommandMessage(uiText("请先保存当前实例配置，再启动实例。", "Save the settings before starting this instance."));
       return;
+    }
+    if (action === 'start') {
+      const conflict = ids.map(id => usbConflict(networkOverrides, id)).find(Boolean);
+      if (conflict) { setCommandMessage(conflict); return; }
     }
     setBusy(true);
     setCommandMessage('');
@@ -387,7 +397,7 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
           <button type="button" aria-pressed={view === 'map'} onClick={() => setView('map')}>{uiText("地图", "Maps")}</button>
           <button type="button" aria-pressed={view === 'detail'} onClick={() => setView('detail')}>{uiText("实例详情", "Details of instances")}</button>
         </div>
-        <button onClick={() => { setView('detail'); window.setTimeout(() => { const panel = document.querySelector<HTMLDetailsElement>('.multi-sim-hil'); if (panel) { panel.open = true; panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, 0); }}>{uiText("网口配置", "Net Configuration")}</button>
+        <button onClick={() => { setView('detail'); window.setTimeout(() => { const panel = document.querySelector<HTMLDetailsElement>('.multi-sim-hil'); if (panel) { panel.open = true; panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, 0); }}>{uiText("USB / 网口配置", "USB / UDP settings")}</button>
         <button onClick={onOpenLogCenter}>{uiText("日志中心", "Log Center")}</button>
         <button onClick={() => { if (discardDraft()) onOpenEditor(); }}>{uiText("模型编辑", "Model Editor")}</button>
       </div>
@@ -432,9 +442,9 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
       <div className="multi-sim-view">
         {view === 'map' ? <MultiSimMap connected={connected} instances={ids.map(id => byId.get(id) || (id === '01' ? fallback : null)).filter((item): item is SimInstanceSummary => !!item)} selected={selected} slots={slots} initialOverrides={initialOverrides} onSelect={id => { if (discardDraft()) onSelect(id); }} /> :
       <section className="multi-sim-detail" aria-label={uiText("实例 {0} 详情", "Instance {0} Details", selected)}>
-        <div className="multi-sim-detail-head"><div><span className="multi-sim-eyebrow">INSTANCE {selected} / {String(ids.length).padStart(2, '0')}</span><h2>{selectedSummary?.model || slots[selected] || uiText("未配置模型", "Unconfigured Model")}</h2></div><span className={`multi-sim-state ${fresh ? selectedSummary?.state || 'online' : connected && (selectedSummary?.age_ms ?? Infinity) < INSTANCE_DISCONNECTED_MS ? 'delayed' : 'offline'}`}>{selectedSummary ? stateLabel(selectedSummary.state, selectedSummary.age_ms, connected) : uiText("待接入", "Awaiting Connection")}</span></div>
-        <div className="multi-sim-config"><label htmlFor="multi-sim-model">{uiText("预设模型", "Preset Model")}</label><select id="multi-sim-model" value={slots[selected]} onChange={event => { if (discardDraft()) onSlotsChange(current => ({ ...current, [selected]: event.target.value })); }}><option value="">{uiText("未选择", "None selected")}</option>{slots[selected] && !models.includes(slots[selected]) && <option value={slots[selected]}>{slots[selected]}</option>}{models.map(model => <option key={model} value={model}>{model}</option>)}</select><small>{uiText("选择板端已安装的网口 HIL 模型。", "Select the installed gateway HIL model for the plate end.")}</small>{modelsError && <small className="multi-sim-error">{uiText("模型列表：", "Model list: ")}{modelsError}</small>}</div>
-        <div className="multi-sim-instance-actions"><button disabled={!connected || busy || !slots[selected] || hilEdited || initialEdited} title={hilEdited || initialEdited ? uiText("先保存配置再启动", "Save configuration before startup") : undefined} onClick={() => void runCommands([selected], 'start')}>{uiText("启动实例", "Start instance")}</button><button disabled={!connected || busy} onClick={() => void runCommands([selected], 'pause')}>{uiText("暂停", "Pause")}</button><button disabled={!connected || busy} onClick={() => void runCommands([selected], 'resume')}>{uiText("继续", "Resume")}</button><button disabled={!connected || busy} onClick={() => void runCommands([selected], 'stop')}>{uiText("停止", "Stop")}</button>{selectedSummary?.state === 'fault' && <span role="alert">{selectedSummary.error || uiText("模型加载失败", "Failed to load the model")}</span>}</div>
+        <div className="multi-sim-detail-head"><div><span className="multi-sim-eyebrow">INSTANCE {selected} / {String(ids.length).padStart(2, '0')}</span><h2>{fleetInstanceModel(selectedModel, selectedSummary) || uiText("未配置模型", "Unconfigured Model")}</h2></div><span className={`multi-sim-state ${fresh ? selectedSummary?.state || 'online' : connected && (selectedSummary?.age_ms ?? Infinity) < INSTANCE_DISCONNECTED_MS ? 'delayed' : 'offline'}`}>{selectedSummary ? stateLabel(selectedSummary.state, selectedSummary.age_ms, connected) : uiText("待接入", "Awaiting Connection")}</span></div>
+        <div className="multi-sim-config"><label htmlFor="multi-sim-model">{uiText("预设模型", "Preset Model")}</label><select id="multi-sim-model" value={slots[selected]} onChange={event => { if (discardDraft()) onSlotsChange(current => ({ ...current, [selected]: event.target.value })); }}><option value="">{uiText("未选择", "None selected")}</option>{slots[selected] && !models.includes(slots[selected]) && <option value={slots[selected]}>{slots[selected]}</option>}{models.map(model => <option key={model} value={model}>{model}</option>)}</select><small>{uiText("选择仿真机上已安装的 USB 或网口 HIL 模型。", "Select an installed USB or UDP HIL model.")}</small>{modelsError && <small className="multi-sim-error">{uiText("模型列表：", "Model list: ")}{modelsError}</small>}</div>
+        <div className="multi-sim-instance-actions"><button disabled={!connected || busy || !slots[selected] || settingsEdited || power.saving} title={settingsEdited ? uiText("先保存配置再启动", "Save configuration before startup") : undefined} onClick={() => void runCommands([selected], 'start')}>{uiText("启动实例", "Start instance")}</button><button disabled={!connected || busy} onClick={() => void runCommands([selected], 'pause')}>{uiText("暂停", "Pause")}</button><button disabled={!connected || busy} onClick={() => void runCommands([selected], 'resume')}>{uiText("继续", "Resume")}</button><button disabled={!connected || busy} onClick={() => void runCommands([selected], 'stop')}>{uiText("停止", "Stop")}</button>{selectedSummary?.state === 'fault' && <span role="alert">{selectedSummary.error || uiText("模型加载失败", "Failed to load the model")}</span>}</div>
         {commandMessage && <p className="multi-sim-command-error" role="alert">{commandMessage}</p>}
         <div className="multi-sim-metrics"><div><span>{uiText("仿真时间", "Simulate Time")}</span><strong>{number(live?.timestamp, 1, ' s')}</strong></div><div><span>{uiText("实时倍率", "Real-time multiplier")}</span><strong>{number(live?.realtime_factor, 2, '×')}</strong></div><div><span>{uiText("高度", "Altitude")}</span><strong>{number(live?.altitude_m, 1, ' m')}</strong></div><div><span>{uiText("空速", "Airspeed")}</span><strong>{number(live?.airspeed_mps, 1, ' m/s')}</strong></div><div><span>{uiText("地速", "Ground Speed")}</span><strong>{number(live?.groundspeed_mps, 1, ' m/s')}</strong></div><div><span>{uiText("纬度", "Latitude")}</span><strong>{number(live?.latitude_deg, 6)}</strong></div><div><span>{uiText("经度", "Longitude")}</span><strong>{number(live?.longitude_deg, 6)}</strong></div><div><span>Roll</span><strong>{number(live?.roll_deg, 1, '°')}</strong></div><div><span>Pitch</span><strong>{number(live?.pitch_deg, 1, '°')}</strong></div><div><span>Yaw</span><strong>{number(live?.yaw_deg, 1, '°')}</strong></div></div>
         <div className="multi-sim-setup-head"><h3>{uiText("实例配置", "Instance Configuration")}</h3><span>{uiText("展开需要调整的项目", "Launching of projects requiring adjustment")}</span></div>
@@ -443,11 +453,17 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
           <FleetInitialOverrideFields editor={overrides} />
           <div className="multi-sim-hil-foot"><button type="button" disabled={!initialEdited || overrides.initialLoading} onClick={overrides.saveInitial}>{uiText("保存组覆盖", "Save Group Override")}</button></div>
         </details>
-        <details className="multi-sim-hil" aria-label={uiText("仿真组实例网口覆盖", "Fleet instance network override")}>
-          <summary><span><strong>{uiText("网络配置", "Network Configuration")}</strong><small>{overrides.hilStatus}</small></span><span className="multi-sim-expand-label" aria-hidden="true">{uiText("配置", "Configure")}</span></summary>
+        <details className="multi-sim-hil" aria-label={uiText("仿真组实例 HIL 端口覆盖", "Fleet instance HIL port override")}>
+          <summary><span><strong>{uiText("HIL 端口 · USB / 网口", "HIL ports · USB / UDP")}</strong><small>{overrides.hilStatus}</small></span><span className="multi-sim-expand-label" aria-hidden="true">{uiText("配置", "Configure")}</span></summary>
           <FleetHilOverrideFields editor={overrides} />
           <div className="multi-sim-hil-foot"><button type="button" disabled={!hilEdited || overrides.hilLoading} onClick={overrides.saveHil}>{uiText("保存组覆盖", "Save Group Override")}</button></div>
         </details>
+        {selectedModel && <details className="multi-sim-initial">
+          <summary><span><strong>{uiText('供电', 'Power Supply')}</strong><small>{power.summary}</small></span></summary>
+          <FleetInstancePowerFields power={power} />
+          <div className="multi-sim-hil-foot"><button type="button" disabled={!power.ready || !power.edited || !power.valid}
+            onClick={() => void power.save()}>{uiText('保存实例供电', 'Save Instance Supply')}</button></div>
+        </details>}
         <div className="multi-sim-property-head"><div><h3>{uiText("属性变量", "Properties Variables")}</h3><small>{uiText("实例编号位于路径最前面 · 最近刷新 ", "Instance number is at the front of the path. Recent update ")}{selectedSnapshot ? uiText("{0} s 前", "{0} s", Math.round((selectedSummary?.age_ms ?? 0) / 1000)) : uiText("待接入", "Awaiting Connection")}</small></div><input value={filter} onChange={event => setFilter(event.target.value)} placeholder={uiText("搜索属性路径", "Search Properties Path")} aria-label={uiText("搜索属性路径", "Search Properties Path")} /></div>
         <div className="multi-sim-properties">{propertyRows.length ? propertyRows.slice(0, 250).map(([path, value]) => <div key={path}><code>{path}</code><span>{number(value, 4)}</span></div>) : <p>{filter ? uiText("没有匹配的属性", "No Match Properties") : uiText("等待属性数据", "Waiting for attribute data")}</p>}{propertyRows.length > 250 && <p>{uiText("显示前 250 项；请搜索路径缩小范围。", "Displays 250 items before; please narrow down the search path.")}</p>}</div>
       </section>}

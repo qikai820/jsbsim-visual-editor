@@ -5,6 +5,7 @@ import { disabledDependencies } from './utils/disabledGraph';
 import { ReactFlowProvider } from '@xyflow/react';
 import { shallow } from 'zustand/shallow';
 import Toolbar from './components/Toolbar';
+import type { JsbsimLogSink, JsbsimMessage } from './components/JsbsimConsole';
 import type { SceneRuntimeStatus } from './components/SimMenu';
 import RuntimeTuningPanel from './components/RuntimeTuningPanel';
 import XmlDiagnosticDialog from './components/XmlDiagnosticDialog';
@@ -32,14 +33,15 @@ import type { McpSceneLoad, McpSceneLoader, McpSceneResult } from './flight-test
 import { xcd20ObservationKeys } from './flight-test/xcd20Monitor';
 import { sceneMonitorPlan, type SceneMonitorTarget } from './sim/sceneSignals';
 import { useSignalMonitorStore } from './store/signalMonitorStore';
-import { initializeSimulatorTransport, isTauri, listenJsbsimLog, simInstanceControl, simInstanceSnapshot, simSyncTime, usbConsoleRead, type SimInstanceSummary } from './utils/tauriApi';
+import { initializeSimulatorTransport, isTauri, listenJsbsimLog, simConsoleRead, simInstanceControl, simInstanceSnapshot, simSyncTime, type SimInstanceSummary } from './utils/tauriApi';
+import { networkLogUpdate } from './sim/nshLog';
 import { systemCanvasChannels, splitSystemCanvasChannels } from './utils/systemSignalCanvas';
 import { extractOutputSignal, type ChannelItem } from './utils/signalGraph';
 import { systemPropertyDefinitions } from './utils/sensorPrecision';
 import { aeroCoefficientsToChannels, channelsToAeroCoefficients, mergeAeroLayout, replaceAeroAxisCoefficients,
   type StoredAeroCoefficient } from './utils/aeroCanvas';
 import { installDialogDragging } from './utils/dialogDragging';
-import { defaultFleetSlots, fleetSlotIds, FLEET_SLOT_BINDINGS_KEY, normalizeFleetInitialOverrides, normalizeFleetNetworkOverrides, normalizeFleetSlots, readFleetSlotBindings, type FleetInitialOverrides, type FleetNetworkOverrides, type FleetModelGroup } from './utils/fleetModelGroups';
+import { defaultFleetSlots, fleetNetwork, usbConflict, fleetSlotIds, FLEET_SLOT_BINDINGS_KEY, normalizeFleetInitialOverrides, normalizeFleetNetworkOverrides, normalizeFleetSlots, readFleetSlotBindings, type FleetInitialOverrides, type FleetNetworkOverrides, type FleetModelGroup } from './utils/fleetModelGroups';
 import { INSTANCE_FRESH_MS } from './utils/fleetInstanceStatus';
 import { readCanvasClipboard, writeCanvasClipboard, type CanvasClipboardCommands } from './utils/canvasClipboard';
 
@@ -59,11 +61,6 @@ function sameGraphEntry<T extends { selected?: boolean }>(previous: T, next: T):
   const { selected: _oldSelection, ...oldContent } = previous;
   const { selected: _newSelection, ...newContent } = next;
   return shallow(oldContent, newContent) || sameHistoryValue(oldContent, newContent);
-}
-
-function floatingWindowStyle({ x, y }: { x: number; y: number }) {
-  if (!x && !y) return undefined;
-  return { position: 'absolute' as const, top: 0, right: 0, transform: `translate(${x}px, ${y}px)` };
 }
 
 // Check WebGL before loading Three.js - must actually work, not just exist
@@ -203,9 +200,29 @@ function AppContent() {
   const moduleDependencies = useMemo(() => disabledDependencies(modelNodes), [modelNodes]);
   const editingSubFileId = useFlowStore(state => state.editingSubFileId);
   const [showJsbsimLog, setShowJsbsimLog] = useState(false);
-  const [jsbsimLogs, setJsbsimLogs] = useState<string[]>([]);
+  const [jsbsimLog, setJsbsimLog] = useState<{ messages: JsbsimMessage[]; latestId: number; viewedThrough: number }>({
+    messages: [], latestId: 0, viewedThrough: 0,
+  });
+  const appendJsbsimMessages = useCallback((entries: JsbsimMessage['entry'][]) => {
+    const receivedAt = Date.now();
+    setJsbsimLog(current => {
+      const messages = entries.map((entry, index) => ({ id: current.latestId + index + 1, receivedAt, entry }));
+      return { ...current, latestId: current.latestId + entries.length, messages: [...current.messages, ...messages].slice(-500) };
+    });
+  }, []);
+  const addJsbsimMessage = useCallback<JsbsimLogSink>(entry => appendJsbsimMessages([entry]), [appendJsbsimMessages]);
+  const markJsbsimViewed = useCallback((id: number) => {
+    setJsbsimLog(current => id > current.viewedThrough ? { ...current, viewedThrough: id } : current);
+  }, []);
   const [showNshPrints, setShowNshPrints] = useState(() => modelStorage.getItem('jsbsim-log-show-nsh') === 'true');
+  const [nshReadError, setNshReadError] = useState('');
+  const changeNshPrints = useCallback((enabled: boolean) => {
+    setShowNshPrints(enabled);
+    setNshReadError('');
+    modelStorage.setItem('jsbsim-log-show-nsh', String(enabled));
+  }, []);
   const nshCursor = useRef(0);
+  const nshNetworkSnapshot = useRef<{ host: string; snapshot: string }>();
   const [dragType, setDragType] = useState<ComponentType | null>(null);
   const [paletteCollapsed, setPaletteCollapsed] = useState(() => modelStorage.getItem('jsbsim-palette-collapsed') === 'true');
   const [paletteWidth, setPaletteWidth] = useState(() => Number(modelStorage.getItem('jsbsim-palette-width') || 250));
@@ -247,8 +264,6 @@ function AppContent() {
   const [sourceJump, setSourceJump] = useState<{ moduleId: string; componentId: string } | null>(null);
   const [webglFail, setWebglFail] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const logWindowRef = useRef<HTMLDivElement | null>(null);
-  const followLogTailRef = useRef(true);
   const { telemetry, connected } = useSimSocket();
   const [sceneMonitorTarget, setSceneMonitorTarget] = useState<SceneMonitorTarget | null>(null);
   const [sceneToolbarHost, setSceneToolbarHost] = useState<HTMLDivElement | null>(null);
@@ -313,9 +328,6 @@ function AppContent() {
       : null, [activeInstance, editorSnapshot, telemetry]);
   const hudConnected = activeInstance === '01' ? connected : connected && !!editorSnapshot &&
     editorSnapshot.instance_id === activeInstance && (editorSnapshot.age_ms ?? Infinity) < INSTANCE_FRESH_MS;
-  const [logPos, setLogPos] = useState<{ x: number; y: number }>(() => JSON.parse(modelStorage.getItem('jsbsim-log-position') || '{"x":0,"y":0}'));
-  const logDrag = useRef({ x: 0, y: 0, left: 0, top: 0 });
-  const [draggingLog, setDraggingLog] = useState(false);
   const undoStack = useRef<any[]>([]);
   const redoStack = useRef<any[]>([]);
   const historyCurrent = useRef<any>(null);
@@ -336,7 +348,6 @@ function AppContent() {
   useEffect(() => { modelStorage.setItem(HUD_LAYOUT_KEY, JSON.stringify(hudLayout)); }, [hudLayout]);
   useEffect(() => { modelStorage.setItem('jsbsim-hud-visible', String(hudVisible)); }, [hudVisible]);
   useEffect(() => { if (!showHud) setHudEditing(false); }, [showHud]);
-  useEffect(() => { modelStorage.setItem('jsbsim-log-position', JSON.stringify(logPos)); }, [logPos]);
   useEffect(() => {
     void initializeSimulatorTransport().catch(error => {
       console.error('[transport] unable to apply saved simulator transport', error);
@@ -349,14 +360,14 @@ function AppContent() {
       const threshold = Math.max(1, Number(modelStorage.getItem('jsbsim-time-sync-threshold-secs') || 60));
       void simSyncTime(threshold).then(result => {
         if (active && result.synchronized) {
-          setJsbsimLogs(lines => [...lines, uiText("[{0}] 已自动同步仿真机时间（偏差 {1}s）", "[{0}] Synchronized the simulator clock (offset {1} s)", new Date().toLocaleTimeString(), result.differenceSeconds)].slice(-200));
+          addJsbsimMessage(uiText("已自动同步仿真机时间（偏差 {0}s）", "Synchronized the simulator clock (offset {0} s)", result.differenceSeconds));
         }
       }).catch(() => { /* board may not have sent telemetry yet */ });
     };
     synchronize();
     const timer = window.setInterval(synchronize, 15000);
     return () => { active = false; window.clearInterval(timer); };
-  }, []);
+  }, [addJsbsimMessage]);
   useEffect(() => {
     const restore = (event: Event) => {
       const settings = (event as CustomEvent).detail || {};
@@ -364,7 +375,6 @@ function AppContent() {
       setPaletteWidth(Number(settings.paletteWidth || 250));
       setHudPos(decodeHudPosition(settings.hudPosition));
       if (settings.hudLayout !== undefined) setHudLayout(decodeHudLayout(settings.hudLayout));
-      setLogPos(settings.logPosition || { x: 0, y: 0 });
     };
     window.addEventListener('jsbsim-project-settings-loaded', restore);
     return () => window.removeEventListener('jsbsim-project-settings-loaded', restore);
@@ -495,27 +505,17 @@ function AppContent() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleCopy, handlePaste, handleRedo, handleUndo]);
   useEffect(() => {
-    if (!draggingLog) return;
-    const move = (e: PointerEvent) => setLogPos({ x: logDrag.current.left + e.clientX - logDrag.current.x, y: logDrag.current.top + e.clientY - logDrag.current.y });
-    const up = () => {
-      setLogPos(pos => ({ x: Math.abs(pos.x) < 18 ? 0 : pos.x, y: Math.abs(pos.y) < 18 ? 0 : pos.y }));
-      setDraggingLog(false);
-    };
-    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
-    return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-  }, [draggingLog]);
-  useEffect(() => {
     let active = true;
     let dispose: (() => void) | undefined;
     listenJsbsimLog((payload: any) => {
       if (!active || !payload?.line) return;
-      setJsbsimLogs(lines => [...lines, `[JSBSim/${payload.stream || 'output'}] ${payload.line}`].slice(-500));
-      }).then(fn => {
-        if (active) dispose = fn;
-        else fn();
-      });
+      addJsbsimMessage(`[JSBSim/${payload.stream || 'output'}] ${payload.line}`);
+    }).then(fn => {
+      if (active) dispose = fn;
+      else fn();
+    });
     return () => { active = false; dispose?.(); };
-  }, []);
+  }, [addJsbsimMessage]);
 
   useEffect(() => {
     if (!showNshPrints || !isTauri) return;
@@ -524,51 +524,67 @@ function AppContent() {
     let pending = '';
     let lastWasCr = false;
     let failures = 0;
+    let source: string | undefined;
     const decoder = new TextDecoder();
     const poll = async () => {
       try {
-        const chunk = await usbConsoleRead(nshCursor.current);
+        const chunk = await simConsoleRead(nshCursor.current);
         if (!active) return;
+        if (failures >= 3) setNshReadError('');
         failures = 0;
-        nshCursor.current = chunk.next;
-        if (chunk.lost) {
-          setJsbsimLogs(lines => [...lines, uiText("[NSH/USB] 缓冲区已覆盖部分旧输出", "[NSH/USB] Older output was overwritten.")].slice(-500));
+        const nextSource = chunk.transport === 'usb' ? 'usb' : chunk.host;
+        const prefix = chunk.transport === 'usb' ? '[NSH/USB]' : '[NSH/TCP]';
+        const previous = nshNetworkSnapshot.current;
+        const network = chunk.transport === 'network'
+          ? networkLogUpdate(previous?.host === chunk.host ? previous.snapshot : undefined, chunk.snapshot)
+          : null;
+        const lost = chunk.transport === 'usb' ? chunk.lost : network?.lost;
+        if (source !== nextSource || lost) {
+          pending = '';
+          lastWasCr = false;
+          decoder.decode();
+          source = nextSource;
         }
-        let output = decoder.decode(new Uint8Array(chunk.data), { stream: true });
+        if (lost) {
+          addJsbsimMessage(uiText('{0} 日志缓冲区已覆盖或重置', '{0} The log buffer wrapped or was reset.', prefix));
+        }
+        let output: string;
+        let delay: number;
+        if (chunk.transport === 'usb') {
+          nshCursor.current = chunk.next;
+          output = decoder.decode(new Uint8Array(chunk.data), { stream: true });
+          delay = chunk.data.length === 1024 ? 30 : 150;
+        } else {
+          nshNetworkSnapshot.current = { host: chunk.host, snapshot: chunk.snapshot };
+          output = network?.text ?? '';
+          delay = 1000;
+        }
+        const empty = !output && (chunk.transport === 'network' || chunk.data.length === 0);
         if (lastWasCr && output.startsWith('\n')) output = output.slice(1);
         if (output) lastWasCr = output.endsWith('\r');
         pending += output.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
         const lines = pending.split('\n');
         pending = lines.pop() || '';
-        if (chunk.data.length === 0 && pending) { lines.push(pending); pending = ''; }
-        if (pending.length > 8192) { lines.push(pending); pending = ''; }
+        if (pending && (empty || pending.length > 8192)) { lines.push(pending); pending = ''; }
         if (lines.length) {
-          setJsbsimLogs(previous => [...previous, ...lines.map(line => `[NSH/USB] ${line}`)].slice(-500));
+          appendJsbsimMessages(lines.map(line => `${prefix} ${line}`));
         }
-        timer = setTimeout(poll, chunk.data.length === 1024 ? 30 : 150);
+        timer = setTimeout(poll, delay);
       } catch (error) {
         if (!active) return;
         const message = String(error);
-        if (message.includes('通道忙') || message.includes('transport busy')) {
+        if (/通道忙|transport (?:is )?busy/.test(message)) {
           timer = setTimeout(poll, 300);
-        } else if (++failures >= 3) {
-          setJsbsimLogs(lines => [...lines, uiText("[NSH/USB] 读取失败：{0}；请确认板端固件支持 USB 控制台镜像", "[NSH/USB] Read failed: {0}. Check that the simulator firmware supports USB console mirroring.", String(error))].slice(-500));
-          setShowNshPrints(false);
-          modelStorage.setItem('jsbsim-log-show-nsh', 'false');
         } else {
-          timer = setTimeout(poll, 600);
+          failures++;
+          if (failures === 3) setNshReadError(message);
+          timer = setTimeout(poll, failures >= 3 ? 5000 : 600);
         }
       }
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [showNshPrints]);
-
-  useEffect(() => {
-    if (showJsbsimLog && followLogTailRef.current && logWindowRef.current) {
-      logWindowRef.current.scrollTop = logWindowRef.current.scrollHeight;
-    }
-  }, [jsbsimLogs, showJsbsimLog]);
+  }, [showNshPrints, addJsbsimMessage, appendJsbsimMessages]);
 
   // Auto-restore from localStorage on mount
   const CACHE_VERSION = 2;
@@ -714,11 +730,15 @@ function AppContent() {
       setFleetError(uiText("请先为实例选择模型。", "Select a model for the instance first."));
       return;
     }
+    if (action === 'start') {
+      const conflict = ids.map(id => usbConflict(networkOverrides, id)).find(Boolean);
+      if (conflict) { setFleetError(conflict); return; }
+    }
     setFleetBusy(true);
     setFleetError('');
     try {
       const results = await Promise.allSettled(ids.map(id => simInstanceControl({ instanceId: id, action,
-        ...(action === 'start' ? { model: instanceSlots[id], initial: initialOverrides[id], network: networkOverrides[id] } : {}) })));
+        ...(action === 'start' ? { model: instanceSlots[id], initial: initialOverrides[id], network: fleetNetwork(networkOverrides[id]) } : {}) })));
       const failures = results.flatMap((result, index) => result.status === 'rejected'
         ? [`${ids[index]}: ${String(result.reason)}`] : []);
       const sent = ids.length - failures.length;
@@ -726,7 +746,7 @@ function AppContent() {
       const result = failures.length
         ? uiText("编组{0}：{1} 架命令已发送；{2}", "Fleet {0}: sent commands to {1} instances. {2}", actionName, sent, failures.join("; "))
         : uiText("编组{0}：{1} 架命令已发送。", "Fleet {0}: sent commands to {1} instances.", actionName, sent);
-      setJsbsimLogs(lines => [...lines, `[${new Date().toLocaleTimeString()}] ${result}`].slice(-200));
+      addJsbsimMessage(result);
       if (failures.length) setFleetError(result);
     } finally {
       setFleetBusy(false);
@@ -831,13 +851,16 @@ function AppContent() {
         }}
         onModelContextChange={handleModelContextChange}
         onUndo={handleUndo} onRedo={handleRedo} onCopy={handleCopy} onPaste={handlePaste}
-        jsbsimLogs={jsbsimLogs}
-        onToggleJsbsimLog={() => setShowJsbsimLog(value => !value)}
+        jsbsimConsole={{ open: showJsbsimLog, onOpenChange: setShowJsbsimLog, messages: jsbsimLog.messages,
+          unread: Math.min(jsbsimLog.messages.length, jsbsimLog.latestId - jsbsimLog.viewedThrough),
+          onViewThrough: markJsbsimViewed,
+          onClear: () => setJsbsimLog(current => ({ ...current, messages: [], viewedThrough: current.latestId })),
+          showNshPrints, onNshPrintsChange: changeNshPrints, nshReadError }}
         hudVisible={hudVisible}
         onToggleHud={() => setHudVisible(value => !value)}
         onEditHud={workspace === 'editor' && !focusedModule && !show3D && !showLogCenter
           ? () => { setHudVisible(true); setHudEditing(true); } : undefined}
-        onLog={(line) => setJsbsimLogs(lines => [...lines, line].slice(-200))} />
+        onLog={addJsbsimMessage} />
       {workspace === 'editor' && moduleDependencies.length > 0 && <details className="module-structure-notice module-project-dependencies">
         <summary>⚠ {moduleDependencies.length}{uiText(" 处信号引用来自已注释模块，请检查下游输入", " signal references point to commented-out modules. Check their downstream inputs.")}</summary>
         {moduleDependencies.map((dependency, index) => <div key={index}><code>{dependency.signal}</code> → {dependency.consumer}</div>)}
@@ -962,18 +985,6 @@ function AppContent() {
             layout={hudLayout} position={hudPos} editing={hudEditing}
             onLayoutChange={setHudLayout} onPositionChange={setHudPos} onEditChange={setHudEditing} onHide={() => setHudVisible(false)} />}
           <div className="right-dock-panels">
-            {showJsbsimLog && (
-              <div className="jsbsim-log-sidebar jsbsim-log-detached" style={floatingWindowStyle(logPos)}>
-                <div className="jsbsim-log-sidebar-head" onPointerDown={e => { if ((e.target as HTMLElement).closest('button, input, label')) return; logDrag.current = { x: e.clientX, y: e.clientY, left: logPos.x, top: logPos.y }; setDraggingLog(true); }}><span>{uiText("🖥️ JSBSim 信息", "JSBSim Console")}</span><div><label className="jsbsim-log-nsh-toggle" title={uiText("通过 USB 显示板端调试控制台的打印", "Show the simulator debug console over USB")}><input type="checkbox" checked={showNshPrints} onChange={event => { const enabled = event.target.checked; setShowNshPrints(enabled); modelStorage.setItem('jsbsim-log-show-nsh', String(enabled)); }} />{uiText("NSH 打印", "NSH Output")}</label><button className="jsbsim-log-clear" onClick={() => setJsbsimLogs([])}>{uiText("清理", "Clear")}</button><button onClick={() => setShowJsbsimLog(false)} aria-label={uiText("关闭 JSBSim 信息", "Close JSBSim Console")}>×</button></div></div>
-                <div ref={logWindowRef} className="sim-log-window jsbsim-log-sidebar-window" onScroll={event => {
-                  const element = event.currentTarget;
-                  followLogTailRef.current =
-                    element.scrollHeight - element.scrollTop - element.clientHeight < 24;
-                }}>
-                  {jsbsimLogs.length === 0 ? <span className="sim-log-empty">{uiText("暂无信息", "No output yet")}</span> : jsbsimLogs.map((line, i) => <div key={`${i}-${line}`} className="sim-log-line">{line}</div>)}
-                </div>
-              </div>
-            )}
             {workspace === 'editor' && !focusedModule && (selectedNodeId || editingSubFileId) && <div className="right-sidebar">
               <PropertyPanel />
               <FileManager />

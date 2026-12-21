@@ -49,17 +49,15 @@ pub fn read_directory(root: &Path) -> Result<Vec<SceneSourceFile>, String> {
 pub async fn pick_directory(window: tauri::WebviewWindow, language: DialogLanguage) -> Result<Option<Vec<SceneSourceFile>>, String> {
     use gtk::prelude::*;
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    let parent = window.clone();
+    let dialog_window = window.clone();
     window.run_on_main_thread(move || {
         gtk::glib::MainContext::default().spawn_local(async move {
             let result = async {
-                let parent = parent.gtk_window().map_err(|e| e.to_string())?;
+                let parent = dialog_window.gtk_window().map_err(|e| e.to_string())?;
                 let dialog = gtk::FileChooserNative::new(Some(language.text("导入场景目录", "Import scene folder")), Some(&parent),
                     gtk::FileChooserAction::SelectFolder, Some(language.text("导入目录", "Import Folder")), Some(language.text("取消", "Cancel")));
                 dialog.set_modal(true);
-                let response = dialog.run_future().await;
-                let path = if response == gtk::ResponseType::Accept { dialog.filename() } else { None };
-                dialog.destroy();
+                let path = crate::file_dialog::choose_path(&dialog_window, dialog).await;
                 Ok::<_, String>(path)
             }.await;
             let _ = sender.send(result);

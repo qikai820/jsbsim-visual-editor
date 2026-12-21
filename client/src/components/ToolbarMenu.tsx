@@ -20,6 +20,7 @@ const paths = {
   view: 'M1.5 10s3-6 8.5-6 8.5 6 8.5 6-3 6-8.5 6-8.5-6-8.5-6z M12 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
   hud: 'M3 7V4h4m6 0h4v3m0 6v3h-4m-6 0H3v-3 M5 10h4l1 2 1-2h4',
   console: 'M2.5 4h15v12h-15z M5.5 7l3 3-3 3 M10 13h4',
+  message: 'M4 3.5h12a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H7l-4.5 3V5A1.5 1.5 0 0 1 4 3.5z',
   cube: 'm10 2 7 4v8l-7 4-7-4V6z M3 6l7 4 7-4m-7 4v8',
   tools: 'M3 6h14v10H3z M7 6V4h6v2 M3 10h14m-8 0v2h2v-2',
   chart: 'M3 3v13h14 M5 12l3-5 3 3 5-6',
@@ -33,6 +34,9 @@ const paths = {
   fleet: 'M7 2.5h6v5H7z M2 12.5h6v5H2z M12 12.5h6v5h-6z M10 7.5v3m-5 2v-2h10v2',
   settings: 'M3 5h14M3 10h14M3 15h14 M7 3v4m6 1v4m-5 1v4',
   check: 'm4 10 4 4 8-9',
+  circleCheck: 'M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0z M6.5 10l2.5 2.5 4.5-5',
+  warning: 'M9.1 3.5a1 1 0 0 1 1.8 0l7.2 11.8a1 1 0 0 1-.9 1.5H2.8a1 1 0 0 1-.9-1.5z M10 7.5v4m0 2.5h.01',
+  trash: 'M3 5h14 M7 5V3h6v2 M5 5l.7 11h8.6L15 5 M8.5 8v5m3-5v5',
 };
 export type MenuIconName = keyof typeof paths;
 export function MenuIcon({ name }: { name: MenuIconName }) {

@@ -8,19 +8,30 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import SimMenu from './src/components/SimMenu';
 import './src/App.css';
-createRoot(document.getElementById('root')).render(
-  <div className="toolbar" style={{justifyContent:'flex-end',padding:20}}><SimMenu statusOnly /></div>
-);`;
+const root = createRoot(document.getElementById('root'));
+window.showInstance = (instance, bindings) => root.render(
+  <div className="toolbar" style={{justifyContent:'flex-end',padding:20}}><SimMenu statusOnly flightControllerInstance={instance} flightControllerBindings={bindings}/></div>
+);
+window.showInstance('01');`;
 const setup = `
 localStorage.setItem('jsbsim-language','zh-CN');
 window.health={external:true,connected:true,running:true,state:'running',healthAgeMs:50,model:'MorphQuad',
   cpuCores:[15,100],memory:{used:521,free:479,total:1000,percent:52.1},
   fdmRunMs:0.359,temperatures:{cpuC:35.1,ssdC:30.9},
   mcap:{recording:true,recordedBytes:115867648,writtenBytes:0}};
+window.usbInventoryCalls=[];
 window.__TAURI_INTERNALS__={
   metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},
   transformCallback:()=>1,
-  invoke:async(command)=>command==='sim_status'?window.health:{}
+  invoke:async(command,args)=>{
+    if(command==='sim_status')return window.health;
+    if(command==='sim_list_instances')return window.instances||[];
+    if(command==='nsh_execute'){
+      window.usbInventoryCalls.push(args.command);
+      return window.usbDirectory||'';
+    }
+    return {};
+  }
 };`;
 const ui = await uiBrowser(source, { setup, port:5193, width:1100, height:760 });
 const { ev, until, click, send } = ui;
@@ -182,6 +193,51 @@ try {
   await until(`${linkLabel}.includes('USB 已连接')`);
   await report(null);
   await until(`${linkLabel}.includes('飞控 待更新')`);
+  const selector = `${popup}.querySelector('select')`;
+  await ev(`window.health.flightControllers=${JSON.stringify({'01':usb,'02':network})}; window.showInstance('02');`);
+  await until(`${linkLabel}.includes('网口 已连接')`);
+  await click(`${popup}.querySelector('button[aria-label="关闭飞控信息"]')`);
+  await click(button);
+  assert.equal(await ev(`${selector}.value`), '02');
+  assert.equal(await ev(field('飞控型号')), 'Test Vendor Ethernet FC');
+  await ev(`${selector}.value='01'; ${selector}.dispatchEvent(new Event('change',{bubbles:true}));`);
+  await until(`(${field('USB 设备路径')})==='/dev/ttyACM0'`);
+  assert.match(await ev(linkLabel), /网口 已连接/, 'viewing 01 leaves the status indicator on current instance 02');
+  await click(`${popup}.querySelector('button[aria-label="关闭飞控信息"]')`);
+  await click(button);
+  assert.equal(await ev(`${selector}.value`), '02', 'reopening selects the current instance again');
+  const listing = ports => JSON.stringify(`nsh> ls /dev\n/dev:\n console\n${ports.map(port=>` ${port}\n`).join('')}JSBSIM_USB_PORTS_END\nnsh> `);
+  await ev(`window.health.flightControllers=${JSON.stringify({'01':usb})};
+    window.instances=[{instance_id:'03',model:'Board Model',state:'stopped'}];
+    window.usbDirectory=${listing(['ttyACM0','ttyACM1'])};
+    window.showInstance('01',{'02':{model:'Configured Model',endpoint:'/dev/ttyACM1'}});`);
+  await until(`${linkLabel}.includes('USB 已连接')`);
+  await click(`${popup}.querySelector('button[aria-label="关闭飞控信息"]')`);
+  await click(button);
+  assert.equal(await ev(`${selector}.value`), '01');
+  const option = id => `${selector}.querySelector('option[value="${id}"]')`;
+  await until(`${option('03')}?.textContent.includes('Board Model')`);
+  await until(`${option('02')}?.textContent.includes('待上报')`);
+  assert.match(await ev(`${option('02')}.textContent`), /ttyACM1.*待上报/);
+  assert.match(await ev(`${option('03')}.textContent`), /Board Model.*待上报/);
+  await ev(`${selector}.value='02'; ${selector}.dispatchEvent(new Event('change',{bubbles:true}));`);
+  await until(`${popup}.textContent.includes('等待仿真机上报飞控状态')`);
+  assert.equal(await ev(field('配置端点')), '/dev/ttyACM1');
+  assert.doesNotMatch(await ev(`${popup}.querySelector('dl').textContent`), /USB Test FC|ttyACM0/);
+  await until('window.usbInventoryCalls.length > 0');
+  assert.equal(await ev('window.usbInventoryCalls[0]'), 'if ls /dev; then echo JSBSIM_USB_PORTS_END; fi');
+  await ev(`window.usbDirectory=${listing(['ttyACM0'])}`);
+  await until(`${option('02')}?.textContent.includes('USB 未连接')`);
+  assert.equal(await ev(field('USB 连接')), '未连接');
+  assert.match(await ev(`${popup}.querySelector('p').textContent`), /未检测到该 USB 端口上的飞控/);
+  assert.match(await ev(linkLabel), /USB 已连接/, 'unplugging 02 leaves the separately reported 01 link online');
+  await ev(`window.usbDirectory=${JSON.stringify('/dev:\n ttyACM0\n')}`);
+  await until(`${option('02')}?.textContent.includes('待上报')`);
+  assert.equal(await ev(`${popup}.querySelector('dl').textContent.includes('USB 连接')`), false, 'an incomplete directory listing cannot prove removal');
+  await ev(`window.usbDirectory=${listing(['ttyACM0'])}`);
+  await until(`${option('02')}?.textContent.includes('USB 未连接')`);
+  await ev(`window.usbDirectory=${listing(['ttyACM0','ttyACM1'])}`);
+  await until(`${option('02')}?.textContent.includes('待上报')`);
   assert.deepEqual(ui.errors, []);
   console.log('PASS: simulator and log details, MCAP pulse and reduced motion, USB/UDP selection, FC details, identity isolation, actuator-only link, timeout/stale display, old firmware and desktop gaps. Mocked board telemetry.');
 } finally {

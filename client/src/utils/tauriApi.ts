@@ -38,9 +38,11 @@ let tauriListen: any = null;
 
 async function ensureTauri() {
   if (tauriInvoke) return;
-  const api = await import('@tauri-apps/api/core');
+  const [api, event] = await Promise.all([
+    import('@tauri-apps/api/core'),
+    import('@tauri-apps/api/event'),
+  ]);
   tauriInvoke = api.invoke;
-  const event = await import('@tauri-apps/api/event');
   tauriListen = event.listen;
 }
 
@@ -256,7 +258,7 @@ export async function getAircraftLibrary(): Promise<any[]> {
 }
 
 let modelReadSequence = 0;
-async function readAircraft(command: 'load_aircraft' | 'get_aircraft_type', aircraftId: string, signal?: AbortSignal): Promise<any> {
+async function readAircraft(command: 'load_aircraft' | 'get_aircraft_type' | 'open_user_model', aircraftId: string, signal?: AbortSignal, options?: Record<string, string | undefined>): Promise<any> {
   if (signal?.aborted) throw new DOMException('已取消加载', 'AbortError');
   const requestId = `model-${Date.now()}-${++modelReadSequence}-${Math.random().toString(36).slice(2)}`;
   const cancel = () => {
@@ -266,7 +268,7 @@ async function readAircraft(command: 'load_aircraft' | 'get_aircraft_type', airc
   };
   signal?.addEventListener('abort', cancel, { once: true });
   try {
-    const result = await call(command, { aircraftId, requestId });
+    const result = await call(command, { ...options, aircraftId, requestId });
     if (signal?.aborted) throw new DOMException('已取消加载', 'AbortError');
     // Tauri commands throw on Err, but check for error field just in case
     if (result && typeof result === 'object' && 'error' in result && result.error) {
@@ -280,6 +282,22 @@ async function readAircraft(command: 'load_aircraft' | 'get_aircraft_type', airc
 
 export function loadAircraft(aircraftId: string, signal?: AbortSignal): Promise<any> {
   return readAircraft('load_aircraft', aircraftId, signal);
+}
+
+export function openUserModel(model: string, name: string, source: string | undefined, key: string | undefined, signal: AbortSignal) {
+  return readAircraft('open_user_model', model, signal, { model, name, source, key });
+}
+
+export async function missingUserModelFiles(model: string, paths: string[]): Promise<Set<string>> {
+  return new Set(await call('missing_user_model_files', { model, paths }));
+}
+
+export async function deleteUserModelFiles(key: string): Promise<void> {
+  await call('delete_user_model', { key });
+}
+
+export async function saveUserModelFiles(key: string, model: string, name: string, files: Record<string, string>): Promise<void> {
+  await call('save_user_model', { key, model, name, files });
 }
 
 export interface CheckedEditorModel {
@@ -332,14 +350,28 @@ export async function nshExecute(command: string): Promise<string> {
   return call('nsh_execute', { command });
 }
 
-export interface UsbConsoleChunk {
-  data: number[];
-  next: number;
-  lost: boolean;
+export async function listSimulatorUsbSerialPorts(): Promise<Set<string> | null> {
+  // The completion marker distinguishes an empty directory listing from a
+  // command error or a truncated reply. This only reads the board's devfs.
+  const marker = 'JSBSIM_USB_PORTS_END';
+  const output = await nshExecute(`if ls /dev; then echo ${marker}; fi`);
+  const lines = output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\r/g, '').split('\n').map(line => line.trim());
+  const first = lines.indexOf('/dev:');
+  const last = lines.indexOf(marker, first + 1);
+  if (first < 0 || last <= first) return null;
+  return new Set(lines.slice(first + 1, last).filter(line => /^ttyACM\d+$/.test(line)).map(line => `/dev/${line}`));
 }
 
-export async function usbConsoleRead(cursor: number): Promise<UsbConsoleChunk> {
-  return call('usb_console_read', { cursor });
+export async function syncSimulatorIdleUsbPorts(ports: number[]): Promise<void> {
+  await call('px4_router_sync_idle_usb', { ports });
+}
+
+export type SimConsoleRead =
+  | { transport: 'usb'; data: number[]; next: number; lost: boolean }
+  | { transport: 'network'; host: string; snapshot: string };
+
+export async function simConsoleRead(cursor: number): Promise<SimConsoleRead> {
+  return call('sim_console_read', { cursor });
 }
 
 export interface SimulatorNetworkInterface {
@@ -417,6 +449,16 @@ export interface FdmWindowStats {
   windowMs?: number | null;
 }
 
+interface InstanceFdmStatus {
+  ageMs: number;
+  state: string;
+  model: string;
+  treeGeneration?: number | null;
+  timestamp?: number | null;
+  fdmRunMs?: number | null;
+  fdmWindow?: FdmWindowStats | null;
+}
+
 export interface McapStatus {
   recording: boolean;
   stopping: boolean;
@@ -432,8 +474,8 @@ export interface McapStatus {
   recycledBytes?: number;
 }
 
-export async function simGetStatus(): Promise<{ running: boolean; paused?: boolean; stopped?: boolean; state?: string; script?: string; model?: string; external?: boolean; local?: boolean; connected?: boolean; packets?: number; taskAlive?: boolean; cpu?: number; cpuCores?: number[]; healthAgeMs?: number | null; temperatures?: { cpuC: number | null; ssdC: number | null } | null; memory?: { total: number; used: number; free: number; percent: number }; network?: { name: string; rxBytes: number; txBytes: number }[]; fdmRunMs?: number; fdmWindow?: FdmWindowStats; simulationDt?: number; flightController?: FlightControllerStatus | null; mcap?: McapStatus | null }> {
-  return call('sim_status');
+export async function simGetStatus(instanceId?: string): Promise<{ running: boolean; paused?: boolean; stopped?: boolean; state?: string; script?: string; model?: string; external?: boolean; local?: boolean; connected?: boolean; packets?: number; taskAlive?: boolean; cpu?: number; cpuCores?: number[]; healthAgeMs?: number | null; temperatures?: { cpuC: number | null; ssdC: number | null } | null; memory?: { total: number; used: number; free: number; percent: number }; network?: { name: string; rxBytes: number; txBytes: number }[]; fdmRunMs?: number; fdmWindow?: FdmWindowStats; instanceFdm?: InstanceFdmStatus | null; simulationDt?: number; flightController?: FlightControllerStatus | null; flightControllers?: Record<string, FlightControllerStatus>; mcap?: McapStatus | null }> {
+  return call('sim_status', instanceId ? { instanceId } : undefined);
 }
 
 export interface SimInstanceSummary {
@@ -483,7 +525,7 @@ export async function simInstanceControl(options: {
   host?: string;
   port?: number;
   initial?: import('./fleetModelGroups').FleetInitialPose;
-  network?: import('./fleetModelGroups').FleetNetworkOverrides[string] | { modelPorts: true };
+  network?: import('./hilEndpoints').HilEndpoints | { usbPort: number } | { modelPorts: true };
 }): Promise<{ instance_id: string; action: string; sent: boolean }> {
   return call('sim_instance_control', options);
 }
@@ -683,6 +725,14 @@ export async function ftpUploadModel(model: string, xml: string, options?: { bat
 
 export async function ftpDownloadSimConfig(path: string): Promise<{ path: string; content: string }> {
   return call('ftp_download_sim_config', { path });
+}
+
+export async function readInstanceSupply(instance: number): Promise<number | null> {
+  return call('read_instance_supply', { instance });
+}
+
+export async function writeInstanceSupply(instance: number, voltage: number | null): Promise<void> {
+  return call('write_instance_supply', { instance, voltage });
 }
 
 export async function ftpUploadSimConfig(path: string, content: string, modelBatch = false, note?: string): Promise<{ path: string; saved: boolean; revision?: ModelRevision | null }> {

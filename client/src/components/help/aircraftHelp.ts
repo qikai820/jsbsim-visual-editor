@@ -151,8 +151,8 @@ export const aircraftHelp: Readonly<Record<string, ReturnType<typeof entry>>> = 
     '同步含地面标志物的场景，选择 MJPEG，设置分辨率 640×480、帧率 10 fps。连接视频端口并转动仿真飞机，检查标志物的相对运动。',
     'Sync a scene with a ground marker. Select MJPEG at 640×480 and 10 fps. Connect to the video port and turn the simulated aircraft to check the marker’s motion.'),
   mid360: entry(
-    '在已同步的视景网格中生成虚拟 Livox MID-360 点云和 IMU 数据。射线扫描由安装位置、角度、点频和量程决定。',
-    'Generates virtual Livox MID-360 point cloud and IMU data from a synced scene mesh. Mount position, angles, point rate, and range determine the scan.',
+    '从已同步的视景网格生成 Livox MID-360 点云。IMU 按设定的采样率读取模型系统的六轴输出。模型缺少完整的六轴输出时，使用雷达安装点处的理想动力学数据。',
+    'Generates Livox MID-360 point clouds from the synced scene mesh. The IMU reads the model system’s six-axis outputs at the configured rate. Models with incomplete six-axis outputs use ideal dynamics data at the LiDAR mount.',
     '在场景中摆放距离雷达约 10 m 的平面，将量程设为 40 m。用 Livox 接收端查看点云中该平面的距离。',
     'Place a flat surface about 10 m from the sensor and set its range to 40 m. Check the plane’s distance in the point cloud with a Livox receiver.'),
 };

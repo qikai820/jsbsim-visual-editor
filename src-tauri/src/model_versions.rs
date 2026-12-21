@@ -129,7 +129,7 @@ pub(crate) fn config_paths(model: &str) -> [String; 3] {
     ["json", "pwm.xml", "serial.xml"].map(|ext| format!("config/models/{model}.{ext}"))
 }
 
-fn validate_path(model: &str, path: &str) -> Result<(), String> {
+pub(crate) fn validate_path(model: &str, path: &str) -> Result<(), String> {
     let xml = path.to_ascii_lowercase().ends_with(".xml")
         && (path.starts_with(&format!("aircraft/{model}/"))
             || path.starts_with("systems/")

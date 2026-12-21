@@ -15,8 +15,11 @@
 .signal-path-menu > input { width: 100%; box-sizing: border-box; padding: 6px 8px; }
 .signal-path-count { padding: 5px 2px; font-size: 11px; opacity: .7; }
 .signal-path-results { max-height: 270px; overflow: auto; overscroll-behavior-y: contain; }
-.signal-path-results > button { width: 100%; display: flex; gap: 10px; justify-content: space-between; text-align: left; padding: 6px; border: 0; background: transparent; color: inherit; cursor: pointer; }
-.signal-path-results > button:hover, .signal-path-results > button:focus-visible { background: var(--bg-secondary, #eef2ff); }
+.signal-path-results button { width: 100%; display: flex; gap: 10px; justify-content: space-between; text-align: left; padding: 6px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.signal-path-results button:hover, .signal-path-results button:focus-visible { background: var(--bg-secondary, #eef2ff); }
+.signal-path-results details > :not(summary) { margin-inline-start: 12px; }
+.signal-path-results details > button { width: calc(100% - 12px); }
+.signal-path-results summary { cursor: pointer; padding: 5px 4px; font-family: monospace; }
 .signal-path-results code { overflow-wrap: anywhere; }
 .signal-path-results small { flex: none; opacity: .65; }
 .signal-path-results p { font-size: 12px; opacity: .7; }

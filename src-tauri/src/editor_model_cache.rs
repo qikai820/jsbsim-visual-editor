@@ -13,6 +13,8 @@ pub(crate) type Contents = BTreeMap<String, String>;
 pub(crate) const MAX_PATHS: usize = 512;
 const MAX_CACHE: u64 = 96 * 1024 * 1024;
 const USB_COMMAND_LIMIT: usize = 512;
+// Increment when parsing identical model XML would produce a different editor graph.
+const GRAPH_REVISION: u32 = 1;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Target {
@@ -130,6 +132,8 @@ impl Batch {
 
 #[derive(Serialize, Deserialize)]
 struct Cache {
+    #[serde(default)]
+    graph_revision: u32,
     observed: Stamps,
     contents: Contents,
     graph_paths: BTreeSet<String>,
@@ -239,7 +243,9 @@ impl remote_model::SourceReader for Reader<'_> {
 
 fn response(cache: Cache, model: &str, status: &str, changed: Vec<String>, downloaded: Vec<String>) -> Value {
     let [environment, pwm, serial] = model_versions::config_paths(model).map(|path| cache.contents.get(&path).cloned());
-    let fingerprint = format!("{:x}", Sha256::digest(serde_json::to_vec(&cache.observed).expect("serializable model stamps")));
+    let fingerprint = format!("{:x}", Sha256::digest(
+        serde_json::to_vec(&(cache.graph_revision, &cache.observed)).expect("serializable model stamps"),
+    ));
     serde_json::json!({
         "status": status, "revision": cache.head.as_deref().and_then(model_versions::Revision::parse),
         "data": cache.data, "serial": serial, "pwm": pwm, "environment": environment,
@@ -269,11 +275,25 @@ pub(crate) fn open(cache_dir: PathBuf, model: &str, request: &ReadControl,
         Ok(None) => return Ok(serde_json::json!({ "status": "unsupported" })),
         Err(error) => {
             request.check()?;
-            return previous.map(|cache| response(cache, model, "offline", Vec::new(), Vec::new())).ok_or(error);
+            let mut cache = previous.ok_or(error)?;
+            if cache.graph_revision != GRAPH_REVISION {
+                let (xml, refs) = remote_model::load(model, |path| {
+                    cache.contents.get(path).cloned().ok_or_else(|| format!("缓存中缺少模型文件：{path}"))
+                })?;
+                let mut data = parse(xml, refs)?;
+                data["editorLayout"] = serde_json::json!(cache.contents.get(&layout_path));
+                cache.data = data;
+                cache.graph_revision = GRAPH_REVISION;
+                write_cache(&disk, &cache);
+            }
+            return Ok(response(cache, model, "offline", Vec::new(), Vec::new()));
         }
     };
-    if let Some(previous) = previous.as_ref().filter(|cache| cache.observed == batch.stamps) {
+    if let Some(previous) = previous.as_ref().filter(|cache|
+        cache.graph_revision == GRAPH_REVISION && cache.observed == batch.stamps
+    ) {
         let cache = Cache {
+            graph_revision: GRAPH_REVISION,
             observed: previous.observed.clone(), contents: previous.contents.clone(),
             graph_paths: previous.graph_paths.clone(), data: previous.data.clone(), head: batch.head.take(),
         };
@@ -283,8 +303,9 @@ pub(crate) fn open(cache_dir: PathBuf, model: &str, request: &ReadControl,
         return Ok(response(cache, model, "cached", Vec::new(), Vec::new()));
     }
 
-    let reuse_graph = previous.as_ref().is_some_and(|cache| cache.graph_paths.iter().all(
-        |name| cache.observed.get(name) == batch.stamps.get(name)));
+    let reuse_graph = previous.as_ref().is_some_and(|cache|
+        cache.graph_revision == GRAPH_REVISION && cache.graph_paths.iter().all(
+            |name| cache.observed.get(name) == batch.stamps.get(name)));
     let reusable = previous.iter().map(|cache| &cache.contents).collect();
     let mut reader = Reader::new(target, model, request, batch.stamps, reusable);
     let (mut data, graph_paths) = if reuse_graph {
@@ -309,7 +330,7 @@ pub(crate) fn open(cache_dir: PathBuf, model: &str, request: &ReadControl,
         let existing: BTreeSet<_> = cache.observed.keys().chain(reader.observed.keys()).collect();
         existing.into_iter().filter(|path| cache.observed.get(*path) != reader.observed.get(*path)).cloned().collect()
     });
-    let cache = Cache { observed: reader.observed, contents: reader.contents,
+    let cache = Cache { graph_revision: GRAPH_REVISION, observed: reader.observed, contents: reader.contents,
         graph_paths, data, head: last.head };
     write_cache(&disk, &cache);
     Ok(response(cache, model, if previous.is_some() { "updated" } else { "loaded" }, changed, reader.downloaded))

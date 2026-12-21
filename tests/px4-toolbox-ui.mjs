@@ -26,8 +26,31 @@ const parameterReply=name=>{if(name==='SYS_HITL'||name==='GPS_1_CONFIG'){const r
 const shell=data=>{const b=text.encode(data);for(let i=0;i<b.length;i+=70){const p=new Uint8Array(81);p[6]=10;p[7]=1;p[8]=Math.min(70,b.length-i);p.set(b.subarray(i,i+70),9);frame(126,p);}};
 window.shellOutput=shell;
 window.control={commands:[],ekf2:true,sticky:false,ports:new Map([[14550,14550]])};
+window.ethernet={ip:'192.168.3.10',runtimeIp:'192.168.3.10',protocol:'fallback',files:new Map()};
 const controlReply=command=>{
  const state=window.control;state.commands.push(command);
+ const ethernet=window.ethernet, pending='/fs/microsd/net.cfg';
+ if(command==='netman show -i eth0')return ['DEVICE=eth0','BOOTPROTO='+ethernet.protocol,'NETMASK=255.255.255.0','IPADDR='+ethernet.ip,'ROUTER=192.168.3.1','DNS=192.168.3.1'].join('\\r\\n');
+ if(command==='ifconfig eth0')return 'eth0  Link encap:Ethernet HWaddr 02:00:00:00:00:01 at RUNNING\\r\\n  inet addr:'+ethernet.runtimeIp+' DRaddr:192.168.3.1 Mask:255.255.255.0';
+ if(command==='test ! -e '+pending)return ethernet.files.has(pending)?'pending net.cfg':'';
+ const redirect=command.match(/^echo (\\S+) (>>?) (\\S+)$/);
+ if(redirect){const [,entry,operator,path]=redirect;ethernet.files.set(path,(operator==='>>'?ethernet.files.get(path):'')+entry+'\\n');return '';}
+ const [operation,path,dest]=command.split(' ');
+ if(operation==='cat')return ethernet.files.get(path)||'';
+ if(operation==='rm'){ethernet.files.delete(path);return '';}
+ if(operation==='mv'){ethernet.files.set(dest,ethernet.files.get(path));ethernet.files.delete(path);return '';}
+ if(command==='netman update -i eth0'){
+   const settings=ethernet.files.get(pending);
+   ethernet.protocol='static';ethernet.ip=settings.match(/IPADDR=([\\d.]+)/)[1];ethernet.files.delete(pending);
+   if(!ethernet.keepOldRuntimeIp)ethernet.runtimeIp=ethernet.ip;
+   window.flight.rebooting=true;
+   setTimeout(()=>{window.flight.rebooting=false;window.flight.bootTime=10;window.flightHeartbeat();},150);
+   if(ethernet.dropUpdateReply){
+     setTimeout(()=>channel.onmessage({kind:'status',sessionId:session,connected:false}),0);
+     return null;
+   }
+   return 'Network settings updated, rebooting';
+ }
  if(command==='mavlink status')return [...state.ports].map(([local,remote],index)=>'instance #'+index+':\\r\\n\\ttransport protocol: UDP ('+local+', remote port: '+remote+')').join('\\r\\n');
  if(command.startsWith('mavlink start ')){const parts=command.split(' ');state.ports.set(Number(parts[parts.indexOf('-u')+1]),Number(parts[parts.indexOf('-o')+1]));return '';}
  if(command==='ekf2 status')return state.ekf2?'ekf2:0 EKF dt: 0.0040s, attitude: 1, local position: 0, global position: 0':'';
@@ -54,7 +77,12 @@ if(command==='px4_metadata_decode')return new TextDecoder().decode(Uint8Array.fr
 if(command==='px4_parameters_save'){window.exported=args.text;return '/tmp/px4.params';}
 if(command==='px4_log_begin'||command==='px4_log_begin_managed'){window.job=(window.job||0)+1;window.saved=Array(file.length).fill(0);return window.job;}
 if(command==='px4_log_write'){args.bytes.forEach((b,i)=>window.saved[args.offset+i]=b);return;}
-if(command==='px4_log_finish'||command==='px4_log_inspect'||command==='px4_log_pick')return summary;
+if(command==='px4_log_finish'){
+ if(window.holdLogFinish)await new Promise(resolve=>{window.releaseLogFinish=resolve;});
+ if(window.failLogFinish)throw Error('模拟日志保存失败');
+ return summary;
+}
+if(command==='px4_log_inspect'||command==='px4_log_pick')return summary;
 if(command==='px4_log_cancel'){window.cancelled=args.id;return;}
 if(command==='px4_log_usb_list')return {system:9,component:1,hardwareUid:'abcd',logs:[{id:6,time:1700000001,size:file.length}]};
 if(command==='px4_log_backups')return window.backups || [];
@@ -63,7 +91,17 @@ if(command==='px4_log_copy_backup'){
  if(window.holdBackupCopy)await new Promise(resolve=>{window.releaseBackupCopy=resolve;});
  window.saved=Array.from(file);return;
 }
-if(command==='px4_log_relay'){window.relayProgress=args.request.usb?{staged:0,saved:0,copying:true}:{staged:file.length/2,saved:0,copying:false};if(args.request.usb&&window.holdUsbRelay)await new Promise(resolve=>{window.releaseUsbRelay=resolve;});await new Promise(resolve=>setTimeout(resolve,500));window.relayProgress={staged:args.request.usb?0:file.length,saved:file.length/2,copying:true};await new Promise(resolve=>setTimeout(resolve,500));window.saved=Array.from(file);return;}
+if(command==='px4_log_relay'){
+ window.relayProgress=args.request.usb?{staged:0,saved:0,copying:true}:{staged:file.length/2,saved:0,copying:false};
+ if(args.request.usb&&window.holdUsbRelay)await new Promise(resolve=>{window.releaseUsbRelay=resolve;});
+ await new Promise(resolve=>setTimeout(resolve,500));
+ if(!args.request.usb&&window.holdStagedLog){
+   window.relayProgress={staged:file.length,saved:0,copying:false};
+   await new Promise(resolve=>{window.releaseStagedLog=resolve;});
+ }
+ window.relayProgress={staged:args.request.usb?0:file.length,saved:file.length/2,copying:true};
+ await new Promise(resolve=>setTimeout(resolve,500));window.saved=Array.from(file);return;
+}
 if(command==='px4_log_relay_progress')return window.relayProgress;
 if(command==='tool_transport_write'){for(const m of parser.push(Uint8Array.from(args.bytes))){const p=m.payload,d=view(p);
  if(m.id===21){event(Uint8Array.from(fixtures.int32));event(Uint8Array.from(fixtures.float));}
@@ -73,7 +111,7 @@ if(command==='tool_transport_write'){for(const m of parser.push(Uint8Array.from(
  if(m.id===76&&d.getUint16(28,true)===246){window.rebootCommands.push(Array.from(p));const ack=new Uint8Array(10);view(ack).setUint16(0,246,true);ack[2]=window.rejectReboot?1:0;ack[8]=254;ack[9]=190;frame(77,ack);if(!window.rejectReboot){window.flight.rebooting=true;setTimeout(()=>{window.flight.rebooting=false;window.flight.bootTime=10;window.flight.runningHil=window.flight.hitl>0;if(window.flight.runningHil)window.flight.gps=0;window.flightHeartbeat();},window.rebootDelay??120);}}
  if(m.id===117){const r=new Uint8Array(14),v=view(r);v.setUint32(0,1700000000,true);v.setUint32(4,file.length,true);v.setUint16(8,42,true);v.setUint16(10,1,true);v.setUint16(12,42,true);frame(118,r);}
  if(m.id===119&&!window.holdLogs){const offset=d.getUint32(0,true),count=d.getUint32(4,true);for(let at=offset;at<Math.min(offset+count,file.length);at+=90){const b=file.subarray(at,Math.min(at+90,offset+count,file.length)),r=new Uint8Array(97);view(r).setUint32(0,at,true);view(r).setUint16(4,42,true);r[6]=b.length;r.set(b,7);frame(120,r);}}
- if(m.id===126&&p[7]!==0&&p[8]){const data=new TextDecoder().decode(p.subarray(9,9+p[8]));window.shellInput+=data;for(const c of data){if(c==='\\n'&&!line){shell('NSH ready\\r\\nnsh> ');}else if(c==='\\r'){const saved=line.match(/if param save; then echo (PX4S\\w+)0;/);const inspected=line.match(/^if (.+); then echo (MCP[0-9a-f]+)0;/);const output=inspected?controlReply(inspected[1])+'\\r\\n'+inspected[2]+'0':saved?saved[1]+(window.failParamSave?'1':'0'):'Result: '+line;shell('\\r\\n'+output+'\\r\\nnsh> ');line='';}else if(c==='\\x03'){line='';shell('^C\\r\\nnsh> ');}else if(c==='\\x15'){line='';shell('\\r\\x1b[Knsh> ');}else{line+=c;shell(c);}}}
+ if(m.id===126&&p[7]!==0&&p[8]){const data=new TextDecoder().decode(p.subarray(9,9+p[8]));window.shellInput+=data;for(const c of data){if(c==='\\n'&&!line){shell('NSH ready\\r\\nnsh> ');}else if(c==='\\r'){const saved=line.match(/if param save; then echo (PX4S\\w+)0;/);const inspected=line.match(/^if (.+); then echo (MCP[0-9a-f]+)0;/);const reply=inspected?controlReply(inspected[1]):undefined;const output=inspected?reply+'\\r\\n'+inspected[2]+'0':saved?saved[1]+(window.failParamSave?'1':'0'):'Result: '+line;if(reply!==null)shell('\\r\\n'+output+'\\r\\nnsh> ');line='';}else if(c==='\\x03'){line='';shell('^C\\r\\nnsh> ');}else if(c==='\\x15'){line='';shell('\\r\\x1b[Knsh> ');}else{line+=c;shell(c);}}}
 }return args.bytes.length;}
 return null;};
 window.unmount=()=>root.unmount();window.mountToolbox=()=>{root=createRoot(document.getElementById('root'));root.render(<Toolbox onClose={()=>root.unmount()}/>);};window.mountOriginal=mode=>{root.unmount();localStorage.setItem('jsbsim-simulator-transport',mode);root=createRoot(document.getElementById('root'));root.render(<OriginalNsh onClose={()=>root.unmount()}/>);};window.mountReadOnlyEditor=()=>{root=createRoot(document.getElementById('root'));root.render(<ParameterEditor parameter={{name:'TEST_INT',value:0,type:6,index:0}} meta={{...metadata.parameters[0],readOnly:true,values:[],bitmask:[]}} matched={true} connected={true} bidirectional={true} bytewise={true} busy={false} onWrite={()=>window.readOnlyWrite=true}/>);};let root=createRoot(document.getElementById('root'));root.render(<Toolbox onClose={()=>root.unmount()}/>);`;
@@ -185,9 +223,19 @@ try{
  await until('document.querySelectorAll(".px4-log-table tbody tr").length===1');
  assert.equal(await ev("document.querySelector('.px4-log-locations').textContent"),'飞控机');
  await click(`document.querySelector('.px4-log-pick')`);
+ const downloadCard = `document.querySelector('.px4-download')`;
+ await ev('window.holdLogFinish=true');
  await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='下载此日志')`);
- await until('window.calls.some(c=>c.command==="px4_log_finish")');
+ await until('window.releaseLogFinish');
  assert.deepEqual(await ev('window.saved'),await ev('window.logBytes'),'complete chunk coverage before finishing');
+ await until(`${downloadCard}?.textContent.includes('正在保存日志')`);
+ assert.doesNotMatch(await ev(`${downloadCard}.textContent`), /下载完成|预计剩余|\/s/);
+ await ev('window.holdLogFinish=false;window.releaseLogFinish()');
+ await until(`${downloadCard}?.textContent.includes('下载完成')`);
+ const completedDownload = await ev(`${downloadCard}.textContent`);
+ assert.doesNotMatch(completedDownload, /取消下载|预计剩余|\/s/);
+ await ev('window.flightHeartbeat()');
+ assert.equal(await ev(`${downloadCard}.textContent`), completedDownload, 'heartbeats leave the completed card unchanged');
  await until('document.querySelector(".px4-log-detail-tabs")');
  assert.deepEqual(await ev("Array.from(document.querySelectorAll('.px4-log-locations span'), label=>label.textContent)"),['飞控机','本地电脑']);
  await click(`Array.from(document.querySelectorAll('.px4-log-detail-tabs button')).find(b=>b.textContent==='参数快照')`);
@@ -198,14 +246,19 @@ try{
  await until('window.job===2');
  await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='取消下载')`);
  await until('window.cancelled===2');
+ await until(`!${downloadCard} && document.querySelector('.px4-notice[role="status"]')?.textContent.includes('操作已取消')`);
  await ev(`window.router.log_cache=true;window.router.source='udp';window.router.log_usb=true`);
  await until(`document.querySelector('[aria-label="PX4 日志下载路径"]')?.value==='relay'`);
  await until(`document.querySelector('#px4-panel-logs .px4-filter').textContent.includes('通过网口下载')`);
  assert.equal(await ev(`document.querySelector('.px4-toolbox-head .px4-log-link').textContent`),'网口下载');
+ await ev('window.holdStagedLog=true');
  await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='下载所选（1）')`);
  await until(`document.querySelector('.px4-download').textContent.includes('接收到任务机')`);
  assert.equal(await ev(`document.querySelector('.px4-log-link').textContent`),'网口下载');
  assert.match(await ev("document.querySelector('.px4-log-locations').textContent"),/仿真机暂存/);
+ await until(`window.releaseStagedLog && ${downloadCard}.textContent.includes('任务机已接收')`);
+ assert.doesNotMatch(await ev(`${downloadCard}.textContent`), /下载完成|预计剩余|\/s/);
+ await ev('window.holdStagedLog=false;window.releaseStagedLog()');
  await until(`document.querySelector('.px4-download').textContent.includes('下载到电脑')`);
  await until(`window.calls.filter(c=>c.command==='px4_log_finish').length===2`);
  assert.deepEqual(await ev(`window.calls.find(c=>c.command==='px4_log_relay').args.request`),{
@@ -249,6 +302,7 @@ try{
  assert.equal(await ev(`window.calls.filter(c=>c.command==='tool_transport_write'&&[117,119].includes(c.args.bytes[7])).length`),networkLogRequests);
  await until(`document.querySelector('#px4-panel-logs .px4-filter').textContent.includes('通过网口下载') && !document.querySelector('[aria-label="选择日志 6"]')`);
  assert.equal(await ev(`document.querySelector('.px4-log-link').textContent`),'网口下载');
+ assert.match(await ev(`${downloadCard}.textContent`), /日志 #6.*下载完成/);
 
  const backupName='00000000000004d2-42-1700000000-180-0b40eb42ff.ulg';
  const archivedName='000000000000abcd-77-1700000001-180-9a51d138b5.ulg';
@@ -286,6 +340,12 @@ try{
  assert.equal(await ev(`window.calls.filter(c=>c.command==='px4_log_copy_backup').at(-1).args.name`),archivedName);
  assert.equal(await ev(controllerLogRequests),requestsBeforeCopy,'simulator backups are downloadable with neither flight controller route online');
  assert.deepEqual(await ev('window.saved'),await ev('window.logBytes'));
+ await until(`${downloadCard}?.textContent.includes('下载完成')`);
+ await click(`Array.from(document.querySelectorAll('.px4-log-pick')).find(b=>b.textContent.includes('#77'))`);
+ await ev('window.holdBackupCopy=false;window.failLogFinish=true');
+ await click(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='下载此日志')`);
+ await until(`document.querySelector('.px4-notice.error')?.textContent.includes('模拟日志保存失败') && !${downloadCard}`);
+ await ev('window.failLogFinish=false');
  await ev(`window.flight.rebooting=false;window.flightHeartbeat()`);
  await ev(`delete window.router.source;window.router.log_usb=false`);
  await click(`document.getElementById('px4-tab-nsh')`);
@@ -365,6 +425,55 @@ try{
  await until(`(${controlResult}).includes('2 条 NSH 命令已完成')`);
  assert.deepEqual(await ev('window.control.commands.slice(-2)'),['mavlink status','ekf2 status']);
  assert.equal(await ev(`window.calls.filter(c=>c.command==='tool_transport_open').length`),opens,'flight control reuses the existing PX4 transport');
+ const commandsBeforePreview = await ev('window.control.commands.length');
+ await click(`Array.from(document.querySelectorAll('.px4-control-choice')).find(b=>b.textContent.includes('更新飞控 IP 地址'))`);
+ const ipButton = controlButton('更新飞控 IP 地址');
+ const ipInput = `document.querySelector('#px4-panel-control input')`;
+ const editIp = value => ev(`window.change(${ipInput}, ${JSON.stringify(value)})`);
+ const updates = `window.control.commands.filter(c=>c==='netman update -i eth0').length`;
+ const ipPreview = `document.querySelector('#px4-panel-control .px4-control-form pre')`;
+ const confirmPreview = `document.querySelector('.px4-control-confirm pre').textContent`;
+ await until(`(${ipInput})?.value === '192.168.3.10'`);
+ assert.match(await ev(`(${ipPreview}).textContent`),/IPADDR=192\.168\.3\.10 >> /);
+ await editIp('127.0.0.1');
+ assert.ok(await ev(`(${ipButton}).disabled`), 'loopback addresses cannot be applied to eth0');
+ assert.equal(await ev(`Boolean(${ipPreview})`),false,'invalid addresses have no command preview');
+ await editIp('192.168.3.11');
+ await until(`(${ipPreview})?.textContent.includes('IPADDR=192.168.3.11')`);
+ await editIp('192.168.3.12');
+ await until(`(${ipPreview})?.textContent.includes('IPADDR=192.168.3.12')`);
+ assert.equal(await ev(`(${ipPreview}).previousElementSibling.textContent`),'将执行的 NSH 命令');
+ const preview = await ev(`(${ipPreview}).textContent`);
+ assert.match(preview,/netman show -i eth0\nifconfig eth0\necho BOOTPROTO=static/);
+ assert.match(preview,/netman update -i eth0\nnetman show -i eth0\nifconfig eth0$/);
+ await click(ipButton);
+ assert.match(await ev(`document.querySelector('.px4-control-confirm').textContent`), /192\.168\.3\.12.*重启/);
+ assert.equal(await ev(confirmPreview),preview,'the confirmation lists the same commands as the preview');
+ assert.equal(await ev('window.control.commands.length'),commandsBeforePreview,'preview sends no commands');
+ await ev(`window.ethernet.files.set('/fs/microsd/net.cfg', 'existing')`);
+ await confirmControl();
+ await until(`(${controlResult}).includes('已有待应用的 net.cfg')`);
+ assert.deepEqual(await ev(`[...window.ethernet.files.entries()]`),[['/fs/microsd/net.cfg','existing']]);
+ assert.equal(await ev(updates),0);
+ await ev(`window.ethernet.files.clear();window.ethernet.dropUpdateReply=true`);
+ await click(ipButton);
+ const confirmedIpCommands = (await ev(confirmPreview)).split('\n');
+ const firstIpCommand = await ev('window.control.commands.length');
+ await confirmControl();
+ await until(`(${controlResult}).includes('已保存并启用静态 IP 192.168.3.12')`);
+ assert.deepEqual(await ev(`window.control.commands.slice(${firstIpCommand})`),confirmedIpCommands,'execution uses the confirmed commands and temporary path');
+ assert.equal(await ev(updates),1,'the update command is sent once');
+ assert.equal(await ev(`window.ethernet.files.size`),0,'the pending configuration is consumed');
+ assert.equal(await ev(`window.calls.filter(c=>c.command==='tool_transport_open').length`),opens+1,'the toolbox reconnects on its existing forwarding route');
+ await click(ipButton); await confirmControl();
+ await until(`(${controlResult}).includes('已使用静态 IP 192.168.3.12')`);
+ assert.equal(await ev(updates),1,'an unchanged static address does not restart the controller');
+ await editIp('192.168.3.13');
+ await ev('window.ethernet.dropUpdateReply=false;window.ethernet.keepOldRuntimeIp=true;window.flight.bootTime=10000;window.flightHeartbeat()');
+ await click(ipButton); await confirmControl();
+ await until(`(${controlResult}).includes('运行地址尚未确认')`);
+ assert.equal(await ev(`document.querySelector('.px4-control-result [data-state]').dataset.state`),'unconfirmed');
+ assert.equal(await ev(updates),2,'a mismatched readback does not resend the update');
  if(process.env.PX4_UI_SCREENSHOTS){const r=await send('Page.captureScreenshot',{format:'png'});await writeFile(process.env.PX4_UI_SCREENSHOTS+'-flight-control.png',Buffer.from(r.data,'base64'));}
 
  await click(`document.getElementById('px4-tab-forwarding')`);
@@ -415,7 +524,7 @@ try{
  await until(`(${modeButton}).textContent==='进入仿真'&&!(${modeButton}).disabled`);
  assert.equal(await ev('window.latestPx4Connection===window.legacyConnection'),false,'incompatible live connections are rebuilt automatically');
  await ev('window.flight.armed=true;window.flightHeartbeat()');
- await until(`(${enter}).disabled&&(${rebootButton}).disabled`);
+ await until(`(${enter}).disabled&&!(${rebootButton}).disabled`);
  assert.ok(await ev(`(${enter}).title.includes('已解锁')`));
  await ev('window.flight.armed=false;window.flightHeartbeat()');
  await until(`!(${enter}).disabled`);
@@ -466,11 +575,15 @@ try{
  assert.equal(await ev('window.rebootCommands.length'),rebootsBefore+1);
  assert.equal(await ev(`(${modeButton}).textContent`),'进入仿真','standalone reboot retains normal mode');
  await ev('window.rebootDelay=120');
- await ev('window.rejectReboot=true');await click(rebootButton);
+ await ev('window.rejectReboot=true;window.flight.armed=true;window.flightHeartbeat()');
+ await until(`(${modeButton}).disabled&&!(${rebootButton}).disabled`);
+ await click(rebootButton);
  await until(`document.querySelector('.px4-notice.error')?.textContent.includes('拒绝重启')`);
+ assert.equal(await ev('window.rebootCommands.length'),rebootsBefore+2,'the armed reboot request is sent once');
  assert.equal(await ev(`(${rebootButton}).disabled`),false,'rejected reboot releases the operation lock');
  assert.equal(await ev('window.paramWrites.length'),writesBeforeReboot);
- await ev('window.rejectReboot=false');
+ await ev('window.rejectReboot=false;window.flight.armed=false;window.flightHeartbeat()');
+ await until(`!(${modeButton}).disabled`);
  for (const width of [1000,390]) {
   await send('Emulation.setDeviceMetricsOverride',{width,height:780,deviceScaleFactor:1,mobile:false});
   assert.ok(await ev(`(() => {

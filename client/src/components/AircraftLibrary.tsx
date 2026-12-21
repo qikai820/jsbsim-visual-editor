@@ -1,7 +1,7 @@
 import { uiText } from '../i18n';
 import { useState, useEffect, useRef } from 'react';
 import {
-  getAircraftLibrary, getAircraftType, loadAircraft, simListTests, ftpDownloadScript, ftpListEngineCatalog,
+  getAircraftLibrary, getAircraftType, loadAircraft, openUserModel, deleteUserModelFiles, simListTests, ftpDownloadScript, ftpListEngineCatalog,
   modelVersionCatalog, MODEL_COMMIT_EVENT, type ModelRevision,
 } from '../utils/tauriApi';
 import { fleetSlotIds, normalizeFleetSlots, normalizeFleetInitialOverrides, normalizeFleetNetworkOverrides, readFleetModelGroups, saveFleetModelGroups, type FleetInitialOverrides, type FleetNetworkOverrides, type FleetModelGroup } from '../utils/fleetModelGroups';
@@ -20,7 +20,8 @@ interface AircraftEntry {
   size: number;
   subFileCount: number;
   subFiles: string[];
-  sourceId?: string;
+  sourceId?: string; // Old catalog entries are links until first opened.
+  snapshotKey?: string;
   remote?: boolean;
 }
 
@@ -86,6 +87,9 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
   const [loadError, setLoadError] = useState('');
   const [modelLoadError, setModelLoadError] = useState('');
   const loadController = useRef<AbortController | null>(null);
+  // Copy/rename already returned a parsed project. Consume it once within this
+  // dialog only, so opening the library again always reads the latest save.
+  const justCopied = useRef<Awaited<ReturnType<typeof openUserModel>> | null>(null);
   const typeController = useRef<AbortController | null>(null);
   const [selectedScript, setSelectedScript] = useState<ScriptEntry | null>(null);
   const [fleetGroups, setFleetGroups] = useState(readFleetModelGroups);
@@ -156,7 +160,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
   }, []);
 
   useEffect(() => {
-    if (!catalogReady || tab !== 'models' || loadingAircraft) return;
+    if (!catalogReady || tab !== 'models' || group !== 'nuttx' || loadingAircraft) return;
     const model = library.find(entry => entry.remote && entry.type === null);
     if (!model) return;
     const controller = new AbortController();
@@ -173,7 +177,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
       controller.abort();
       typeController.current = null;
     };
-  }, [catalogReady, tab, library, loadingAircraft]);
+  }, [catalogReady, tab, group, library, loadingAircraft]);
 
   useEffect(() => {
     if ((tab !== 'engines' && tab !== 'propellers') || catalogLoaded || catalogLoading) return;
@@ -217,22 +221,21 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
     if (search && !a.name.toLowerCase().includes(search.toLowerCase()) && !a.id.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
   });
-  const linkedUserModels = userModels.map(entry => {
-    const source = library.find(model => model.id === entry.sourceId);
-    return source ? { ...entry, type: source.type } : entry;
-  });
-  const visibleModels = group === 'user' ? linkedUserModels : filtered;
+  const visibleModels = group === 'user' ? userModels.filter(entry => !search ||
+    (entry.name + ' ' + entry.id).toLowerCase().includes(search.toLowerCase())) : filtered;
   const visibleFleetGroups = fleetGroups.filter(item => !search ||
     `${item.name} ${Object.values(item.slots).join(' ')}`.toLowerCase().includes(search.toLowerCase()));
   const visibleScripts = group === 'user' ? userScripts : scripts;
   const visibleComponents = tab === 'engines' ? engineFiles : propellerFiles;
-  const activeModel = (group === 'user' ? linkedUserModels : library).find(item => item.id === selected?.id);
+  const activeModel = (group === 'user' ? userModels : library).find(item => item.id === selected?.id);
   const activeScript = selectedScript && (group === 'user' ? userScripts : scripts).some(item => item.path === selectedScript.path) ? selectedScript : null;
-  const activeModelId = activeModel && (activeModel.sourceId || activeModel.id);
+  const activeModelId = activeModel?.id;
   const activeModelVersion = versionNumber(activeModelId || undefined);
   const activeScriptModelVersion = versionNumber(activeScript?.aircraft);
   const activeFleetGroup = fleetGroups.find(item => item.id === selectedFleetGroup?.id) || null;
   const selectResource = (nextTab: typeof tab, nextGroup: typeof group) => {
+    if (loadController.current) return;
+    setModelLoadError('');
     setTab(nextTab);
     setGroup(nextGroup);
     setSelected(null);
@@ -298,22 +301,28 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
     localStorage.setItem('jsbsim-user-scripts', JSON.stringify(next));
     setUserScripts(next);
   };
-  const renameUserModel = (aircraft: AircraftEntry) => {
-    const input = window.prompt(uiText("重命名用户模型", "Rename User Model"), aircraft.name);
-    if (input === null) return;
-    const name = input.trim();
-    if (!name) { alert(uiText("用户模型名称不能为空", "User model name cannot be empty")); return; }
-    if (userModels.some(item => item.id !== aircraft.id && item.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
-      alert(uiText("用户模型名称已存在", "User model name already exists")); return;
+  const userDirectory = (name: string, previous?: AircraftEntry) => {
+    if (/[\\/]/.test(name) || name.includes('..') || name === '.') {
+      throw new Error(uiText("用户模型名称不能包含路径", "A user model name cannot contain a path."));
     }
-    const renamed = { ...aircraft, name };
-    saveUserModels(userModels.map(item => item.id === aircraft.id ? renamed : item));
-    setSelected(renamed);
+    // Keep international display names in fdm_config. JSBSim launch IDs must be ASCII.
+    const id = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$/.test(name) && !name.includes('..') && !/\.$|\.xml$/i.test(name)
+      ? name : 'user_' + Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, '0')).join('');
+    const taken = (entry: AircraftEntry) => [entry.name, entry.id].some(value =>
+      [name.toLowerCase(), id.toLowerCase()].includes(value.toLowerCase()));
+    if (library.some(taken) || userModels.some(entry => entry.id !== previous?.id && taken(entry)) ||
+        previous?.sourceId?.toLowerCase() === id.toLowerCase()) {
+      throw new Error(uiText("名称与已有模型冲突，请使用其他名称", "This model name is already in use."));
+    }
+    return id;
   };
-  const deleteUserModel = (aircraft: AircraftEntry) => {
-    if (!window.confirm(uiText("从用户模型库删除「{0}」？\n\n仅删除本机库中的条目，不会删除 NuttX 上的原始模型。", "Delete \"{0}\" from the user model library? Only entries in this hangar will be deleted, and the original model on Nutx will not be removed.", aircraft.name))) return;
-    saveUserModels(userModels.filter(item => item.id !== aircraft.id));
-    setSelected(null);
+  const deleteUserModel = async (aircraft: AircraftEntry) => {
+    if (!window.confirm(uiText("删除本机用户模型「{0}」及其副本文件？仿真机上的文件将保留。", "Delete local model “{0}” and its files? Simulator files will be kept.", aircraft.name))) return;
+    try {
+      if (aircraft.snapshotKey) await deleteUserModelFiles(aircraft.snapshotKey);
+      saveUserModels(userModels.filter(item => item.id !== aircraft.id));
+      setSelected(null);
+    } catch (error) { setModelLoadError(String(error)); }
   };
   const renameUserScript = (script: ScriptEntry) => {
     const input = window.prompt(uiText("重命名用户脚本", "Rename user script"), (script.name || script.file).replace(/\.xml$/i, ''));
@@ -334,13 +343,6 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
     saveUserScripts(userScripts.filter(item => item.path !== script.path));
     setSelectedScript(null);
   };
-  const copyModel = (aircraft: AircraftEntry) => {
-    const name = window.prompt(uiText("请输入用户模型名称", "Please enter the user model name"), uiText("{0} 副本", "{0} Copy", aircraft.name));
-    if (!name?.trim()) return;
-    const copy = { ...aircraft, id: `user-${Date.now()}`, name: name.trim(), sourceId: aircraft.sourceId || aircraft.id };
-    saveUserModels([...userModels, copy]);
-    setGroup('user'); setSelected(copy);
-  };
   const copyScript = (script: ScriptEntry) => {
     const name = window.prompt(uiText("请输入用户脚本名称", "Please enter a user script name"), uiText("{0} 副本", "{0} Copy", (script.name || script.file).replace(/\.xml$/i, '')));
     if (!name?.trim()) return;
@@ -349,17 +351,70 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
     setGroup('user'); setSelectedScript(copy);
   };
 
-  const handleLoad = async (aircraft: AircraftEntry) => {
+  const handleLoad = async (aircraft: AircraftEntry, action: 'load' | 'copy' | 'rename' = 'load') => {
     if (loadController.current) return;
     typeController.current?.abort();
     const controller = new AbortController();
     loadController.current = controller;
     setModelLoadError('');
     setLoadingAircraft(true);
-    setLoadStage(uiText("读取模型文件", "Read Model File"));
     try {
-      const data = await waitForModelLoad(loadAircraft(aircraft.sourceId || aircraft.id, controller.signal), '读取模型文件', controller.signal);
+      const copy = action === 'copy';
+      const local = copy || group === 'user';
+      const create = local && !aircraft.snapshotKey;
+      let model = aircraft.id;
+      let name = aircraft.name;
+      if (action !== 'load') {
+        const input = window.prompt(copy ? uiText("请输入用户模型名称", "Enter a user model name") : uiText("重命名用户模型", "Rename user model"),
+          copy ? aircraft.id + '_copy' : name);
+        if (input === null) return;
+        name = input.trim();
+        if (!name) throw new Error(uiText("用户模型名称不能为空", "User model name cannot be empty"));
+        if (!copy && name === aircraft.name) return;
+      }
+      if (create || action === 'rename') model = userDirectory(name, copy ? undefined : aircraft);
+      const stage = create ? uiText("复制模型和关联文件", "Copying model and dependencies") : uiText("读取模型文件", "Reading model files");
+      setLoadStage(stage);
+      const recent = justCopied.current;
+      const reuse = local && action === 'load' && aircraft.snapshotKey && recent?.userModel?.key === aircraft.snapshotKey
+        && recent.model === model && recent.aircraft.name === name;
+      justCopied.current = null;
+      const data = reuse ? recent : await waitForModelLoad(local
+        ? openUserModel(model, name, create ? (copy ? aircraft.id : aircraft.sourceId) : undefined, aircraft.snapshotKey, controller.signal)
+        : loadAircraft(model, controller.signal), stage, controller.signal);
       if (controller.signal.aborted) return;
+      if (local && (!data?.userModel?.key || data.model !== model || data.aircraft?.name !== name)) {
+        throw new Error(uiText("用户模型副本无效", "Invalid user model copy"));
+      }
+      if (create || action === 'rename') {
+        const subFiles = [
+          ...data.referenceFiles.map((file: any) => file.name.replace(`aircraft/${model}/`, '')),
+          ...data.userModel.assets.map((file: any) => file.name),
+          ...(data.editorLayout ? ['editor.layout.json'] : []),
+          ...(data.userModel.parameters ? ['px4.params.json'] : []),
+          ...(data.userModel.config ? [`config/models/${model}.json`] : []),
+          ...(data.userModel.serial ? [`config/models/${model}.serial.xml`] : []),
+          ...(data.userModel.pwm ? [`config/models/${model}.pwm.xml`] : []),
+        ];
+        const entry: AircraftEntry = {
+          id: model, name, directory: model, mainFile: model + '.xml', filePath: `aircraft/${model}/${model}.xml`,
+          version: data.aircraft.version, release: data.aircraft.release, author: aircraft.author,
+          type: aircraft.type || data.aircraft.type || 'unknown', size: new TextEncoder().encode(data.sourceXml).length,
+          description: uiText("独立用户模型 · 保存在本机", "Independent user model saved locally"),
+          subFiles, subFileCount: subFiles.length, snapshotKey: data.userModel.key,
+        };
+        try {
+          saveUserModels(copy ? [...userModels, entry] : userModels.map(item => item.id === aircraft.id ? entry : item));
+        } catch (err) {
+          if (create) await deleteUserModelFiles(entry.snapshotKey!);
+          throw err;
+        }
+        setSearch(''); setGroup('user'); setSelected(entry);
+        if (action !== 'load') {
+          justCopied.current = data;
+          return;
+        }
+      }
       setLoadStage(uiText("读取附加配置并导入画布", "Read additional configuration and import canvass"));
       await waitForModelLoad(Promise.resolve().then(() => {
         if (!controller.signal.aborted) return onLoad(data, controller.signal);
@@ -368,14 +423,14 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
       // Loading a model into the editor also makes it the launch target.
       // Keeping these as separate actions left simStart() without a model
       // parameter even though the canvas already showed that aircraft.
-      onSelectForSimulation?.(aircraft.sourceId || aircraft.id);
+      onSelectForSimulation?.(model);
       onClose();
     } catch (err: any) {
       const cancelled = controller.signal.aborted;
       controller.abort();
       if (!cancelled) {
         const msg = typeof err === 'string' ? err : (err?.message || err?.toString() || '未知错误');
-        setModelLoadError(uiText("加载 {0} 失败：{1}", "Load {0} Failed: {1}", aircraft.name, msg));
+        setModelLoadError(action === 'load' ? uiText("加载 {0} 失败：{1}", "Failed to load {0}: {1}", aircraft.name, msg) : msg);
       }
     } finally {
       if (loadController.current === controller) {
@@ -437,21 +492,21 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
                   <div key={item.id} className={`library-item ${activeFleetGroup?.id === item.id ? 'selected' : ''}`} onClick={() => setSelectedFleetGroup(item)}>
                     <span className="library-item-icon">🛩️</span><div className="library-item-info"><div className="library-item-name">{item.name}</div><div className="library-item-meta"><span>{fleetSlotIds(item.slots).filter(id => item.slots[id]).length}{uiText(" 架模型", " Frame Model")}</span><span>{uiText("· 本机保存", "• Preservation of the aircraft")}</span></div></div>
                   </div>) : <div className="library-loading">{search ? uiText("没有找到匹配的模型组", "No matching model group found") : uiText("暂无模型组，请先在多机仿真页配置槽位，再保存为模型组", "No model group for now, please save as model group in multi-mode page configuration slots")}</div>
-            ) : loading ? (
+            ) : loading && group !== 'user' ? (
               <div className="library-loading">{uiText("加载中...", "Loading...")}</div>
             ) : tab === 'models' && visibleModels.length === 0 ? (
               <div className="library-loading">
-                {loadError ? uiText("NuttX 模型库加载失败：{0}", "NuttX model library load failed: {0}", loadError) : uiText("没有找到匹配的飞机", "No match for the plane.")}
+                {loadError && group !== 'user' ? uiText("NuttX 模型库加载失败：{0}", "NuttX model library load failed: {0}", loadError) : uiText("没有找到匹配的飞机", "No match for the plane.")}
               </div>
             ) : tab === 'models' ? (
               visibleModels.map(a => {
                 const typeInfo = modelTypeInfo(a.type);
-                const modelVersion = versionNumber(a.sourceId || a.id);
+                const modelVersion = versionNumber(a.id);
                 return (
                   <div
                     key={a.id}
                     className={`library-item ${selected?.id === a.id ? 'selected' : ''}`}
-                    onClick={() => setSelected(a)}
+                    onClick={() => { if (!loadingAircraft) { setModelLoadError(''); setSelected(a); } }}
                   >
                     <span className="library-item-icon">{typeInfo.icon}</span>
                     <div className="library-item-info">
@@ -492,7 +547,7 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
           {tab === 'fleet' && activeFleetGroup && <div className="library-detail">
             <div className="library-detail-header"><span className="library-detail-icon">🛩️</span><div><h3>{activeFleetGroup.name}</h3><span className="library-detail-id">{uiText("多机模型组 · 本机保存", "Multi-machine model group.")}</span></div></div>
             <p className="library-detail-desc">{uiText("载入后将替换当前槽位的模型绑定、初始状态和网络覆盖；请在多机仿真页面启动实例。组参数不修改单模型配置。", "Loads the model binding, initial state and network cover that replaces the current slot; start an instance on a multi-mode page. Group parameters do not change the single model configuration.")}</p>
-            <div className="library-fleet-slots">{fleetSlotIds(activeFleetGroup.slots).map(id => <div key={id}><strong>{id}</strong><span>{activeFleetGroup.slots[id] || uiText("未配置", "Unconfigured")}{activeFleetGroup.initialOverrides[id] ? uiText(" · 初始状态覆盖", " • Initial state coverage") : ''}{activeFleetGroup.networkOverrides[id] ? uiText(" · 网口覆盖", " • Net coverage") : ''}</span></div>)}</div>
+            <div className="library-fleet-slots">{fleetSlotIds(activeFleetGroup.slots).map(id => <div key={id}><strong>{id}</strong><span>{activeFleetGroup.slots[id] || uiText("未配置", "Unconfigured")}{activeFleetGroup.initialOverrides[id] ? uiText(" · 初始状态覆盖", " • Initial state coverage") : ''}{activeFleetGroup.networkOverrides[id]?.usbPort != null ? ` · USB ttyACM${activeFleetGroup.networkOverrides[id].usbPort}` : activeFleetGroup.networkOverrides[id] ? uiText(" · 网口覆盖", " · UDP override") : ''}</span></div>)}</div>
             <button className="library-load-btn" onClick={() => { if (onLoadFleetGroup?.(activeFleetGroup) !== false) onClose(); }} disabled={!onLoadFleetGroup}>{uiText("📥 加载此模型组", "Load this model group")}</button>
             <div className="library-user-actions"><button onClick={() => updateFleetGroup(activeFleetGroup)}>{uiText("↻ 用当前编组更新", "Update with Current Group")}</button><button onClick={() => renameFleetGroup(activeFleetGroup)}>{uiText("✎ 重命名", "Rename")}</button><button className="library-delete-btn" onClick={() => deleteFleetGroup(activeFleetGroup)}>{uiText("删除", "Delete")}</button></div>
           </div>}
@@ -505,10 +560,11 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
                   <span className="library-detail-id">{activeModel.id}</span>
                 </div>
               </div>
+              {activeModel.sourceId && <p>{uiText("旧版条目将在首次加载时读取原模型并创建独立副本。", "The first load will copy this legacy entry from its source.")}</p>}
               {activeModel.description && <p className="library-detail-desc">{activeModel.description}</p>}
               <div className="library-detail-grid">
                 <div><span>{uiText("类型", "Type")}</span><strong>{modelTypeInfo(activeModel.type).label}</strong></div>
-                {activeModel.remote || activeModelVersion
+                {(group === 'nuttx' && activeModel.remote) || activeModelVersion
                   ? <div><span>{uiText("最新提交版本", "Latest submission version")}</span><strong>{activeModelVersion || versionStatus}</strong></div>
                   : <div><span>{uiText("XML 版本", "XML Version")}</span><strong>{activeModel.version || '—'}</strong></div>}
                 <div><span>{uiText("阶段", "Phase")}</span><strong>{activeModel.release || '-'}</strong></div>
@@ -532,16 +588,19 @@ export default function AircraftLibrary({ onClose, onLoad, onSelectForSimulation
                 {loadingAircraft ? `⏳ ${loadStage}...` : uiText("📥 加载此模型", "Load this model")}
               </button>
               {loadingAircraft && <button className="library-select-sim-btn" onClick={() => loadController.current?.abort()}>{uiText("取消加载", "Unload")}</button>}
-              {activeModelId && onOpenModelVersions && (activeModel.remote || activeModelVersion) &&
+              {activeModelId && onOpenModelVersions && ((group === 'nuttx' && activeModel.remote) || activeModelVersion) &&
                 <button className="library-select-sim-btn" disabled={loadingAircraft} onClick={() => onOpenModelVersions(activeModelId)}>{uiText("模型版本历史", "Model version history")}</button>}
-              {group === 'nuttx' && <button className="library-select-sim-btn" onClick={() => copyModel(activeModel)}>{uiText("📄 复制到用户模型并重命名", "Copy to user model and rename")}</button>}
-              {group === 'user' && <div className="library-user-actions"><button onClick={() => renameUserModel(activeModel)}>{uiText("✎ 重命名", "Rename")}</button><button className="library-delete-btn" onClick={() => deleteUserModel(activeModel)}>{uiText("删除", "Delete")}</button></div>}
+              {group === 'nuttx' && <button className="library-select-sim-btn" disabled={loadingAircraft} onClick={() => handleLoad(activeModel, 'copy')}>{uiText("📄 复制到用户模型并重命名", "Copy to user model and rename")}</button>}
+              {group === 'user' && <div className="library-user-actions"><button disabled={loadingAircraft} onClick={() => handleLoad(activeModel, 'rename')}>{uiText("✎ 重命名", "Rename")}</button><button className="library-delete-btn" disabled={loadingAircraft} onClick={() => deleteUserModel(activeModel)}>{uiText("删除", "Delete")}</button></div>}
               {onSelectForSimulation && (
                 <button
                   className="library-select-sim-btn"
-                  onClick={() => { onSelectForSimulation(activeModel.sourceId || activeModel.id); onClose(); }}
+                  onClick={() => {
+                    if (group === 'user') return void handleLoad(activeModel);
+                    onSelectForSimulation(activeModel.id); onClose();
+                  }}
                   disabled={loadingAircraft}
-                  title={uiText("选择后回到工具栏，点击“开始”运行该 NuttX 模型", "Select and then go back to the toolbar and click Start to run the NuttX model")}
+                  title={group === 'user' ? uiText("加载副本，首次运行前需保存到仿真机", "Load the copy and save it before first launch") : uiText("选择后回到工具栏，点击“开始”运行该 NuttX 模型", "Select and then go back to the toolbar and click Start to run the NuttX model")}
                 >{uiText("▶ 选择为待运行模型", "Select as Run Target")}</button>
               )}
             </div>

@@ -181,9 +181,7 @@ async fn choose_source(window: tauri::WebviewWindow, previous_path: Option<Strin
                         dialog.set_current_folder(folder);
                     }
                 }
-                let response = dialog.run_future().await;
-                let selected = if response == gtk::ResponseType::Accept { dialog.filename() } else { None };
-                dialog.destroy();
+                let selected = crate::file_dialog::choose_path(&parent_window, dialog).await;
                 Ok(selected)
             }.await;
             let _ = sender.send(result);

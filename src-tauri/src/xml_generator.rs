@@ -4,6 +4,11 @@
 
 use serde_json::Value;
 
+pub(crate) const MID360_IMU_PROPERTIES: [&str; 6] = [
+    "imu_gyro_x_property", "imu_gyro_y_property", "imu_gyro_z_property",
+    "imu_accel_x_property", "imu_accel_y_property", "imu_accel_z_property",
+];
+
 fn maybe_disabled(xml: String, data: &Value, level: usize) -> String {
     if data.get("disabled").and_then(Value::as_bool) == Some(true) {
         format!("{}{}", indent(level), crate::disabled_xml::comment_out_xml(xml.trim_start()))
@@ -1213,6 +1218,18 @@ fn build_ground_reactions(groups: &std::collections::HashMap<String, Vec<&Value>
     xml_element_raw("ground_reactions", &[], Some(&content), 0)
 }
 
+fn sensor_cpu(params: &Value, component: &str) -> Result<Option<String>, String> {
+    let text = get_val_or(&params["cpu"], "");
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if !text.bytes().all(|byte| byte.is_ascii_digit()) || text.parse::<i32>().is_err() {
+        return Err(format!("{component} CPU 核号须为从 0 开始的整数，留空使用自动调度。"));
+    }
+    Ok(Some(text.to_owned()))
+}
+
 fn build_mid360(params: &Value) -> Result<String, String> {
     let ip = get_val_or(&params["ip"], "");
     let serial = get_val_or(&params["serial"], "JSBSIM-MID360");
@@ -1233,6 +1250,7 @@ fn build_mid360(params: &Value) -> Result<String, String> {
     for (key, default, min, max) in [
         ("point_rate", "20000", 20_000., 200_000.),
         ("range_m", "40", 1., 70.),
+        ("imu_rate_hz", "200", 1., 1000.),
         ("x_m", "0", -100., 100.),
         ("y_m", "0", -100., 100.),
         ("z_m", "0", -100., 100.),
@@ -1242,13 +1260,22 @@ fn build_mid360(params: &Value) -> Result<String, String> {
     ] {
         let text = get_val_or(&params[key], default);
         let value = text.parse::<f64>().map_err(|_| format!("MID-360 参数无效：{key}"))?;
-        if !value.is_finite() || value < min || value > max || (key == "point_rate" && value.fract() != 0.) {
+        let integer = matches!(key, "point_rate" | "imu_rate_hz");
+        if !value.is_finite() || value < min || value > max || (integer && value.fract() != 0.) {
             return Err(format!("MID-360 参数范围错误：{key}"));
         }
         numbers.push((key, text));
     }
     let mut attrs = vec![("version", "1"), ("ip", ip.as_str()), ("serial", serial.as_str())];
+    let cpu = sensor_cpu(params, "MID-360")?;
+    if let Some(cpu) = cpu.as_deref() {
+        attrs.push(("cpu", cpu));
+    }
     attrs.extend(numbers.iter().map(|(key, value)| (*key, value.as_str())));
+    attrs.extend(MID360_IMU_PROPERTIES.into_iter().filter_map(|key| {
+        let path = params[key].as_str()?.trim();
+        (!path.is_empty()).then_some((key, path))
+    }));
     Ok(maybe_disabled(xml_element("mid360", &attrs, None, 0), params, 0))
 }
 
@@ -1293,6 +1320,10 @@ fn build_network_camera(params: &Value) -> Result<String, String> {
     }
     let mut attrs = vec![("version", "1"), ("codec", codec.as_str()),
         ("ip", ip.as_str()), ("resolution", resolution.as_str())];
+    let cpu = sensor_cpu(params, "摄像头")?;
+    if let Some(cpu) = cpu.as_deref() {
+        attrs.push(("cpu", cpu));
+    }
     for (key, allowed) in [("renderer", ["raster", "compute"]), ("dma", ["on", "off"])] {
         if let Some(value) = params[key].as_str() {
             if !allowed.contains(&value) {
@@ -1665,6 +1696,23 @@ fn build_propulsion(
             .map(|value| xml_element(tag, &[], Some(&fmt_num(value)), 2))).collect();
         if let Some(enabled) = battery["unlimitedEndurance"].as_bool() {
             fields.push(xml_element("unlimited-endurance", &[], Some(if enabled { "true" } else { "false" }), 2));
+        }
+        if let Some(supply) = battery["unlimitedEnduranceVoltageV"].as_f64() {
+            if supply <= 0.0 || !supply.is_finite() {
+                return Err("固定供电电压须为大于 0 的有限数。".into());
+            }
+            let scope = battery["unlimitedEnduranceInstances"].as_str();
+            let mut voltage_attrs = Vec::new();
+            if let Some(instances) = scope {
+                if instances.trim().is_empty() || !instances.split_whitespace().all(|id|
+                    id.bytes().all(|byte| byte.is_ascii_digit()) &&
+                    id.parse::<u8>().is_ok_and(|id| (1..=32).contains(&id))
+                ) {
+                    return Err("固定电压适用实例须为 01～32 的编号，多个编号用空格分隔。".into());
+                }
+                voltage_attrs.push(("instances", instances.trim()));
+            }
+            fields.push(xml_element("unlimited-endurance-voltage-v", &voltage_attrs, Some(&fmt_num(supply)), 2));
         }
         lines.push(xml_element_raw("battery", &attrs, Some(&fields.join("\n")), 1));
     }

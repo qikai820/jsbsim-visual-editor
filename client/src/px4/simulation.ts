@@ -12,6 +12,7 @@ export type FlightControllerRebootOptions = {
   progress: (message: string) => void;
   timeoutMs?: number;
   requireBootReset?: boolean;
+  allowArmed?: boolean;
 };
 export type SimulationSwitchOptions = {
   enabled: boolean;
@@ -32,10 +33,10 @@ function loadBackup(storage: SimulationBackupStore, uid: string): GpsBackup | nu
   if (!value || value.version !== 1 || value.uid !== uid || !Number.isInteger(value.gps1Config) || value.gps1Config < 0 || value.gps1Config > 2147483647) throw Error(uiText("此飞控的 GPS 配置备份无效，未修改参数", "The flight-controlled GPS configuration backup is invalid, no arguments modified"));
   return value;
 }
-function assertDisarmed(link: Px4Connection, signal: AbortSignal) {
+function assertControllerReady(link: Px4Connection, signal: AbortSignal, allowArmed = false) {
   aborted(signal, link.signal);
-  if (!link.alive || Date.now() - link.lastHeartbeat > 2500 || link.armed === undefined) throw Error(uiText("请等待飞控最新心跳后操作", "Please wait for the latest heartbeat of the flight control."));
-  if (link.armed) throw Error(uiText("飞控已解锁，请先上锁后操作", "Disarm the flight controller before continuing."));
+  if (!link.alive || Date.now() - link.lastHeartbeat > 2500 || (!allowArmed && link.armed === undefined)) throw Error(uiText("请等待飞控最新心跳后操作", "Please wait for the latest heartbeat of the flight control."));
+  if (!allowArmed && link.armed) throw Error(uiText("飞控已解锁，请先上锁后操作", "Disarm the flight controller before continuing."));
 }
 export async function readFlightControllerUid(link: Px4Connection, signal: AbortSignal): Promise<string> {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -63,8 +64,8 @@ async function readBootTime(link: Px4Connection, signal: AbortSignal): Promise<n
   return view((await waiting).payload).getUint32(8, true);
 }
 
-async function reboot(link: Px4Connection, signal: AbortSignal, checkTarget: () => void): Promise<boolean> {
-  assertDisarmed(link, signal);
+async function reboot(link: Px4Connection, { signal, allowArmed }: FlightControllerRebootOptions, checkTarget: () => void): Promise<boolean> {
+  assertControllerReady(link, signal, allowArmed);
   const control = new AbortController(), cancel = () => control.abort();
   signal.addEventListener('abort', cancel, { once: true });
   try {
@@ -74,7 +75,7 @@ async function reboot(link: Px4Connection, signal: AbortSignal, checkTarget: () 
     // Send once: retrying an uncertain reboot can restart a newly booted flight controller.
     checkTarget();
     await link.send(76, command(link.target, 246, [1]), () => {
-      assertDisarmed(link, signal);
+      assertControllerReady(link, signal, allowArmed);
       checkTarget();
     });
     let result: number;
@@ -86,16 +87,26 @@ async function reboot(link: Px4Connection, signal: AbortSignal, checkTarget: () 
 }
 
 async function rebootAndWait(options: FlightControllerRebootOptions, link: Px4Connection, uid: string, verify?: (current: Px4Connection) => Promise<void>): Promise<void> {
-  const { getLink, signal, progress } = options;
-  assertDisarmed(link, signal);
+  await waitForFlightControllerRestart(options, link, uid, () => reboot(link, options, () => {
+    if (options.getLink() !== link) throw Error(uiText("飞控连接已变化，未发送重启指令", "Flying connection changed, no restart command sent"));
+  }), verify);
+}
+
+export async function waitForFlightControllerRestart(
+  options: FlightControllerRebootOptions,
+  link: Px4Connection,
+  uid: string,
+  requestRestart: () => Promise<boolean>,
+  verify?: (current: Px4Connection) => Promise<void>,
+): Promise<void> {
+  const { getLink, signal, progress, allowArmed } = options;
+  assertControllerReady(link, signal, allowArmed);
   const bootBefore = options.requireBootReset ? await readBootTime(link, signal) : null;
   const previous = { heartbeat: link.heartbeatGeneration, boot: link.bootGeneration, hil: link.hilEnabled };
   const sentAt = Date.now();
   const sentMonotonic = performance.now();
   progress('正在发送飞控重启指令…');
-  const accepted = await reboot(link, signal, () => {
-    if (getLink() !== link) throw Error(uiText("飞控连接已变化，未发送重启指令", "Flying connection changed, no restart command sent"));
-  });
+  const accepted = await requestRestart();
   progress(accepted ? '飞控已接受重启，等待重新连接…' : '重启回执未收到，正在检查飞控是否重启…');
   const deadline = sentAt + (options.timeoutMs ?? 90000);
   let lastError = '';
@@ -118,7 +129,7 @@ async function rebootAndWait(options: FlightControllerRebootOptions, link: Px4Co
           progress('飞控已重新连接，正在核实状态…');
           if (await readFlightControllerUid(current, signal) !== uid) throw Error(uiText("重新连接的是另一块飞控，未确认本次重启", "The reconnection is another flight control, which does not confirm this restart."));
           if (options.requireBootReset) {
-            assertDisarmed(current, signal);
+            assertControllerReady(current, signal, allowArmed);
             if (getLink() !== current) throw Error(uiText("重启确认期间飞控连接已变化", "Flight connection changed during restart confirmation"));
           }
           await verify?.(current);
@@ -138,7 +149,7 @@ async function rebootAndWait(options: FlightControllerRebootOptions, link: Px4Co
 export async function rebootFlightController(options: FlightControllerRebootOptions): Promise<string> {
   const link = options.getLink();
   if (!link) throw Error(uiText("请先连接飞控", "Connect a flight controller first."));
-  assertDisarmed(link, options.signal);
+  assertControllerReady(link, options.signal, options.allowArmed);
   options.progress('正在确认飞控身份…');
   const uid = await readFlightControllerUid(link, options.signal);
   await rebootAndWait(options, link, uid);
@@ -149,7 +160,7 @@ export async function switchSimulationMode(options: SimulationSwitchOptions): Pr
   const { enabled, getLink, getShell, signal, storage, progress, parameter = () => {} } = options;
   const link = getLink(), shell = getShell(), desired = enabled ? 1 : 0;
   if (!link || !shell) throw Error(uiText("请先连接飞控", "Connect a flight controller first."));
-  assertDisarmed(link, signal);
+  assertControllerReady(link, signal);
   progress('正在读取飞控配置…');
   const uid = await readFlightControllerUid(link, signal), hitl = await readParameter(link, 'SYS_HITL', signal);
   if (hitl.type !== 6) throw Error(uiText("SYS_HITL 参数类型不受支持", "SYS_HITL parameter type not supported"));
@@ -179,14 +190,14 @@ export async function switchSimulationMode(options: SimulationSwitchOptions): Pr
   let wrote = false, rebootSent = false;
   try {
     if (restoredGps !== undefined && gps.value !== restoredGps) {
-      assertDisarmed(link, signal); progress('正在恢复真实 GPS 端口…');
+      assertControllerReady(link, signal); progress('正在恢复真实 GPS 端口…');
       await writeParameter(link, gps, restoredGps, signal, parameter); wrote = true;
     }
-    assertDisarmed(link, signal); progress(enabled ? '正在启用仿真模式…' : '正在关闭仿真模式…');
+    assertControllerReady(link, signal); progress(enabled ? '正在启用仿真模式…' : '正在关闭仿真模式…');
     await writeParameter(link, hitl, desired, signal, parameter); wrote = true;
-    assertDisarmed(link, signal); progress('正在保存飞控参数…');
+    assertControllerReady(link, signal); progress('正在保存飞控参数…');
     await shell.saveParameters(signal);
-    assertDisarmed(link, signal);
+    assertControllerReady(link, signal);
     rebootSent = true;
     await rebootAndWait(options, link, uid, async current => {
       const actual = await readParameter(current, 'SYS_HITL', signal); parameter(actual);

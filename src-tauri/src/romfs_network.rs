@@ -16,7 +16,7 @@ const MAX_NSH_COMMAND: usize = 79;
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 pub(crate) static NSH_LOCK: Mutex<()> = Mutex::new(());
 
-fn safe_path(path: &str) -> Result<(), String> {
+pub(crate) fn safe_path(path: &str) -> Result<(), String> {
     if path.len() > 240
         || path.starts_with('/')
         || path.contains('\\')
@@ -251,6 +251,34 @@ fn with_host_session_control<T>(
     operation: impl FnOnce(&mut NshSession<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let _guard = control.lock(&NSH_LOCK, CHANNEL_WAIT, "NSH")?;
+    open_host_session(host, control, operation)
+}
+
+pub(crate) fn read_system_log(host: Ipv4Addr) -> Result<String, String> {
+    // Console polling yields to command and file transfers and never queues
+    // an extra read behind them when the viewer is disabled.
+    let _guard = NSH_LOCK.try_lock().map_err(|error| match error {
+        std::sync::TryLockError::WouldBlock => "NSH transport is busy",
+        std::sync::TryLockError::Poisoned(_) => "NSH lock poisoned",
+    })?;
+    open_host_session(host, &ReadControl::default(), |session| {
+        const COMMAND: &str = "dmesg";
+        let raw = session.exchange(COMMAND, Duration::from_secs(3), |_| {})?;
+        let bytes = response_bytes(&raw, COMMAND)?;
+        // A wrapped RAM log may start halfway through a UTF-8 character.
+        let output = String::from_utf8_lossy(bytes.strip_prefix(b"dmesg\n").unwrap_or(&bytes));
+        if output.trim_start().starts_with("nsh: dmesg:") {
+            return Err(output.trim().to_owned());
+        }
+        Ok(output.into_owned())
+    })
+}
+
+fn open_host_session<T>(
+    host: Ipv4Addr,
+    control: &ReadControl,
+    operation: impl FnOnce(&mut NshSession<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     control.check()?;
     let port = if crate::sim_backend::active() {
         crate::sim_backend::NSH_PORT
@@ -311,6 +339,11 @@ pub fn verify_library(host: Ipv4Addr) -> bool {
 }
 
 pub fn list(path: &str) -> Result<Vec<String>, String> {
+    Ok(children(path)?.into_iter().filter(|(_, dir)| path != "aircraft" || *dir)
+        .map(|(name, _)| name).collect())
+}
+
+pub(crate) fn children(path: &str) -> Result<Vec<(String, bool)>, String> {
     if !path.is_empty() {
         safe_path(path)?;
     }
@@ -324,13 +357,11 @@ pub fn list(path: &str) -> Result<Vec<String>, String> {
     let body = output
         .strip_prefix(&header)
         .ok_or_else(|| format!("cannot list board ROMFS {directory}: {}", output.trim()))?;
-    let mut entries: Vec<String> = body
+    let mut entries: Vec<_> = body
         .lines()
         .map(str::trim)
-        .filter(|line| path != "aircraft" || line.ends_with('/'))
-        .map(|line| line.trim_end_matches('/'))
-        .filter(|name| safe_path(name).is_ok())
-        .map(str::to_string)
+        .map(|line| (line.trim_end_matches('/').to_string(), line.ends_with('/')))
+        .filter(|(name, _)| safe_path(name).is_ok())
         .collect();
     entries.sort();
     entries.dedup();

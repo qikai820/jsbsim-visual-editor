@@ -267,6 +267,27 @@ quick-xml={version="0.41",features=["serialize","overlapped-lists","escape-html"
   assert.equal(load(changed.documents).aircraft.battery.initialSoc, 0.7);
   assert.equal(load(changed.documents).aircraft.battery.unlimitedEndurance, true);
 
+  const scoped = { ...originals,
+    [mainPath]: originals[mainPath].replace('<propulsion file="Propulsion"/>', `<propulsion file="Propulsion">
+    <battery file="batteries/GEA22004S20X6">
+      <unlimited-endurance>true</unlimited-endurance>
+      <unlimited-endurance-voltage-v instances="01 02">23.6</unlimited-endurance-voltage-v>
+    </battery>
+  </propulsion>`),
+    [presetPath]: referenced[presetPath],
+  };
+  await ui.ev(`window.loadModel(${JSON.stringify(load(scoped))})`);
+  assert.equal(await ui.ev(`${field('fixed-voltage')}.value`), '23.6');
+  assert.equal(await ui.ev(`${field('fixed-instances')}.value`), '01 02');
+  await input('fixed-voltage', '24.1');
+  const scopedEdit = await prepared();
+  assert.deepEqual(scopedEdit.files.filter(file => file.dirty).map(file => file.path), [mainPath]);
+  assert.match(scopedEdit.documents[mainPath], /<unlimited-endurance-voltage-v instances="01 02">24\.1<\/unlimited-endurance-voltage-v>/);
+  assert.equal(scopedEdit.documents[propulsionPath], originals[propulsionPath]);
+  const reloadedScope = load(scopedEdit.documents).aircraft.battery;
+  assert.equal(reloadedScope.unlimitedEnduranceVoltageV, 24.1);
+  assert.equal(reloadedScope.unlimitedEnduranceInstances, '01 02');
+
   if (process.argv[2]) {
     for (const [name, { documents }] of Object.entries({ stock, custom, changed })) {
       const root = `${work}/${name}`;

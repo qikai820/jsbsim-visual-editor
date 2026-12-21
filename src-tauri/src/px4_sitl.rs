@@ -351,6 +351,7 @@ impl Manager {
             process.signal(libc::SIGINT)?;
             let deadline = Instant::now() + Duration::from_secs(3);
             while process.alive() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(40)); }
+            #[cfg(unix)]
             if process.alive() { process.signal(libc::SIGKILL)?; }
             Self::reap(&mut inner)?;
         }
@@ -388,17 +389,16 @@ pub async fn px4_sitl_pick(window: tauri::WebviewWindow, initial_directory: Opti
     use gtk::prelude::*;
     let language = language.unwrap_or_default();
     let (sender, receiver) = tokio::sync::oneshot::channel::<Result<Option<PathBuf>,String>>();
-    let parent = window.clone();
+    let dialog_window = window.clone();
     window.run_on_main_thread(move || {
         gtk::glib::MainContext::default().spawn_local(async move {
             let result = async {
-                let parent = parent.gtk_window().map_err(|e| e.to_string())?;
+                let parent = dialog_window.gtk_window().map_err(|e| e.to_string())?;
                 let dialog = gtk::FileChooserNative::new(Some(language.text("选择 PX4 SITL 构建目录", "Select PX4 SITL build folder")), Some(&parent), gtk::FileChooserAction::SelectFolder, Some(language.text("选择", "Select")), Some(language.text("取消", "Cancel")));
                 dialog.set_modal(true);
                 if let Some(path) = initial_directory.as_deref().map(Path::new).filter(|p| p.is_dir()) { dialog.set_current_folder(path); }
-                let response = dialog.run_future().await;
-                let path = if response == gtk::ResponseType::Accept { dialog.filename() } else { None };
-                dialog.destroy(); Ok(path)
+                let path = crate::file_dialog::choose_path(&dialog_window, dialog).await;
+                Ok(path)
             }.await;
             let _ = sender.send(result);
         });

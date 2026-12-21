@@ -31,6 +31,8 @@
 .history-plot {display:block;width:100%;cursor:crosshair;touch-action:pan-y}.history-plot text {font:10px ui-monospace,monospace;fill:var(--theme-muted, #59716e)}
 .history-grid,.history-marker {stroke:var(--theme-line-soft, #dbe5e1);stroke-dasharray:3 4}.history-marker {stroke:#8fa7a4}
 .history-line {fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.board-status-popover .fdm-timeout-line {stroke:var(--theme-error, #dc2626);stroke-width:1.5;stroke-dasharray:5 3;vector-effect:non-scaling-stroke}
+.board-status-popover text.fdm-timeout-label {fill:var(--theme-error, #dc2626);paint-order:stroke;stroke:var(--theme-surface, #fff);stroke-width:3;stroke-linejoin:round}
 .history-readings {justify-content:flex-start;flex-wrap:wrap;gap:4px 12px;margin-top:2px;border-top:1px solid var(--theme-line-soft, #dfe8e5);padding:8px 0;font-size:11px}
 .history-readings > b {margin-right:auto}.history-readings b {font-family:ui-monospace,monospace}
 .history-reading,.history-stat,.history-stat-value {display:inline-flex;align-items:center;gap:4px}

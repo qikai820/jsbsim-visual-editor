@@ -1,8 +1,8 @@
 import { uiText, useLanguage } from '../../i18n';
-import { Component, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
-import { listenSceneFrames, listenTelemetry, simInstanceControl } from '../../utils/tauriApi';
+import { ftpDownloadModel, isTauri, listenSceneFrames, listenTelemetry, simInstanceControl } from '../../utils/tauriApi';
 import { chartTickLabels, fitChartRange } from '../../utils/chartRange';
 import { captureGroundOrigin, FlightSceneFeed, demoPackets, localPosition, propertyAgeMs, SCENE_COLORS, STALE_MS, type CameraMode, type ScenePose } from '../../sim/flightSceneState';
 import { listenSceneMonitor, mergeSceneMonitorKeys, sceneMonitorPlan, type SceneMonitorTarget } from '../../sim/sceneSignals';
@@ -16,6 +16,7 @@ import { isRadialVectorQuad, RADIAL_VECTOR_ARMS } from '../../sim/sceneRadialVec
 import { windReading } from '../../sim/sceneWind';
 import { PLATFORM_SIGNAL_KEYS } from '../../sim/sceneMovingPlatform';
 import { isXcd20 } from '../../sim/sceneXcd20';
+import { readSceneSensorMounts, type SceneSensorMounts } from '../../sim/sceneSensorMounts';
 import FlightSceneCanvas, { type SceneLayers } from './FlightSceneCanvas';
 import SceneEditorPanel from './SceneEditorPanel';
 import SceneLibraryMenu from './SceneLibraryMenu';
@@ -36,6 +37,7 @@ const cameraLabel = (mode: CameraMode) => {
   const entry = cameraModes.find(([id]) => id === mode);
   return entry ? uiText(entry[1], entry[2]) : '';
 };
+const EMPTY_SLOTS: Record<string, string> = {};
 const INITIAL_LAYERS: SceneLayers = { grid: true, trails: true, labels: true, thrust: false, axes: false };
 const layersList: [keyof SceneLayers, string, string][] = [['grid', '地面网格', 'Ground Grid'], ['trails', '飞行航迹', 'Flight Trails'], ['labels', '飞机标签', 'Aircraft Labels'], ['thrust', '推力方向', 'Thrust Direction'], ['axes', '机体坐标轴', 'Body Axes']];
 
@@ -53,6 +55,22 @@ const SceneLayerControls = memo(function SceneLayerControls({ layers, onChange }
 const format = (n: number | null | undefined, digits = 1) => n == null || !Number.isFinite(n) ? '—' : n.toFixed(digits);
 const color = (id: string) => SCENE_COLORS[(Number(id) - 1) % SCENE_COLORS.length];
 const fresh = (p: ScenePose | undefined, now: number) => !!p && now - p.receivedAt < STALE_MS;
+
+function useSensorMounts(model: string, generation: string | undefined, active: boolean) {
+  const key = active && isTauri && /^[a-zA-Z0-9_-]+$/.test(model) ? `${model}:${generation ?? ''}` : '';
+  const [state, setState] = useState<{ key: string; mounts: SceneSensorMounts }>();
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    void ftpDownloadModel(model).then(({ xml }) => {
+      if (live) setState({ key, mounts: readSceneSensorMounts(xml) });
+    }).catch(() => {
+      if (live) setState({ key, mounts: {} });
+    });
+    return () => { live = false; };
+  }, [key, model]);
+  return state?.key === key ? state.mounts : undefined;
+}
 function clock(t?: number) {
   if (t === undefined) return '—';
   return `${Math.floor(t / 60).toString().padStart(2, '0')}:${(t % 60).toFixed(2).padStart(5, '0')}`;
@@ -116,7 +134,7 @@ function WindStatus({ pose, instance, demo, now }: { pose?: ScenePose; instance:
   </div>;
 }
 
-export default function FlightScene({ onClose, active = true, slots = {}, liveInstance, onSelectLiveInstance, runtimeStatus, onMonitorTargetChange, toolbarHost, px4StatusRef, monitorKeys, mcpSceneLoad }: {
+export default function FlightScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInstance, onSelectLiveInstance, runtimeStatus, onMonitorTargetChange, toolbarHost, px4StatusRef, monitorKeys, mcpSceneLoad }: {
   onClose: () => void; active?: boolean; slots?: Record<string, string>; liveInstance?: string;
   onSelectLiveInstance?: (id: string) => void;
   runtimeStatus?: SceneRuntimeStatus | null;
@@ -139,6 +157,11 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
     setLayers(current => ({ ...current, [key]: checked }));
   }, []);
   const [revision, setRevision] = useState(0);
+  const bindings = demo ? EMPTY_SLOTS : slots;
+  useLayoutEffect(() => {
+    feed.setSlots(bindings);
+    setRevision(v => v + 1);
+  }, [feed, bindings]);
   const [cameraVersion, setCameraVersion] = useState(0);
   const [groundAltitude, setGroundAltitude] = useState<number | null>(null);
   const [fps, setFps] = useState(0);
@@ -234,7 +257,9 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
 
   const now = performance.now();
   const entry = feed.aircraft.get(selected), pose = entry?.latest;
-  const selectedModel = pose?.model || slots[selected] || '';
+  const modelFor = (id: string) => feed.aircraft.get(id)?.latest.model || bindings[id] || '';
+  const selectedModel = modelFor(selected);
+  const sensorMounts = useSensorMounts(selectedModel, pose?.generation, active && !demo);
   const library = useSceneLibrary(editor, {
     active, live: active && !demo, externalLoad: !!mcpSceneLoad, model: selectedModel, instanceId: selected,
     legacyRevision: pose?.sceneLoaded === 1 && (propertyAgeMs(pose.sceneStatusSampleAt) ?? Infinity) < 2000 ? pose.sceneRevision : null,
@@ -265,7 +290,7 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
     return () => onMonitorTargetChange?.(null);
   }, [active, onMonitorTargetChange, demo, selected, selectedModel, pose?.platformEnabled, monitorSignature]);
   const online = [...feed.aircraft.values()].filter(item => fresh(item.latest, now)).length;
-  const ids = [...new Set([...Object.keys(slots).filter(id => slots[id]), ...feed.aircraft.keys()])].sort();
+  const ids = [...new Set([...Object.keys(bindings).filter(id => bindings[id]), ...feed.aircraft.keys()])].sort();
   const selectedFresh = fresh(pose, now);
   const managedRuntime = !demo && runtimeStatus !== undefined;
   const runtime = managedRuntime && runtimeStatus?.id === selected ? runtimeStatus : null;
@@ -342,7 +367,7 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
       <div className="scene-breadcrumb"><button onClick={onClose} title={uiText("返回模型编辑", "Return Model Editor")} aria-label={uiText("返回模型编辑", "Return Model Editor")}>←</button><strong>{uiText("飞行视景", "Flight Scene")}</strong></div>
       <select className="scene-aircraft-select" aria-label={uiText("选择视景飞行器", "Select the visual vehicle.")} title={`${selected} · ${selectedModel || uiText("等待飞机", "Wait for the plane.")}`} value={selected} onChange={event => setSelected(event.target.value)}>
         {!ids.includes(selected) && <option value={selected}>{selected}{uiText(" · 等待飞机", " • Waiting for aircraft")}</option>}
-        {ids.map(id => <option key={id} value={id}>{id} · {feed.aircraft.get(id)?.latest.model || slots[id]}</option>)}
+        {ids.map(id => <option key={id} value={id}>{id} · {modelFor(id)}</option>)}
       </select>
       <SceneLibraryMenu library={library} disabled={editor.busy || !!mcpSceneLoad || testRunning} />
       <div className="scene-toolbar-right">
@@ -376,8 +401,8 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
         <div hidden={panel !== 'aircraft'}>
         <div className="scene-aircraft-list">{ids.length ? ids.map(id => {
           const item = feed.aircraft.get(id)?.latest;
-          return <button key={id} data-aircraft={id} className={selected === id ? 'selected' : ''} onClick={() => setSelected(id)} aria-pressed={selected === id}>
-            <i className={`scene-dot ${(selected === id ? stateActive : fresh(item, now)) ? 'online' : ''}`} /><span><b>{id} · {item?.model || slots[id]}</b><small>{selected === id ? state : fresh(item, now) ? uiText("实时遥测", "Real-time telemetry") : uiText("等待数据", "Waiting for data")}</small></span><em style={{ background: color(id) }} />
+          return <button key={id} data-aircraft={id} title={modelFor(id)} className={selected === id ? 'selected' : ''} onClick={() => setSelected(id)} aria-pressed={selected === id}>
+            <i className={`scene-dot ${(selected === id ? stateActive : fresh(item, now)) ? 'online' : ''}`} /><span><b>{id} · {modelFor(id)}</b><small>{selected === id ? state : fresh(item, now) ? uiText("实时遥测", "Real-time telemetry") : uiText("等待数据", "Waiting for data")}</small></span><em style={{ background: color(id) }} />
           </button>;
         }) : <p className="scene-muted">{uiText("尚无飞行器数据", "We don't have flight data.")}</p>}</div>
         </div><div hidden={panel !== 'layers'}>
@@ -398,9 +423,11 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
       <main className="scene-main"><div className="scene-viewport">
         <SceneBoundary resetKey={cameraVersion}>{visible && <FlightSceneCanvas feed={feed} selected={selected} onSelect={setSelected} mode={viewMode} layers={layers} onFps={setFps} groundAltitude={groundPlane.current.altitude}
           alignGroundStarts={active && !demo} selectedModelGround={modelOrigin.origin?.altitude ?? groundAltitude ?? undefined} cameraVersion={cameraVersion} editor={viewportEditor}
+          sensorMounts={sensorMounts}
+          sensorAlignedInstance={library.matches && (sensorMounts?.camera || sensorMounts?.mid360) ? selected : undefined}
           hiddenRoof={library.view.roofHidden ? library.entry?.roof : undefined} />}</SceneBoundary>
         {platformEnabled && <div style={{ position: 'absolute', left: 12, top: 48, color: '#d4e9ed', background: '#17303cdd', padding: '6px 10px', borderRadius: 5, fontSize: 12 }} role="status">{uiText("移动平台 · ", "Mobile platform ")}{!platformChannelsAvailable ? uiText("订阅通道不足，请减少观察信号", "Insufficient subscription channel, reduce observation signal") : pose?.platform ? (propertyAgeMs(pose.platform.sampleAt, now) ?? Infinity) < STALE_MS ? uiText("仿真遥测", "Simulation of telemetry") : uiText("数据已过期 · 保持最后位姿", "The data is out of date. Keep the last position.") : uiText("等待完整位姿和尺寸", "Waiting for full position and size")} · Kenney CC0</div>}
-        <div className="scene-viewport-caption">◉ {editor.enabled ? uiText("场景编辑", "Scene Edit") : uiText("{0}视角", "{0} Perspective", cameraLabel(mode))} <span>{selected} · {pose?.model || slots[selected] || uiText("等待数据", "Waiting for data")}</span></div>
+        <div className="scene-viewport-caption">◉ {editor.enabled ? uiText("场景编辑", "Scene Edit") : uiText("{0}视角", "{0} Perspective", cameraLabel(mode))} <span>{selected} · {selectedModel || uiText("等待数据", "Waiting for data")}</span></div>
         <div className="scene-viewport-tools"><span>N ↑</span><button title={uiText("重新定位相机", "Reposition camera")} aria-label={uiText("重新定位相机", "Reposition camera")} onClick={() => setCameraVersion(v => v + 1)}>◎</button></div>
         <SceneFlightTestPanel hidden={!testVisible} selected={selected} model={selectedModel} onSelectInstance={setSelected} />
         {!feed.aircraft.size && !editor.enabled && !editor.document.objects.some(object => object.assetId) && <div className="scene-empty"><span>{uiText("飞行视景已就绪", "Flight Scene Ready")}</span><p>{uiText("连接仿真机后显示实时飞机与航迹", "Show real-time aircraft and tracks after connecting to a simulator")}</p><button onClick={toggleDemo}>{uiText("浏览演示场景 →", "Browse for presentations")}</button></div>}
@@ -425,7 +452,7 @@ export default function FlightScene({ onClose, active = true, slots = {}, liveIn
       {panel === 'instruments' && !focus && <SceneInstrumentSettings display={display} selected={valueSelected} onSelected={setValueSelected} onChange={setDisplay} onClose={() => setPanel(null)} unavailableKeys={unavailableKeys} initialHud={hudSettings} />}
       {editor.enabled ? <div className="scene-editor-container" hidden={focus || panel !== 'editor'}><SceneEditorPanel model={selectedModel} modelOrigin={demo ? undefined : modelOrigin} sceneLoaded={selectedFresh && (propertyAgeMs(pose?.sceneStatusSampleAt) ?? Infinity) < 2000 ? pose?.sceneLoaded ?? null : null} sceneRevision={pose?.sceneRevision ?? null} sceneContacts={pose?.sceneContacts ?? null} editor={viewportEditor} groundAltitude={ground} onSceneFile={library.importFile} onCollapse={() => setPanel(null)}
         libraryInstall={library.board?.supported ? { enabled: library.canInstall && !library.installed, run: () => library.synchronize(false), message: library.message, error: library.error } : undefined}
-        airframeGroundCorrection={platformEnabled ? undefined : entry?.visualGroundCorrectionM} platformEnabled={platformEnabled} /></div> : <aside className="scene-inspector scene-telemetry-inspector" hidden={focus || panel !== 'telemetry'}><header><strong>{selected} · {pose?.model || slots[selected] || uiText("未选择", "None selected")}</strong><span className={selectedFresh ? 'live' : ''}>{demo ? uiText("演示", "Presentation") : selectedFresh ? uiText("实时", "Real time") : uiText("等待", "Wait")}</span><div className="scene-panel-buttons"><button aria-label={uiText("固定遥测面板", "Fixed telemetry panel")} aria-pressed={display.pinned} onClick={() => setDisplay(current => ({ ...current, pinned: !current.pinned }))}><SceneIcon name="pin" /></button><button aria-label={uiText("收起遥测面板", "Put away the telemetry panel")} onClick={() => setPanel(null)}><SceneIcon name="close" /></button></div></header>
+        airframeGroundCorrection={platformEnabled ? undefined : entry?.visualGroundCorrectionM} platformEnabled={platformEnabled} /></div> : <aside className="scene-inspector scene-telemetry-inspector" hidden={focus || panel !== 'telemetry'}><header><strong>{selected} · {selectedModel || uiText("未选择", "None selected")}</strong><span className={selectedFresh ? 'live' : ''}>{demo ? uiText("演示", "Presentation") : selectedFresh ? uiText("实时", "Real time") : uiText("等待", "Wait")}</span><div className="scene-panel-buttons"><button aria-label={uiText("固定遥测面板", "Fixed telemetry panel")} aria-pressed={display.pinned} onClick={() => setDisplay(current => ({ ...current, pinned: !current.pinned }))}><SceneIcon name="pin" /></button><button aria-label={uiText("收起遥测面板", "Put away the telemetry panel")} onClick={() => setPanel(null)}><SceneIcon name="close" /></button></div></header>
         <section><h3>{uiText("飞行状态", "Flight status")}</h3><div className="scene-metrics">
           <Metric label={uiText("离地高度", "Height from the ground")} value={agl} unit="m" /><Metric label={uiText("地速", "Ground Speed")} value={pose?.speed} unit="m/s" />
           <Metric label={uiText("海拔高度", "Altitude")} value={pose?.altitude} unit="m" /><Metric label={uiText("航向", "Heading")} value={pose?.yaw} unit="°" />

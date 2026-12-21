@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<!-- Shared Voliro T site: GPS/geodetic latitude, terrain 582.57 m MSL. -->
+<initialize name="MorphQuad Ground Start">
+  <latitude type="geodetic" unit="DEG">34.0718902</latitude>
+  <longitude unit="DEG">108.9973385</longitude>
+  <altitude unit="M">0.19</altitude>
+  <elevation unit="M">582.57</elevation>
+  <ubody unit="M/SEC">0</ubody>
+  <vbody unit="M/SEC">0</vbody>
+  <wbody unit="M/SEC">0</wbody>
+  <phi unit="DEG">0</phi>
+  <theta unit="DEG">0</theta>
+  <psi unit="DEG">0</psi>
+</initialize>

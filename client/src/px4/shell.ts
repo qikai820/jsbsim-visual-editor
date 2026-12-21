@@ -120,11 +120,12 @@ export class Px4Shell implements TerminalChannel {
       void this.write(`\x15if param save; then echo ${token}0; else echo ${token}1; fi\r`).catch(e => finish(e instanceof Error ? e : Error(String(e))));
     });
   }
-  async close(release = true) {
+  async close(release = true, interrupt = true) {
     this.promptConfirmed=false;
     if (this.timer) clearInterval(this.timer); this.timer = undefined;
     if (this.active && release && this.link.connected) {
-      await this.write('\x03').catch(() => {}); await this.link.send(126, this.packet(new Uint8Array(), 0)).catch(() => {});
+      if (interrupt) await this.write('\x03').catch(() => {});
+      await this.link.send(126, this.packet(new Uint8Array(), 0)).catch(() => {});
     }
     this.active = false; this.unsubscribe?.(); this.unsubscribe = undefined; this.onChange();
   }

@@ -29,7 +29,25 @@ export interface FleetModelGroup {
   networkOverrides: FleetNetworkOverrides;
 }
 
-export type FleetNetworkOverrides = Record<string, HilEndpoints>;
+export type FleetNetworkOverrides = Record<string, HilEndpoints & { usbPort?: number }>;
+
+// The editor and single-aircraft scene retain their normal UDP settings.
+// Only commands issued by the fleet workspace can select an ACM device.
+export function instanceNetwork(value: FleetNetworkOverrides[string] | undefined): HilEndpoints | undefined {
+  if (!value || !(value.input || value.sensor || value.gps)) return undefined;
+  return { input: value.input, sensor: value.sensor, gps: value.gps };
+}
+
+export function fleetNetwork(value: FleetNetworkOverrides[string] | undefined) {
+  return value?.usbPort != null ? { usbPort: value.usbPort } : instanceNetwork(value);
+}
+
+export function usbConflict(overrides: FleetNetworkOverrides, id: string, port = overrides[id]?.usbPort) {
+  if (port == null) return '';
+  const other = Object.keys(overrides).find(key => key !== id && overrides[key]?.usbPort === port);
+  return other ? uiText("实例 {0} 和 {1} 均指定了 /dev/ttyACM{2}，请为每架飞机选择不同的 USB 端口。",
+    "Instances {0} and {1} both use /dev/ttyACM{2}. Choose a different port for each aircraft.", id, other, port) : '';
+}
 
 export function normalizeFleetNetworkOverrides(value: unknown): FleetNetworkOverrides {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -37,7 +55,9 @@ export function normalizeFleetNetworkOverrides(value: unknown): FleetNetworkOver
   return Object.fromEntries(FLEET_INSTANCE_IDS.flatMap(id => {
     const endpoints = source[id] as Record<string, unknown> | undefined;
     if (!endpoints || typeof endpoints !== 'object') return [];
-    const result = {} as HilEndpoints;
+    const result = {} as FleetNetworkOverrides[string];
+    const port = endpoints.usbPort;
+    if (typeof port === 'number' && Number.isInteger(port) && port >= 0 && port < 32) result.usbPort = port;
     for (const key of ['input', 'sensor', 'gps'] as const) {
       const endpoint = endpoints[key] as { ip?: unknown; port?: unknown } | null | undefined;
       if (endpoint == null) { result[key] = null; continue; }
@@ -49,7 +69,7 @@ export function normalizeFleetNetworkOverrides(value: unknown): FleetNetworkOver
         return [];
       result[key] = { ip, port };
     }
-    return Object.values(result).some(Boolean) ? [[id, result]] : [];
+    return result.usbPort != null || instanceNetwork(result) ? [[id, result]] : [];
   })) as FleetNetworkOverrides;
 }
 

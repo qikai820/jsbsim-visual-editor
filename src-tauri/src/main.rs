@@ -37,6 +37,7 @@ mod nsh_tcp;
 mod px4_router;
 mod model_import;
 mod remote_model;
+mod user_model;
 mod model_versions;
 mod editor_model_cache;
 mod model_read;
@@ -46,6 +47,8 @@ mod firmware_picker;
 mod firmware_update;
 mod px4_firmware;
 mod usb_file_picker;
+#[cfg(target_os = "linux")]
+mod file_dialog;
 mod dialog_language;
 use dialog_language::DialogLanguage;
 mod usb_file_editor;
@@ -568,6 +571,12 @@ fn sim_instance_control_blocking(app: tauri::AppHandle, instance_id: String, act
         "start" => 1, "stop" => 2, "pause" => 3, "resume" => 4,
         _ => return Err("无效实例动作".into()),
     };
+    if command == 1 && network.as_ref().is_some_and(|value| value.usb_port.is_some()) {
+        let capabilities = nsh_execute_inner("jsbsim --hil-capabilities")?;
+        if !capabilities.split_whitespace().any(|field| field == "fleet_usb_port=1") {
+            return Err("当前仿真机固件不支持多机 USB 端口分配，请升级固件。".into());
+        }
+    }
     if command == 1 && network.as_ref().is_some_and(|value| value.model_ports) {
         let capabilities = nsh_execute_inner("jsbsim --hil-capabilities")?;
         if !capabilities.split_whitespace().any(|field| field == "fleet_model_ports=1") {
@@ -858,9 +867,41 @@ async fn nsh_execute(command: String) -> Result<String, String> {
     run_blocking(move || nsh_execute_inner(&command)).await
 }
 
+#[derive(Serialize)]
+#[serde(tag = "transport", rename_all = "lowercase")]
+enum SimConsoleRead {
+    Usb {
+        #[serde(flatten)]
+        chunk: usb_file::ConsoleChunk,
+    },
+    Network {
+        host: std::net::Ipv4Addr,
+        snapshot: String,
+    },
+}
+
+fn read_network_console() -> Result<SimConsoleRead, String> {
+    let host = transport::network_host()
+        .ok_or("未发现网口仿真机 (network simulator not found)")?;
+    Ok(SimConsoleRead::Network { host, snapshot: romfs_network::read_system_log(host)? })
+}
+
 #[tauri::command]
-async fn usb_console_read(cursor: u64) -> Result<usb_file::ConsoleChunk, String> {
-    run_blocking(move || usb_file::console_read(cursor)).await
+async fn sim_console_read(cursor: u64) -> Result<SimConsoleRead, String> {
+    run_blocking(move || {
+        let read_usb = || usb_file::console_read(cursor).map(|chunk| SimConsoleRead::Usb { chunk });
+        match transport::mode() {
+            transport::TransportMode::Usb => read_usb(),
+            transport::TransportMode::Network => read_network_console(),
+            transport::TransportMode::Auto => read_usb().or_else(|usb_error| {
+                if usb_error.contains("transport is busy") || usb_error.contains("通道忙") {
+                    return Err(usb_error);
+                }
+                read_network_console()
+                    .map_err(|network_error| format!("USB: {usb_error}; TCP: {network_error}"))
+            }),
+        }
+    }).await
 }
 
 #[tauri::command]
@@ -882,7 +923,7 @@ async fn sim_network_set(app: tauri::AppHandle, name: String, address: String, n
 }
 
 #[tauri::command]
-fn sim_status(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+fn sim_status(app: tauri::AppHandle, instance_id: Option<String>) -> Result<serde_json::Value, String> {
     if external_sim_mode() {
         let state = app.state::<AppState>();
         let client = state.sim_client.lock().map_err(|e| e.to_string())?;
@@ -939,8 +980,10 @@ fn sim_status(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
         let memory = client.memory_usage();
         let fdm_run_ms = client.fdm_run_ms();
         let simulation_dt = client.simulation_dt();
-        let flight_controller = client.flight_controller_status();
-        return Ok(serde_json::json!({
+        let flight_controllers = client.instance_flight_controller_statuses();
+        let flight_controller_id = instance_id.as_deref().unwrap_or("01").parse::<u8>().ok();
+        let flight_controller = flight_controller_id.and_then(|id| flight_controllers.get(&format!("{id:02}")).cloned());
+        let mut status = serde_json::json!({
             "external": true,
             "local": local_sim::active(),
             /* Lifecycle and transport health are independent.  A brief UDP
@@ -965,7 +1008,12 @@ fn sim_status(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
             "fdmWindow": client.fdm_window_stats(),
             "simulationDt": simulation_dt,
             "flightController": flight_controller,
-        }));
+            "flightControllers": flight_controllers,
+        });
+        if let Some(id) = instance_id.and_then(|id| id.parse::<u8>().ok()) {
+            status["instanceFdm"] = serde_json::json!(client.instance_fdm_status(id));
+        }
+        return Ok(status);
     }
     let state = app.state::<AppState>();
     let manager = state.jsbsim.lock().map_err(|e| e.to_string())?;
@@ -1313,9 +1361,9 @@ async fn scene_library_select(model: String, key: scene_library::SceneKey, spawn
 }
 
 #[tauri::command]
-async fn ftp_upload_model_assets(source_directory: String, model: String, expected_files: Vec<String>) -> Result<serde_json::Value, String> {
+async fn ftp_upload_model_assets(app: tauri::AppHandle, source_directory: String, model: String, expected_files: Vec<String>) -> Result<serde_json::Value, String> {
     run_blocking(move || {
-        let paths = model_import::scan_model_assets(std::path::Path::new(&source_directory))?;
+        let paths = user_model::asset_paths(&app, &source_directory)?;
         let actual_files = paths.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
         if actual_files != expected_files { return Err("模型资源列表在导入后发生变化，请重新导入模型".into()); }
         let assets = paths.into_iter().map(|(name, path)| {
@@ -1332,9 +1380,9 @@ async fn ftp_upload_model_assets(source_directory: String, model: String, expect
 }
 
 #[tauri::command]
-async fn check_model_assets(source_directory: String, expected_files: Vec<String>) -> Result<(), String> {
+async fn check_model_assets(app: tauri::AppHandle, source_directory: String, expected_files: Vec<String>) -> Result<(), String> {
     run_blocking(move || {
-        let paths = model_import::scan_model_assets(std::path::Path::new(&source_directory))?;
+        let paths = user_model::asset_paths(&app, &source_directory)?;
         if paths.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>() != expected_files {
             return Err("模型资源列表在导入后发生变化，请重新导入模型".into());
         }
@@ -1375,6 +1423,22 @@ async fn ftp_upload_sim_config(path: String, content: String, model_batch: Optio
     run_blocking(move || {
         let revision = model_versions::save_config(&path, &content, model_batch.unwrap_or(false), note.as_deref().unwrap_or(""))?;
         Ok(serde_json::json!({"path": path, "saved": true, "revision": revision}))
+    }).await
+}
+
+#[tauri::command]
+async fn read_instance_supply(instance: u8) -> Result<Option<f64>, String> {
+    run_blocking(move || {
+        let _lock = model_versions::MODEL_WRITE.lock().map_err(|e| e.to_string())?;
+        ftp_sync::read_instance_supply(instance)
+    }).await
+}
+
+#[tauri::command]
+async fn write_instance_supply(instance: u8, voltage: Option<f64>) -> Result<(), String> {
+    run_blocking(move || {
+        let _lock = model_versions::MODEL_WRITE.lock().map_err(|e| e.to_string())?;
+        ftp_sync::write_instance_supply(instance, voltage)
     }).await
 }
 
@@ -1663,6 +1727,10 @@ fn simulator_network_target_get() -> Option<String> {
 #[tauri::command]
 async fn px4_router_read() -> Result<px4_router::Snapshot,String> { run_blocking(px4_router::read).await }
 #[tauri::command]
+async fn px4_router_sync_idle_usb(ports: Vec<u8>) -> Result<(), String> {
+    run_blocking(move || px4_router::sync_idle_usb(ports)).await
+}
+#[tauri::command]
 async fn px4_router_apply(config:px4_router::Config, expected:px4_router::Config, simulator:String) -> Result<px4_router::Snapshot,String> {
     run_blocking(move || px4_router::apply(config,expected,&simulator)).await
 }
@@ -1844,7 +1912,10 @@ fn main() {
         }
     };
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(file_dialog::plugin());
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
@@ -1930,6 +2001,10 @@ fn main() {
             list_projects,
             generate_aircraft,
             get_aircraft_library,
+            user_model::open_user_model,
+            user_model::missing_user_model_files,
+            user_model::delete_user_model,
+            user_model::save_user_model,
             get_aircraft_type,
             load_aircraft,
             open_checked_editor_model,
@@ -1958,7 +2033,7 @@ fn main() {
             sim_start,
             sim_stop,
             nsh_execute,
-            usb_console_read,
+            sim_console_read,
             sim_network_read,
             sim_network_set,
             sim_status,
@@ -2000,6 +2075,8 @@ fn main() {
             ftp_upload_model,
             ftp_download_sim_config,
             ftp_upload_sim_config,
+            read_instance_supply,
+            write_instance_supply,
             model_editor_layout_read,
             model_editor_layout_save,
             usb_file_status,
@@ -2042,6 +2119,7 @@ fn main() {
             simulator_transport_get,
             simulator_network_target_get,
             px4_router_read,
+            px4_router_sync_idle_usb,
             px4_router_apply,
             px4_router_control,
             simulator_transport_set,

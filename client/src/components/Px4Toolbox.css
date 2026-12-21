@@ -20,6 +20,7 @@
   gap: 7px;
 }
 .px4-title-identity, .px4-window-actions { flex: none; white-space: nowrap; }
+.px4-toolbox .px4-title-identity select { width:auto; height:26px; padding:2px 4px; font-size:11px; }
 .px4-window-actions { gap: 5px; }
 .px4-title-connection {
   position: relative;

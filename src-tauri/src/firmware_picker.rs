@@ -24,22 +24,19 @@ pub fn inspect_firmware(path: &Path) -> Result<FirmwareSelection, String> {
 pub async fn pick_firmware(window: tauri::WebviewWindow, previous_path: Option<String>, language: DialogLanguage) -> Result<Option<FirmwareSelection>, String> {
     use gtk::prelude::*;
     let (sender, receiver) = tokio::sync::oneshot::channel::<Result<Option<PathBuf>, String>>();
-    let parent = window.clone();
+    let dialog_window = window.clone();
     window.run_on_main_thread(move || {
         gtk::glib::MainContext::default().spawn_local(async move {
             let result = async {
-                let parent = parent.gtk_window().map_err(|e| e.to_string())?;
+                let parent = dialog_window.gtk_window().map_err(|e| e.to_string())?;
                 let dialog = gtk::FileChooserNative::new(
                     Some(language.text("选择固件 .bin 文件", "Select firmware .bin file")), Some(&parent), gtk::FileChooserAction::Open,
                     Some(language.text("选择", "Select")), Some(language.text("取消", "Cancel")),
                 );
                 dialog.set_modal(true);
-                if let Some(previous) = previous_path.as_deref().map(Path::new) {
-                    if previous.is_file() {
-                        dialog.set_filename(previous);
-                    } else if let Some(folder) = previous.parent().filter(|folder| folder.is_dir()) {
-                        dialog.set_current_folder(folder);
-                    }
+                if let Some(folder) = previous_path.as_deref().map(Path::new)
+                    .and_then(Path::parent).filter(|folder| folder.is_dir()) {
+                    dialog.set_current_folder(folder);
                 }
                 let filter = gtk::FileFilter::new();
                 filter.set_name(Some(language.text("固件文件 (*.bin)", "Firmware files (*.bin)")));
@@ -47,9 +44,7 @@ pub async fn pick_firmware(window: tauri::WebviewWindow, previous_path: Option<S
                     filter.add_pattern(pattern);
                 }
                 dialog.add_filter(filter);
-                let response = dialog.run_future().await;
-                let selected = if response == gtk::ResponseType::Accept { dialog.filename() } else { None };
-                dialog.destroy();
+                let selected = crate::file_dialog::choose_path(&dialog_window, dialog).await;
                 Ok(selected)
             }.await;
             let _ = sender.send(result);

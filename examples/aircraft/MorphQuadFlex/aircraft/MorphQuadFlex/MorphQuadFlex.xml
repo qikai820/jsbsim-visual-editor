@@ -1,0 +1,85 @@
+<?xml version="1.0" ?>
+<!-- Board entry point for the px4_jsbsim MorphQuad physical model. -->
+<fdm_config name="MorphQuadFlex" release="ALPHA" version="2.0">
+  <fileheader><description>MorphQuad 6.8 kg with independent compliant C frames and inboard beta servos</description></fileheader>
+  <metrics file="Metrics.xml"/>
+  <mass_balance file="Mass.xml"/>
+  <ground_reactions file="Gear.xml"/>
+
+  <mid360 version="1" ip="192.168.101.82" serial="JSBSIM-MID360" point_rate="20000" range_m="40" x_m="0" y_m="0" z_m="0" roll_deg="0" pitch_deg="0" yaw_deg="0"/>
+  <network_camera version="1" codec="h265" ip="0.0.0.0" resolution="1920x1080" port="8088" fps="30" quality="75" fov_deg="78" range_m="120" x_m="0" y_m="0" z_m="0" roll_deg="0" pitch_deg="0" yaw_deg="0" renderer="raster" dma="on"/>
+  <system file="BoardActuators.xml"/>
+  <system file="CFrameDynamics.xml"/>
+  <system file="GimbalVectoring.xml"/>
+  <propulsion file="Propulsion.xml">
+    <battery name="GEA506S60X9GT">
+        <capacity-ah>5</capacity-ah>
+        <empty-voltage-v>19.8</empty-voltage-v>
+        <full-voltage-v>25.2</full-voltage-v>
+        <internal-resistance-ohm>0.018</internal-resistance-ohm>
+    </battery>
+  </propulsion>
+  <external_reactions>
+    <!-- Internal angular momentum and displaced CG corrections only. Forces use the moving thrust points. -->
+    <moment name="cframe_x" frame="BODY">
+      <function><product><value>0.737562149277</value><property>fcs/cframe/l-nm</property></product></function>
+      <direction><x>1</x><y>0</y><z>0</z></direction>
+    </moment>
+    <moment name="cframe_y" frame="BODY">
+      <function><product><value>0.737562149277</value><property>fcs/cframe/m-nm</property></product></function>
+      <direction><x>0</x><y>1</y><z>0</z></direction>
+    </moment>
+    <moment name="cframe_z" frame="BODY">
+      <function><product><value>0.737562149277</value><property>fcs/cframe/n-nm</property></product></function>
+      <direction><x>0</x><y>0</y><z>1</z></direction>
+    </moment>
+  </external_reactions>
+  <aerodynamics file="Aero.xml"/>
+  <system file="SensorImuPX4.xml"/>
+  <system file="SensorBaroPX4.xml"/>
+  <system file="SensorGps.xml"/>
+  <input name="0.0.0.0" type="HIL_ACTUATOR_CONTROLS" port="14560" rate="250" latency_probe_axis="roll" latency_probe_positive_channel="0" latency_probe_negative_channel="1">
+    <property>fcs/hil-control[0]</property>
+    <property>fcs/hil-control[1]</property>
+    <property>fcs/hil-control[2]</property>
+    <property>fcs/hil-control[3]</property>
+    <property>fcs/hil-control[4]</property>
+    <property>fcs/hil-control[5]</property>
+    <property>fcs/hil-control[6]</property>
+    <property>fcs/hil-control[7]</property>
+    <property>fcs/hil-control[8]</property>
+    <property>fcs/hil-control[9]</property>
+    <property>fcs/hil-control[10]</property>
+    <property>fcs/hil-control[11]</property>
+    <property>fcs/hil-control[12]</property>
+    <property>fcs/hil-control[13]</property>
+    <property>fcs/hil-control[14]</property>
+    <property>fcs/hil-control[15]</property>
+  </input>
+  <output host="192.168.3.10" name="PX4" type="HIL_SENSOR" port="14560" rate="400" imu_rotation="2">
+    <property>sensor/imu/accelX_body_mps2</property>
+    <property>sensor/imu/accelY_body_mps2</property>
+    <property>sensor/imu/accelZ_body_mps2</property>
+    <property>sensor/imu/gyroX_body_rps</property>
+    <property>sensor/imu/gyroY_body_rps</property>
+    <property>sensor/imu/gyroZ_body_rps</property>
+    <property>sensor/imu/magX_body_nT</property>
+    <property>sensor/imu/magY_body_nT</property>
+    <property>sensor/imu/magZ_body_nT</property>
+    <property>sensor/baro/presStatic_Pa</property>
+    <property>aero/qbar-psf</property>
+    <property>position/h-sl-meters</property>
+    <property>sensor/baro/temp_C</property>
+  </output>
+  <output host="192.168.3.10" name="PX4" type="HIL_GPS" port="14560" rate="10">
+    <property>sensor/gps/lat_rad</property>
+    <property>sensor/gps/long_rad</property>
+    <property>sensor/gps/alt_m</property>
+    <property>sensor/gps/vNorth_mps</property>
+    <property>sensor/gps/vEast_mps</property>
+    <property>sensor/gps/vNorth_mps</property>
+    <property>sensor/gps/vEast_mps</property>
+    <property>sensor/gps/vDown_mps</property>
+  </output>
+
+</fdm_config>

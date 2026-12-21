@@ -1,0 +1,59 @@
+<?xml version="1.0" ?>
+<!--
+  MorphQuad2 ground reactions at the four arm corners. Spring/damping are
+  increased for the 6.8 kg airframe.
+  z = -0.06 m: vehicle reference point (CG) sits 6 cm above ground at rest.
+-->
+<ground_reactions>
+    <contact name="Arm_FR" type="BOGEY">
+        <location unit="M">
+            <x> 0.250</x>
+            <y> 0.275</y>
+            <z>-0.06</z>
+        </location>
+        <static_friction>0.3</static_friction>
+        <dynamic_friction>0.2</dynamic_friction>
+        <rolling_friction>0.02</rolling_friction>
+        <spring_coeff unit="N/M"> 3000 </spring_coeff>
+        <damping_coeff unit="N/M/SEC"> 150 </damping_coeff>
+    </contact>
+
+    <contact name="Arm_FL" type="BOGEY">
+        <location unit="M">
+            <x> 0.250</x>
+            <y>-0.275</y>
+            <z>-0.06</z>
+        </location>
+        <static_friction>0.3</static_friction>
+        <dynamic_friction>0.2</dynamic_friction>
+        <rolling_friction>0.02</rolling_friction>
+        <spring_coeff unit="N/M"> 3000 </spring_coeff>
+        <damping_coeff unit="N/M/SEC"> 150 </damping_coeff>
+    </contact>
+
+    <contact name="Arm_RL" type="BOGEY">
+        <location unit="M">
+            <x>-0.250</x>
+            <y>-0.275</y>
+            <z>-0.06</z>
+        </location>
+        <static_friction>0.3</static_friction>
+        <dynamic_friction>0.2</dynamic_friction>
+        <rolling_friction>0.02</rolling_friction>
+        <spring_coeff unit="N/M"> 3000 </spring_coeff>
+        <damping_coeff unit="N/M/SEC"> 150 </damping_coeff>
+    </contact>
+
+    <contact name="Arm_RB" type="BOGEY">
+        <location unit="M">
+            <x>-0.250</x>
+            <y> 0.275</y>
+            <z>-0.06</z>
+        </location>
+        <static_friction>0.3</static_friction>
+        <dynamic_friction>0.2</dynamic_friction>
+        <rolling_friction>0.02</rolling_friction>
+        <spring_coeff unit="N/M"> 3000 </spring_coeff>
+        <damping_coeff unit="N/M/SEC"> 150 </damping_coeff>
+    </contact>
+</ground_reactions>

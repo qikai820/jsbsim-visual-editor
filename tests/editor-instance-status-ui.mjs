@@ -13,7 +13,7 @@ const setup = `
     '02': { latitudeDeg: 34, longitudeDeg: 109, altitudeM: 100, rollDeg: 0, pitchDeg: 0, yawDeg: 12 },
   }));
   localStorage.setItem('jsbsim-multi-network-overrides-v1', JSON.stringify({
-    '02': { input: { ip: '192.0.2.5', port: '14600' }, sensor: null, gps: null },
+    '02': { input: { ip: '192.0.2.5', port: '14600' }, sensor: null, gps: null, usbPort: 7 },
   }));
   const primary = window.__primary = { instance_id: '01', state: 'running', model: 'Primary' };
   window.__snapshots = {
@@ -22,6 +22,8 @@ const setup = `
       capture_monotonic_us: 100 },
   };
   window.__controls = [];
+  window.__idleUsbConfigs = [];
+  window.__instanceFdmPolls = 0;
   window.__boardConnected = true;
   window.confirm = () => true;
   const callbacks = new Map(), events = new Map();
@@ -43,10 +45,17 @@ const setup = `
       }
       if (command === 'plugin:event|unlisten') { events.get(args.event)?.delete(args.eventId); return; }
       if (command === 'get_sim_status') return { connected: window.__boardConnected, latest: primary };
+      if (command === 'px4_router_sync_idle_usb') { window.__idleUsbConfigs.push(args.ports); return null; }
       if (command === 'sim_status') {
+        const instance = window.__snapshots[args.instanceId];
+        if (args.instanceId === '02') window.__instanceFdmPolls++;
+        const instanceFdm = instance && { ageMs: instance.age_ms, state: instance.state, model: instance.model,
+          treeGeneration: instance.tree_generation, timestamp: instance.timestamp,
+          fdmRunMs: instance.fdm_run_ms, fdmWindow: instance.fdmWindow };
         return { external: true, connected: window.__boardConnected,
           running: primary.state === 'running' || primary.state === 'paused', paused: primary.state === 'paused',
-          state: primary.state, model: primary.model, healthAgeMs: 20, fdmRunMs: primary.state === 'running' ? 1.25 : 0 };
+          state: primary.state, model: primary.model, healthAgeMs: 20, fdmRunMs: primary.state === 'running' ? 1.25 : 0,
+          instanceFdm };
       }
       if (command === 'sim_instance_snapshot') {
         if (args.instanceId === '02' && window.__deferSnapshot) {
@@ -61,6 +70,11 @@ const setup = `
           sourceXml: '<fdm_config name="' + name + '"/>', referenceFiles: [] };
       }
       if (command === 'ftp_download_sim_config') return { content: '{}' };
+      if (command === 'ftp_download_model' && args.model === window.__serialHilModel) {
+        const serial = ' transport="SERIAL" device="/dev/ttyACM0" baud="921600" port="14560"';
+        return { model: args.model, xml: '<fdm_config><input name="PX4" type="HIL_ACTUATOR_CONTROLS"' + serial + '/>' +
+          '<output name="PX4" type="HIL_SENSOR"' + serial + '/><output name="PX4" type="HIL_GPS"' + serial + '/></fdm_config>', source: 'test' };
+      }
       if (command === 'ftp_download_model') return { model: args.model, xml:
         '<fdm_config name="' + args.model + '">' +
         '<input name="0.0.0.0" type="HIL_ACTUATOR_CONTROLS" port="14560"/>' +
@@ -78,6 +92,9 @@ const setup = `
       if (command === 'telemetry_record_status') return { recording: false, written: 0, dropped: 0 };
       if (command === 'sim_instance_control') {
         window.__controls.push({ command, args });
+        if (window.__rejectModelPorts && args.network?.modelPorts) {
+          throw '当前仿真机固件缺少实例原始端口支持。请升级固件后按模型原配置启动。';
+        }
         return { sent: true, instance_id: args.instanceId };
       }
       if (/^sim_(start|stop|pause|resume|restart)$/.test(command)) {
@@ -167,7 +184,7 @@ async function configureHil(id, inherited, ports) {
     sensor: { ip: '192.0.2.10', port: ports[1] },
     gps: { ip: '192.0.2.10', port: ports[2] },
   });
-  assert.deepEqual(stored['02'], { input: { ip: '192.0.2.5', port: '14600' }, sensor: null, gps: null });
+  assert.deepEqual(stored['02'], { input: { ip: '192.0.2.5', port: '14600' }, sensor: null, gps: null, usbPort: 7 });
   await click(`${dialog}.querySelector('button[aria-label="关闭"]')`);
   await until(`!${dialog}`);
   return stored[id];
@@ -175,6 +192,11 @@ async function configureHil(id, inherited, ports) {
 
 try {
   await until(`${primaryControls} && ${status}?.title.includes('Primary')`);
+  await until('window.__idleUsbConfigs.length > 0');
+  const idleUsb = await ev('window.__idleUsbConfigs[0]');
+  assert.equal(idleUsb.length, 32);
+  assert.equal(idleUsb[1], 8, 'saved instance 02 uses ttyACM7 even when the model is stopped');
+  assert.equal(idleUsb.filter(Boolean).length, 1, 'no USB port is guessed for other instances');
   await until(`${fdm}?.textContent === '1250 µs'`);
   const shape = await ev(toolbarShape);
   await selectSlot('02');
@@ -226,6 +248,7 @@ try {
   await click(stopwatch);
   await until("document.querySelector('.history-line')?.getAttribute('d')?.includes('M')");
   await until("document.querySelector('.history-readings')?.textContent.includes('420 µs')");
+  assert.match(await ev("document.querySelector('.history-readings').textContent"), /周期采样/);
   await click(stopwatch);
   await ev("window.__primary.state = 'running'");
   await ev("window.__snapshots['02'].age_ms = 3000");
@@ -252,11 +275,37 @@ try {
   assert.deepEqual(await expectCommands(3), { command: 'sim_instance_control', args: { instanceId: '02', action: 'resume' } });
   await report02('running');
   await expectStatus('02', '运行中');
+  await ev(`window.__snapshots['02'].fdmWindow = { sequence: 0, samples: 0, averageMs: 0, maxMs: 0 }`);
+  await until(`${fdm}?.textContent === '--'`);
+  await ev(`window.__snapshots['02'].fdmWindow = { sequence: 1, samples: 30, averageMs: 0.6, maxMs: 6.1 }`);
+  await until(`${fdm}?.textContent === '600 µs'`);
+  await click(stopwatch);
+  await until("document.querySelectorAll('.history-line').length === 2");
+  assert.match(await ev("document.querySelector('.history-readings').textContent"), /窗口峰值.*6100 µs/);
+  await click("document.querySelector('.history-overview')");
+  await until("document.querySelector('.sim-performance-chart .fdm-peak')?.getAttribute('points')");
+  const polls = await ev(`window.__snapshots['02'].timestamp = 16; window.__instanceFdmPolls`);
+  await until(`window.__instanceFdmPolls >= ${polls + 2}`);
+  await ev(`window.__snapshots['02'].fdmWindow = { sequence: 2, samples: 10, averageMs: 0.9, maxMs: 1.1 }`);
+  const chartStats = "Array.from(document.querySelectorAll('.sim-performance-stats b'), node => node.textContent)";
+  await until(`${chartStats}[0] === '675 µs'`);
+  assert.deepEqual(await ev(chartStats), ['675 µs', '6100 µs', '600 µs']);
+  await click("document.querySelector('.sim-performance-close')");
+  await click(stopwatch);
+  await click(dropdown);
   await click(menuButton('重新运行'));
   assert.deepEqual(await expectCommands(4), start02);
   await expectStatus('02', '正在重新运行');
-  await report02('running', 3);
+  await ev(`Object.assign(window.__snapshots['02'], { state: 'running', tree_generation: 3, timestamp: 0.12,
+    fdmWindow: { sequence: 1, samples: 40, averageMs: 0.3, maxMs: 0.5 } });`);
   await expectStatus('02', '运行中');
+  await until(`${fdm}?.textContent === '300 µs'`);
+  await click(stopwatch);
+  await click("document.querySelector('.history-overview')");
+  await until(`${chartStats}[0] === '300 µs'`);
+  assert.deepEqual(await ev(chartStats), ['300 µs', '500 µs', '300 µs']);
+  await click("document.querySelector('.sim-performance-close')");
+  await click(stopwatch);
   await click(run);
   assert.deepEqual(await expectCommands(5), { command: 'sim_instance_control', args: { instanceId: '02', action: 'stop' } });
   await report02('stopped', 3);
@@ -318,6 +367,16 @@ try {
   const sceneSelect = "document.querySelector('.scene-aircraft-select')";
   const expectSceneState = label => until(`${sceneState}?.textContent.trim() === '${label}'`);
   assert.equal(await ev(`${sceneSelect}.value`), '02');
+  await ev(`window.__emit('scene-frames', ['01','02','03','09'].map((instance_id,i) => ({
+    instance_id, model:'f450_usb', age_ms:i===1?6500:10, state:['stopped','stopped','running','paused'][i], tree_generation:5,
+    timestamp:0, latitude_deg:34, longitude_deg:109, altitude_m:100, roll_deg:0, pitch_deg:0, yaw_deg:0
+  })))`);
+  await until(`${sceneSelect}.querySelector('option[value="03"]').textContent === '03 · f450_usb'`);
+  assert.deepEqual(await ev(`Array.from(${sceneSelect}.options, o => o.textContent)`),
+    ['01 · Primary','02 · F450','03 · f450_usb','09 · f450_usb']);
+  for (const selector of ['.scene-aircraft-list .selected b', '.scene-viewport-caption span', '.scene-inspector header strong']) {
+    assert.equal(await ev(`document.querySelector('${selector}').textContent`), '02 · F450');
+  }
   await ev(`window.__emit('scene-frames', [{instance_id:'02', model:'F450', state:'stopped', age_ms:5000,
     timestamp:1, latitude_deg:34, longitude_deg:109, altitude_m:100, roll_deg:0, pitch_deg:0, yaw_deg:0}])`);
   await until("document.querySelector('.scene-stale')?.textContent.includes('位姿遥测已过期')");
@@ -397,6 +456,16 @@ try {
   await selectSlot('03');
   await expectStatus('03', '待接入');
   const network03 = await configureHil('03', '14562', ['14562', '14563', '14564']);
+  await ev("window.__serialHilModel = 'F450_PX4'");
+  await click(dropdown);
+  await click(menuButton('实例 03 HIL 端口'));
+  const serialDialog = "document.querySelector('.sim-config-dialog')";
+  await until(`${serialDialog}?.querySelector('.multi-sim-usb code')?.textContent === '/dev/ttyACM0'`);
+  assert.equal(await ev(`${serialDialog}.querySelector('.multi-sim-error, .multi-sim-override-toggle, .multi-sim-usb select')`), null);
+  assert.deepEqual(await ev("JSON.parse(localStorage.getItem('jsbsim-multi-network-overrides-v1'))['03']"), network03);
+  await click(`${serialDialog}.querySelector('button[aria-label="关闭"]')`);
+  await until(`!${serialDialog}`);
+  await ev('window.__serialHilModel = null');
   await click(run);
   const base03 = { command: 'sim_instance_control', args: { instanceId: '03', action: 'start', model: 'F450_PX4', network: { modelPorts: true } } };
   assert.deepEqual(await expectCommands(15), base03);
@@ -421,6 +490,19 @@ try {
   await report02('running');
   assert.equal(await ev(`${sceneSelect}.value`), '02');
   await expectStatus('02', '运行中');
+
+  await report02('stopped');
+  await expectStatus('02', '已停止');
+  await ev('window.__rejectModelPorts = true');
+  await click(run);
+  await expectCommands(18);
+  const messages = "document.querySelector('.sim-jsbsim-messages')";
+  const warning = "document.querySelector('#jsbsim-console-popover .jsbsim-console-event.warning:last-child')";
+  await until(`${messages}?.querySelector('.jsbsim-unread-badge')`);
+  await click(messages);
+  await until(`${warning}?.querySelector('strong').textContent === '固件缺少实例原始端口支持'`);
+  assert.equal(await ev(`${warning}.querySelector('.jsbsim-console-context').textContent`), '实例 02');
+  assert.match(await ev(`${warning}.textContent`), /请升级固件后按模型原配置启动/);
   console.log('Editor and scene keep the selected instance for starts and restarts with model defaults or saved overrides.');
 } finally {
   await ui.close();

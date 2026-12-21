@@ -73,9 +73,18 @@ function portValid(port: string): boolean {
   return /^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
 }
 
-export function readHilEndpoints(xml: string): HilEndpoints {
+export function readFleetUsbDevice(xml: string): string | null {
+  const channels = topLevelIo(xml).filter(tag => tag.kind === 'input'
+    ? tag.type === 'HIL_ACTUATOR_CONTROLS' : tag.type === 'HIL_SENSOR' || tag.type === 'HIL_GPS');
+  if (!channels.some(tag => tag.kind === 'input') || !channels.some(tag => tag.kind === 'output') ||
+    !channels.every(tag => tag.transport === 'SERIAL' || tag.transport === 'AUTO')) return null;
+  const input = channels.find(tag => tag.kind === 'input')!;
+  return attribute(input.tag, 'device') || (input.transport === 'AUTO' ? '/dev/ttyACM0' : '/dev/ttyS1');
+}
+
+export function readHilEndpoints(xml: string, allowSerialOnly = false): HilEndpoints {
   const tags = selectTags(topLevelIo(xml));
-  if (KEYS.every(key => !tags[key])) throw new Error(uiText("模型 XML 没有可用的网口 HIL Input/Output", "Model XML no gateway available HIL Input/output"));
+  if (!allowSerialOnly && KEYS.every(key => !tags[key])) throw new Error(uiText("模型 XML 没有可用的网口 HIL Input/Output", "Model XML no gateway available HIL Input/output"));
   return {
     input: tags.input ? { ip: tags.input.name, port: attribute(tags.input.tag, 'port') } : null,
     sensor: tags.sensor ? { ip: attribute(tags.sensor.tag, 'host'), port: attribute(tags.sensor.tag, 'port') } : null,

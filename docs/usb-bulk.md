@@ -138,6 +138,11 @@ before the requested position. **JSBSim 信息 > NSH 打印** starts or stops de
 polling; the board continues writing to the physical debug UART. The mirror
 includes ongoing serial NSH output and other text sent through that UART.
 
+On Orange Pi 5 Plus, set simulator communication to **Network** or **Auto** and
+enable the same switch. The desktop reads the NuttX `dmesg` buffer over Telnet
+about once per second and displays new system log lines as `[NSH/TCP]`. Reading
+leaves the board's log buffer intact. Auto mode tries the USB mirror first.
+
 The in-app file manager can rename, copy, and move files and directories.
 Right-click a file or folder for its actions; right-click an empty area to
 paste into the current directory, or right-click a folder to paste into it.

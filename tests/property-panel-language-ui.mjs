@@ -101,6 +101,44 @@ try {
     if (type === 'moving_platform') await ui.ev('document.querySelectorAll(".inspector-disclosure").forEach(details => { details.open = true; })');
     await noChinese('.property-panel', type);
   }
+  await select('mid360');
+  await ui.ev(`flow.setState(state => ({nodes: state.nodes.map(node => node.id === 'mid360'
+    ? {...node, data: {...node.data, params: {ip: '127.0.0.2', point_rate: 30000}}} : node), xmlFiles: [{
+        path: 'aircraft/Test/Systems/Imu.xml',
+        currentXml: '<system><channel><sensor><output>fixture/imu/gyro-y</output></sensor></channel></system>',
+      }]}))`);
+  await afterRender();
+  const imuInputs = await ui.ev('[...document.querySelectorAll(\'.property-panel input[id*="-param-imu_"]\')].map(input => Number(input.value))');
+  assert.deepEqual(imuInputs, [200]);
+  await ui.ev(`(() => {
+    const input = document.querySelector('input[id$="-param-imu_rate_hz"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '500');
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+  })()`);
+  await ui.click('document.querySelector(".property-panel .inspector-disclosure summary")');
+  assert.deepEqual(await ui.ev('[...document.querySelectorAll(".property-panel .inspector-disclosure input")].map(input => input.value)'), [
+    'sensor/imu/gyroX_rps', 'sensor/imu/gyroY_rps', 'sensor/imu/gyroZ_rps',
+    'sensor/imu/accelX_mps2', 'sensor/imu/accelY_mps2', 'sensor/imu/accelZ_mps2',
+  ]);
+  await ui.click(`document.querySelector('input[aria-label="Gyro Y"]').closest('.signal-path-input').querySelector('.signal-path-trigger')`);
+  const fixtureFolder = `[...document.querySelectorAll('.signal-path-menu summary')].find(summary => summary.textContent === 'fixture')`;
+  const imuFolder = `${fixtureFolder}.parentElement.querySelector(':scope > details > summary')`;
+  await ui.until(fixtureFolder);
+  await ui.click(fixtureFolder);
+  await ui.until(imuFolder);
+  await ui.click(imuFolder);
+  const fixtureSignal = `[...document.querySelectorAll('.signal-path-menu button')].find(button => button.textContent.includes('fixture/imu/gyro-y'))`;
+  await ui.until(fixtureSignal);
+  await ui.click(fixtureSignal);
+  await ui.ev(`(() => {
+    const input = document.querySelector('input[aria-label="Accelerometer X"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'fixture/imu/accel-x[2]');
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+  })()`);
+  assert.deepEqual(await ui.ev('flow.getState().nodes.find(node => node.id === "mid360").data.params'), {
+    ip: '127.0.0.2', point_rate: 30000, imu_rate_hz: 500,
+    imu_gyro_y_property: 'fixture/imu/gyro-y', imu_accel_x_property: 'fixture/imu/accel-x[2]',
+  });
   await noChinese('.file-manager', 'file manager');
   await noChinese('.expr-props', 'component and expression properties');
 

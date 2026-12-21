@@ -1,0 +1,214 @@
+.toolbar .sim-jsbsim-messages {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: var(--toolbar-control-height);
+  padding: 0 4px 0 0;
+  border: 0;
+  border-radius: var(--toolbar-control-radius);
+  color: var(--theme-info, #324f53);
+  background: transparent;
+}
+.toolbar .sim-jsbsim-messages:hover,
+.toolbar .sim-jsbsim-messages[aria-expanded="true"] {
+  color: var(--theme-positive, #147568);
+  background: var(--theme-selected, #e7f1ed);
+}
+.sim-jsbsim-messages .jsbsim-unread-badge {
+  position: absolute;
+  inset: 0 0 auto auto;
+  min-width: 16px;
+  padding: 0 3px;
+  border: 1px solid var(--theme-surface, #f3f7fa);
+  border-radius: 9px;
+  background: #147568;
+  color: #fff;
+  font: 650 10px/14px system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+@container command-strip (max-width: 460px) {
+  .toolbar.editor-toolbar .sim-menu-wrap > .sim-jsbsim-messages { width: 27px; padding-right: 4px; }
+}
+
+#jsbsim-console-popover {
+  display: flex;
+  flex-direction: column;
+  width: 444px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  color: var(--theme-text, #243b42);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.jsbsim-console-header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px 12px;
+  padding: 9px 11px 9px 13px;
+  border-bottom: 1px solid var(--theme-line-soft, #d7e3e1);
+}
+.jsbsim-console-title, .jsbsim-console-actions {
+  display: flex;
+  align-items: center;
+}
+.jsbsim-console-title { gap: 8px; }
+.jsbsim-console-title strong { font-size: 14px; }
+.jsbsim-console-title > span {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border-radius: 7px;
+  background: var(--theme-positive-bg, #e6f2ef);
+  color: var(--theme-positive, #0d6f62);
+}
+.jsbsim-console-actions { gap: 3px; }
+.jsbsim-console-switch, .board-status-popover .jsbsim-console-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 29px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--theme-muted, #536a70);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.jsbsim-console-switch { cursor: pointer; }
+.jsbsim-console-switch:hover, .board-status-popover .jsbsim-console-actions button:hover:not(:disabled) {
+  background: var(--theme-raised, #eaf1f1);
+  color: var(--theme-text, #243b42);
+}
+.board-status-popover .jsbsim-console-actions button:disabled {
+  background: transparent;
+  opacity: .48;
+  cursor: default;
+}
+.board-status-popover .jsbsim-console-actions .jsbsim-console-close { width: 29px; padding: 0; }
+#jsbsim-console-popover svg { width: 15px; height: 15px; flex: none; }
+.jsbsim-console-switch input {
+  display: inline-grid;
+  align-items: center;
+  appearance: none;
+  width: 25px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid currentColor;
+  border-radius: 99px;
+  background: var(--theme-raised, #eaf1f1);
+  color: var(--theme-muted, #536a70);
+  cursor: inherit;
+}
+.jsbsim-console-switch input::before {
+  width: 8px;
+  height: 8px;
+  margin: 0 2px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+.jsbsim-console-switch input:checked {
+  border-color: var(--theme-positive, #0d6f62);
+  background: var(--theme-positive, #0d6f62);
+  color: var(--theme-surface, #fff);
+}
+.jsbsim-console-switch input:checked::before { justify-self: end; }
+.jsbsim-console-switch input:focus-visible { outline: 2px solid var(--theme-positive, #0d6f62); outline-offset: 2px; }
+
+.jsbsim-console-nsh-error {
+  padding: 6px 13px;
+  overflow-wrap: anywhere;
+  background: var(--theme-warning-bg, #fcf5e8);
+  color: var(--theme-warning, #805015);
+  font-size: 12px;
+}
+.jsbsim-console-lines {
+  min-height: 0;
+  max-height: 240px;
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+.jsbsim-console-lines:focus-visible { outline: 2px solid var(--theme-positive, #0d6f62); outline-offset: -2px; }
+.jsbsim-console-lines time {
+  color: var(--theme-muted, #536a70);
+  font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: right;
+  white-space: nowrap;
+}
+.jsbsim-console-raw, .jsbsim-console-event {
+  display: grid;
+  align-items: baseline;
+  column-gap: 8px;
+  padding: 4px 10px;
+}
+.jsbsim-console-raw { grid-template-columns: minmax(0, 1fr) auto; }
+.jsbsim-console-raw code {
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+}
+.jsbsim-console-raw + .jsbsim-console-raw { border-top: 1px solid var(--theme-line-soft, #e8efee); }
+.jsbsim-console-event {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  row-gap: 3px;
+  padding-block: 9px;
+  border-radius: 7px;
+}
+.jsbsim-console-event + div, .jsbsim-console-raw + .jsbsim-console-event { margin-top: 4px; }
+.jsbsim-console-event-icon {
+  display: flex;
+  align-self: start;
+  margin-top: 2px;
+  color: var(--theme-positive, #0d6f62);
+}
+.jsbsim-console-detail {
+  display: flex;
+  grid-column: 2 / -1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  color: var(--theme-muted, #536a70);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.jsbsim-console-context {
+  min-width: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--theme-raised, #eaf1f1);
+  color: var(--theme-text, #243b42);
+  font-size: 11px;
+}
+.jsbsim-console-event.success .jsbsim-console-context { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.jsbsim-console-event.warning { background: var(--theme-warning-bg, #fcf5e8); }
+.jsbsim-console-event.warning :is(.jsbsim-console-event-icon, strong, time, .jsbsim-console-detail) {
+  color: var(--theme-warning, #805015);
+}
+.jsbsim-console-event.warning .jsbsim-console-context {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: inherit;
+}
+.jsbsim-console-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 92px;
+  color: var(--theme-muted, #536a70);
+}
+
+@media (forced-colors: active) {
+  .jsbsim-console-switch input { appearance: auto; width: auto; height: auto; }
+  .jsbsim-console-switch input::before { content: none; }
+}

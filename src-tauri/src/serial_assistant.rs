@@ -486,11 +486,11 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
 pub async fn pick_path(window: tauri::WebviewWindow, save: bool, language: DialogLanguage) -> Result<Option<String>, String> {
     use gtk::prelude::*;
     let (sender, receiver) = tokio::sync::oneshot::channel::<Result<Option<PathBuf>, String>>();
-    let parent = window.clone();
+    let dialog_window = window.clone();
     window.run_on_main_thread(move || {
         gtk::glib::MainContext::default().spawn_local(async move {
             let result = async {
-                let parent = parent.gtk_window().map_err(|error| error.to_string())?;
+                let parent = dialog_window.gtk_window().map_err(|error| error.to_string())?;
                 let action = if save { gtk::FileChooserAction::Save } else { gtk::FileChooserAction::Open };
                 let dialog = gtk::FileChooserNative::new(Some(if save { language.text("保存调试记录", "Save serial capture") } else { language.text("打开调试记录", "Open serial capture") }), Some(&parent), action,
                     Some(if save { language.text("保存", "Save") } else { language.text("打开", "Open") }), Some(language.text("取消", "Cancel")));
@@ -501,9 +501,7 @@ pub async fn pick_path(window: tauri::WebviewWindow, save: bool, language: Dialo
                 filter.add_pattern("*.serialcap");
                 dialog.add_filter(filter);
                 if save { dialog.set_current_name("serial-capture.serialcap"); }
-                let response = dialog.run_future().await;
-                let selected = if response == gtk::ResponseType::Accept { dialog.filename() } else { None };
-                dialog.destroy();
+                let selected = crate::file_dialog::choose_path(&dialog_window, dialog).await;
                 Ok(selected)
             }.await;
             let _ = sender.send(result);
@@ -530,11 +528,11 @@ pub async fn export(window: tauri::WebviewWindow, kind: String, bytes: Vec<u8>, 
     };
     if bytes.len() > 32 * 1024 * 1024 { return Err("当前窗口数据过大，请使用原始记录文件".into()); }
     let (sender, receiver) = tokio::sync::oneshot::channel::<Result<Option<PathBuf>, String>>();
-    let parent = window.clone();
+    let dialog_window = window.clone();
     window.run_on_main_thread(move || {
         gtk::glib::MainContext::default().spawn_local(async move {
             let result = async {
-                let parent = parent.gtk_window().map_err(|error| error.to_string())?;
+                let parent = dialog_window.gtk_window().map_err(|error| error.to_string())?;
                 let title=if kind.starts_with("flight-test"){language.text("保存仿真测试文件", "Save simulation test file")}else{language.text("导出调试数据", "Export serial data")};
                 let dialog = gtk::FileChooserNative::new(Some(title), Some(&parent), gtk::FileChooserAction::Save,
                     Some(language.text("保存", "Save")), Some(language.text("取消", "Cancel")));
@@ -545,9 +543,7 @@ pub async fn export(window: tauri::WebviewWindow, kind: String, bytes: Vec<u8>, 
                 filter.set_name(Some(pattern));
                 filter.add_pattern(pattern);
                 dialog.add_filter(filter);
-                let response = dialog.run_future().await;
-                let selected = if response == gtk::ResponseType::Accept { dialog.filename() } else { None };
-                dialog.destroy();
+                let selected = crate::file_dialog::choose_path(&dialog_window, dialog).await;
                 Ok(selected)
             }.await;
             let _ = sender.send(result);

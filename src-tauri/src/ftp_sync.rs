@@ -1291,6 +1291,56 @@ pub(crate) fn library_entry_exists(path: &str) -> Result<bool, String> {
     }
 }
 
+/// One curl process reuses its FTP control connection for consecutive RETRs.
+/// Keep the transfers serial and the socket cooldown once per batch. A failed
+/// transfer discards the entire batch, including any partially written output.
+pub(crate) fn read_sd_batch(
+    paths: &[&str],
+    limit: usize,
+    control: &ReadControl,
+) -> Result<Vec<Vec<u8>>, String> {
+    control.check()?;
+    if paths.is_empty() || limit < paths.len() || use_usb() {
+        return Err("无法批量读取模型文件".into());
+    }
+    let base = endpoint()?;
+    let staging = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut args = vec![
+        "--user".into(),
+        credentials(),
+        "--fail-early".into(),
+        "--max-filesize".into(),
+        (limit / paths.len()).to_string(),
+        "--max-time".into(),
+        "15".into(),
+    ];
+    for (index, path) in paths.iter().enumerate() {
+        crate::romfs_network::safe_path(path)?;
+        let file = staging.path().join(index.to_string());
+        args.extend([
+            "--output".into(),
+            file.to_str().ok_or("无效的临时目录")?.into(),
+            format!("{base}/jsbsim/{path}"),
+        ]);
+    }
+    curl_output_with_control(
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        control,
+    )?;
+    let mut remaining = limit;
+    (0..paths.len())
+        .map(|index| {
+            let file = staging.path().join(index.to_string());
+            let size = file.metadata().map_err(|e| e.to_string())?.len();
+            if size > remaining as u64 {
+                return Err("用户模型超过大小限制".into());
+            }
+            remaining -= size as usize;
+            std::fs::read(file).map_err(|e| e.to_string())
+        })
+        .collect()
+}
+
 pub(crate) fn read_sd_bytes(path: &str, limit: usize) -> Result<Vec<u8>, String> {
     if use_usb() {
         return usb_file::read_limited(&format!("jsbsim/{path}"), limit);
@@ -1747,9 +1797,67 @@ pub(crate) fn validate_editor_layout(path: &str, content: &str) -> Result<(), St
     Ok(())
 }
 
+fn instance_supply_path(instance: u8) -> Result<String, String> {
+    if !(1..=32).contains(&instance) {
+        return Err("invalid simulator instance".into());
+    }
+    Ok(format!("config/instance-{instance:02}.json"))
+}
+
+fn read_instance_config(path: &str) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let bytes = match read_sd_bytes(path, 4095) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let file = path.rsplit('/').next().unwrap_or(path);
+            if sd_directory("config")?.iter().any(|entry| entry == file) {
+                return Err(error);
+            }
+            return Ok(serde_json::Map::new());
+        }
+    };
+    serde_json::from_slice(&bytes).map_err(|error| error.to_string())
+}
+
+const INSTANCE_SUPPLY_KEY: &str = "unlimitedEnduranceVoltageV";
+
+pub(crate) fn read_instance_supply(instance: u8) -> Result<Option<f64>, String> {
+    let config = read_instance_config(&instance_supply_path(instance)?)?;
+    match config.get(INSTANCE_SUPPLY_KEY) {
+        None => Ok(None),
+        Some(value) => valid_instance_supply(Some(value.as_f64().ok_or("invalid fixed supply voltage")?)),
+    }
+}
+
+fn valid_instance_supply(voltage: Option<f64>) -> Result<Option<f64>, String> {
+    if voltage.is_some_and(|value| !value.is_finite() || value <= 0.0) {
+        return Err("fixed supply voltage must be positive and finite".into());
+    }
+    Ok(voltage)
+}
+
+pub(crate) fn write_instance_supply(instance: u8, voltage: Option<f64>) -> Result<(), String> {
+    let path = instance_supply_path(instance)?;
+    let mut config = read_instance_config(&path)?;
+    if let Some(value) = valid_instance_supply(voltage)? {
+        config.insert(INSTANCE_SUPPLY_KEY.into(), serde_json::json!(value));
+    } else {
+        config.remove(INSTANCE_SUPPLY_KEY);
+    }
+    let content = serde_json::to_string_pretty(&config).map_err(|error| error.to_string())?;
+    if content.len() + 1 > 4095 {
+        return Err("instance config exceeds 4095 bytes".into());
+    }
+    upload_config(&path, &format!("{content}\n"))
+}
+
 fn safe_config_path(path: &str) -> Result<&str, String> {
     let path = safe_relative_path(path)?.trim_matches('/');
-    let valid = path == "config/global.json" || editor_layout_model(path).is_some()
+    let instance_config = path.strip_prefix("config/instance-")
+        .and_then(|name| name.strip_suffix(".json"))
+        .and_then(|id| id.parse::<u8>().ok())
+        .and_then(|id| instance_supply_path(id).ok())
+        .is_some_and(|canonical| canonical == path);
+    let valid = path == "config/global.json" || instance_config || editor_layout_model(path).is_some()
         || model_parameter_sets::model_from_path(path).is_some()
         || (path.starts_with("config/models/")
             && path.ends_with(".json")

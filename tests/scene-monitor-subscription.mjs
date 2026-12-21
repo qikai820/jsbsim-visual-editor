@@ -9,7 +9,14 @@ const directory = await mkdtemp(path.join(tmpdir(), 'scene-monitor-plan-'));
 try {
   const output = path.join(directory, 'signals.cjs');
   await build({ entryPoints: [fileURLToPath(new URL('../client/src/sim/sceneSignals.ts', import.meta.url))], outfile: output, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent' });
-  const { SCENE_POSE_KEYS, sceneSignalKeys, mergeSceneMonitorKeys } = createRequire(import.meta.url)(output);
+  const { SCENE_POSE_KEYS, sceneSignalKeys, sceneMonitorKeys, mergeSceneMonitorKeys } = createRequire(import.meta.url)(output);
+  for (const model of ['voliro_t', 'F450', 'MorphQuad', 'XCD20', 'RadialVectorQuad', 'FixedWing']) {
+    const active = mergeSceneMonitorKeys([], sceneMonitorKeys(model));
+    assert.ok(active.includes('forces/fbz-gear-lbs'), model + ' ground reaction observation');
+    for (const signal of sceneSignalKeys(model).filter(key => /propeller-rpm|thrust-lbf/.test(key))) {
+      assert.ok(active.includes(signal), model + ' keeps ' + signal);
+    }
+  }
   const scene = sceneSignalKeys('voliro_t');
   assert.equal(scene.length, 32); assert.equal(scene[0], 'fcs/voliro_t/pitch-rad');
   assert.ok(scene.includes('fcs/voliro_t/rpm[4]'));

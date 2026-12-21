@@ -1,6 +1,7 @@
 import { uiText } from '../i18n';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from 'react';
 import type { SimInstanceSummary } from '../utils/tauriApi';
+import { fleetInstanceModel } from '../utils/fleetInstanceStatus';
 import { fleetSlotIds, type FleetInitialOverrides } from '../utils/fleetModelGroups';
 
 // v1 may contain a center shifted 180° by the old inverse projection.
@@ -101,7 +102,9 @@ export default function MultiSimMap({ connected, instances, selected, slots, ini
     const byId = new Map(instances.map(item => [item.instance_id, item]));
     return fleetSlotIds(slots).flatMap(id => {
       const item = byId.get(id);
-      const reported = item ? aircraftPosition(item, connected) : null;
+      // Never label the previous aircraft's last position with a new preset.
+      const reported = item && fleetInstanceModel(slots[id], item) === item.model
+        ? aircraftPosition(item, connected) : null;
       if (reported) return [reported];
       const initial = initialOverrides[id];
       if (initial && slots[id]) return [{ id, lat: initial.latitudeDeg, lng: initial.longitudeDeg,

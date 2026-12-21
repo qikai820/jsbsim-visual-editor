@@ -177,6 +177,8 @@ export function useSceneLibrary(editor: SceneEditor, options: Options) {
     if (!entry || !identity || !board?.supported || !options.live || (activate && !canSync)) return;
     void act(async () => {
       const { model } = options;
+      // The deployed bundle and the saved preview must reopen with the same datum.
+      await saveCurrent();
       const manifest = await invoke<SceneManifest | null>('scene_library_lookup', { key: identity });
       if (!manifest) {
         const exported = await editor.getSensorScene(setMessage);

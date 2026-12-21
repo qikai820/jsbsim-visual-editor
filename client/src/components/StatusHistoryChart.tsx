@@ -1,7 +1,7 @@
 import { uiText } from '../i18n';
 import { useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { chartTickLabels, fitChartRange } from '../utils/chartRange';
-import { FDM_TIME_UNIT, millisecondsToMicroseconds } from '../utils/fdmTime';
+import { FDM_TIME_UNIT, formatFdmTime, millisecondsToMicroseconds } from '../utils/fdmTime';
 
 export type HistoryTab = 'fdm' | 'cpu' | 'memory' | 'temperature' | 'network' | 'log';
 type TemperatureSensor = 'cpuC' | 'ssdC';
@@ -78,9 +78,9 @@ function summarizeSamples(samples: Sample[]) {
 interface Props {
   selection: HistorySelection; onTab: (tab: HistoryTab) => void; onClose: () => void; onOverview: () => void;
   returnToDetails: boolean; fault?: string | null;
-  history: BoardHistory; windowStats: boolean; fresh: boolean; now: number;
+  history: BoardHistory; windowStats: boolean; fresh: boolean; now: number; fdmTimeoutMs: number | null;
 }
-export default function StatusHistoryChart({ selection, onTab, onClose, onOverview, returnToDetails, fault, history, windowStats, fresh, now }: Props) {
+export default function StatusHistoryChart({ selection, onTab, onClose, onOverview, returnToDetails, fault, history, windowStats, fresh, now, fdmTimeoutMs }: Props) {
   const [seconds, setSeconds] = useState(60);
   const [cursor, setCursor] = useState<number | null>(null);
   const [selectedPort, setSelectedPort] = useState<NetworkPort | null>(null);
@@ -101,7 +101,8 @@ export default function StatusHistoryChart({ selection, onTab, onClose, onOvervi
     samples: gaps.length ? [...line.samples, ...gaps.map(p => ({at:p.at, value:null}))].sort((a,b) => a.at - b.at) : line.samples,
   }));
   const extrema = lines.flatMap(({stats}) => stats ? [stats.min, stats.max] : []);
-  const range = fitChartRange(extrema, {
+  const timeoutUs = tab === 'fdm' && fdmTimeoutMs != null ? millisecondsToMicroseconds(fdmTimeoutMs) : null;
+  const range = fitChartRange([...extrema, timeoutUs], {
     minSpan: minSpans[tab],
     limits: tab === 'temperature' ? undefined : [0, tab === 'cpu' || tab === 'memory' ? 100 : Infinity],
     empty: tab === 'fdm' ? { min: 0, max: 1000 } : undefined,
@@ -109,6 +110,7 @@ export default function StatusHistoryChart({ selection, onTab, onClose, onOvervi
   const time = cursor == null ? now : Math.min(now, Math.max(from, cursor));
   const x = (at: number) => 46 + (at - from) * 356 / (now - from);
   const y = (value: number) => 128 - (value - range.min) * 103 / (range.max - range.min);
+  const timeoutY = timeoutUs == null ? null : y(timeoutUs);
   const nearest = (line: Series) => {
     if (cursor == null && !fresh) return null;
     let closest: Sample | undefined;
@@ -179,6 +181,12 @@ export default function StatusHistoryChart({ selection, onTab, onClose, onOvervi
       {extrema.length === 0 ? <text x="220" y="77" textAnchor="middle">{uiText("此时段暂无有效采样", "No valid sampling at this time.")}</text> : <>
         <path d={`M${x(time)} 25V128`} className="history-marker"/>
         {lines.map((line,i) => { const v=nearest(line); return v == null ? null : <circle key={line.name} cx={x(time)} cy={y(v)} r="3" fill={lineColors[i]}/>; })}
+      </>}
+      {timeoutY != null && <>
+        <line x1="46" x2="402" y1={timeoutY} y2={timeoutY} className="fdm-timeout-line" />
+        <text x="398" y={timeoutY - 5} textAnchor="end" className="fdm-timeout-label">
+          {uiText('超时阈值 {0}', 'Timeout threshold {0}', formatFdmTime(fdmTimeoutMs))}
+        </text>
       </>}
     </svg>
     <div className="history-readings">
