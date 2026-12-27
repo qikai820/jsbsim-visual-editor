@@ -75,6 +75,10 @@
   filter:url(#workspace-icon-airframe) brightness(var(--workspace-icon-brightness,1));
 }
 .editor-toolbar .editor-instance-model { display:block; min-width:0; max-width:126px; overflow:hidden; text-overflow:ellipsis; font-size:14px; line-height:16px; font-weight:650; }
+@container command-strip (min-width:1261px) {
+  .editor-toolbar .toolbar-center .editor-instance-trigger[data-workshop-slot] { max-width:252px; }
+  .editor-toolbar [data-workshop-slot] .editor-instance-model { max-width:165px; }
+}
 .editor-toolbar .toolbar-recording { width:6px;height:6px;background:#ce544a;border-radius:50%; }
 .editor-toolbar .sim-menu-wrap { gap:4px; }
 .editor-toolbar .sim-split-trigger button { background:#147568;border-color:#147568; }

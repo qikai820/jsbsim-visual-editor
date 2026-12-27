@@ -1,0 +1,90 @@
+<div id="wk-machine" class="sl-open" lang="zh-CN" aria-label="JSBSim 组装车间材料规格库与加工">
+  <header class="wm-top">
+    <span class="wm-logo"
+      ><svg viewBox="0 0 32 34" width="26" height="28" fill="currentColor" aria-hidden="true">
+        <path d="M16 1 31 9 16 17 1 9ZM1 11.8 14.7 19v14L1 25.4ZM31 11.8V25.4L17.3 33V19Z" /></svg
+      >JSBSim</span
+    >
+    <span class="wm-crumb">组装车间 <span data-icon="next"></span></span
+    ><strong id="sl-title">材料规格库</strong>
+    <span class="wm-sp"></span>
+    <button data-go="lib" class="sl-link"><span data-icon="layers"></span>规格库</button>
+    <button data-lib="leave" class="sl-exit"><span data-icon="next"></span>返回零件加工</button>
+    <button data-go="undo" aria-label="撤销" data-icon="undo" disabled></button>
+    <button data-go="redo" aria-label="重做" data-icon="redo" disabled></button>
+    <button data-go="assembly" class="wm-primary">
+      <span data-icon="layers"></span><span>装配预览</span>
+    </button>
+  </header>
+  <div id="sl-main" aria-label="选材与自定义">
+    <div class="sl-left">
+      <h3><span data-icon="box"></span>材料库</h3>
+      <div id="sl-materials"></div>
+      <section id="sl-mine" aria-label="我的规格"></section>
+    </div>
+    <div class="sl-mid">
+      <div id="sl-figure">
+        <div class="sl-bar">
+          <b id="sl-current"></b>
+          <div class="wm-sp"></div>
+          <div class="wm-segments">
+            <button data-lib="raw">毛坯</button>
+            <button data-lib="product">加工后</button>
+          </div>
+        </div>
+        <div class="sl-space"><canvas id="sl-canvas" aria-label="所选规格的尺寸预览"></canvas></div>
+      </div>
+      <section id="sl-picks" aria-label="常用规格"></section>
+    </div>
+    <div class="sl-right">
+      <div id="sl-form"></div>
+      <div id="sl-result" aria-live="polite"></div>
+      <div id="sl-buttons">
+        <label
+          >规格名称<input
+            type="text"
+            id="sl-label"
+            maxlength="24"
+            autocomplete="off"
+            placeholder="选填，默认使用材料和尺寸"
+        /></label>
+        <button data-lib="save" class="wm-action"><span data-icon="plus"></span>保存到我的规格</button>
+        <div id="sl-message" role="status"></div>
+      </div>
+    </div>
+  </div>
+  <div class="wm-body">
+    <aside class="wm-left">
+      <h3><span data-icon="box"></span>部件库</h3>
+      <div id="wm-stock"></div>
+      <div class="wm-tree">
+        <h3><span data-icon="tree"></span>加工特征</h3>
+        <div id="wm-ops"></div>
+      </div>
+    </aside>
+    <main class="wm-stage" aria-label="加工视口">
+      <div class="wm-tools" id="wm-tools"></div>
+      <div class="wm-viewport">
+        <canvas id="wm-model" aria-label="工件加工预览"></canvas>
+      </div>
+      <div id="wm-prompt" aria-live="polite"></div>
+      <div class="wm-foottools">
+        <div class="wm-views" id="wm-views"></div>
+        <div class="wm-zoom">
+          <button data-go="out" aria-label="缩小" data-icon="minus"></button>
+          <button data-go="fit" aria-label="适应窗口" data-icon="fit"></button>
+          <button data-go="in" aria-label="放大" data-icon="plus"></button>
+        </div>
+      </div>
+    </main>
+    <aside id="wm-right"></aside>
+  </div>
+  <footer class="wm-status" aria-live="polite" id="wm-status"></footer>
+  <div id="machining-actions">
+    <span role="status" id="machining-summary"></span>
+    <button id="cancel-job">取消</button>
+    <button data-lib="apply" class="wm-primary">应用并进入加工<span data-icon="next"></span></button>
+    <button id="export-job"></button>
+    <button id="commit-job" class="wm-primary">应用到装配</button>
+  </div>
+</div>

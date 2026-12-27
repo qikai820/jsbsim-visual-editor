@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>JSBSim · 组装车间</title>
+    <script>
+      if (window !== parent && new URLSearchParams(location.search).get('toolbar') === 'host')
+        document.documentElement.classList.add('hosted');
+    </script>
+
+    <link rel="stylesheet" href="/src/workshop/workshop.css" />
+    <link rel="stylesheet" href="/src/workshop/parts/library.css" />
+  </head>
+  <body>
+    <header>
+      <button id="library-drawer" aria-controls="library-sidebar" aria-expanded="false">模型库</button>
+      <div class="brand row">
+        <svg viewBox="0 0 32 32">
+          <path fill="#136ae4" d="M16 1 30 9 16 17 2 9Z M2 12 14.6 19.3V31L2 23.6Z" />
+          <path fill="#144689" d="M30 12 17.4 19.3V31L30 23.6Z" /></svg
+        >JSBSim
+      </div>
+      <div class="divider tiny2"></div>
+      <select id="project" aria-label="装配工程"></select>
+      <nav id="mode"></nav>
+      <span class="grow"></span
+      ><button id="review" class="outline"><i id="syncDot" class="dot"></i>模型参数</button
+      ><button id="openCat" class="outline">装配模型库</button><button id="reset"></button>
+      <div class="divider tiny2"></div>
+      <button id="play" class="primary"></button>
+    </header>
+    <main>
+      <aside id="library-sidebar">
+        <div class="tabs" id="lt"></div>
+        <button id="library-toggle" aria-controls="library-panes"></button>
+        <section id="library" aria-label="模型库">
+          <div id="library-search" class="row">
+            <input id="library-query" type="search" aria-label="搜索模型和零件" placeholder="搜索工程、型号或规格" autocomplete="off" />
+            <kbd>/</kbd>
+          </div>
+          <div id="library-tabs"></div>
+          <div id="library-panes">
+            <div id="library-categories"></div>
+            <div id="library-models">
+              <div id="library-heading"></div>
+              <div id="library-filters">
+                <select id="library-brand" aria-label="品牌"></select>
+                <select id="library-use" aria-label="适用机型"></select>
+                <button id="library-density"></button>
+              </div>
+              <div id="library-results" tabindex="0" aria-label="模型与零件列表"></div>
+              <div id="library-paging">
+                <span class="grow" aria-live="polite"></span>
+                <button id="library-prev" aria-label="上一页"></button>
+                <input id="library-page" inputmode="numeric" aria-label="模型库页码" />
+                <span id="library-pages"></span>
+                <button id="library-next" aria-label="下一页"></button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <div class="search row" id="search">
+          <input id="q" placeholder="搜索装配树…" autocomplete="off" /><kbd>/</kbd>
+        </div>
+        <div id="tree-actions"></div>
+        <div id="lib" class="scroll"></div>
+        <div id="tree-empty" hidden>没有匹配的零件</div>
+      </aside>
+      <section id="middle">
+        <div id="viewport">
+          <div id="dockTitle"></div>
+          <div class="float" id="switches"></div>
+          <div id="settingsStrip"></div>
+          <svg id="overlay"></svg>
+          <div id="tag" class="tag"></div>
+          <div id="tools" class="float tools"></div>
+          <svg id="axis" viewBox="0 0 90 90"></svg>
+          <div id="hint"></div>
+          <div id="views" class="float views"></div>
+          <div id="toast"></div>
+        </div>
+        <div class="bottom">
+          <div class="tabs" id="bt"></div>
+          <div id="lower"></div>
+          <div id="bottom-summary" hidden></div>
+        </div>
+      </section>
+      <aside id="inspector">
+        <div class="bar" id="free-rt"></div>
+        <div id="free-part"></div>
+        <div id="free-details"></div>
+        <div class="bar" id="rt"></div>
+        <div id="part"></div>
+        <div id="details"></div>
+        <div id="publish"></div>
+      </aside>
+      <section id="flight">
+        <div id="fTitle"></div>
+        <div id="compass"></div>
+        <div id="fleet"></div>
+        <div id="flybuttons"></div>
+        <div id="hud">
+          <div><span>离地高度</span><b id="alt"></b></div>
+          <div><span>夹爪开口</span><b id="grip"></b></div>
+          <div><span>工件状态</span><b id="payload"></b></div>
+        </div>
+        <button id="closeHUD" title="显示或隐藏飞行数据"></button>
+      </section>
+    </main>
+    <section id="linkdock">
+      <div id="dockGrid">
+        <div>
+          <div class="dkTitle" id="titleA"></div>
+          <div id="geometry">
+            <label
+              >选中动力组<select id="motorSelect">
+                <option>MN4014 KV330</option>
+                <option>MN4014 KV400</option>
+              </select></label
+            >
+            <label
+              >电机与桨叶<select id="propSelect"></select></label
+            >
+            <label
+              >上臂中心距<select id="lenSelect">
+                <option value="150">150 mm</option>
+                <option value="143">143 mm</option>
+              </select></label
+            >
+          </div>
+        </div>
+        <div>
+          <div class="dkTitle" id="titleB"></div>
+          <div id="jogs"></div>
+        </div>
+      </div>
+      <div id="actions">
+        <button id="go" class="primary"></button><button id="restart" title="返回起点"></button
+        ><b id="phase"></b>
+        <div id="ticks"><input type="range" id="scrub" min="0" max="12000" step="10" value="0" /></div>
+        <span id="timer"></span>
+        <div id="phaseButtons"></div>
+        <div class="divider"></div>
+        <select id="speed">
+          <option value=".5">0.5 ×</option>
+          <option value="1" selected>1.0 ×</option>
+          <option value="2">2.0 ×</option>
+        </select>
+      </div>
+    </section>
+
+    <footer id="foot"></footer>
+
+    <dialog id="machining" aria-label="材料规格库与零件加工"></dialog>
+    <dialog id="mapping">
+      <div class="bar">
+        模型参数同步<span class="chip">JSBSim + Bullet</span><span class="grow"></span
+        ><button id="mapClose">✕</button>
+      </div>
+      <main>
+        <div id="slotBinding" hidden>
+          <div class="slot-row">
+            <label>目标实例<select id="slotTarget" aria-label="目标实例"></select></label>
+            <button type="button" id="bindModel" class="primary">生成并绑定到实例</button>
+          </div>
+          <div id="slotHint"></div>
+          <div id="slotResult" role="status"></div>
+        </div>
+        <div class="map-tabs">
+          <button id="mapSummary" aria-pressed="true">整机参数</button>
+          <button id="mapParts" aria-pressed="false">零件对应 <span id="mapCount"></span></button>
+        </div>
+        <section id="partMap" hidden>
+          <div class="map-search">
+            <input type="search" id="partSearch" aria-label="查找零件" placeholder="搜索零件、编号、文件或参数" />
+            <select id="partRole" aria-label="筛选仿真作用"></select>
+          </div>
+          <div id="partStatus" role="status"></div>
+          <div id="partList"></div>
+        </section>
+        <section id="modelSummary">
+        <div class="mappingPair">
+          <label>电机与桨叶<select id="mapProp"></select></label
+          ><label>上臂中心距<select id="mapLength"></select></label>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>目标</th>
+              <th>字段</th>
+              <th>当前值</th>
+            </tr>
+          </thead>
+          <tbody id="syncRows"></tbody>
+        </table>
+        <div class="chem" id="syncHelp">
+          已生成机型 XML、动力文件、URDF
+          和运行配置。动力按 22.2 V 单桨静推数据拟合，低于 50% 油门采用估算，未校准前飞。机体采用对角惯量近似。修改后需重新加载模型。
+        </div>
+        <p>导出的 JSON 包含当前装配尺寸、参数来源、台架测试引用及关节姿态，可用于核对单位与映射。</p>
+        </section>
+      </main>
+      <div class="tips">
+        <span id="syncReport"></span><button id="saveModel" class="primary">导出模型包</button
+        ><button class="primary" id="exportMapping">参数快照</button>
+      </div>
+    </dialog>
+
+    <dialog id="catdlg">
+      <div id="catalog" style="display: contents">
+        <div class="bar">
+          <b>装配模型库</b><small id="count" class="tiny"></small><span class="grow"></span
+          ><button id="exportPack" class="outline">导出当前包</button
+          ><button id="upload" class="primary">＋ 导入部件包</button
+          ><button id="closeCat" aria-label="关闭">✕</button
+          ><input hidden type="file" id="pickfile" accept=".json" />
+        </div>
+        <div class="cbar">
+          <div class="search row">
+            <input type="search" id="cquery" placeholder="搜索品牌、型号、部件 ID" />
+          </div>
+          <select id="category" aria-label="分类"></select>
+          <select id="propulsion-use" aria-label="适用机型" hidden></select>
+          <select id="vendor" aria-label="厂家"></select>
+          <select id="packname" aria-label="部件包"></select>
+        </div>
+        <div id="split">
+          <div class="catalog-results">
+            <div id="items"></div>
+            <nav id="catalog-pages" aria-label="部件结果分页" hidden>
+              <button id="catalog-prev" type="button">上一页</button>
+              <span id="catalog-page" aria-live="polite"></span>
+              <button id="catalog-next" type="button">下一页</button>
+            </nav>
+          </div>
+          <div id="info"></div>
+        </div>
+        <div class="row tips">
+          <span id="cmsg"></span><span class="grow"></span
+          ><button class="flat blue" id="sample">下载示例包</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="fastener-dialog" aria-labelledby="fastener-title">
+      <form id="fastener-form" novalidate>
+        <div class="bar">
+          <b id="fastener-title"></b><span class="grow"></span>
+          <button type="button" id="fastener-close" aria-label="关闭">✕</button>
+        </div>
+        <div class="fastener-body">
+          <div class="fastener-fields">
+            <label class="full">名称（可选）<input name="alias" maxlength="36" placeholder="留空按尺寸和头型命名" /></label>
+            <label>头型<select name="head"></select></label>
+            <label>公称直径 (mm)<input name="diameter_mm" type="number" step="any" list="fastener-sizes" /></label>
+            <datalist id="fastener-sizes"></datalist>
+            <label><span id="fastener-length"></span><input name="length_mm" type="number" step="any" /></label>
+            <label>螺距 (mm)<input name="pitch_mm" type="number" step="any" /></label>
+            <label><span id="fastener-width"></span><input name="head_size_mm" type="number" step="any" /></label>
+            <label>头高 (mm)<input name="head_height_mm" type="number" step="any" /></label>
+            <label>螺纹长度 (mm)<input name="thread_mm" type="number" step="any" /></label>
+            <label class="full-thread"><input type="checkbox" name="full" />全螺纹</label>
+            <label>材料<select name="material"></select></label>
+            <label>密度 (kg/m³)<input name="density_kg_m3" type="number" step="any" /></label>
+          </div>
+          <div class="fastener-summary">
+            <div id="fastener-preview" class="product-preview"></div>
+            <strong id="fastener-spec"></strong>
+            <div id="fastener-mass" aria-live="polite"></div>
+            <p>选常用直径会带入螺距和头部尺寸，各项均可修改。估重采用简化外形。</p>
+            <p id="fastener-hint"></p>
+          </div>
+        </div>
+        <div id="fastener-error" role="alert"></div>
+        <div class="fastener-actions">
+          <button type="button" id="fastener-cancel">取消</button><span class="grow"></span>
+          <button type="submit" id="fastener-save" class="outline">保存到模型库</button>
+          <button type="submit" id="fastener-apply" class="primary">保存并装配</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="photo-dialog" aria-labelledby="photo-label">
+      <div class="row">
+        <b id="photo-label"></b><span class="grow"></span>
+        <a target="_blank" rel="noopener">图片来源 ↗</a>
+        <button type="button" aria-label="关闭图片">✕</button>
+      </div>
+      <img alt="" />
+    </dialog>
+
+    <script type="module" src="/src/workshop/entry.js"></script>
+  </body>
+</html>

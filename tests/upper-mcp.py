@@ -88,6 +88,10 @@ class ProxyTests(unittest.TestCase):
         self.send("tools/list", 2)
         tools = self.receive()["result"]["tools"]
         self.assertIn("upper_load_scene", {tool["name"] for tool in tools})
+        self.assertEqual(
+            {tool["name"] for tool in tools if tool["name"].startswith("upper_workshop_")},
+            {"upper_workshop_" + name for name in ("open", "get", "list_parts", "compile", "apply", "publish")},
+        )
         self.assertEqual(self.requests, [])
         self.send("tools/call", 3, {"name": "upper_get_status"})
         self.assertTrue(self.receive()["result"]["isError"])
@@ -109,6 +113,12 @@ class ProxyTests(unittest.TestCase):
             ("upper_load_scene", {"path": "relative.scene.json"}),
             ("upper_load_scene", {"path": str(ROOT / "model.glb")}),
             ("upper_load_scene", {"path": str(ROOT / "test.scene.json"), "focusObject": ""}),
+            ("upper_workshop_list_parts", {"offset": -1}),
+            ("upper_workshop_list_parts", {"limit": 51}),
+            ("upper_workshop_compile", {"assembly": []}),
+            ("upper_workshop_compile", {"includeFiles": "true"}),
+            ("upper_workshop_apply", {"assembly": {}}),
+            ("upper_workshop_publish", {"revision": "r1", "path": "/tmp/models"}),
             ("raw_mavlink_write", {}),
             ("upper_firmware_start", {"selectionId":1,"port":"/dev/ttyACM0"}),
             ("upper_firmware_prepare", {"path":"/data/a.px4","source":"unknown"}),
@@ -128,6 +138,13 @@ class ProxyTests(unittest.TestCase):
         self.assertFalse(self.receive()["result"]["isError"])
         self.assertEqual(self.requests[-1]["name"], "upper_load_scene")
         self.assertEqual(self.requests[-1]["arguments"], args)
+
+    def test_workshop_apply_forwards_assembly_and_revision(self):
+        self.initialize()
+        args = {"revision": "r1", "assembly": {"prop": 1, "upperMm": 145, "joints": [0, 40, -60, 30], "standalone": False}}
+        self.send("tools/call", 2, {"name": "upper_workshop_apply", "arguments": args})
+        self.assertFalse(self.receive()["result"]["isError"])
+        self.assertEqual(self.requests[-1], {"name": "upper_workshop_apply", "arguments": args, "token": self.token})
 
     def test_rc_source_forwards_explicit_targets(self):
         self.initialize()

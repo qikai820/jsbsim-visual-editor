@@ -1,0 +1,199 @@
+/* Keep the editor menus, draggable space, voice and native window controls in their own toolbar. */
+.toolbar-workshop .workshop-toolbar-host { display: contents; }
+.toolbar-workshop .toolbar-center {
+  --ws-height: min(31px, calc(var(--toolbar-control-height) - 3px));
+  --ws-line: var(--theme-line, #d6e1ed);
+  --ws-blue: var(--theme-info, #1068e7);
+  --ws-ink: var(--theme-text, #21354d);
+  --ws-size: 13px;
+  --ws-padding: 9px;
+}
+.toolbar-workshop .workspace-menu-anchor { --workspace-menu-size: var(--toolbar-control-height); }
+.toolbar-workshop .workshop-project {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: calc(var(--ws-height) - 2px);
+  border: 1px solid var(--ws-line);
+  border-radius: 6px;
+  background: var(--theme-surface, #fff);
+  font-size: var(--ws-size);
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--ws-ink);
+  white-space: nowrap;
+  user-select: none;
+}
+.toolbar-workshop .workshop-project select {
+  height: 100%;
+  padding: 0 5px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.toolbar-workshop .workshop-project:focus-within { outline: 2px solid var(--ws-blue); }
+.toolbar-workshop .workshop-project svg { position: absolute; left: 50%; transform: translateX(-50%); pointer-events: none; }
+@container command-strip (min-width: 971px) {
+  .toolbar-workshop .workshop-project svg { display: none; }
+}
+.toolbar-workshop :is(.workshop-modes, .workshop-actions) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.toolbar-workshop .workshop-modes {
+  margin-inline: auto;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--theme-raised, #eef3f7);
+}
+.toolbar-workshop .workshop-actions [aria-haspopup] svg { display: none; }
+.toolbar-workshop .workshop-toolbar-host button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: calc(var(--ws-height) - 2px);
+  padding: 0 var(--ws-padding);
+  gap: 5px;
+  font-size: var(--ws-size);
+  line-height: 1.1;
+  font-family: inherit;
+  color: var(--ws-ink);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+}
+.toolbar-workshop .workshop-toolbar-host svg {
+  width: 1.25em;
+  height: 1.25em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.toolbar-workshop .workshop-modes button {
+  padding-inline: calc(var(--ws-padding) + 6px);
+  height: calc(var(--ws-height) - 4px);
+}
+.toolbar-workshop .workshop-toolbar-host button[aria-haspopup] {
+  border: 1px solid var(--ws-line);
+  background: var(--theme-surface, #fff);
+}
+.toolbar-workshop .workshop-toolbar-host button:hover:not(:disabled) {
+  color: var(--ws-blue);
+  background: var(--theme-selected, #e7f1fa);
+}
+.toolbar-workshop .workshop-toolbar-host button:is([aria-pressed=true], [aria-expanded=true]) {
+  color: var(--ws-blue);
+  font-weight: 600;
+  background: var(--theme-surface, #fff);
+  box-shadow: 0 1px 4px #15325526;
+}
+.toolbar-workshop .workshop-actions [data-sync] {
+  width: 7px;
+  height: 7px;
+  background: #d68718;
+  border-radius: 50%;
+}
+.toolbar-workshop .workshop-actions [data-sync=ok] { background: #17a579; }
+.toolbar-workshop .workshop-actions [data-sync=error] { background: #d03838; }
+.toolbar-workshop .workshop-actions [data-workshop-command=play] {
+  padding-inline: calc(var(--ws-padding) + 4px);
+  background: var(--theme-action, #126be5);
+  color: white;
+}
+.toolbar-workshop .workshop-actions [data-workshop-command=play]:hover:not(:disabled) {
+  background: var(--theme-action-hover, #095ac6);
+  color: white;
+}
+.toolbar-workshop .workshop-toolbar-host .workshop-drawer { display: none; }
+
+/* Center against the window when both flanks fit. Otherwise keep the controls in the flex flow. */
+@container command-strip (min-width: 1400px) {
+  .toolbar-workshop .workshop-modes { position: absolute; left: 50%; transform: translateX(-50%); }
+  .toolbar-workshop .workshop-actions { margin-inline-start: auto; }
+}
+@container command-strip (max-width: 1800px) {
+  .toolbar-workshop:lang(en) .workshop-modes { position: static; transform: none; }
+  .toolbar-workshop:lang(en) .workshop-actions { margin-inline-start: 0; }
+}
+@container command-strip (max-width: 1330px) {
+  .toolbar-workshop .toolbar-center { --ws-size: 12px; --ws-padding: 6px; }
+  .toolbar-workshop .workshop-modes button { padding-inline: 7px; }
+  .toolbar-workshop .workshop-actions { gap: 4px; }
+}
+@container command-strip (max-width: 1200px) {
+  .toolbar-workshop .workshop-project select { max-width: 118px; }
+  .toolbar-workshop [data-workshop-command=reset] span { display: none; }
+  .toolbar-workshop:lang(en) .workshop-long { display: none; }
+}
+@container command-strip (max-width: 990px) {
+  .toolbar-workshop .workshop-long { display: none; }
+}
+@container command-strip (max-width: 970px) {
+  .toolbar-workshop .workshop-project { width: 27px; }
+  .toolbar-workshop .workshop-project select { opacity: 0; padding: 0; }
+  .toolbar-workshop .workshop-toolbar-host .workshop-drawer { display: inline-flex; }
+  .toolbar-workshop .workshop-toolbar-host button { padding-inline: 5px; }
+}
+@container command-strip (max-width: 830px) {
+  .toolbar-workshop .workshop-modes button span { display: none; }
+  .toolbar-workshop .workshop-modes button { padding-inline: 8px; }
+}
+@container command-strip (max-width: 620px) {
+  .toolbar-workshop .workshop-actions [data-workshop-command=play] span,
+  .toolbar-workshop .compact-menu-anchor button span { display: none; }
+  .toolbar-workshop .workshop-toolbar-host button { padding-inline: 3px; gap: 2px; }
+  .toolbar-workshop .workshop-actions [data-workshop-command=play] { padding-inline: 5px; }
+  .toolbar-workshop .workshop-actions { gap: 1px; }
+}
+@container command-strip (max-width: 440px) {
+  .toolbar-workshop .workshop-actions [aria-haspopup] span { display: none; }
+  .toolbar-workshop .workshop-actions [aria-haspopup] svg { display: block; }
+  .toolbar-workshop .toolbar-center .workspace-menu-anchor { --workspace-menu-width: 27px; }
+}
+@container command-strip (max-width: 350px) {
+  .toolbar-workshop .workshop-toolbar-host button { padding-inline: 2px; }
+  .toolbar-workshop .workshop-actions [data-workshop-command=play] { padding-inline: 2px; }
+  .toolbar-workshop .workshop-project { width: 23px; }
+  .toolbar-workshop .workshop-modes { gap: 0; padding-inline: 0; }
+}
+@container command-strip (max-width: 1380px) {
+  .toolbar-workshop:lang(en) .workshop-project select { max-width: 101px; }
+}
+@container command-strip (max-width: 1650px) {
+  .toolbar-workshop:has([data-workshop-command=urdf]) .workshop-modes {position:static;transform:none}
+  .toolbar-workshop:has([data-workshop-command=urdf]) .workshop-actions {margin-inline-start:0}
+  .toolbar-workshop:lang(en):has([data-workshop-command=urdf]) .workshop-project select {max-width:105px}
+  .toolbar-workshop:lang(en):has([data-workshop-command=urdf]) .workshop-long {display:none}
+}
+@container command-strip (max-width: 1300px) {
+  .toolbar-workshop:has([data-workshop-command=urdf]) .workshop-modes button {padding-inline:6px}
+  .toolbar-workshop:has([data-workshop-command=urdf]) .workshop-actions button {padding-inline:5px}
+  .toolbar-workshop:has([data-workshop-command=urdf]) .workshop-long {display:none}
+}
+@container command-strip (max-width: 1170px) {
+  .toolbar-workshop:has([data-workshop-command=urdf]) .workshop-modes button span {display:none}
+}
+@container command-strip (max-width: 820px) {
+  .toolbar-workshop:has([data-workshop-command=urdf]) .workshop-actions [aria-haspopup] span,
+  .toolbar-workshop [data-workshop-command=urdf] span {display:none}
+  .toolbar-workshop:has([data-workshop-command=urdf]) .workshop-actions [aria-haspopup] svg {display:block}
+}
+@container command-strip (max-width: 620px) {
+  .toolbar-workshop:has([data-workshop-command=urdf]) .workshop-toolbar-host button {padding-inline:2px}
+}
+@container command-strip (max-width: 350px) {
+  .toolbar-workshop:has([data-workshop-command=urdf]) .workshop-toolbar-host button {padding-inline:1px}
+  .toolbar-workshop:has([data-workshop-command=urdf]) .workshop-toolbar-host svg {width:13px;height:13px}
+}

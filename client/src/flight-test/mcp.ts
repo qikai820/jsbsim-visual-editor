@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { openTestToolbox, selectRcSource, sessionIsActive, startMcpFlightTest, stopFlightTest, useFlightTestStore } from './session';
 import { hasLogHandler, requestMcpLog, type LogRequest } from './mcpLogs';
 import { hasNshHandler, requestMcpNsh, validateNshRequest } from './mcpNsh';
+import type { WorkshopMcpHandler, WorkshopMcpRequest } from '../workshop/mcp';
 
 type Request = { name: string; arguments: { source?: string; dryRun?: boolean; id?: number; command?: string; timeoutMs?: number; path?: string; focusObject?: string } };
 export type McpSceneResult = { name: string; objectCount: number; assetCount: number; focusedObject: string | null };
@@ -83,27 +84,32 @@ export async function executeMcpRequest(request: Request) {
 }
 // Mounted once with Toolbar; toolbox visibility and MCP process lifetime do
 // not own the runner or the device connection.
-export function useUpperMcp(loadScene?: McpSceneLoader) {
+export function useUpperMcp(loadScene?: McpSceneLoader, workshop?: WorkshopMcpHandler) {
   const sceneLoader = useRef(loadScene);
   sceneLoader.current = loadScene;
+  const workshopHandler = useRef(workshop);
+  workshopHandler.current = workshop;
   useEffect(() => {
     let disposed = false, unlisten: (() => void) | undefined;
     void listen<{ id: number }>('upper-mcp-request', async event => {
       if (disposed) return;
-      let request: Request;
-      try { request = await invoke<Request>('mcp_claim_request', { id: event.payload.id }); }
+      let request: Request | WorkshopMcpRequest;
+      try { request = await invoke<Request | WorkshopMcpRequest>('mcp_claim_request', { id: event.payload.id }); }
       catch { return; } // Expired requests must never execute later.
       let result: unknown = null, error: string | null = null;
       try {
-        if (request.name === 'upper_load_scene') {
-          const { path, focusObject } = request.arguments;
+        if (request.name.startsWith('upper_workshop_')) {
+          if (!workshopHandler.current) throw Error('装配中心未就绪');
+          result = await workshopHandler.current(event.payload.id, request as WorkshopMcpRequest);
+        } else if (request.name === 'upper_load_scene') {
+          const { path, focusObject } = (request as Request).arguments;
           if (typeof path !== 'string' || (focusObject !== undefined && typeof focusObject !== 'string')) {
             throw Error('MCP 场景加载参数无效');
           }
           if (!sceneLoader.current) throw Error('主窗口的视景加载功能未就绪');
           result = await sceneLoader.current(event.payload.id, path, focusObject);
         } else {
-          result = await executeMcpRequest(request);
+          result = await executeMcpRequest(request as Request);
         }
       }
       catch (e) { error = String(e); }

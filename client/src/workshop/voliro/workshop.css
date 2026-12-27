@@ -1,0 +1,47 @@
+#vt-count {
+  font: 600 12px system-ui;
+  background: var(--s);
+  color: #42648c;
+  border-radius: 5px;
+  padding: 3px 7px;
+}
+#vt-all { margin-left: auto; color: var(--c); font-size: 12px; }
+.vt-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 2px 0;
+  border-radius: 6px;
+}
+.vt-row button { display: grid; justify-items: start; justify-content: start; gap: 3px; flex: 1; padding: 9px 12px; }
+.vt-row strong { font-weight: 600; }
+.vt-row input { margin: 0 13px; width: 15px; height: 15px; cursor: pointer; accent-color: #1670de; }
+.vt-row.active { color: var(--c); background: #e8f2ff; }
+.vt-row.missing { color: var(--m); background: #fff5e4; }
+.vt-child { margin-left: 22px; }
+.vt-child::before { content: ''; position: absolute; left: -4px; top: -2px; width: 10px; height: 50%; border: solid #bfcee0; border-width: 0 0 1px 1px; }
+.vt-tilt {
+  display: grid;
+  grid-template-columns: auto 1fr 57px auto;
+  gap: 5px 12px;
+  align-items: center;
+}
+.vt-tilt output { text-align: right; color: var(--c); font: 600 14px system-ui; }
+.vt-tilt input { min-width: 30px; width: 100%; accent-color: var(--c); }
+#vt-clearance { grid-column: 1/-1; }
+#vt-clearance.warning, #vt-status[data-status=error] { color: #b04a17; }
+#vt-inspector { padding: 0 var(--p); flex: 1; }
+#vt-inspector section { padding: 17px 0 13px; border-bottom: 1px solid var(--l); }
+#vt-inspector h3 { font-size: 13px; margin: 0 0 12px; }
+#vt-inspector dl { margin: 0 0 4px; display: grid; grid-template-columns: 1fr auto; gap: 10px; }
+#vt-inspector dt, #vt-inspector label { color: #4c637d; }
+#vt-inspector dd { margin: 0; text-align: right; font-weight: 600; }
+#vt-inspector label { display: grid; grid-template-columns: minmax(85px,1fr) 76px 46px; align-items: center; gap: 7px !important; margin: 7px 0; }
+#vt-inspector label > span { width: auto; white-space: nowrap; }
+#vt-inspector input { width: 100%; background: #f6f9fd; border: 1px solid #cfdbeb; border-radius: 5px; color: #183751; padding: 6px; text-align: right; }
+#vt-inspector p { color: var(--m); line-height: 1.8; font-size: 12px; }
+@media (max-height: 800px) {
+  .vt-row button { padding-block: 5px; }
+  #vt-inspector section { padding-block: 10px; }
+  #vt-inspector label { margin-block: 5px; }
+}

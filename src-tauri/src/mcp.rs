@@ -216,6 +216,9 @@ async fn ui_request(app: &tauri::AppHandle, name: &str, arguments: Value) -> Res
                 if name == "upper_load_scene" {
                     return Err("上位机主窗口未接收请求，场景未加载".into());
                 }
+                if name.starts_with("upper_workshop_") {
+                    return Err("上位机主窗口未接收装配请求".into());
+                }
                 return Err("上位机界面未接收请求；未执行控制操作，请打开工具箱后重试".into());
             }
             tokio::time::timeout(Duration::from_secs(145), rx).await
@@ -234,8 +237,57 @@ fn arguments(value: &Value, allowed: &[&str]) -> Result<(), String> {
     }
     Ok(())
 }
+
+fn workshop_arguments(name: &str, args: &Value) -> Result<(), String> {
+    let allowed: &[&str] = match name {
+        "upper_workshop_list_parts" => &["query", "kind", "offset", "limit"],
+        "upper_workshop_compile" => &["assembly", "includeFiles"],
+        "upper_workshop_apply" => &["assembly", "revision"],
+        "upper_workshop_publish" => &["revision"],
+        _ => &[],
+    };
+    arguments(args, allowed)?;
+    if matches!(name, "upper_workshop_apply" | "upper_workshop_publish")
+        && !args["revision"].as_str().is_some_and(|s| !s.is_empty() && s.chars().count() <= 100)
+    {
+        return Err("需要当前装配的 revision".into());
+    }
+    if (name == "upper_workshop_apply" || args.get("assembly").is_some())
+        && !args["assembly"].is_object()
+    {
+        return Err("assembly 必须是装配对象".into());
+    }
+    if args.get("includeFiles").is_some_and(|v| !v.is_boolean()) {
+        return Err("includeFiles 必须是布尔值".into());
+    }
+    for (key, max) in [("query", 200), ("kind", 80)] {
+        if args.get(key).is_some_and(|v| !v.as_str().is_some_and(|s| s.chars().count() <= max)) {
+            return Err(format!("{key} 必须是最多 {max} 字的字符串"));
+        }
+    }
+    for (key, min, max) in [("offset", 0, 2_147_483_647), ("limit", 1, 50)] {
+        if args.get(key).is_some_and(|v| !v.as_u64().is_some_and(|n| (min..=max).contains(&n))) {
+            return Err(format!("{key} 必须是 {min}–{max} 范围内的整数"));
+        }
+    }
+    Ok(())
+}
+
 async fn dispatch(app: tauri::AppHandle, name: &str, args: Value) -> Result<Value, String> {
     match name {
+        "upper_workshop_open" | "upper_workshop_get" | "upper_workshop_list_parts"
+        | "upper_workshop_compile" | "upper_workshop_apply" | "upper_workshop_publish" => {
+            workshop_arguments(name, &args)?;
+            let result = ui_request(&app, name, args).await?;
+            if name == "upper_workshop_open" {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+            Ok(result)
+        }
         "upper_load_scene" => {
             scene_path(&args)?;
             let result = ui_request(&app, name, args).await?;

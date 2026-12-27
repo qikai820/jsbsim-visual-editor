@@ -1,0 +1,142 @@
+{
+  "format": "jsbsim.parts/1",
+  "id": "workshop.structure",
+  "version": "1.0.0",
+  "parts": [
+    {
+      "id": "CFRP-UD",
+      "version": "1.0.0",
+      "kind": "tube",
+      "category": "碳管",
+      "vendor": "Workshop",
+      "model": "拉挤碳纤维圆管",
+      "mass_g": null,
+      "ports": [
+        {
+          "id": "root",
+          "kind": "mount",
+          "standard": "workshop-round-mm"
+        },
+        {
+          "id": "tip",
+          "kind": "mount",
+          "standard": "workshop-round-mm"
+        }
+      ],
+      "visual": {
+        "template": "carbonTube"
+      },
+      "parameters": {
+        "length_mm": 290,
+        "outer_mm": 22,
+        "wall_mm": 1,
+        "density_kg_m3": 1600,
+        "bending_GPa": 110,
+        "reference_MPa": 1700,
+        "reference_type": "纵向弯曲强度"
+      },
+      "source": "https://fibrolux.com/en/products/grp-profiles/carbon-profiles/pultruded-carbon.html",
+      "note": "采用 Fibrolux 拉挤碳纤维参考值。不同铺层、成型工艺及壁厚须按实物重新校核。"
+    },
+    {
+      "id": "AL6061-T6",
+      "version": "1.0.0",
+      "kind": "tube",
+      "category": "铝管",
+      "vendor": "Workshop",
+      "model": "6061-T6 铝合金圆管",
+      "mass_g": null,
+      "ports": [
+        {
+          "id": "root",
+          "kind": "mount",
+          "standard": "workshop-round-mm"
+        },
+        {
+          "id": "tip",
+          "kind": "mount",
+          "standard": "workshop-round-mm"
+        }
+      ],
+      "visual": {
+        "template": "aluminumTube"
+      },
+      "parameters": {
+        "length_mm": 290,
+        "outer_mm": 22,
+        "wall_mm": 1,
+        "density_kg_m3": 2700,
+        "bending_GPa": 70,
+        "reference_MPa": 240,
+        "reference_type": "规定塑性延伸强度"
+      },
+      "source": "https://www.aalco.co.uk/datasheets/Aluminium-Alloy_6061-T6-Extrusions_145.ashx",
+      "note": "采用 Aalco 6061-T6 挤压材参考值，适用规格须按实物复核，焊接热影响区不适用。"
+    },
+    {
+      "id": "CLAMP-AL",
+      "version": "1.0.0",
+      "kind": "connector",
+      "category": "金属连接件",
+      "vendor": "Workshop",
+      "model": "6061-T6 管夹",
+      "mass_g": null,
+      "ports": [
+        {
+          "id": "bore",
+          "kind": "mount",
+          "standard": "workshop-round-mm"
+        },
+        {
+          "id": "base",
+          "kind": "mount",
+          "standard": "workshop-round-mm"
+        }
+      ],
+      "visual": {
+        "template": "metalClamp"
+      },
+      "parameters": {
+        "density_kg_m3": 2700,
+        "width_mm": 12,
+        "bore": "随管外径匹配",
+        "bolt_mm": 3.4
+      },
+      "source": "https://www.aalco.co.uk/datasheets/Aluminium-Alloy_6061-T6-Extrusions_145.ashx",
+      "note": "参数化管夹，按外包络扣除管孔和两处螺栓孔估重，不含螺栓。"
+    },
+    {
+      "id": "CLAMP-PA6",
+      "version": "1.0.0",
+      "kind": "connector",
+      "category": "非金属连接件",
+      "vendor": "Workshop",
+      "model": "PA6 尼龙管夹",
+      "mass_g": null,
+      "ports": [
+        {
+          "id": "bore",
+          "kind": "mount",
+          "standard": "workshop-round-mm"
+        },
+        {
+          "id": "base",
+          "kind": "mount",
+          "standard": "workshop-round-mm"
+        }
+      ],
+      "visual": {
+        "template": "polyClamp"
+      },
+      "parameters": {
+        "density_kg_m3": 1140,
+        "width_mm": 12,
+        "bore": "随管外径匹配",
+        "bolt_mm": 3.4
+      },
+      "source": "https://www.ensingerplastics.com/en-gb/shapes/pa6-tecamid-6-natural",
+      "note": "密度参考 Ensinger TECAMID 6 natural。估重不含螺栓，未评估蠕变与夹紧力。"
+    }
+  ],
+  "bench": []
+}

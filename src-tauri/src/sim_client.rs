@@ -552,7 +552,8 @@ impl SimClient {
 
         // Bind the receiving socket.  0.0.0.0 so the sim can push from any
         // interface; control and discovery probes reuse this same endpoint.
-        let recv_socket = UdpSocket::bind(format!("0.0.0.0:{}", listen_port))
+        let listen_host = if listen_port == 0 { "127.0.0.1" } else { "0.0.0.0" };
+        let recv_socket = UdpSocket::bind((listen_host, listen_port))
             .unwrap_or_else(|e| panic!("SimClient: bind 0.0.0.0:{} failed: {}", listen_port, e));
         recv_socket
             .set_nonblocking(true)
@@ -596,6 +597,12 @@ impl SimClient {
             last_packet_time: Instant::now(),
             packets: 0,
         }));
+
+        // A zero port explicitly selects an isolated workshop. Do not start
+        // hardware discovery, USB readers, or telemetry heartbeats there.
+        if listen_port == 0 {
+            return Self { inner, send_socket, ctrl_addr, configured_ctrl_addr };
+        }
 
         // ── receiver thread ───────────────────────────────────────────
         {

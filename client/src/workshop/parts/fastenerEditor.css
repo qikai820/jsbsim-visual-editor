@@ -1,0 +1,73 @@
+#fastener-dialog[open] {
+  display: block;
+  width: min(740px, 94vw);
+  height: fit-content;
+  max-height: 92vh;
+}
+#fastener-form .bar {
+  height: 52px;
+  padding: 0 18px;
+  font-size: 16px;
+}
+.fastener-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  padding: 20px 22px 8px;
+  gap: 24px;
+}
+.fastener-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.fastener-fields .full { grid-column: 1 / -1; }
+.fastener-fields label {
+  display: grid;
+  gap: 5px !important;
+  color: #415a76;
+  font-weight: 500;
+}
+.fastener-fields label span:first-child { width: auto; }
+.fastener-fields input[type=checkbox] { margin: 0; accent-color: var(--c); }
+.fastener-fields :is(input:not([type=checkbox]), select) {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 9px;
+  border: 1px solid #c8d6e8;
+  border-radius: 5px;
+  color: #152f4e;
+  font-size: 14px;
+}
+.fastener-fields :is(input, select):focus { outline: 2px solid #75adfa; }
+.fastener-fields label.full-thread {
+  display: flex;
+  align-items: center;
+  align-self: end;
+  height: 34px;
+}
+.fastener-fields input:disabled { background: #f0f4fa; }
+#fastener-preview { min-height: 216px; }
+#fastener-spec { display: block; margin: 16px 0 6px; font-size: 15px; }
+#fastener-mass { color: var(--c); font-size: 15px; }
+.fastener-summary p { color: #526b85; line-height: 1.65; margin: 10px 0 0; }
+#fastener-error { padding: 6px 22px; min-height: 32px; color: #b32b25; }
+.fastener-actions, .fastener-catalog-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--l);
+}
+.fastener-actions button { height: 34px; }
+.fastener-catalog-actions { padding: 8px 0 0; border: 0; }
+#fastener-delete { color: #b32b25; }
+#fastener-actions { row-gap: 4px; }
+#details .build-actions [data-snap][hidden] { display: none; }
+#info:has(.fastener-catalog-actions) h2 { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .fastener-body { grid-template-columns: 1fr; gap: 14px; padding: 12px; }
+  .fastener-actions { padding: 10px; }
+  .fastener-actions button { padding: 4px 6px; }
+}

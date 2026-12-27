@@ -15,7 +15,7 @@ flowchart LR
 ## 使用
 
 1. 启动 JSBSim Visual Editor。本机端点文件位置见下文。
-2. 在 PX4 工具箱建立正常的双向 HIL 连接，选择要测试的实例。工具箱隐藏后连接继续保留。
+2. 执行飞控测试时，在 PX4 工具箱建立双向 HIL 连接并选择测试实例。装配中心的工具可离线运行。
 3. 在支持本地 stdio MCP 的客户端中添加：
 
 ```json
@@ -62,6 +62,27 @@ tool_timeout_sec = 180
 例如先调用 `upper_get_status` 核对缓存年龄、模型、实例、HIL 与上锁状态，然后用 `upper_validate_script({"script":"morphquad_complete"})` 校验当前构建内置的 MorphQuad 完整脚本。`upper_start_test({"script":"morphquad_complete","dryRun":true})` 只干跑；只有明确指定 `false` 才会进入现有 HIL 控制流程。也可以传 `source` XML，`source` 与 `script` 二选一。
 
 MCP 启动默认采用 50 Hz、实时时钟及完整 RC 遥控器模拟，完成和中止均降落。主杆、油门、AUX 和开关统一走 `RC_CHANNELS_OVERRIDE → rc_update → SOURCE_RC`，不要求 HIL 专用固件接口。它不覆盖用户编辑的脚本，也不自动修改飞控参数；已有引擎的来源绑定、硬件 UID、HIL 与实例检查继续生效。所有脚本均不限制 `COM_RC_IN_MODE` 的取值。没有新增自定义固件检测。
+
+## 装配中心
+
+在桌面打开「组装车间」，也可以先调用 `upper_workshop_open({})`。工具操作当前车间项目，支持 WorkshopQuad、WorkshopArm、Voliro-T 和 W6。切换到飞行视景或模型编辑后，已打开的车间仍可接受请求。在顶部工程列表切换工程后，请重新调用 `upper_workshop_get` 读取当前版本。F450_PX4 使用单独的 SITL 试验流程。
+
+| 工具 | 参数及结果 |
+|---|---|
+| `upper_workshop_open` | 打开车间并返回当前装配。首次进入沿用界面的本地自动同步。 |
+| `upper_workshop_get` | 返回 `model`、`assembly`、`revision`、`sync`。经典项目另附安装点与可用桨叶，Voliro-T 另附模块，W6 另附组件和导线列表。 |
+| `upper_workshop_list_parts` | 可传 `query`、`kind`、`offset`、`limit`。默认每页 20 条，最多 50 条。各工程共用装配模型库，包含会话中已导入的部件包。可用 `query: "装配工程"` 搜索五个整机。Voliro-T 和 W6 另附当前装配的组件与自装零件。 |
+| `upper_workshop_compile` | 省略 `assembly` 时使用当前装配。返回校验后的报告及相对文件路径。传 `includeFiles: true` 可获取模型包的文本文件，包括 `assembly.json`。 |
+| `upper_workshop_apply` | 提供当前 `revision` 和完整的 `assembly`。校验成功后更新车间并触发自动同步。返回新版本以及 `sync.status`。 |
+| `upper_workshop_publish` | 提供当前 `revision`。完成当前版本的本地模型写入后返回模型、版本和带路径的同步消息。 |
+
+可用 `upper_workshop_list_parts({"query":"Livox Mid-360","kind":"lidar"})` 查部件。编辑时，从 `upper_workshop_get` 复制 `assembly`，或取导出快照内的同名对象。经典项目的 `frame.items` 使用稳定的零件编号，`parent` 引用上游零件。`frame.poses` 顺序与 `mounts` 一致，安装点位置以 `frame.poses` 为准，前 14 项位置会同步到兼容字段 `offsets`。`prop` 是 `propellers` 的零基索引。`joints` 前三项为角度，末项为夹爪开度（mm）。Voliro-T 使用 `installed` 和 `parameters`，编译要求模块齐全。
+
+Voliro-T 和 W6 的 `assembly.additions` 保存自装零件，格式与四旋翼 `frame.items` 相同，不使用动力组 `slot`。编号及 `parent` 只在自装零件内引用。机械臂新草稿用 `frame.bench: true` 标识底座上的自装零件。修改工程参数时保留这些字段，传入空数组会清空自装零件。
+
+W6 的 `assembly.kind` 为 `w6`，`legMm` 是 200 到 270 之间的整数。编译时 `installed` 需包含 1 到 19 的全部组件编号，每项恰好一次。可用 `upper_workshop_list_parts({"kind":"wire"})` 查看线束，编译报告的 `harness.routes` 保存各段的端点、规格、长度及走线控制点。三维 GLB 随车间的「导出模型包」提供。
+
+先用 `upper_workshop_compile` 检查候选数据，再把候选和读取到的版本交给 `upper_workshop_apply`。版本冲突时重新读取装配，重新合并变更。写操作遇到拖动或打开的车间对话框会返回错误，结束当前编辑后即可重新提交。同步状态为 `pending` 时可调用 `upper_workshop_publish` 等待落盘。发布使用应用数据目录或当前受管 PC 模型库，沿用对手工编辑文件的保护。运行中的实例需按原流程重载才能使用新模型。
 
 ## 共享操作规则
 

@@ -539,11 +539,14 @@ fn serialize_channel_item(it: &Value, level: usize) -> Option<String> {
         return None;
     }
     let name = it.get("name").and_then(|v| v.as_str()).unwrap_or("");
-    let attrs: Vec<(&str, &str)> = if !name.is_empty() {
+    let mut attrs: Vec<(&str, &str)> = if !name.is_empty() {
         vec![("name", name)]
     } else {
         vec![]
     };
+    if let Some(kind) = it.get("functionType").and_then(Value::as_str) {
+        attrs.push(("type", kind));
+    }
 
     // The canvas presents a constant as a source block, but JSBSim has no
     // <constant> FCS component. Encode it as a valid constant fcs_function.
@@ -761,16 +764,12 @@ fn serialize_channel_item(it: &Value, level: usize) -> Option<String> {
     Some(xml_element_raw(it_type, &attrs, Some(&lines.join("\n")), level))
 }
 
-fn serialize_channels_xml(params: &Value) -> String {
+fn serialize_channel_blocks(params: &Value) -> Vec<String> {
     let channels_str = params
         .get("channels")
         .and_then(|v| v.as_str())
         .unwrap_or("[]");
     let channels: Vec<Value> = serde_json::from_str(channels_str).unwrap_or_default();
-    if channels.is_empty() {
-        return String::new();
-    }
-
     let mut blocks = vec![];
     for (channel_index, ch) in channels.iter().enumerate() {
         let ch_name = ch.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -813,13 +812,26 @@ fn serialize_channels_xml(params: &Value) -> String {
             blocks.push(maybe_disabled(xml_element_raw("channel", &ch_attrs, content.as_deref(), 2), ch, 2));
         }
     }
-    blocks.join("\n")
+    blocks
 }
 
-fn serialize_top_level_items(params: &Value) -> String {
+// A measurement function may convert the preceding channel's raw output
+// for the next channel. Moving it to the top would cache the prior frame.
+fn serialize_system_signals(params: &Value) -> Vec<String> {
+    let channels = serialize_channel_blocks(params);
     let items: Vec<Value> = params.get("topLevelItems").and_then(|v| v.as_str())
         .and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
-    items.iter().filter_map(|item| serialize_channel_item(item, 1)).collect::<Vec<_>>().join("\n")
+    let mut groups = vec![Vec::new(); channels.len() + 1];
+    for item in items {
+        let index = item.get("afterChannels").and_then(Value::as_u64).unwrap_or(0) as usize;
+        if let Some(xml) = serialize_channel_item(&item, 1) {
+            groups[index.min(channels.len())].push(xml);
+        }
+    }
+    for (group, channel) in groups.iter_mut().zip(channels) {
+        group.push(channel);
+    }
+    groups.into_iter().flatten().collect()
 }
 
 fn serialize_system_properties(params: &Value, level: usize) -> Vec<String> {
@@ -1725,39 +1737,24 @@ fn build_system_references(groups: &std::collections::HashMap<String, Vec<&Value
         // A file-backed system is represented in the aircraft XML only by
         // its reference. Its channels/properties are serialized into the
         // referenced systems XML by the per-file generator.
+        let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let mut attrs = if !file.is_empty() { vec![("file", file)] }
+            else if !name.is_empty() { vec![("name", name)] } else { vec![] };
+        if let Some(phase) = p.get("sample_phase").and_then(Value::as_str) {
+            attrs.push(("sample_phase", phase));
+        }
         if p.get("file").and_then(|v| v.as_str()).map(|v| !v.is_empty()).unwrap_or(false) {
-            lines.push(maybe_disabled(xml_element("system", &[("file", file)], None, 1), p, 1));
+            lines.push(maybe_disabled(xml_element("system", &attrs, None, 1), p, 1));
             continue;
         }
 
-        let mut body = serialize_system_properties(p, 2).join("\n");
-
-        let top_level = serialize_top_level_items(p);
-        if !top_level.is_empty() {
-            if !body.is_empty() { body.push('\n'); }
-            body.push_str(&top_level);
-        }
-
-        let ch_xml = serialize_channels_xml(p);
-        if !ch_xml.is_empty() {
-            if !body.is_empty() {
-                body.push('\n');
-            }
-            body.push_str(&ch_xml);
-        }
+        let mut content = serialize_system_properties(p, 2);
+        content.extend(serialize_system_signals(p));
+        let body = content.join("\n");
 
         if body.trim().is_empty() {
-            let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let attrs = if !file.is_empty() { vec![("file", file)] }
-                else if !name.is_empty() { vec![("name", name)] } else { vec![] };
             lines.push(maybe_disabled(xml_element("system", &attrs, None, 1), p, 1));
         } else {
-            let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let attrs = if file.is_empty() {
-                if name.is_empty() { vec![] } else { vec![("name", name)] }
-            } else {
-                vec![("file", file)]
-            };
             lines.push(maybe_disabled(xml_element_raw("system", &attrs, Some(&body), 1), p, 1));
         }
     }
@@ -1816,7 +1813,7 @@ fn build_flight_control(groups: &std::collections::HashMap<String, Vec<&Value>>)
             }
         }
 
-        let ch_xml = serialize_channels_xml(p);
+        let ch_xml = serialize_channel_blocks(p).join("\n");
         if !ch_xml.is_empty() {
             if !body.is_empty() && !body.ends_with('\n') {
                 body.push('\n');
@@ -2287,6 +2284,18 @@ pub fn generate_xml(data: &Value) -> Result<String, String> {
     // Build sections
     let mut section_content = vec![];
     section_content.push(build_file_header(&aircraft));
+    if let Some(urdf) = aircraft.get("urdf").and_then(Value::as_object) {
+        let mut attrs = Vec::new();
+        for key in ["file","backend","substeps","xyz","fixed_base"] {
+            if let Some(s) = urdf.get(key).and_then(Value::as_str) {
+                attrs.push((key,s));
+            }
+        }
+        if urdf.len()!=attrs.len() || !urdf.contains_key("file") {
+            return Err("Invalid <urdf> attributes".into());
+        }
+        section_content.push(xml_element("urdf",&attrs,None,0));
+    }
     section_content.push(build_metrics(&groups));
     section_content.push(build_mass_balance(&groups));
     section_content.push(build_ground_reactions(&groups));
@@ -2465,17 +2474,7 @@ pub fn generate_subfile_xml(
         }
         "system" => {
             let mut content = serialize_system_properties(params, 1);
-            let top_level = serialize_top_level_items(params);
-            if !top_level.is_empty() {
-                content.push(top_level);
-            }
-            // System signal-flow edits live in `channels`.  Omitting them
-            // produced an almost empty child XML and encouraged callers to
-            // regenerate the aircraft XML instead.
-            let channels = serialize_channels_xml(params);
-            if !channels.trim().is_empty() {
-                content.push(channels);
-            }
+            content.extend(serialize_system_signals(params));
             let body = if content.is_empty() {
                 None
             } else {

@@ -10,6 +10,8 @@ export interface ModelProject {
   subFiles?: any[];
   xmlFiles?: ProjectXmlFile[];
   propulsionSourceProjection?: boolean;
+  /** Local workshop snapshots have no corresponding simulator baseline. */
+  localWorkshop?: boolean;
 }
 
 // The propulsion battery is serialized from aircraft.battery; its canvas card has no XML fields.

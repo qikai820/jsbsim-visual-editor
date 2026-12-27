@@ -1,3 +1,4 @@
+import { isWorkshopW6 } from '../workshop/assembly';
 import type { ScenePose } from './flightSceneState';
 import { isMorphQuad, MORPHQUAD_ARMS } from './sceneMorphQuad';
 import { isRadialVectorQuad, RADIAL_VECTOR_ARMS } from './sceneRadialVectorQuad';
@@ -5,7 +6,7 @@ import { isXcd20, XCD20_ROTORS } from './sceneXcd20';
 
 export const isVoliro = (model: string) => /voliro/i.test(model);
 export const isQuadrotor = (model: string) => isXcd20(model) || /f450|quad|multi|h7|morph/i.test(model);
-export const rotorCount = (model: string) => isVoliro(model) ? 5 : isMorphQuad(model) || isXcd20(model) ? 8 : isQuadrotor(model) ? 4 : 1;
+export const rotorCount = (model: string) => isWorkshopW6(model) ? 0 : isVoliro(model) ? 5 : isMorphQuad(model) || isXcd20(model) ? 8 : isQuadrotor(model) ? 4 : 1;
 export const rotorRpmKey = (model: string, index: number) => isVoliro(model)
   ? `fcs/voliro_t/rpm[${index}]` : `propulsion/engine[${index}]/propeller-rpm`;
 export const rotorLabel = (model: string, index: number) => isVoliro(model)

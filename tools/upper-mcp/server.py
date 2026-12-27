@@ -18,6 +18,8 @@ import threading
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_MESSAGE = 8 * 1024 * 1024
 BUILTIN = {"type": "string", "enum": ["morphquad_complete", "xcd20_normal_takeoff", "xcd20_rail_takeoff"]}
+ASSEMBLY = {"type": "object", "description": "upper_workshop_get 返回的 assembly，或模型包 assembly.json 中的 assembly 对象"}
+REVISION = {"type": "string", "minLength": 1, "maxLength": 100, "description": "upper_workshop_get 返回的当前装配版本"}
 
 
 def tool(name, description, properties=None, required=(), read_only=True):
@@ -36,6 +38,18 @@ TOOLS = [
     tool("upper_load_scene", "从上位机本地绝对路径读取 .scene.json，校验并加载内嵌模型，打开飞行视景并替换当前布局。可按 ID 或名称定位物体。返回已加载场景和物体数量。仅操作上位机视景。",
          {"path": {"type": "string", "minLength": 1, "maxLength": 4096},
           "focusObject": {"type": "string", "minLength": 1, "maxLength": 200}}, ("path",), False),
+    tool("upper_workshop_open", "打开桌面装配中心并返回当前装配。首次打开沿用车间的本地模型自动同步。", read_only=False),
+    tool("upper_workshop_get", "读取已打开装配中心的模型、装配快照、版本、安装点或模块和同步状态。"),
+    tool("upper_workshop_list_parts", "分页读取当前装配中心的实时部件库、Voliro-T 模块或 W6 组件与导线。支持厂家、型号、规格组合搜索。默认每页 20 条。",
+         {"query": {"type": "string", "maxLength": 200}, "kind": {"type": "string", "maxLength": 80},
+          "offset": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 50}}),
+    tool("upper_workshop_compile", "校验并预编译当前或指定装配，返回模型、装配计算报告及生成文件路径。includeFiles=true 时返回仿真文本文件内容。此调用只预览。",
+         {"assembly": ASSEMBLY, "includeFiles": {"type": "boolean"}}),
+    tool("upper_workshop_apply", "按 revision 条件替换当前车间装配，校验后刷新界面并触发本地模型自动同步。返回新版本及同步状态。装配类型需与当前车间项目一致。",
+         {"assembly": ASSEMBLY, "revision": REVISION}, ("assembly", "revision"), False),
+    tool("upper_workshop_publish", "等待或重试指定装配版本的本地模型同步，成功时返回本地模型库路径和结果。沿用车间对手工修改文件的保护。",
+         {"revision": REVISION}, ("revision",), False),
     tool("upper_select_rc_source", "通过当前 PX4 工具箱切换遥控器来源并等待飞控确认。physical 选择实体遥控器，toolbox 启用工具箱模拟和零油门待机。需要双向 HIL 连接、飞控上锁且测试空闲。返回选择及反馈状态；超时不自动重试。",
          {"source": {"type": "string", "enum": ["physical", "toolbox"]}}, ("source",), False),
     tool("upper_list_scripts", "列出当前上位机构建内置的测试脚本。"),
@@ -89,8 +103,10 @@ def validate(name, arguments):
         raise ValueError("Missing required argument")
     for key, value in arguments.items():
         spec = schema["properties"][key]
-        good = {"string": isinstance(value, str), "boolean": type(value) is bool,
-                "integer": type(value) is int, "number": type(value) in (int,float) and math.isfinite(value)}[spec["type"]]
+        checks = {"string": lambda: isinstance(value, str), "boolean": lambda: type(value) is bool,
+                  "integer": lambda: type(value) is int, "object": lambda: isinstance(value, dict),
+                  "number": lambda: type(value) in (int, float) and math.isfinite(value)}
+        good = checks[spec["type"]]()
         if not good or ("enum" in spec and value not in spec["enum"]):
             raise ValueError("Invalid argument: " + key)
         if spec["type"] == "string" and not spec.get("minLength", 0) <= len(value) <= spec.get("maxLength", math.inf):
@@ -188,8 +204,8 @@ class Server:
                     raise ValueError("Invalid params")
                 value = call_upper(self.endpoint, params.get("name"), params.get("arguments", {}))
                 result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False, allow_nan=False)}], "isError": False}
-            except (OSError, ValueError, TypeError, KeyError) as error:
-                message = "上位机未连接；请启动带 MCP 的上位机并打开 PX4 工具箱。" if isinstance(error, (FileNotFoundError, ConnectionRefusedError)) else str(error)
+            except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+                message = "上位机未连接，请启动带 MCP 的上位机。" if isinstance(error, (FileNotFoundError, ConnectionRefusedError)) else str(error)
                 result = {"content": [{"type": "text", "text": message}], "isError": True}
         else:
             return {"jsonrpc": "2.0", "id": identity, "error": {"code": -32601, "message": "Method not found"}}

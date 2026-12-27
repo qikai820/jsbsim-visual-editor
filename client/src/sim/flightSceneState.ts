@@ -1,5 +1,6 @@
+import { isWorkshop, isWorkshopW6, isW6PX4 } from '../workshop/assembly';
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
-import { SCENE_POSE_KEYS, sceneSignalKeys } from './sceneSignals';
+import { SCENE_POSE_KEYS, sceneSignalKeys, W6_PX4_JOINTS } from './sceneSignals';
 import { rotorCount, rotorRpmKey } from './sceneRotors';
 import { ScenePlaybackClock } from './scenePlayback';
 import { gimbalKey, isMorphQuad, MORPHQUAD_ARMS } from './sceneMorphQuad';
@@ -7,6 +8,7 @@ import { isRadialVectorQuad, RADIAL_VECTOR_ARMS } from './sceneRadialVectorQuad'
 import { SCENE_WIND_KEYS, type SceneWind } from './sceneWind';
 import { PLATFORM_SIGNAL_KEYS, readMovingPlatform, type PlatformReading } from './sceneMovingPlatform';
 import { ScenePlatformTimeline, type PlatformFrame } from './scenePlatformPlayback';
+import { readArmGeometry, type ArmGeometry, hoverArmScenePosition, isHoverArm, readHoverArm, sampleHoverArm, type HoverArmReading } from './sceneHoverArm';
 
 export type ScenePacket = Record<string, unknown>;
 export type SceneOrigin = { latitude: number; longitude: number; altitude: number };
@@ -27,6 +29,9 @@ export type ScenePose = {
   wind: SceneWind | null; windSampleAt: number | null;
   tiltSource: 'monitor' | 'tree' | null;
   platformAvailable?: boolean; platformEnabled?: boolean; platformEnabledAt?: number | null; platform?: PlatformReading | null;
+  armGeometry?: ArmGeometry;
+  hoverArm?: HoverArmReading | null;
+  w6?: { legMm: number | null; wheels: (number | null)[]; sampleAt: (number | null)[]; joints?: number[] };
 };
 type SceneAircraft = { latest: ScenePose; samples: ScenePose[]; trail: ScenePose[]; history: ScenePose[]; groundOrigin?: SceneOrigin;
   visualGroundCorrectionM?: number | null;
@@ -35,6 +40,8 @@ type SceneAircraft = { latest: ScenePose; samples: ScenePose[]; trail: ScenePose
   platformTimeline: ScenePlatformTimeline;
   platformWorld: (PlatformFrame & { anchor: SceneOrigin; offset: Vector3; quaternion: Quaternion })[];
   renderedPlatform?: { anchor: SceneOrigin; offset: Vector3; quaternion: Quaternion; sampleAt: number; time: number } };
+// Bullet positions share a local NED origin for the entire run.
+type HoverArmTrack = { anchor: SceneOrigin; base: Vector3; frames: HoverArmReading[] };
 export const SCENE_COLORS = ['#3b82f6', '#12b9b1', '#e7a43a', '#a77beb', '#ee718b', '#63a878', '#6f91c6', '#bf946d'];
 export const STALE_MS = 2000;
 const rad = Math.PI / 180;
@@ -46,7 +53,8 @@ export const bodyToSceneBasis = () => basis.clone();
 export const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const number = (...values: unknown[]) => values.find(finite) as number | undefined;
 const canonical = (path: string) => path.replace(/\[0\]/g, '').replace(/^\/(?:\d+\/)?jsbsim\//, '/');
-const scenePropertyKeys = new Set([...sceneSignalKeys('voliro_t'), ...sceneSignalKeys('F450'), ...sceneSignalKeys('MorphQuad'), ...PLATFORM_SIGNAL_KEYS].map(key => canonical('/' + key)));
+const scenePropertyKeys = new Set([...sceneSignalKeys('voliro_t'), ...sceneSignalKeys('F450'), ...sceneSignalKeys('MorphQuad'),
+  ...sceneSignalKeys('HoverArm'), ...sceneSignalKeys('WorkshopQuad'), ...sceneSignalKeys('WorkshopW6'), ...PLATFORM_SIGNAL_KEYS].map(key => canonical('/' + key)));
 
 export interface ScenePropertyReading { value: number; age: number; source: 'monitor' | 'tree'; time?: number; timeInferred?: boolean }
 /** Keep measured values separate from freshness; a rotating tree is not a 2 s stream. */
@@ -143,6 +151,15 @@ export function decodeScenePose(packet: ScenePacket, now: number): ScenePose | n
   const thrust = thrusts.every(reading => reading !== undefined)
     ? (thrusts as ScenePropertyReading[]).reduce((sum, reading) => sum + reading.value, 0) * 4.4482216153 : null;
   const model = typeof packet.model === 'string' ? packet.model : '未知机型';
+  const w6 = isWorkshopW6(model);
+  const articulated = isW6PX4(model);
+  const jointValues = articulated ? W6_PX4_JOINTS.map(key => scenePropertyReading(packet, key)?.value) : [];
+  const joints = jointValues.length && jointValues.every(finite) ? jointValues : undefined;
+  const legLength = (i: number) => 110 * Math.sin(.980367276 + joints![i])
+    + 195 * Math.sin(2.274936972 + joints![i] + joints![i + 1]);
+  const leg = joints ? Math.min(270, Math.max(200, (legLength(0) + legLength(5)) / 2))
+    : !articulated && w6 ? scenePropertyReading(packet, 'workshop/w6-leg-mm')?.value : undefined;
+  const wheels = w6 ? (articulated ? [4, 9] : [0, 1]).map(i => scenePropertyReading(packet, `robot/joint[${i}]/position`)) : [];
   const rpm = Array.from({ length: rotorCount(model) }, (_, i) => scenePropertyReading(packet, rotorRpmKey(model, i)));
   const rpmSense = rpm.map((_, i) => scenePropertyReading(packet, `propulsion/engine[${i}]/propeller-sense`));
   const arms = isRadialVectorQuad(model) ? RADIAL_VECTOR_ARMS : isMorphQuad(model) ? MORPHQUAD_ARMS : [];
@@ -158,6 +175,14 @@ export function decodeScenePose(packet: ScenePacket, now: number): ScenePose | n
     platformEnabled: sceneProperty(packet, 'moving-platform/enabled') === undefined ? undefined : sceneProperty(packet, 'moving-platform/enabled')! >= .5,
     platformEnabledAt: scenePropertyReading(packet, 'moving-platform/enabled') ? now - scenePropertyReading(packet, 'moving-platform/enabled')!.age : null,
     platform: readMovingPlatform(key => scenePropertyReading(packet, key), now),
+    armGeometry: readArmGeometry(key => scenePropertyReading(packet, key)?.value, isWorkshop(model)),
+    w6: w6 ? {
+      legMm: leg != null && leg >= 200 && leg <= 270 ? leg : null,
+      wheels: wheels.map(v => v?.value ?? null),
+      sampleAt: wheels.map(v => v ? now - v.age : null),
+      joints,
+    } : undefined,
+    hoverArm: w6 ? null : readHoverArm(key => scenePropertyReading(packet, key), now, isWorkshop(model)),
     generation: String(packet.tree_generation ?? ''), time: time!, capture: number(packet.capture_monotonic_us, packet.scene_sequence),
     poseSource: 'telemetry', epoch: number(packet.scene_epoch),
     receivedAt: now - Math.max(0, number(packet.age_ms) ?? 0), state: String(packet.state ?? 'running'),
@@ -199,6 +224,7 @@ export function sceneAttitude(pose: Pick<ScenePose, 'roll' | 'pitch' | 'yaw'>): 
 
 export class FlightSceneFeed {
   readonly aircraft = new Map<string, SceneAircraft>();
+  private hoverArms = new WeakMap<SceneAircraft, HoverArmTrack>();
   private monitor = new Map<string, { generation: string; revision: unknown; sequence: number; poseSequence: number; restart: boolean;
     platformAvailable?: boolean; values: Map<string, { value: number; seen: number; time: number; sequence: number }> }>();
   origin: SceneOrigin | null = null;
@@ -244,7 +270,11 @@ export class FlightSceneFeed {
         time: tuple[1], sequence: monitor.sequence });
     }
     this.monitor.set(id, cache);
-    if (entry) { entry.latest = this.withMonitor(entry.latest, now); this.observePlatform(entry, now); }
+    if (entry) {
+      entry.latest = this.withMonitor(entry.latest, now);
+      this.observePlatform(entry, now);
+      if (!cache.restart) this.observeHoverArm(entry);
+    }
     // The monitor sends at most four channels per packet. Publish only after
     // all six measured pose channels have advanced, with bounded sample skew.
     // Servo-only traffic, cached IPC frames and partial cycles never revive pose.
@@ -295,6 +325,14 @@ export class FlightSceneFeed {
     const platformEnabledFromMonitor = fast.platformEnabled !== undefined && (fast.platformEnabledAt ?? -Infinity) >= (pose.platformEnabledAt ?? -Infinity);
     const platformEnabled = platformEnabledFromMonitor ? fast.platformEnabled : pose.platformEnabled;
     return { ...pose, platformEnabled, platformEnabledAt: platformEnabledFromMonitor ? fast.platformEnabledAt : pose.platformEnabledAt,
+      w6: pose.w6 && fast.w6 ? {
+        ...pose.w6,
+        legMm: fast.w6.legMm ?? pose.w6.legMm,
+        wheels: pose.w6.wheels.map((v, i) => prefer(fast.w6!.sampleAt[i], pose.w6!.sampleAt[i]) ? fast.w6!.wheels[i] : v),
+        sampleAt: pose.w6.sampleAt.map((t, i) => prefer(fast.w6!.sampleAt[i], t) ? fast.w6!.sampleAt[i] : t),
+      } : pose.w6,
+      armGeometry: { ...pose.armGeometry, ...fast.armGeometry },
+      hoverArm: fast.hoverArm && (!pose.hoverArm || fast.hoverArm.time >= pose.hoverArm.time) ? fast.hoverArm : pose.hoverArm,
       platform: platformEnabled === false ? null : fast.platform && (!pose.platform || fast.platform.sampleAt >= pose.platform.sampleAt) ? fast.platform : pose.platform,
       ...(scene ? { sceneStatusSampleAt: fast.sceneStatusSampleAt, sceneLoaded: fast.sceneLoaded, sceneRevision: fast.sceneRevision, sceneContacts: fast.sceneContacts } : {}), ...(tilt ? { tilt: fast.tilt, tiltSampleAt: fast.tiltSampleAt, tiltSource: fast.tiltSource } : {}),
       ...(thrust ? { thrust: fast.thrust, thrustSampleAt: fast.thrustSampleAt } : {}),
@@ -342,6 +380,7 @@ export class FlightSceneFeed {
       pose = { ...pose, wind: previous.wind, windSampleAt: previous.windSampleAt };
     }
     if (previous && !changed && !rewound) pose = { ...pose,
+      armGeometry: { ...previous.armGeometry, ...pose.armGeometry },
       platformAvailable: pose.platformAvailable ?? previous.platformAvailable,
       platformEnabled: pose.platformEnabled ?? previous.platformEnabled,
       platformEnabledAt: pose.platformEnabledAt ?? previous.platformEnabledAt,
@@ -360,11 +399,13 @@ export class FlightSceneFeed {
             motorSampleAt: pose.motorSampleAt, thrustSampleAt: pose.thrustSampleAt,
             groundSampleAt: pose.groundSampleAt, tiltSource: pose.tiltSource,
             rpm: pose.rpm, rpmSampleAt: pose.rpmSampleAt, rpmSense: pose.rpmSense,
-            gimbals: pose.gimbals,
+            gimbals: pose.gimbals, w6: pose.w6,
+            armGeometry: pose.armGeometry, hoverArm: pose.hoverArm ?? previous.hoverArm,
             platformAvailable: pose.platformAvailable, platformEnabled: pose.platformEnabled, platformEnabledAt: pose.platformEnabledAt, platform: pose.platform,
             wind: pose.wind, windSampleAt: pose.windSampleAt,
             rpmModelVersion: pose.rpmModelVersion, rpmTailCalibrated: pose.rpmTailCalibrated }, now);
           this.observePlatform(existing!, now);
+          this.observeHoverArm(existing!);
         }
         return false;
       }
@@ -391,6 +432,7 @@ export class FlightSceneFeed {
     entry.samples.push(pose);
     if (entry.samples.length > 128) entry.samples.shift();
     this.observePlatform(entry, now);
+    this.observeHoverArm(entry);
     entry.playback.observe(entry.samples, now);
     const lastHistory = entry.history[entry.history.length - 1];
     if (!lastHistory || pose.time - lastHistory.time >= .1) entry.history.push(pose);
@@ -400,6 +442,21 @@ export class FlightSceneFeed {
     if (entry.trail.length > 600) entry.trail.shift();
     this.aircraft.set(pose.id, entry);
     if (!this.origin) this.recenter(pose.id);
+  }
+  private observeHoverArm(entry: SceneAircraft) {
+    const reading = entry.latest.hoverArm;
+    if (!(entry.latest.armGeometry?.enabled ?? isHoverArm(entry.latest.model))) return;
+    if (!reading || !entry.samples.length || reading.time > entry.latest.time + .001) return;
+    let track = this.hoverArms.get(entry);
+    if (!track) {
+      const anchor = entry.samples.reduce((nearest, pose) =>
+        Math.abs(pose.time - reading.time) < Math.abs(nearest.time - reading.time) ? pose : nearest);
+      track = { anchor, base: hoverArmScenePosition(reading.base), frames: [] };
+      this.hoverArms.set(entry, track);
+    }
+    if (track.frames.length && reading.time <= track.frames[track.frames.length - 1].time) return;
+    track.frames.push(reading);
+    if (track.frames.length > 128) track.frames.shift();
   }
   private observePlatform(entry: SceneAircraft, now: number) {
     if (entry.latest.platformEnabled === false) {
@@ -445,15 +502,27 @@ export class FlightSceneFeed {
     const timeline = entry.platformTimeline, frames = entry.platformWorld;
     const paired = latest.platformEnabled !== false && frames.length > 0 && now - timeline.sampleAt < STALE_MS
       && frames[frames.length - 1].time >= entry.samples[0].time && frames[0].time <= latest.time;
+    const arm = this.hoverArms.get(entry);
+    const armLatest = arm?.frames[arm.frames.length - 1];
+    const armWindow = arm && armLatest && now - armLatest.sampleAt < STALE_MS && armLatest.time >= entry.samples[0].time
+      && arm.frames[0].time <= latest.time
+      ? { oldest: arm.frames[0].time, latest: armLatest.time, bufferMs: 180 } : undefined;
     const target = entry.playback.sample(entry.samples, now, latest.state !== 'running' || stale, paired ? {
       oldest: frames[0].time, latest: frames[frames.length - 1].time, bufferMs: timeline.bufferMs,
-    } : undefined);
+    } : armWindow);
     let a = entry.samples[0], b = latest;
     for (let i = 1; i < entry.samples.length; i++) {
       if (entry.samples[i].time >= target) { a = entry.samples[i - 1]; b = entry.samples[i]; break; }
     }
     const fraction = a === b || b.time <= a.time ? 1 : Math.max(0, Math.min(1, (target - a.time) / (b.time - a.time)));
     const position = localPosition(a, this.origin).lerp(localPosition(b, this.origin), fraction);
+    const hoverArm = arm ? sampleHoverArm(arm.frames, target) : null;
+    if (arm && hoverArm) {
+      const offset = localPosition(arm.anchor, this.origin).sub(arm.base);
+      if (armWindow) position.copy(hoverArm.base).add(offset);
+      hoverArm.origin.copy(offset);
+      hoverArm.payload?.add(offset);
+    }
     if (paired) {
       let before = frames[0], after = frames[frames.length - 1];
       for (let i = 1; i < frames.length; i++) if (frames[i].time >= target) { before = frames[i - 1]; after = frames[i]; break; }
@@ -466,7 +535,7 @@ export class FlightSceneFeed {
       entry.renderedPlatform = { anchor, offset, quaternion, sampleAt: timeline.sampleAt, time: target };
     }
     const rendered = entry.renderedPlatform;
-    return { time: target, position, quaternion: sceneAttitude(a).slerp(sceneAttitude(b), fraction), stale, pose: latest,
+    return { time: target, position, quaternion: sceneAttitude(a).slerp(sceneAttitude(b), fraction), stale, pose: latest, hoverArm,
       platform: rendered && latest.platformEnabled !== false ? { position: localPosition(rendered.anchor, this.origin).sub(rendered.offset),
         quaternion: rendered.quaternion.clone(), sampleAt: rendered.sampleAt, time: rendered.time, stale: !paired || stale } : null };
   }

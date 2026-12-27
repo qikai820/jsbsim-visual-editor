@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo, type CSSProperties, type MutableRefObject } from 'react';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useMemo, type CSSProperties, type MutableRefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ReactFlow, Background, Controls, ControlButton, Panel, MiniMap, SelectionMode,
@@ -27,6 +27,8 @@ import ComponentHelpDialog from './help/ComponentHelpDialog';
 import { helpTopicForNode, type HelpTopic } from './help/helpTopics';
 import { copyAircraftFragment, pasteAircraftFragment } from '../store/aircraftClipboard';
 import type { CanvasClipboardCommands } from '../utils/canvasClipboard';
+import { MechanismContext } from '../urdf/canvasBridge';
+import OpenStructure from '../urdf/OpenStructure';
 
 const nodeTypes = { aircraftComponent: AircraftNode, ...monitorNodeTypes };
 // Map the built-in 'smoothstep' edge type (used by onConnect) to the bendable
@@ -57,6 +59,9 @@ function minimapColor(node: Node) {
 }
 
 export default memo(function Canvas({ dragType, statusHost, clipboard, onCopy, onPaste }: CanvasProps) {
+  const layer = useContext(MechanismContext);
+  const types = useMemo(()=>layer ? {...nodeTypes,...layer.nodeTypes} : nodeTypes,[layer?.nodeTypes]);
+  const wires = useMemo(()=>layer ? {...edgeTypes,...layer.edgeTypes} : edgeTypes,[layer?.edgeTypes]);
   const { isZh } = useLanguage();
   const tr = (zh: string, en: string) => isZh ? zh : en;
   const { nodes, edges, selectedNodeId, onNodesChange, onEdgesChange, onConnect, addNode, removeNode, setSelectedNode, updateNodeParams, setFocusedNodeId, restoreLayout } = useFlowStore(useShallow(state => ({
@@ -131,7 +136,7 @@ export default memo(function Canvas({ dragType, statusHost, clipboard, onCopy, o
   useLayoutEffect(() => {
     if (!clipboard) return;
     const commands = {
-      copy: () => copyAircraftFragment(rfInstance.current?.getNodes() || []),
+      copy: () => copyAircraftFragment(rfInstance.current?.getNodes().filter(n=>n.type!=='urdfLink') || []),
       paste: (text: string) => pasteAircraftFragment(text, rfInstance.current, reactFlowWrapper.current),
     };
     clipboard.current = commands;
@@ -283,7 +288,7 @@ export default memo(function Canvas({ dragType, statusHost, clipboard, onCopy, o
   if (contextNode) menuActions.push({ label: tr('查看属性', 'View Properties'), run: () => setSelectedNode(contextNode.id) });
   if (onCopy && (contextNode || contextScope || contextMenu?.kind === 'selection')) {
     menuActions.push({ label: tr('复制', 'Copy'), run: () => {
-      const text = copyAircraftFragment(rfInstance.current?.getNodes() ?? [], nodeMenu?.id);
+      const text = copyAircraftFragment(rfInstance.current?.getNodes().filter(n=>n.type!=='urdfLink') ?? [], nodeMenu?.id);
       if (text) onCopy(text);
     } });
   }
@@ -304,22 +309,40 @@ export default memo(function Canvas({ dragType, statusHost, clipboard, onCopy, o
       <div className="aircraft-flow-pane" ref={reactFlowWrapper} data-reduced={zoom <= 0.8 || undefined}>
       <CanvasDensityContext.Provider value={density}><RepeatedAircraftTypesContext.Provider value={repeatedTypes}>
       <MonitorGraphProvider value={monitor.context}><ReactFlow
-        nodes={displayedNodes}
-        edges={displayedEdges}
-        onNodesChange={changes => { const modelChanges = monitor.filterChanges(changes); if (modelChanges.length) onNodesChange(modelChanges); }}
-        onEdgesChange={onEdgesChange}
+        nodes={layer ? [...displayedNodes,...layer.nodes] : displayedNodes}
+        edges={layer ? [...displayedEdges,...layer.edges] : displayedEdges}
+        onNodesChange={changes => {
+          layer?.move(changes);
+          const modelChanges = monitor.filterChanges(layer ? changes.filter(c=>!layer.nodeIds.has(c.type==='add'?c.item.id:c.id)) : changes);
+          if (modelChanges.length) onNodesChange(modelChanges);
+        }}
+        onEdgesChange={changes=>{
+          const aircraft=layer ? changes.filter(c=>!layer.edgeIds.has(c.type==='add'?c.item.id:c.id)) : changes;
+          if (aircraft.length) onEdgesChange(aircraft);
+        }}
+        isValidConnection={layer ? c=>layer.nodeIds.has(c.source)===layer.nodeIds.has(c.target) : undefined}
+        edgesReconnectable={layer ? false : undefined}
+        onReconnect={layer ? (edge,c)=>{
+          if (layer.edgeIds.has(edge.id) && edge.reconnectable==='source') layer.reparent(edge.target,c.source);
+        } : undefined}
         onConnect={connection => {
+          if (layer && (layer.nodeIds.has(connection.source)||layer.nodeIds.has(connection.target))) {
+            layer.reparent(connection.target,connection.source);
+            return;
+          }
           if (disabledNodeIds.has(connection.source!) || disabledNodeIds.has(connection.target!)) return;
           if (!monitor.connect(connection)) onConnect(connection);
         }}
-        nodeTypes={nodeTypes}
-        edgeTypes={edgeTypes}
+        nodeTypes={types}
+        edgeTypes={wires}
         onInit={(instance) => { rfInstance.current = instance; setZoom(instance.getZoom()); }}
         onDragOver={onDragOver}
         onDrop={onDrop}
-        onNodeClick={onNodeClick}
+        onNodeClick={(e,node)=>layer?.nodeIds.has(node.id) ? layer.select(node.id) : onNodeClick(e,node)}
+        onNodeDragStop={(_,node)=>{if (layer?.nodeIds.has(node.id)) layer.select(node.id);}}
         onNodeContextMenu={(event, node) => {
           event.preventDefault(); event.stopPropagation();
+          if (layer?.nodeIds.has(node.id)) { layer.select(node.id); return; }
           setSelectedNode(node.id);
           setContextMenu({ kind: 'node', x: event.clientX, y: event.clientY, id: node.id, topic: helpTopicForNode(node) });
         }}
@@ -335,6 +358,7 @@ export default memo(function Canvas({ dragType, statusHost, clipboard, onCopy, o
         onPaneClick={onPaneClick}
         onSelectionStart={onPaneClick}
         onEdgeClick={(_, edge) => {
+          if (layer?.edgeIds.has(edge.id)) { layer.select(edge.target); return; }
           if (!edge.data?.propertyPaths) onPaneClick();
         }}
         onMoveEnd={onMoveEnd}
@@ -349,7 +373,9 @@ export default memo(function Canvas({ dragType, statusHost, clipboard, onCopy, o
         selectionMode={SelectionMode.Partial}
       >
         <Background gap={16} size={1} color="var(--canvas-grid, #cbd5df)" />
+        {layer?.fit}
         <Panel position="top-left" className="canvas-node-density nodrag nopan" role="group" aria-label={tr('节点显示方式', 'Node Display')}>
+          {!layer && <OpenStructure/>}
           {(Object.keys(densityLabels) as CanvasDensity[]).map(mode =>
             <button key={mode} type="button" aria-pressed={mode === density} onClick={() => changeDensity(mode)}>{isZh ? densityLabels[mode] : englishDensityLabels[mode]}</button>)}
           <button type="button" aria-haspopup="dialog" onClick={() => setGalleryOpen(true)}>{tr('部件总览', 'Component Gallery')}</button>
@@ -357,7 +383,8 @@ export default memo(function Canvas({ dragType, statusHost, clipboard, onCopy, o
         <Controls showZoom showFitView showInteractive fitViewOptions={{ padding: 0.12, minZoom: 0.05, maxZoom: 2 }} onFitView={onFitView}>
           <ControlButton onClick={restoreLayout} title={tr('恢复紧凑布局', 'Restore Compact Layout')} aria-label={tr('恢复紧凑布局', 'Restore Compact Layout')}>↺</ControlButton>
         </Controls>
-        <MiniMap nodeColor={density === 'standard' ? minimapColor : undefined} />
+        <MiniMap nodeColor={density === 'standard' ? minimapColor : undefined}
+          style={layer ? {width:112,height:84} : undefined}/>
       </ReactFlow></MonitorGraphProvider></RepeatedAircraftTypesContext.Provider></CanvasDensityContext.Provider>
       </div>
       {canvasStatus && (statusHost

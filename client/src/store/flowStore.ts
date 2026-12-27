@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { detachStructure } from '../urdf/session';
 import { synchronizeTablePatch } from '../sim/runtimeTables';
 import { trackRuntimeDraftParameters } from '../sim/runtimeTuningOrigin';
 import { withoutLegacyForwarders, removeLegacyForwarderXml } from '../utils/legacyForwarder';
@@ -457,6 +458,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
   setAircraft: (aircraft) => set(state => ({ aircraft, nodes: withBatteryNode(state.nodes, aircraft) })),
 
   loadProject: (data) => {
+    detachStructure();
     data = restoreHilTransport(data);
     data = withoutLegacyForwarders(data);
     data = { ...data, xmlFiles:data.xmlFiles?.map(file=>({...file,currentXml:removeLegacyForwarderXml(file.currentXml||file.originalXml||'')})) };
@@ -491,6 +493,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
   },
 
   clearAll: () => {
+    detachStructure();
     useSignalMonitorStore.getState().load();
     set(state => ({ nodes: [], edges: [], selectedNodeId: null, subFiles: [], xmlFiles: [], xmlEditBaseline: null,
       editingSubFileId: null, focusedNodeId: null, aircraft: { ...state.aircraft, battery: undefined } }));

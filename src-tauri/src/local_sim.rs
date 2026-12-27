@@ -299,3 +299,10 @@ child.wait()
     }
 
 }
+
+/// Only publish into the supervisor's editable runtime copy, never the source tree.
+pub(crate) fn workshop_library() -> Option<PathBuf> {
+    let cfg = ACTIVE.get().filter(|c| c.enabled)?;
+    let root = Path::new(&cfg.build_directory).join("runtime/jsbsim");
+    (root.join(".pc-library.json").is_file() && !root.is_symlink()).then_some(root)
+}

@@ -1,0 +1,96 @@
+{
+  "format": "jsbsim.parts/1",
+  "id": "workshop.plates",
+  "version": "1.0.0",
+  "parts": [
+    {
+      "id": "PLATE-UPPER",
+      "version": "1.0.0",
+      "kind": "plate",
+      "category": "板材",
+      "vendor": "Workshop",
+      "model": "上中心板",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "upperPlate"
+      },
+      "parameters": {
+        "材料": "碳纤维板 CFRP",
+        "宽度 (mm)": 184,
+        "长度 (mm)": 198,
+        "厚度 (mm)": 2,
+        "density_kg_m3": 1600
+      },
+      "source": "组装车间参数化模板",
+      "note": "原位换装，保留板中心位置和姿态。可改材料、尺寸、外形、孔位和槽长，按净体积与密度估重。"
+    },
+    {
+      "id": "PLATE-LOWER",
+      "version": "1.0.0",
+      "kind": "plate",
+      "category": "板材",
+      "vendor": "Workshop",
+      "model": "下中心板",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "lowerPlate"
+      },
+      "parameters": {
+        "材料": "玻璃纤维板 GFRP",
+        "宽度 (mm)": 184,
+        "长度 (mm)": 198,
+        "厚度 (mm)": 2.5,
+        "density_kg_m3": 1850
+      },
+      "source": "组装车间参数化模板",
+      "note": "原位换装，保留板中心位置和姿态。可改材料、尺寸、外形、孔位和槽长，按净体积与密度估重。"
+    },
+    {
+      "id": "PLATE-CFRP",
+      "version": "1.0.0",
+      "kind": "plate",
+      "category": "板材",
+      "vendor": "Workshop",
+      "model": "碳纤维板毛坯",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "carbonPlate"
+      },
+      "parameters": {
+        "材料": "碳纤维板 CFRP",
+        "宽度 (mm)": 160,
+        "长度 (mm)": 110,
+        "厚度 (mm)": 2,
+        "density_kg_m3": 1600
+      },
+      "source": "组装车间参数化模板",
+      "note": "可新增独立板材并连接到其他零件。可改材料、尺寸、外形、孔位和槽长，按净体积与密度估重。"
+    },
+    {
+      "id": "PLATE-GFRP",
+      "version": "1.0.0",
+      "kind": "plate",
+      "category": "板材",
+      "vendor": "Workshop",
+      "model": "玻璃纤维板毛坯",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "glassPlate"
+      },
+      "parameters": {
+        "材料": "玻璃纤维板 GFRP",
+        "宽度 (mm)": 160,
+        "长度 (mm)": 110,
+        "厚度 (mm)": 2,
+        "density_kg_m3": 1850
+      },
+      "source": "组装车间参数化模板",
+      "note": "可新增独立板材并连接到其他零件。可改材料、尺寸、外形、孔位和槽长，按净体积与密度估重。"
+    }
+  ],
+  "bench": []
+}

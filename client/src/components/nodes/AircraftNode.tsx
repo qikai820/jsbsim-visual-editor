@@ -10,18 +10,23 @@ import AircraftOutline from './AircraftOutline';
 import OriginalAircraftNode from './OriginalAircraftNode';
 import { CanvasDensityContext, RepeatedAircraftTypesContext } from './canvasDensity';
 import './aircraftCards.css';
+import { MechanismContext } from '../../urdf/canvasBridge';
 
 function AircraftNode(props: NodeProps) {
   const { id } = props;
   const data = props.data as unknown as AircraftNodeData;
   const density = useContext(CanvasDensityContext);
   const def = getComponentDef(data.componentType);
+  const mount = useContext(MechanismContext)?.anchor === id;
   // Changing interface type can replace ports even when the card size stays identical.
-  useDiagramNodeInternals(id, [density, data.componentType, data.params?.type].join('|'));
+  useDiagramNodeInternals(id, [density, data.componentType, data.params?.type,mount].join('|'));
   if (!def) return null;
-  if (density === 'original') return <OriginalAircraftNode {...props} />;
-
-  return <AircraftCard data={data} def={def} compact={density === 'compact'} selected={props.selected} isConnectable={props.isConnectable} />;
+  return <>
+    {density === 'original' ? <OriginalAircraftNode {...props} /> :
+      <AircraftCard data={data} def={def} compact={density === 'compact'} selected={props.selected} isConnectable={props.isConnectable} />}
+    {mount && <Handle type="source" position={Position.Bottom} id="urdf-model"
+      isConnectable={false} style={{opacity:0,pointerEvents:'none'}}/>}
+  </>;
 }
 
 function AircraftPorts({ ports, type, isConnectable, sample, directionLabel }: {

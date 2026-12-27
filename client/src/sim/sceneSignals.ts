@@ -1,3 +1,7 @@
+import {designKeys} from '../workshop/construction';
+import {gearKeys} from '../workshop/landingGear';
+import {structureKeys} from '../workshop/structure';
+import { offsetKeys, geometryKeys, jointKeys, isWorkshop, isWorkshopW6, isW6PX4, isWorkshopArm, isWorkshopQuad } from '../workshop/assembly';
 import { canonicalMonitorProperty } from './monitorIdentity';
 import { rotorCount, rotorRpmKey } from './sceneRotors';
 import { gimbalKey, isMorphQuad, MORPHQUAD_ARMS } from './sceneMorphQuad';
@@ -5,12 +9,18 @@ import { isRadialVectorQuad, RADIAL_VECTOR_ARMS } from './sceneRadialVectorQuad'
 import { SCENE_WIND_KEYS } from './sceneWind';
 import { isXcd20 } from './sceneXcd20';
 import { PLATFORM_SIGNAL_KEYS } from './sceneMovingPlatform';
+import { ARM_ANGLES, ARM_GEOMETRY, ARM_MARKER, HOVER_ARM_SIGNALS, isHoverArm } from './sceneHoverArm';
 
+const W6_KEYS = ['workshop/w6-leg-mm', 'robot/joint[0]/position', 'robot/joint[1]/position'];
+export const W6_PX4_JOINTS = Array.from({ length: 10 }, (_, joint) => `robot/joint[${joint}]/position`);
+const WORKSHOP_KEYS = [...geometryKeys,...designKeys, ...offsetKeys, ...jointKeys, 'robot/base/north-m','robot/base/east-m','robot/base/down-m'];
+const WORKSHOP_PAYLOAD = ['robot/payload/north-m', 'robot/payload/east-m', 'robot/payload/down-m', 'robot/table-height-m'];
+const STAND = 'robot/skid-stand-height-m';
 const COLLISION_KEYS = ['scene/loaded', 'scene/revision', 'scene/contact-count'];
 const GROUND_HEIGHT_KEYS = ['position/h-agl-ft', 'position/terrain-elevation-asl-ft'];
 const RADIAL_VECTOR_GIMBALS = RADIAL_VECTOR_ARMS.flatMap((_, i) => [gimbalKey(i, 'outer'), gimbalKey(i, 'inner')]);
 
-export interface SceneMonitorTarget { instance: string; model: string; extraKeys?: string[]; platformEnabled?: boolean }
+export interface SceneMonitorTarget { mountsLoaded?:boolean;  instance: string; model: string; extraKeys?: string[]; armEnabled?: boolean; platformEnabled?: boolean }
 const sceneListeners = new Set<(frame: any) => void>();
 export function listenSceneMonitor(listener: (frame: any) => void): () => void {
   sceneListeners.add(listener); return () => { sceneListeners.delete(listener); };
@@ -22,6 +32,16 @@ export const SCENE_POSE_KEYS = ['position/lat-geod-deg', 'position/long-gc-deg',
 export function sceneSignalKeys(model: string): string[] {
   const ground = [...COLLISION_KEYS, ...GROUND_HEIGHT_KEYS];
   const rpm = Array.from({ length: rotorCount(model) }, (_, i) => rotorRpmKey(model, i));
+  if (isW6PX4(model)) return [...W6_PX4_JOINTS, 'w6/active', 'w6/sequence', ...SCENE_POSE_KEYS, ...ground];
+  if (isWorkshopW6(model)) return [...W6_KEYS, ...SCENE_POSE_KEYS, ...ground];
+  if (isWorkshop(model)) {
+    // The main telemetry packet already supplies aircraft pose. Use all
+    // remaining monitor slots for the measured payload and support surface.
+    return isWorkshopArm(model)
+      ? [...WORKSHOP_KEYS, ...SCENE_POSE_KEYS, ...GROUND_HEIGHT_KEYS]
+      : [...WORKSHOP_KEYS, ...rpm, ...WORKSHOP_PAYLOAD, STAND, ...structureKeys,...gearKeys];
+  }
+  if (isHoverArm(model)) return [...HOVER_ARM_SIGNALS, ...ARM_ANGLES, ...SCENE_POSE_KEYS, ...ground, ...ARM_GEOMETRY, ...SCENE_WIND_KEYS];
   if (isMorphQuad(model)) return [...SCENE_POSE_KEYS, ...SCENE_WIND_KEYS, ...ground,
     ...MORPHQUAD_ARMS.flatMap((_, i) => [gimbalKey(i, 'outer'), gimbalKey(i, 'inner')]), ...rpm,
     ...Array.from({ length: 8 }, (_, i) => `propulsion/engine[${i}]/propeller-sense`)];
@@ -45,6 +65,39 @@ export function sceneMonitorKeys(model: string, extraKeys: string[] = []): strin
 export function sceneMonitorPlan(target: SceneMonitorTarget | null, testKeys: string[] = []) {
   if (!target) return { keys: testKeys, reserved: [] };
   const { model, extraKeys = [], platformEnabled } = target;
+  if (isWorkshopW6(model)) {
+    const reserved = [...(isW6PX4(model) ? W6_PX4_JOINTS : W6_KEYS), ...testKeys];
+    return { keys: [...reserved, ...sceneMonitorKeys(model, extraKeys)], reserved };
+  }
+  if (isWorkshop(model)) {
+    // The 14 mounts and two dimensions are cached per model generation.
+    // Reserve the table, posts and payload before optional instrument probes.
+    const quad = isWorkshopQuad(model);
+    const refresh = target.mountsLoaded && quad;
+    const cached = (k: string) => refresh && (offsetKeys.includes(k) || geometryKeys.includes(k));
+    // VMON sends four values per packet. Read the box before the arm so a
+    // completed joint sample already has the corresponding box coordinates.
+    const available = refresh
+      ? [...WORKSHOP_PAYLOAD, ...WORKSHOP_KEYS.filter(k => !cached(k))]
+      : [...WORKSHOP_KEYS];
+    if (quad) available.push(STAND);
+    if (refresh) available.push(...structureKeys, ...gearKeys,
+      ...Array.from({ length: 4 }, (_, i) => rotorRpmKey(model, i)));
+    const reserved = [...new Set([...available, ...testKeys])].slice(0,32);
+    return {keys:[...reserved,...sceneMonitorKeys(model,extraKeys).filter(k=>!cached(k))], reserved};
+  }
+  if (/^F450_PX4$/i.test(model)) {
+    // Reserve the discovery bit even for a plain F450. Core telemetry carries
+    // pose, leaving 27 of 32 monitor slots for the rig, table, box and rotors.
+    const rig = target.armEnabled ? [...HOVER_ARM_SIGNALS, ...ARM_ANGLES, ...ARM_GEOMETRY,
+      ...Array.from({length: 4}, (_, i) => rotorRpmKey(model, i))] : [ARM_MARKER];
+    const reserved = [...new Set([...rig, ...testKeys])].slice(0, 32);
+    return { keys: [...reserved, ...sceneMonitorKeys(model, extraKeys)], reserved };
+  }
+  if (target.armEnabled ?? isHoverArm(model)) {
+    const reserved = [...HOVER_ARM_SIGNALS, ...ARM_ANGLES, ...testKeys];
+    return { keys: [...reserved, ...sceneMonitorKeys(model, extraKeys), ...ARM_GEOMETRY], reserved };
+  }
   if (isRadialVectorQuad(model)) {
     const reserved = [...RADIAL_VECTOR_GIMBALS, ...testKeys];
     return { keys: [...reserved, ...sceneMonitorKeys(model, extraKeys)], reserved };
