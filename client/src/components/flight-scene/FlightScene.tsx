@@ -160,7 +160,7 @@ export default function FlightScene(props: FlightSceneProps) {
   return <ConnectedScene {...props}/>;
 }
 
-function ConnectedScene({ onClose, active = true, slots = {}, liveInstance, onSelectLiveInstance, runtimeStatus, onMonitorTargetChange, toolbarHost, px4StatusRef, monitorKeys, mcpSceneLoad }: FlightSceneProps) {
+function ConnectedScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInstance, onSelectLiveInstance, runtimeStatus, onMonitorTargetChange, toolbarHost, px4StatusRef, monitorKeys, mcpSceneLoad }: FlightSceneProps) {
   const w6Live = new URLSearchParams(window.location.search).get('simulation') === 'w6';
   const [w6Run, setW6Run] = useState<'ready' | 'running' | 'finished' | 'error'>('ready');
   const w6Started = useRef(false);
