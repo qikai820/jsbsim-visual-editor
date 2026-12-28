@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelImport {
-    directory: String,
+    pub(crate) directory: String,
     main_file: Option<String>,
     files: Vec<ImportXml>,
     assets: Vec<ImportAsset>,

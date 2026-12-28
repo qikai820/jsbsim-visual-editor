@@ -1,0 +1,394 @@
+{
+  "format": "jsbsim.parts/1",
+  "id": "reference.robotics",
+  "version": "1.0.0",
+  "parts": [
+    {
+      "id": "GO-M8010-6",
+      "version": "1.1.0",
+      "kind": "joint",
+      "category": "关节电机",
+      "vendor": "宇树",
+      "model": "GO-M8010-6",
+      "mass_g": 530,
+      "ports": [],
+      "visual": {
+        "template": "joint"
+      },
+      "parameters": {
+        "voltage_V": "12–30（推荐 24）",
+        "peak_Nm": 23.7,
+        "max_current_A": 40,
+        "max_rad_s": 30,
+        "speed_basis": "最大转速在 24 V 测得，最大转矩与最大转速为分别给出的规格",
+        "ratio": 6.33,
+        "dimensions_mm": "96.5 × 92.5 × 42.3",
+        "encoder": "15 bit 绝对式",
+        "protocol": "RS-485 / 4 Mbit/s",
+        "update_Hz": 6000,
+        "control": "转矩、位置、速度、刚度和阻尼",
+        "feedback": "转矩、位置、速度、温度",
+        "temperature_C": "−5 至 40",
+        "torque_constant_Nm_A": 0.63895
+      },
+      "source": "https://www.unitree.com/cn/go1/motor/",
+      "note": "额定和峰值分列。用于选型参考，具体安装尺寸、接线和控制模式见厂家资料。"
+    },
+    {
+      "id": "AK80-9",
+      "version": "1.1.0",
+      "kind": "joint",
+      "category": "关节电机",
+      "vendor": "CubeMars",
+      "model": "AK80-9 V3.0 KV100",
+      "mass_g": 490,
+      "ports": [],
+      "visual": {
+        "template": "joint"
+      },
+      "parameters": {
+        "voltage_V": 48,
+        "rated_power_W": 368,
+        "rated_Nm": 9,
+        "rated_current_A": 12,
+        "rated_rpm": 390,
+        "peak_Nm": 22,
+        "peak_current_A": 28,
+        "no_load_rpm": 570,
+        "ratio": 9,
+        "dimensions_mm": "Ø98 × 38.5",
+        "encoder": "单磁编码器 · 16 bit",
+        "driver": "内置",
+        "protocol": "CAN / CAN FD"
+      },
+      "source": "https://www.cubemars.com/product/ak80-9-v3-0-robotic-actuator.html",
+      "note": "额定和峰值分列。用于选型参考，具体安装尺寸、接线和控制模式见厂家资料。"
+    },
+    {
+      "id": "L12-50",
+      "version": "1.0.0",
+      "kind": "cylinder",
+      "category": "电缸",
+      "vendor": "Actuonix",
+      "model": "L12-50-100-12-P",
+      "mass_g": 40,
+      "ports": [],
+      "visual": {
+        "template": "slide"
+      },
+      "parameters": {
+        "stroke_mm": 50,
+        "speed_no_load_mm_s": 13,
+        "max_force_N": 42,
+        "voltage_V": 12
+      },
+      "source": "https://www.actuonix.com/l12-50-100-12-p",
+      "note": "规格参考，安装面、惯量和运动约束待确认"
+    },
+    {
+      "id": "LM12",
+      "version": "1.0.0",
+      "kind": "guide",
+      "category": "滑杆轴承",
+      "vendor": "THK",
+      "model": "LM12",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "slide"
+      },
+      "parameters": {
+        "shaft_mm": 12
+      },
+      "source": "https://tech.thk.com/en/products/pdf/en_a04_044.pdf#page=60",
+      "note": "规格参考，安装面、惯量和运动约束待确认"
+    },
+    {
+      "id": "MGN12H",
+      "version": "1.0.0",
+      "kind": "guide",
+      "category": "直线导轨",
+      "vendor": "HIWIN",
+      "model": "MGN12H",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "slide"
+      },
+      "parameters": {
+        "series": "MGN12"
+      },
+      "source": "https://hiwin.com/products/linear-guideways/mg-series/",
+      "note": "规格参考，安装面、惯量和运动约束待确认"
+    },
+    {
+      "id": "Pololu-2823",
+      "version": "1.0.0",
+      "kind": "dc_motor",
+      "category": "普通电机",
+      "vendor": "Pololu",
+      "model": "37D 2823",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "motor"
+      },
+      "parameters": {
+        "voltage_V": 12,
+        "ratio": 30,
+        "cpr_motor": 64
+      },
+      "source": "https://www.pololu.com/product/2823/specs",
+      "note": "规格参考，安装面、惯量和运动约束待确认"
+    },
+    {
+      "id": "ZLLG65ASM250",
+      "version": "1.0.0",
+      "kind": "hub_motor",
+      "category": "轮毂电机",
+      "vendor": "中菱",
+      "model": "ZLLG65ASM250",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "joint"
+      },
+      "parameters": {
+        "voltage_V": 24,
+        "rated_Nm": 4,
+        "rated_rpm": 500
+      },
+      "source": "https://www.zlingkj.com/Data/zlingkj/upload/file/20240102/ZLLG65ASM250%20V1.0%E5%8D%95%E5%87%BA%E8%BD%B4.pdf#page=1",
+      "note": "规格参考，安装面、惯量和运动约束待确认"
+    },
+    {
+      "id": "2F-85",
+      "version": "1.0.0",
+      "kind": "gripper",
+      "category": "夹爪",
+      "vendor": "Robotiq",
+      "model": "2F-85",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "gripper"
+      },
+      "parameters": {
+        "opening_mm": 85
+      },
+      "source": "https://assets.robotiq.com/website-assets/support_documents/document/2F-85_2F-140_TM_InstructionManual_20200211.pdf#page=8",
+      "note": "规格参考，安装面、惯量和运动约束待确认"
+    },
+    {
+      "id": "Z1-Pro",
+      "version": "1.0.0",
+      "kind": "manipulator",
+      "category": "成品机械臂",
+      "vendor": "宇树",
+      "model": "Z1 Pro",
+      "mass_g": 4500,
+      "ports": [],
+      "visual": {
+        "template": "arm"
+      },
+      "parameters": {
+        "dof": 6,
+        "reach_mm": 740,
+        "payload_min_kg": 3
+      },
+      "source": "https://www.unitree.com/cn/z1/",
+      "note": "规格参考，安装面、惯量和运动约束待确认"
+    },
+    {
+      "id": "OpenManipulator-X",
+      "version": "1.0.0",
+      "kind": "manipulator",
+      "category": "成品机械臂",
+      "vendor": "ROBOTIS",
+      "model": "OpenMANIPULATOR-X",
+      "mass_g": 700,
+      "ports": [],
+      "visual": {
+        "template": "arm"
+      },
+      "parameters": {
+        "dof": 4,
+        "reach_mm": 380,
+        "payload_g": 500
+      },
+      "source": "https://emanual.robotis.com/docs/en/platform/openmanipulator_x/specification/",
+      "note": "规格参考，安装面、惯量和运动约束待确认"
+    },
+    {
+      "id": "PiPER",
+      "version": "1.0.0",
+      "kind": "manipulator",
+      "category": "成品机械臂",
+      "vendor": "AgileX",
+      "model": "PiPER",
+      "mass_g": 4200,
+      "ports": [],
+      "visual": {
+        "template": "arm"
+      },
+      "parameters": {
+        "dof": 6,
+        "reach_mm": 626,
+        "payload_g": 1500
+      },
+      "source": "https://global.agilex.ai/products/piper-6-dof-robotic-arm",
+      "note": "规格参考，安装面、惯量和运动约束待确认"
+    },
+    {
+      "id": "link-150",
+      "version": "1.0.0",
+      "kind": "link",
+      "category": "机械臂连杆",
+      "vendor": "Workshop",
+      "model": "轻量连杆 150 mm",
+      "mass_g": null,
+      "ports": [
+        {
+          "id": "p1",
+          "kind": "mount",
+          "standard": "demo-flange-A",
+          "position_mm": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "id": "p2",
+          "kind": "mount",
+          "standard": "demo-flange-A",
+          "position_mm": [
+            0,
+            -150,
+            0
+          ]
+        }
+      ],
+      "visual": {
+        "template": "arm"
+      },
+      "parameters": {
+        "length_mm": 150
+      },
+      "source": "自定义演示件",
+      "note": "仅用于预览，安装标准为本原型自定义标识"
+    },
+    {
+      "id": "link-143",
+      "version": "1.0.0",
+      "kind": "link",
+      "category": "机械臂连杆",
+      "vendor": "Workshop",
+      "model": "轻量连杆 143 mm",
+      "mass_g": null,
+      "ports": [
+        {
+          "id": "p1",
+          "kind": "mount",
+          "standard": "demo-flange-A",
+          "position_mm": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "id": "p2",
+          "kind": "mount",
+          "standard": "demo-flange-A",
+          "position_mm": [
+            0,
+            -143,
+            0
+          ]
+        }
+      ],
+      "visual": {
+        "template": "arm"
+      },
+      "parameters": {
+        "length_mm": 143
+      },
+      "source": "自定义演示件",
+      "note": "仅用于预览，安装标准为本原型自定义标识"
+    },
+    {
+      "id": "demo-joint",
+      "version": "1.0.0",
+      "kind": "joint",
+      "category": "关节模组",
+      "vendor": "Workshop",
+      "model": "回转关节",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "joint"
+      },
+      "parameters": {
+        "axis": "revolute"
+      },
+      "source": "演示件",
+      "note": "未指定具体硬件"
+    },
+    {
+      "id": "demo-gripper",
+      "version": "1.0.0",
+      "kind": "gripper",
+      "category": "夹爪",
+      "vendor": "Workshop",
+      "model": "平行夹爪",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "gripper"
+      },
+      "parameters": {
+        "opening_mm": 60
+      },
+      "source": "演示件",
+      "note": "未指定具体硬件"
+    },
+    {
+      "id": "demo-slide",
+      "version": "1.0.0",
+      "kind": "guide",
+      "category": "直线导轨",
+      "vendor": "Workshop",
+      "model": "双杆滑台",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "slide"
+      },
+      "parameters": {
+        "axis": "prismatic"
+      },
+      "source": "演示件",
+      "note": "未指定具体硬件"
+    },
+    {
+      "id": "demo-frame",
+      "version": "1.0.0",
+      "kind": "frame",
+      "category": "机架",
+      "vendor": "Workshop",
+      "model": "自定义机架",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "frame"
+      },
+      "parameters": {
+        "wheelbase_mm": 650
+      },
+      "source": "演示件",
+      "note": "未指定具体硬件"
+    }
+  ],
+  "bench": []
+}

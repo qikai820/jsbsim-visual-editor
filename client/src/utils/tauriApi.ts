@@ -218,11 +218,11 @@ export async function parseSubfile(xml: string, fileType: string): Promise<any> 
   return result;
 }
 
-export async function saveProject(filename: string, data: any): Promise<{ path?: string }> {
+export async function saveProject(filename: string, data: any, opened?:string): Promise<{ path?: string }> {
   let result: any;
   if (isTauri) {
     await ensureTauri();
-    result = await tauriInvoke('save_project', { filename, data });
+    result = await tauriInvoke('save_project', { filename, data, opened });
   } else {
     result = await call('save_project', { filename, ...data });
   }
@@ -240,6 +240,14 @@ export async function loadProject(filename: string): Promise<any> {
   const result = await call('load_project', { filename });
   if (result.error) throw new Error(result.error);
   return result;
+}
+
+export async function pickProject(): Promise<any> {
+  return call('pick_project',{language:getLanguage()});
+}
+
+export async function projectExists(filename:string):Promise<boolean> {
+  return !!(await call('get_project_path',{filename})).exists;
 }
 
 export async function listProjects(): Promise<string[]> {
@@ -301,7 +309,7 @@ export async function saveUserModelFiles(key: string, model: string, name: strin
 }
 
 export interface CheckedEditorModel {
-  status: 'cached' | 'updated' | 'loaded' | 'offline';
+  status: 'cached' | 'updated' | 'loaded' | 'offline' | 'workshop';
   data: any;
   fingerprint: string;
   revision: ModelRevision | null;
@@ -316,6 +324,10 @@ export async function openCheckedEditorModel(model: string): Promise<CheckedEdit
   const requestId = `editor-${Date.now()}-${++modelReadSequence}-${Math.random().toString(36).slice(2)}`;
   const result = await call('open_checked_editor_model', { model, requestId });
   return result?.status && result.status !== 'unsupported' ? result : null;
+}
+
+export async function openWorkshopSlot(model: string, files?: Record<string, string>): Promise<CheckedEditorModel | null> {
+  return call('open_workshop_slot', { model, files: files ?? null });
 }
 
 export function getAircraftType(aircraftId: string, signal: AbortSignal): Promise<string | null> {

@@ -1,5 +1,5 @@
 import { uiText, useLanguage } from '../../i18n';
-import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Component, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { ftpDownloadModel, isTauri, listenSceneFrames, listenTelemetry, simInstanceControl } from '../../utils/tauriApi';
@@ -17,6 +17,7 @@ import { windReading } from '../../sim/sceneWind';
 import { PLATFORM_SIGNAL_KEYS } from '../../sim/sceneMovingPlatform';
 import { isXcd20 } from '../../sim/sceneXcd20';
 import { readSceneSensorMounts, type SceneSensorMounts } from '../../sim/sceneSensorMounts';
+import { isWorkshop, isWorkshopW6 } from '../../workshop/assembly';
 import FlightSceneCanvas, { type SceneLayers } from './FlightSceneCanvas';
 import SceneEditorPanel from './SceneEditorPanel';
 import SceneLibraryMenu from './SceneLibraryMenu';
@@ -31,6 +32,9 @@ import { HoverAssessmentStatus } from './HoverAssessmentStatus';
 import type { SceneRuntimeStatus } from '../SimMenu';
 import './flightScene.css';
 import './flightSceneWorkspace.css';
+
+const GraspScene = lazy(() => import('../../workshop/f450/GraspScene'));
+const LiveGrasp = lazy(() => import('./LiveGrasp'));
 
 const cameraModes: [CameraMode, string, string][] = [['free', '自由', 'Free'], ['follow', '跟随', 'Follow'], ['ground', '地面', 'Ground'], ['cockpit', '机载', 'Cockpit'], ['fleet', '编队', 'Fleet']];
 const cameraLabel = (mode: CameraMode) => {
@@ -134,7 +138,8 @@ function WindStatus({ pose, instance, demo, now }: { pose?: ScenePose; instance:
   </div>;
 }
 
-export default function FlightScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInstance, onSelectLiveInstance, runtimeStatus, onMonitorTargetChange, toolbarHost, px4StatusRef, monitorKeys, mcpSceneLoad }: {
+type FlightSceneProps = {
+  graspTrial?: import('../../workshop/f450/assembly').Trial | null;
   onClose: () => void; active?: boolean; slots?: Record<string, string>; liveInstance?: string;
   onSelectLiveInstance?: (id: string) => void;
   runtimeStatus?: SceneRuntimeStatus | null;
@@ -143,7 +148,39 @@ export default function FlightScene({ onClose, active = true, slots = EMPTY_SLOT
   px4StatusRef?: (element: HTMLDivElement | null) => void;
   monitorKeys?: string[];
   mcpSceneLoad?: McpSceneLoad | null;
-}) {
+};
+
+export default function FlightScene(props: FlightSceneProps) {
+  // A workshop trial has a private SITL session. Never route its controls or
+  // poses into the connection for an existing aircraft with the same ID.
+  if (props.graspTrial && props.active !== false) return createPortal(
+    <Suspense fallback={<div>正在准备 PX4 试飞视景…</div>}>
+      <LiveGrasp trial={props.graspTrial} onClose={props.onClose}/>
+    </Suspense>, document.body);
+  return <ConnectedScene {...props}/>;
+}
+
+function ConnectedScene({ onClose, active = true, slots = {}, liveInstance, onSelectLiveInstance, runtimeStatus, onMonitorTargetChange, toolbarHost, px4StatusRef, monitorKeys, mcpSceneLoad }: FlightSceneProps) {
+  const w6Live = new URLSearchParams(window.location.search).get('simulation') === 'w6';
+  const [w6Run, setW6Run] = useState<'ready' | 'running' | 'finished' | 'error'>('ready');
+  const w6Started = useRef(false);
+  const [w6Error, setW6Error] = useState('');
+  const startW6 = useCallback(async () => {
+    setW6Error('');
+    setW6Run('running');
+    try {
+      await invoke('w6_run');
+      setW6Run('finished');
+    } catch (error) {
+      setW6Error(String(error));
+      setW6Run('error');
+    }
+  }, []);
+  useEffect(() => {
+    if (!active || !w6Live || w6Started.current) return;
+    w6Started.current = true;
+    void startW6();
+  }, [active, startW6, w6Live]);
   const [feed, setFeed] = useState(() => new FlightSceneFeed());
   const [demo, setDemo] = useState(false);
   const [demoPaused, setDemoPaused] = useState(false);
@@ -163,7 +200,9 @@ export default function FlightScene({ onClose, active = true, slots = EMPTY_SLOT
     setRevision(v => v + 1);
   }, [feed, bindings]);
   const [cameraVersion, setCameraVersion] = useState(0);
-  const [groundAltitude, setGroundAltitude] = useState<number | null>(null);
+  // undefined follows the scene while editing offline, null explicitly
+  // follows telemetry. A numeric user override (including zero) always wins.
+  const [groundOverride, setGroundAltitude] = useState<number | null>();
   const [fps, setFps] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -199,7 +238,7 @@ export default function FlightScene({ onClose, active = true, slots = EMPTY_SLOT
         return new File([Array.isArray(bytes) ? Uint8Array.from(bytes) : bytes], name, { type: 'application/json' });
       }, (document, focused) => {
         library.adopted(document);
-        setGroundAltitude(document.groundAltitude);
+        setGroundAltitude(undefined);
         setFocus(false);
         setPanel('editor');
         editor.setEnabled(true);
@@ -264,7 +303,7 @@ export default function FlightScene({ onClose, active = true, slots = EMPTY_SLOT
     active, live: active && !demo, externalLoad: !!mcpSceneLoad, model: selectedModel, instanceId: selected,
     legacyRevision: pose?.sceneLoaded === 1 && (propertyAgeMs(pose.sceneStatusSampleAt) ?? Infinity) < 2000 ? pose.sceneRevision : null,
     onLoaded: (document, view) => {
-      setGroundAltitude(document.groundAltitude);
+      setGroundAltitude(undefined);
       groundPlane.current = { feed, altitude: document.groundAltitude };
       if (document.georeference) feed.origin = document.georeference;
       else if (pose) feed.recenter(selected);
@@ -278,17 +317,19 @@ export default function FlightScene({ onClose, active = true, slots = EMPTY_SLOT
   const radialVector = isRadialVectorQuad(selectedModel);
   const gimbalArms = radialVector ? RADIAL_VECTOR_ARMS.map(arm => uiText(arm.zh, arm.en))
     : isMorphQuad(selectedModel) ? MORPHQUAD_ARMS.map(arm => arm.label) : [];
+  const [grasp, setGrasp] = useState(false);
   const platformEnabled = pose?.platformEnabled === true;
   const platformProbe = !!selectedModel && pose?.platformAvailable !== false && pose?.platformEnabled === undefined;
   const monitorExtras = useMemo(() => [...customKeys, ...(platformEnabled ? PLATFORM_SIGNAL_KEYS : platformProbe ? ['moving-platform/enabled'] : [])], [platformEnabled, platformProbe, customSignature]);
   const monitorSignature = monitorExtras.join('\n');
   const runtimeOrigin = captureGroundOrigin(entry, now);
   const modelOrigin = useSceneModelOrigin(selectedModel, active && !demo, editor.applyModelOrigin, runtimeOrigin);
+  const mountsLoaded = !!(pose?.armGeometry?.offsets && pose.armGeometry.upperMm && pose.armGeometry.propIn);
   useEffect(() => {
     if (!active) return;
-    onMonitorTargetChange?.(demo ? null : { instance: selected, model: selectedModel, platformEnabled: pose?.platformEnabled, extraKeys: monitorSignature ? monitorSignature.split('\n') : [] });
+    onMonitorTargetChange?.(demo ? null : { instance: selected, model: selectedModel, mountsLoaded, armEnabled: pose?.armGeometry?.enabled, platformEnabled: pose?.platformEnabled, extraKeys: monitorSignature ? monitorSignature.split('\n') : [] });
     return () => onMonitorTargetChange?.(null);
-  }, [active, onMonitorTargetChange, demo, selected, selectedModel, pose?.platformEnabled, monitorSignature]);
+  }, [active, onMonitorTargetChange, demo, selected, selectedModel, mountsLoaded, pose?.armGeometry?.enabled, pose?.platformEnabled, monitorSignature]);
   const online = [...feed.aircraft.values()].filter(item => fresh(item.latest, now)).length;
   const ids = [...new Set([...Object.keys(bindings).filter(id => bindings[id]), ...feed.aircraft.keys()])].sort();
   const selectedFresh = fresh(pose, now);
@@ -299,12 +340,20 @@ export default function FlightScene({ onClose, active = true, slots = EMPTY_SLOT
     : pose.state === 'fault' ? uiText("故障", "Fault") : uiText("已停止", "Stopped");
   const state = managedRuntime ? runtime?.label ?? uiText('等待状态', 'Awaiting status') : poseState;
   const stateActive = managedRuntime ? !!runtime?.active : selectedFresh;
-  const ground = groundAltitude ?? pose?.ground ?? (pose?.agl != null ? pose.altitude - pose.agl : null);
+  const groundAltitude = groundOverride !== undefined ? groundOverride
+    : pose && !demo ? null : editor.document.groundAltitude;
+  const ground = groundAltitude ?? pose?.ground ?? (pose?.agl != null ? pose.altitude - pose.agl
+    : modelOrigin.origin?.altitude ?? null);
+  // Workshop exports use a local (0, 0) test bench. Render it in metres
+  // from its own datum without rewriting the saved airfield georeference.
+  const benchOrigin = !demo && (isWorkshop(selectedModel) || isWorkshopW6(selectedModel)) && runtimeOrigin &&
+    Math.abs(runtimeOrigin.latitude) < 0.001 && Math.abs(runtimeOrigin.longitude) < 0.001
+    ? runtimeOrigin : undefined;
   useEffect(() => {
-    const geo = editor.document.georeference;
+    const geo = benchOrigin ?? editor.document.georeference;
     if (geo) { if (feed.origin !== geo) feed.origin = geo; }
     else if (demo && feed.origin && ground !== null) editor.applyModelOrigin({ ...feed.origin, altitude: ground });
-  }, [feed, revision, editor.document.georeference, ground, demo, editor.applyModelOrigin]);
+  }, [feed, revision, benchOrigin, editor.document.georeference, ground, demo, editor.applyModelOrigin]);
   useEffect(() => {
     if (!active || !import.meta.env.DEV || import.meta.env.VITE_SCENE_DIAGNOSTICS !== '1') return;
     const publish = () => {
@@ -348,7 +397,7 @@ export default function FlightScene({ onClose, active = true, slots = EMPTY_SLOT
   // The workspace keeps the editor session, but releases the WebGL canvas
   // and the live scene subscriptions while another workspace is active.
   if (!active) return null;
-  const plan = sceneMonitorPlan({ instance: selected, model: selectedModel, platformEnabled, extraKeys: monitorExtras });
+  const plan = sceneMonitorPlan({ instance: selected, model: selectedModel, mountsLoaded, armEnabled: pose?.armGeometry?.enabled, platformEnabled, extraKeys: monitorExtras });
   const subscribed = new Set((monitorKeys ?? mergeSceneMonitorKeys([], plan.keys, plan.reserved)).map(canonicalMonitorProperty));
   const platformChannelsAvailable = PLATFORM_SIGNAL_KEYS.every(key => subscribed.has(canonicalMonitorProperty(key)));
   const unavailableKeys = demo ? [] : customKeys.filter(key => !subscribed.has(canonicalMonitorProperty(key)));
@@ -370,6 +419,9 @@ export default function FlightScene({ onClose, active = true, slots = EMPTY_SLOT
         {ids.map(id => <option key={id} value={id}>{id} · {modelFor(id)}</option>)}
       </select>
       <SceneLibraryMenu library={library} disabled={editor.busy || !!mcpSceneLoad || testRunning} />
+      {w6Live && <button className="scene-action" disabled={w6Run === 'running'} onClick={() => void startW6()}>
+        {w6Run === 'running' ? uiText('W6 仿真中', 'Running W6') : uiText('运行 W6', 'Run W6')}
+      </button>}
       <div className="scene-toolbar-right">
         <button className={`scene-action ${editor.enabled ? 'active' : ''}`} aria-pressed={editor.enabled} disabled={library.busy} onClick={editScene}>{editLabel}</button>
         <button className="scene-action scene-focus-toggle" aria-pressed={focus} onClick={toggleFocus}><SceneIcon name="focus" />{focusLabel}</button>
@@ -379,6 +431,7 @@ export default function FlightScene({ onClose, active = true, slots = EMPTY_SLOT
           <button className="scene-more-compact-action" aria-pressed={focus} onClick={toggleFocus}>{focusLabel}</button>
           <button onClick={() => { feed.clearTrails(); setRevision(v => v + 1); }}>{uiText("清除航迹", "Clear the trail.")}</button>
           <button onClick={toggleDemo}>{demo ? uiText("退出演示", "Quit Presentation") : uiText("演示场景", "Presentation scene")}</button>
+          <button onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setGrasp(true); }}>{uiText("F450 · PX4 抓取回放", "F450 · PX4 grasp replay")}</button>
           <button onClick={() => togglePanel('settings')}>{uiText("视图设置", "View Settings")}</button>
           <button onClick={() => openInstruments()}>{uiText("自定义数值与 HUD", "Custom Values and HUD")}</button>
         </div></details>
@@ -386,6 +439,9 @@ export default function FlightScene({ onClose, active = true, slots = EMPTY_SLOT
     </div>;
   return <div className={`flight-scene flight-scene-immersive ${focus ? 'scene-focus' : ''}`} data-testid="flight-scene" data-mode={demo ? 'demo' : 'live'}>
     {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
+    {active && grasp && createPortal(<Suspense fallback={null}>
+      <GraspScene playback onClose={() => setGrasp(false)} />
+    </Suspense>, document.body)}
     {error && <div className="scene-error" role="alert">{error}<button onClick={() => setError('')}>{uiText("关闭", "Close")}</button></div>}
     {storageError && <div className="scene-error" role="status">{uiText("本机存储不可用，本次数值布局将在当前窗口内保留。", "This memory is not available and this numerical layout will be kept in the current window.")}</div>}
     <div className={`scene-layout ${rightOpen && (display.pinned || editor.enabled || panel === 'instruments') ? 'scene-panel-docked' : ''}`}>
@@ -421,13 +477,18 @@ export default function FlightScene({ onClose, active = true, slots = EMPTY_SLOT
         </div>
       </aside>
       <main className="scene-main"><div className="scene-viewport">
-        <SceneBoundary resetKey={cameraVersion}>{visible && <FlightSceneCanvas feed={feed} selected={selected} onSelect={setSelected} mode={viewMode} layers={layers} onFps={setFps} groundAltitude={groundPlane.current.altitude}
-          alignGroundStarts={active && !demo} selectedModelGround={modelOrigin.origin?.altitude ?? groundAltitude ?? undefined} cameraVersion={cameraVersion} editor={viewportEditor}
+        <SceneBoundary resetKey={cameraVersion}>{visible && <FlightSceneCanvas feed={feed} selected={selected} onSelect={setSelected} mode={w6Live && viewMode === 'free' ? 'follow' : viewMode} layers={layers} onFps={setFps} groundAltitude={groundPlane.current.altitude}
+          localBench={!!benchOrigin} alignGroundStarts={active && !demo} selectedModelGround={modelOrigin.origin?.altitude ?? groundAltitude ?? undefined} cameraVersion={cameraVersion} editor={viewportEditor}
           sensorMounts={sensorMounts}
           sensorAlignedInstance={library.matches && (sensorMounts?.camera || sensorMounts?.mid360) ? selected : undefined}
           hiddenRoof={library.view.roofHidden ? library.entry?.roof : undefined} />}</SceneBoundary>
         {platformEnabled && <div style={{ position: 'absolute', left: 12, top: 48, color: '#d4e9ed', background: '#17303cdd', padding: '6px 10px', borderRadius: 5, fontSize: 12 }} role="status">{uiText("移动平台 · ", "Mobile platform ")}{!platformChannelsAvailable ? uiText("订阅通道不足，请减少观察信号", "Insufficient subscription channel, reduce observation signal") : pose?.platform ? (propertyAgeMs(pose.platform.sampleAt, now) ?? Infinity) < STALE_MS ? uiText("仿真遥测", "Simulation of telemetry") : uiText("数据已过期 · 保持最后位姿", "The data is out of date. Keep the last position.") : uiText("等待完整位姿和尺寸", "Waiting for full position and size")} · Kenney CC0</div>}
+        {pose?.armGeometry?.layoutMissing && <div className="scene-stale" role="status">{uiText("本机缺少该装配版本，当前显示参考机架", "Local layout missing. Showing the reference frame.")}</div>}
         <div className="scene-viewport-caption">◉ {editor.enabled ? uiText("场景编辑", "Scene Edit") : uiText("{0}视角", "{0} Perspective", cameraLabel(mode))} <span>{selected} · {selectedModel || uiText("等待数据", "Waiting for data")}</span></div>
+        {w6Live && <div className="scene-stale" role="status">
+          {w6Error || (w6Run === 'finished' ? uiText('W6 已完成 20 秒 UDP 回环仿真', 'W6 UDP loopback run complete')
+            : uiText('W6 · JSBSim/Bullet · PX4 UDP 回环', 'W6 · JSBSim/Bullet · PX4 UDP loopback'))}
+        </div>}
         <div className="scene-viewport-tools"><span>N ↑</span><button title={uiText("重新定位相机", "Reposition camera")} aria-label={uiText("重新定位相机", "Reposition camera")} onClick={() => setCameraVersion(v => v + 1)}>◎</button></div>
         <SceneFlightTestPanel hidden={!testVisible} selected={selected} model={selectedModel} onSelectInstance={setSelected} />
         {!feed.aircraft.size && !editor.enabled && !editor.document.objects.some(object => object.assetId) && <div className="scene-empty"><span>{uiText("飞行视景已就绪", "Flight Scene Ready")}</span><p>{uiText("连接仿真机后显示实时飞机与航迹", "Show real-time aircraft and tracks after connecting to a simulator")}</p><button onClick={toggleDemo}>{uiText("浏览演示场景 →", "Browse for presentations")}</button></div>}
@@ -517,6 +578,14 @@ function Metric({ label, value, unit }: { label: string; value: number | null | 
 }
 
 function RotorMetrics({ pose, model, now }: { pose: ScenePose | undefined; model: string; now: number }) {
+  if (isWorkshopW6(model)) return <section className="scene-rpm">
+    <h3>{uiText("轮足机器人", "Wheel-legged robot")}</h3>
+    <Metric label={uiText("腿长", "Leg length")} value={pose?.w6?.legMm} unit="mm" />
+    {[uiText("左轮角度", "Left wheel"), uiText("右轮角度", "Right wheel")].map((label, i) =>
+      <div className="scene-rpm-row" key={i}><span>{label}</span><div>
+        <SampleValue sampleAt={pose?.w6?.sampleAt[i]} now={now}>{format(pose?.w6?.wheels[i])}</SampleValue>
+        <small>rad</small></div></div>)}
+  </section>;
   const labels = { model: uiText("JSBSim RPM 状态", "JSBSim RPM Status"), bench: uiText("台架估算 · 非模型 RPM", "No model RPM."), visual: uiText("旋转示意 · 未提供 RPM", "Rotation Icon No RPM provided"), none: uiText("未提供模型 RPM", "No model provided RPM") };
   return <section className="scene-rpm"><h3>{uiText("螺旋桨转速", "Propeller RPM")}</h3>
     {Array.from({ length: rotorCount(model) }, (_, index) => {

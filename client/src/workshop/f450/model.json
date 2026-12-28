@@ -1,0 +1,214 @@
+{
+  "schema": "f450-grasp/1",
+  "aircraft": "F450_PX4",
+  "physics": "bullet",
+  "backend": "combined",
+  "dt": 0.002,
+  "substeps": 2,
+  "kg": 1.4,
+  "mount": [
+    0,
+    0,
+    0.1
+  ],
+  "urdf": "arm.urdf",
+  "rotors": [
+    {
+      "name": "front right",
+      "frd": [
+        0.1651,
+        0.1651,
+        -0.025
+      ],
+      "sense": 1,
+      "diameter_m": 0.23876
+    },
+    {
+      "name": "aft left",
+      "frd": [
+        -0.1651,
+        -0.1651,
+        -0.025
+      ],
+      "sense": 1,
+      "diameter_m": 0.23876
+    },
+    {
+      "name": "front left",
+      "frd": [
+        0.1651,
+        -0.1651,
+        -0.025
+      ],
+      "sense": -1,
+      "diameter_m": 0.23876
+    },
+    {
+      "name": "aft right",
+      "frd": [
+        -0.1651,
+        0.1651,
+        -0.025
+      ],
+      "sense": -1,
+      "diameter_m": 0.23876
+    }
+  ],
+  "skids": [
+    {
+      "x1": -0.16,
+      "x2": 0.16,
+      "y1": -0.14,
+      "y2": -0.14,
+      "z1": 0.35,
+      "z2": 0.35,
+      "radius": 0.01
+    },
+    {
+      "x1": -0.16,
+      "x2": 0.16,
+      "y1": 0.14,
+      "y2": 0.14,
+      "z1": 0.35,
+      "z2": 0.35,
+      "radius": 0.01
+    }
+  ],
+  "links": {
+    "mount": {
+      "size": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "kg": 0.05
+    },
+    "palm": {
+      "size": [
+        0.12,
+        0.04,
+        0.02
+      ],
+      "kg": 0.2
+    },
+    "front": {
+      "size": [
+        0.012,
+        0.04,
+        0.05
+      ],
+      "kg": 0.05
+    },
+    "rear": {
+      "size": [
+        0.012,
+        0.04,
+        0.05
+      ],
+      "kg": 0.05
+    }
+  },
+  "sliders": [
+    {
+      "parent": "mount",
+      "child": "palm",
+      "origin": [
+        0.0,
+        0.0,
+        -0.15
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "limit": 0.24
+    },
+    {
+      "parent": "palm",
+      "child": "front",
+      "origin": [
+        0.05,
+        0.0,
+        -0.035
+      ],
+      "axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "limit": 0.035
+    },
+    {
+      "parent": "palm",
+      "child": "rear",
+      "origin": [
+        -0.05,
+        0.0,
+        -0.035
+      ],
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "limit": 0.035
+    }
+  ],
+  "table": {
+    "north": 1.15,
+    "east": 0,
+    "height": 2.805
+  },
+  "size": [
+    0.034,
+    0.12,
+    0.09
+  ],
+  "cases": {
+    "center0": {
+      "mountX": 0.0,
+      "grams": 0
+    },
+    "center50": {
+      "mountX": 0.0,
+      "grams": 50
+    },
+    "center100": {
+      "mountX": 0.0,
+      "grams": 100
+    },
+    "center250": {
+      "mountX": 0.0,
+      "grams": 250
+    },
+    "center500": {
+      "mountX": 0.0,
+      "grams": 500
+    },
+    "front0": {
+      "mountX": 0.04,
+      "grams": 0
+    },
+    "front50": {
+      "mountX": 0.04,
+      "grams": 50
+    },
+    "front100": {
+      "mountX": 0.04,
+      "grams": 100
+    },
+    "front250": {
+      "mountX": 0.04,
+      "grams": 250
+    },
+    "front500": {
+      "mountX": 0.04,
+      "grams": 500
+    }
+  },
+  "ramps": [
+    0.6,
+    0.8
+  ]
+}

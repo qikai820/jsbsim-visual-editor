@@ -1540,15 +1540,15 @@ mod sensor_roundtrip_tests {
     #[test]
     fn px4_sensor_system_files_are_lossless() {
         let fixtures = [
-            ("imu", include_str!("../../../f450/systems/px4_default_imu_sensor.xml")),
-            ("baro", include_str!("../../../f450/systems/px4_default_baro_sensor.xml")),
-            ("gps", include_str!("../../../f450/systems/px4_default_gps_sensor.xml")),
-            ("mag", include_str!("../../../f450/systems/mag_sensor.xml")),
-            ("default-mag", include_str!("../../../f450/systems/px4_default_mag_sensor.xml")),
-            ("airspeed", include_str!("../../../f450/systems/px4_default_airspeed_sensor.xml")),
-            ("sdcard-imu", include_str!("../../../sdcard/jsbsim/systems/SensorImu.xml")),
-            ("sdcard-baro", include_str!("../../../sdcard/jsbsim/systems/SensorBaro.xml")),
-            ("sdcard-gps", include_str!("../../../sdcard/jsbsim/systems/SensorGps.xml")),
+            ("imu", include_str!("../../../jsbsim_realtime/data/aviation/systems/px4_default_imu_sensor.xml")),
+            ("baro", include_str!("../../../jsbsim_realtime/data/aviation/systems/px4_default_baro_sensor.xml")),
+            ("gps", include_str!("../../../jsbsim_realtime/data/aviation/systems/px4_default_gps_sensor.xml")),
+            ("mag", include_str!("../../../jsbsim_realtime/data/aviation/systems/mag_sensor.xml")),
+            ("default-mag", include_str!("../../../jsbsim_realtime/data/aviation/systems/px4_default_mag_sensor.xml")),
+            ("airspeed", include_str!("../../../jsbsim_realtime/data/aviation/systems/px4_default_airspeed_sensor.xml")),
+            ("sdcard-imu", include_str!("../../../jsbsim_realtime/data/aviation/systems/SensorImu.xml")),
+            ("sdcard-baro", include_str!("../../../jsbsim_realtime/data/aviation/systems/SensorBaro.xml")),
+            ("sdcard-gps", include_str!("../../../jsbsim_realtime/data/aviation/systems/SensorGps.xml")),
         ];
         for (name, xml) in fixtures {
             let parsed = parse_subfile_xml(xml, "system").unwrap_or_else(|error| panic!("{name}: {error}"));

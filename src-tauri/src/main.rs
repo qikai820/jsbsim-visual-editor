@@ -36,6 +36,8 @@ mod sim_network;
 mod nsh_tcp;
 mod px4_router;
 mod model_import;
+mod urdf_files;
+mod urdf_sitl;
 mod remote_model;
 mod user_model;
 mod model_versions;
@@ -61,8 +63,11 @@ mod px4_files;
 mod px4_log_relay;
 mod px4_log_relay_wire;
 mod px4_sitl;
+mod f450_live;
+mod w6_live;
 mod local_sim;
 mod builtin_sim;
+mod workshop;
 mod sim_backend;
 mod voice;
 mod px4_metadata;
@@ -178,7 +183,14 @@ where
 #[tauri::command]
 async fn select_model_import(window: tauri::WebviewWindow, directory: bool, initial_directory: Option<String>, language: Option<DialogLanguage>) -> Result<Option<model_import::ModelImport>, String> {
     #[cfg(target_os = "linux")]
-    { model_import::pick_model(window, directory, initial_directory, language.unwrap_or_default()).await }
+    {
+        let app = window.app_handle().clone();
+        let model = model_import::pick_model(window, directory, initial_directory, language.unwrap_or_default()).await?;
+        if let Some(selected) = &model {
+            app.state::<urdf_files::Documents>().allow_model(&selected.directory)?;
+        }
+        Ok(model)
+    }
     #[cfg(not(target_os = "linux"))]
     { let _ = (window, directory, initial_directory); Err("此平台暂不支持原生目录扫描，请使用文件多选导入。".into()) }
 }
@@ -292,20 +304,47 @@ fn parse_subfile(req: ParseSubFileRequest) -> Result<serde_json::Value, String> 
     }
 }
 
+// The renderer can write outside app_data only to the exact v4 document
+// returned by the native picker, provided the file has not changed since.
+#[derive(Default)]
+struct OpenProjects(Mutex<std::collections::HashMap<std::path::PathBuf, [u8; 32]>>);
+
 #[tauri::command]
 fn save_project(
     app: tauri::AppHandle,
     filename: Option<String>,
+    opened: Option<std::path::PathBuf>,
     data: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    use sha2::{Digest, Sha256};
     let projects_dir = app
         .path()
         .app_data_dir()
         .map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&projects_dir).map_err(|e| e.to_string())?;
-    let file_path = projects_dir.join(filename.unwrap_or_else(|| "project.json".into()));
-    let json = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-    std::fs::write(&file_path, json).map_err(|e| e.to_string())?;
+    let registry = app.state::<OpenProjects>();
+    let mut active = registry.0.lock().map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
+    if bytes.len() > 128 * 1024 * 1024 {return Err("Project exceeds 128 MiB".into())}
+    let file_path = if let Some(path) = &opened {
+        let revision = active.get(path).ok_or("Reopen this project before saving")?;
+        let current = read_project_bytes(path)?;
+        if Sha256::digest(current).as_slice() != revision {
+            return Err("工程已被外部修改，请重新打开 · Project changed on disk".into());
+        }
+        path.clone()
+    } else {
+        project_path(&projects_dir, filename)?
+    };
+    let mut pending = tempfile::NamedTempFile::new_in(file_path.parent().ok_or("Missing project folder")?).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(pending.as_file_mut(), &bytes).map_err(|e| e.to_string())?;
+    if let Ok(meta) = std::fs::metadata(&file_path) {
+        if meta.permissions().readonly() {return Err("Project is read-only".into())}
+        pending.as_file().set_permissions(meta.permissions()).map_err(|e| e.to_string())?;
+    }
+    pending.as_file().sync_all().map_err(|e| e.to_string())?;
+    pending.persist(&file_path).map_err(|e| e.to_string())?;
+    if opened.is_some() {active.insert(file_path.clone(), Sha256::digest(&bytes).into());}
     Ok(serde_json::json!({
         "success": true,
         "path": file_path.to_string_lossy()
@@ -315,7 +354,26 @@ fn save_project(
 #[tauri::command]
 fn get_project_path(app: tauri::AppHandle, filename: String) -> Result<serde_json::Value, String> {
     let projects_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    Ok(serde_json::json!({ "path": projects_dir.join(filename).to_string_lossy() }))
+    let path = project_path(&projects_dir, Some(filename))?;
+    Ok(serde_json::json!({ "path": path, "exists": path.exists() }))
+}
+
+fn project_path(dir: &std::path::Path, filename: Option<String>) -> Result<std::path::PathBuf, String> {
+    let file = filename.unwrap_or_else(|| "project.json".into());
+    if !file.ends_with(".json") || std::path::Path::new(&file).file_name() != Some(file.as_ref()) {
+        return Err("Invalid project filename".into());
+    }
+    Ok(dir.join(file))
+}
+
+#[tauri::command]
+async fn pick_project(window: tauri::WebviewWindow, language: DialogLanguage) -> Result<Option<serde_json::Value>,String> {
+    let app = window.app_handle().clone();
+    let title = language.text("打开工程", "Open project");
+    let Some(path) = px4_files::choose(window, false, title, "", &["*.project.json"], language).await?
+    else {return Ok(None)};
+    if !path.to_string_lossy().ends_with(".project.json") {return Err("Expected *.project.json".into())}
+    run_blocking(move || read_project(&app,path).map(Some)).await
 }
 
 #[tauri::command]
@@ -327,10 +385,25 @@ fn load_project(
         .path()
         .app_data_dir()
         .map_err(|e| e.to_string())?;
-    let file_path = projects_dir.join(filename.unwrap_or_else(|| "project.json".into()));
-    let data = std::fs::read_to_string(&file_path).map_err(|_| "Project not found".to_string())?;
-    let mut json: serde_json::Value =
-        serde_json::from_str(&data).map_err(|e| e.to_string())?;
+    read_project(&app,project_path(&projects_dir, filename)?)
+}
+
+fn read_project_bytes(file_path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let meta = std::fs::symlink_metadata(file_path).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > 128 * 1024 * 1024 {
+        return Err("Expected a project file under 128 MiB".into());
+    }
+    std::fs::read(file_path).map_err(|e| e.to_string())
+}
+
+fn read_project(app:&tauri::AppHandle,file_path: std::path::PathBuf) -> Result<serde_json::Value, String> {
+    use sha2::{Digest, Sha256};
+    let data = read_project_bytes(&file_path)?;
+    let mut json: serde_json::Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+    if json["format"]=="jsbsim-model-project" && json["version"]==4 {
+        app.state::<OpenProjects>().0.lock().map_err(|e| e.to_string())?
+            .insert(file_path.clone(),Sha256::digest(&data).into());
+    }
     if let Some(object) = json.as_object_mut() {
         object.insert("_projectPath".into(), serde_json::json!(file_path.to_string_lossy()));
     }
@@ -571,6 +644,11 @@ fn sim_instance_control_blocking(app: tauri::AppHandle, instance_id: String, act
         "start" => 1, "stop" => 2, "pause" => 3, "resume" => 4,
         _ => return Err("无效实例动作".into()),
     };
+    // The PC runtime rejects every instance command except 01. Report that
+    // before probing board-only HIL features or waiting for a telemetry timeout.
+    if local_sim::active() && id != 1 {
+        return Err(format!("电脑端仿真仅支持运行实例 01。实例 {id:02} 可用于绑定和编辑，请选用实例 01 运行模型。"));
+    }
     if command == 1 && network.as_ref().is_some_and(|value| value.usb_port.is_some()) {
         let capabilities = nsh_execute_inner("jsbsim --hil-capabilities")?;
         if !capabilities.split_whitespace().any(|field| field == "fleet_usb_port=1") {
@@ -1892,11 +1970,22 @@ fn main() {
     #[cfg(target_os = "linux")]
     use gtk::{gio, prelude::*};
 
+    // A separate launcher lets an F450 exercise coexist with a board session.
+    let sitl_only = std::env::args().any(|arg| arg == "--workshop=f450")
+        && std::env::args().any(|arg| arg == "--sitl-only");
+    let w6_scene = std::env::args().any(|arg| arg == "--scene=w6");
+    let isolated = sitl_only || w6_scene;
     #[cfg(target_os = "linux")]
     let desktop_activation = {
         // Register before Tauri creates a window or opens the telemetry socket.
         let application = gio::Application::new(
-            Some("com.jsbsim.visual_editor.Launcher"),
+            Some(if w6_scene {
+                "com.jsbsim.visual_editor.W6Launcher"
+            } else if sitl_only {
+                "com.jsbsim.visual_editor.F450Launcher"
+            } else {
+                "com.jsbsim.visual_editor.Launcher"
+            }),
             gio::ApplicationFlags::empty(),
         );
         match application.register(gio::Cancellable::NONE) {
@@ -1912,17 +2001,41 @@ fn main() {
         }
     };
 
+    let mut context = tauri::generate_context!();
+    let workshop = std::env::args().find_map(|arg| match arg.as_str() {
+        "--workshop" => Some("index.html?workspace=workshop"),
+        "--workshop=w6" => Some("index.html?workspace=workshop&assembly=w6"),
+        "--scene=w6" => Some("index.html?workspace=scene&simulation=w6"),
+        "--scene" => Some("index.html?workspace=scene"),
+        "--workshop=f450" => Some("index.html?workspace=workshop&assembly=f450"),
+        "--workshop=voliro_t" | "--workshop=volir-t" => Some("index.html?workspace=workshop&assembly=voliro_t"),
+        _ => None,
+    });
+    if let Some(url) = workshop {
+        if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
+            main.url = tauri::WebviewUrl::App(url.into());
+            if w6_scene {
+                main.title = "W6 PX4 · JSBSim Visual Editor".into();
+            }
+        }
+    }
     let builder = tauri::Builder::default();
     #[cfg(target_os = "linux")]
     let builder = builder.plugin(file_dialog::plugin());
     builder
+        .manage(urdf_files::Documents::default())
+        .manage(OpenProjects::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .setup(|app| {
-            local_sim::initialize(app.handle());
-            let sim_client = sim_client::SimClient::new(5801);
-            if let Err(error) = mcp::start(app.handle().clone()) {
-                eprintln!("MCP bridge unavailable: {error}");
+        .setup(move |app| {
+            if !isolated {
+                local_sim::initialize(app.handle());
+            }
+            let sim_client = sim_client::SimClient::new(if isolated { 0 } else { 5801 });
+            if !isolated {
+                if let Err(error) = mcp::start(app.handle().clone()) {
+                    eprintln!("MCP bridge unavailable: {error}");
+                }
             }
             let app_handle = app.handle().clone();
 
@@ -1973,6 +2086,20 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            workshop::publish_workshop_model,
+            workshop::open_workshop_slot,
+            f450_live::f450_start,
+            f450_live::f450_status,
+            f450_live::f450_stop,
+            f450_live::f450_recording,
+            w6_live::w6_run,
+            urdf_files::urdf_open,
+            urdf_files::urdf_save,
+            urdf_files::urdf_release,
+            urdf_files::urdf_dirty,
+            urdf_files::urdf_simulate,
+            urdf_sitl::urdf_sitl_start,
+            urdf_sitl::urdf_sitl_stop,
             present_px4_toolbox,
             voice::voice_config_get,
             voice::voice_config_save,
@@ -1996,6 +2123,7 @@ fn main() {
             generate_subfile,
             parse_subfile,
             save_project,
+            pick_project,
             get_project_path,
             load_project,
             list_projects,
@@ -2188,6 +2316,11 @@ fn main() {
             if window.label() == "main"
                 && matches!(event, tauri::WindowEvent::CloseRequested { .. })
             {
+                if window.state::<urdf_files::Documents>().dirty.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event { api.prevent_close(); }
+                    let _ = window.emit("urdf-close-request", ());
+                    return;
+                }
                 if px4_firmware::busy() {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event { api.prevent_close(); }
                     if let Some(toolbox) = window.app_handle().get_webview_window("px4-toolbox") { let _ = toolbox.show(); let _ = toolbox.set_focus(); }
@@ -2196,7 +2329,7 @@ fn main() {
                 window.app_handle().exit(0);
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(move |app, event| {
             #[cfg(target_os = "linux")]
@@ -2216,6 +2349,8 @@ fn main() {
                 }
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                f450_live::shutdown();
+                urdf_sitl::shutdown();
                 mcp::shutdown();
                 let _ = flight_test::stop(None);
                 flight_test::wait_for_shutdown();

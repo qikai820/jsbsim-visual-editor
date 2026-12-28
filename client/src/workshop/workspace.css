@@ -1,0 +1,299 @@
+@import './voliro/workshop.css';
+@import './w6/workshop.css';
+
+header #project {
+  display: block;
+  height: 32px;
+  border: 1px solid #cbd7e6;
+  border-radius: 6px;
+  background: white;
+  padding: 0 6px;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+#inspector {
+  border-left: 1px solid var(--l);
+}
+#tree-actions:not(:empty) {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--p) 5px;
+}
+#lib {
+  flex: 1;
+}
+#lib [hidden],
+#library-sidebar:not(.tree-on) #tree-empty {
+  display: none;
+}
+#tree-empty {
+  margin: auto;
+  padding: var(--p);
+  color: var(--m);
+}
+#lib:has(.vt-row) {
+  padding: 0 9px;
+}
+#tools [aria-pressed='true'],
+#views [aria-pressed='true'] {
+  color: var(--c);
+  background: #e6f0ff;
+}
+#rt button {
+  color: #1162bf;
+  font-size: 12px;
+  font-weight: 500;
+}
+#publish:not(:empty) {
+  display: flex;
+  align-items: center;
+  padding: 10px var(--p);
+  gap: 8px;
+  border-top: 1px solid var(--l);
+}
+#publish small {
+  flex: 1;
+  overflow-wrap: anywhere;
+  color: #147453;
+  max-height: 4em;
+  overflow: auto;
+}
+#publish small[data-status='error'] {
+  color: #aa4114;
+}
+#publish button:disabled,
+#play:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+body.preview-only > main,
+body.preview-only > main:has(#library-sidebar:not(.tree-on) #library.wide) {
+  grid-template-columns: minmax(0, 1fr);
+}
+body.preview-only > main > aside,
+body.preview-only #library-drawer,
+body.work.preview-only #library-sidebar.drawer-open {
+  display: none;
+}
+body.work.preview-only > main #middle {
+  grid-column: 1;
+}
+body:is([data-project='voliro_t'], [data-project='w6'], [data-project='f450'])
+  :is(#overlay, #tag, #axis, #mapping .mappingPair) {
+  display: none;
+}
+body:is([data-project='voliro_t'], [data-project='w6'], [data-project='f450']) #lower {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+#bottom-summary:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  align-content: flex-start;
+  height: 102px;
+  padding: 14px 20px;
+  overflow: auto;
+}
+#bottom-summary span {
+  color: #465f7a;
+}
+#bottom-summary .warn {
+  color: #ae5019;
+}
+@media (min-width: 721px) {
+  body:has(#publish:not(:empty)) #details {
+    min-height: 0;
+    flex: 1;
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+  #publish,
+  #part {
+    flex: none;
+  }
+}
+@media (max-width: 1080px) {
+  header #project {
+    max-width: 116px;
+  }
+}
+@media (max-width: 850px) {
+  header #project {
+    width: 96px;
+  }
+  header nav button svg {
+    display: none;
+  }
+}
+@media (max-width: 710px) {
+  body,
+  body:not(.work) {
+    --header-height: auto;
+  }
+  header {
+    flex-wrap: wrap;
+    gap: 4px;
+    padding-block: 5px;
+  }
+  header nav {
+    width: 100%;
+    order: 5;
+  }
+  header nav button {
+    flex: 1;
+  }
+  header #play {
+    margin-left: auto;
+  }
+  body.work #library-sidebar.drawer-open {
+    top: 84px;
+  }
+}
+@media (max-width: 460px) {
+  header #project {
+    width: 82px;
+  }
+  header :is(#library-drawer, #play, #review, #openCat) {
+    padding-inline: 4px;
+  }
+}
+
+body[data-project='f450'] :is(#mapping .map-tabs, #slotBinding, #saveModel, #tools:empty, #f450-home) {
+  display: none;
+}
+[data-scene='f450'],
+.f450-assembly {
+  position: absolute;
+  inset: 0;
+}
+body[data-project='f450'] #part .f-bar {
+  display: grid;
+  gap: 9px;
+}
+body[data-project='f450'] #inspector:not(.editing-member) :is(select, button) {
+  border: 1px solid var(--l);
+  background: white;
+  border-radius: 6px;
+  padding: 7px;
+}
+body[data-project='f450'] #inspector button.f-main {
+  background: var(--c);
+  color: white;
+  border-color: var(--c);
+}
+body[data-project='f450'] #inspector button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.f450-properties {
+  padding: 0 var(--p);
+}
+.f450-properties dl div,
+.f450-properties label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 11px 0;
+}
+.f450-properties dd {
+  margin: 0;
+  font-weight: 600;
+}
+.f450-properties button {
+  width: 100%;
+}
+.f450-properties p {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--m);
+}
+.f450-joints {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
+  gap: 14px;
+}
+.f450-joints label {
+  display: flex;
+  align-items: center;
+}
+.f450-joints b {
+  width: 27px;
+  color: var(--c);
+}
+.f450-joints input {
+  min-width: 32px;
+  flex: 1;
+}
+
+#free-tools {
+  display: contents;
+}
+#inspector:not(.editing-member) > :is(#free-rt, #free-part, #free-details),
+#inspector.editing-member > :is(#rt, #part, #details),
+#free-parts[hidden] {
+  display: none;
+}
+#free-rt button {
+  color: var(--c);
+  font-size: 12px;
+  font-weight: 500;
+}
+#free-rt small {
+  display: none;
+}
+#free-part {
+  padding: 12px var(--p);
+  border-bottom: 1px solid var(--l);
+  flex: none;
+}
+#free-part .edit-piece.machine {
+  background: var(--c);
+  color: white;
+}
+#free-details {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#free-parts {
+  padding: 0 4px 6px;
+  border-bottom: 1px solid var(--l);
+}
+.free-heading {
+  padding: 9px 6px;
+  color: #324c69;
+  font-weight: 600;
+}
+#free-parts .piece {
+  width: 100%;
+  margin-inline: 0;
+  text-align: left;
+  gap: 8px;
+  padding: 8px 6px;
+}
+#free-parts .piece span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+#free-parts small {
+  display: block;
+  margin-top: 3px;
+  color: #506a89;
+}
+#free-parts .piece.active {
+  background: #e8f2ff;
+}
+#toast {
+  z-index: 6;
+}
+@media (max-width: 720px) {
+  #free-details {
+    flex: none;
+    overflow: visible;
+  }
+}

@@ -16,7 +16,10 @@ export async function uiBrowser(source,{port=5192,width=1360,height=900,setup=''
   ws.addEventListener('message',e=>{const v=JSON.parse(e.data);if(v.method==='Runtime.exceptionThrown')errors.push(v.params.exceptionDetails);const p=pending.get(v.id);if(!p)return;pending.delete(v.id);clearTimeout(p.timer);v.error?p.reject(Error(JSON.stringify(v.error))):p.resolve(v.result);});
   const send=(method,params={})=>new Promise((resolve,reject)=>{const n=++id,timer=setTimeout(()=>reject(Error('CDP timeout '+method)),15000);pending.set(n,{resolve,reject,timer});ws.send(JSON.stringify({id:n,method,params}));});
   const ev=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
-  const until=async expression=>{for(let i=0;i<160;i++){if(await ev(`Boolean(${expression})`))return;await new Promise(r=>setTimeout(r,50));}throw Error(`UI timeout ${expression}: ${await ev('document.body.innerText')} ${JSON.stringify(errors)}`);};
+  // A cold Vite transform of the editor and workshop can exceed eight seconds.
+  // Keep subsequent interaction timeouts short.
+  let loading=true;
+  const until=async expression=>{const attempts=loading?600:160;loading=false;for(let i=0;i<attempts;i++){if(await ev(`Boolean(${expression})`))return;await new Promise(r=>setTimeout(r,50));}throw Error(`UI timeout ${expression}: ${await ev('document.body.innerText')} ${JSON.stringify(errors)}`);};
   const click=async expression=>{const p=await ev(`(()=>{const e=(${expression}),r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return{x,y,hit:e.contains(document.elementFromPoint(x,y))};})()`);assert.ok(p.hit,'Pointer target visible: '+expression);await send('Input.dispatchMouseEvent',{type:'mousePressed',x:p.x,y:p.y,button:'left',clickCount:1});await send('Input.dispatchMouseEvent',{type:'mouseReleased',x:p.x,y:p.y,button:'left',clickCount:1});};
   await send('Page.enable');await send('Runtime.enable');await send('Page.addScriptToEvaluateOnNewDocument',{source:setup});await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
   for(let i=0;i<100;i++){try{if((await fetch(`http://127.0.0.1:${port}/${name}.html`)).ok)break;}catch{}await new Promise(r=>setTimeout(r,50));}

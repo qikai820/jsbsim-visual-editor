@@ -1,0 +1,1062 @@
+{
+  "format": "jsbsim.parts/1",
+  "id": "reference.rotors",
+  "version": "1.0.0",
+  "parts": [
+    {
+      "id": "MN2212-780",
+      "version": "1.0.0",
+      "kind": "motor",
+      "category": "无刷电机",
+      "vendor": "T-Motor",
+      "model": "MN2212 V2.0 KV780",
+      "mass_g": 65.0,
+      "ports": [
+        {
+          "id": "p1",
+          "kind": "shaft",
+          "standard": "Φ4 mm"
+        }
+      ],
+      "visual": {
+        "template": "motor"
+      },
+      "parameters": {
+        "mass_basis": "含线400 mm，去线55 g",
+        "dimensions_mm": "Φ27.5×26.5，轴径4",
+        "supply": "2–4S",
+        "spec": "780 rpm/V，内阻173 mΩ，10 V空载0.4 A，180 s限值13 A",
+        "kv_rpm_V": 780,
+        "shaft_mm": 4,
+        "resistance_mohm": 173,
+        "current_180s_A": 13,
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://store.tmotor.com/product/mn2212-v2-motor-navigator-type.html",
+      "note": "详见静推表，缺安装孔图和等效动态参数"
+    },
+    {
+      "id": "MN2212-920",
+      "version": "1.0.0",
+      "kind": "motor",
+      "category": "无刷电机",
+      "vendor": "T-Motor",
+      "model": "MN2212 V2.0 KV920",
+      "mass_g": 65.0,
+      "ports": [
+        {
+          "id": "p1",
+          "kind": "shaft",
+          "standard": "Φ4 mm"
+        }
+      ],
+      "visual": {
+        "template": "motor"
+      },
+      "parameters": {
+        "mass_basis": "含线400 mm，去线54 g",
+        "dimensions_mm": "Φ27.5×26.5，轴径4",
+        "supply": "2–4S",
+        "spec": "920 rpm/V，内阻142 mΩ，10 V空载0.5 A，180 s限值15 A / 220 W",
+        "kv_rpm_V": 920,
+        "shaft_mm": 4,
+        "resistance_mohm": 142,
+        "current_180s_A": 15,
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://store.tmotor.com/product/mn2212-v2-motor-navigator-type.html",
+      "note": "详见静推表，缺安装孔图和等效动态参数"
+    },
+    {
+      "id": "MN3508-380",
+      "version": "1.0.0",
+      "kind": "motor",
+      "category": "无刷电机",
+      "vendor": "T-Motor",
+      "model": "MN3508 KV380",
+      "mass_g": 103.0,
+      "ports": [
+        {
+          "id": "p1",
+          "kind": "shaft",
+          "standard": "Φ4 mm"
+        }
+      ],
+      "visual": {
+        "template": "motor"
+      },
+      "parameters": {
+        "mass_basis": "含线600 mm，去线82 g",
+        "dimensions_mm": "Φ41.8×26.5，轴径4",
+        "supply": "3–6S",
+        "spec": "380 rpm/V，内阻205 mΩ，10 V空载0.4 A，180 s限值14 A / 310 W",
+        "kv_rpm_V": 380,
+        "shaft_mm": 4,
+        "resistance_mohm": 205,
+        "no_load_current_10V_A": 0.4,
+        "current_180s_A": 14,
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://store.tmotor.com/product/mn3508-motor-navigator-type.html",
+      "note": "详见静推表，缺安装孔图和等效动态参数"
+    },
+    {
+      "id": "MN4014-330",
+      "version": "1.0.0",
+      "kind": "motor",
+      "category": "无刷电机",
+      "vendor": "T-Motor",
+      "model": "MN4014 KV330",
+      "mass_g": 171.0,
+      "ports": [
+        {
+          "id": "p1",
+          "kind": "shaft",
+          "standard": "Φ4 mm"
+        }
+      ],
+      "visual": {
+        "template": "motor"
+      },
+      "parameters": {
+        "mass_basis": "含线600 mm，去线150 g",
+        "dimensions_mm": "Φ44.7×34.5，轴径4",
+        "supply": "4–8S",
+        "spec": "330 rpm/V，内阻85 mΩ，10 V空载1.1 A，180 s限值25 A / 750 W",
+        "kv_rpm_V": 330,
+        "shaft_mm": 4,
+        "resistance_mohm": 85,
+        "no_load_current_10V_A": 1.1,
+        "current_180s_A": 25,
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://store.tmotor.com/product/mn4014-kv400-motor-navigator-type.html",
+      "note": "详见静推表，缺安装孔图和等效动态参数"
+    },
+    {
+      "id": "MN4014-400",
+      "version": "1.0.0",
+      "kind": "motor",
+      "category": "无刷电机",
+      "vendor": "T-Motor",
+      "model": "MN4014 KV400",
+      "mass_g": 171.0,
+      "ports": [
+        {
+          "id": "p1",
+          "kind": "shaft",
+          "standard": "Φ4 mm"
+        }
+      ],
+      "visual": {
+        "template": "motor"
+      },
+      "parameters": {
+        "mass_basis": "含线600 mm，去线150 g",
+        "dimensions_mm": "Φ44.7×34.5，轴径4",
+        "supply": "4–8S",
+        "spec": "400 rpm/V，内阻67 mΩ，10 V空载1.3 A，180 s限值30 A / 900 W",
+        "kv_rpm_V": 400,
+        "shaft_mm": 4,
+        "resistance_mohm": 67,
+        "no_load_current_10V_A": 1.3,
+        "current_180s_A": 30,
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://store.tmotor.com/product/mn4014-kv400-motor-navigator-type.html",
+      "note": "详见静推表，缺安装孔图和等效动态参数"
+    },
+    {
+      "id": "TM-9545B",
+      "version": "1.0.0",
+      "kind": "prop",
+      "category": "旋翼桨",
+      "vendor": "T-Motor",
+      "model": "9545B",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "prop"
+      },
+      "parameters": {
+        "spec": "原表桨名 9545B",
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://store.tmotor.com/product/mn2212-v2-motor-navigator-type.html",
+      "note": "台架表桨名，待核商品版本、旋向、孔系、惯量"
+    },
+    {
+      "id": "TM-13x4.4CF",
+      "version": "1.0.0",
+      "kind": "prop",
+      "category": "旋翼桨",
+      "vendor": "T-Motor",
+      "model": "13x4.4CF",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "prop"
+      },
+      "parameters": {
+        "spec": "13x4.4 英寸，碳纤维",
+        "diameter_in": 13.0,
+        "pitch_in": 4.4,
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://store.tmotor.com/product/mn3508-motor-navigator-type.html",
+      "note": "台架表桨名，待核商品版本、旋向、孔系、惯量"
+    },
+    {
+      "id": "TM-14x4.8CF",
+      "version": "1.0.0",
+      "kind": "prop",
+      "category": "旋翼桨",
+      "vendor": "T-Motor",
+      "model": "14x4.8CF",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "prop"
+      },
+      "parameters": {
+        "spec": "14x4.8 英寸，碳纤维",
+        "diameter_in": 14.0,
+        "pitch_in": 4.8,
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://store.tmotor.com/product/mn3508-motor-navigator-type.html",
+      "note": "台架表桨名，待核商品版本、旋向、孔系、惯量"
+    },
+    {
+      "id": "TM-15x5CF",
+      "version": "1.0.0",
+      "kind": "prop",
+      "category": "旋翼桨",
+      "vendor": "T-Motor",
+      "model": "15x5CF",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "prop"
+      },
+      "parameters": {
+        "spec": "15x5 英寸，碳纤维",
+        "diameter_in": 15.0,
+        "pitch_in": 5.0,
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://store.tmotor.com/product/mn4014-kv400-motor-navigator-type.html",
+      "note": "台架表桨名，待核商品版本、旋向、孔系、惯量"
+    },
+    {
+      "id": "TM-16x5.4CF",
+      "version": "1.0.0",
+      "kind": "prop",
+      "category": "旋翼桨",
+      "vendor": "T-Motor",
+      "model": "16x5.4CF",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "prop"
+      },
+      "parameters": {
+        "spec": "16x5.4 英寸，碳纤维",
+        "diameter_in": 16.0,
+        "pitch_in": 5.4,
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://store.tmotor.com/product/mn4014-kv400-motor-navigator-type.html",
+      "note": "台架表桨名，待核商品版本、旋向、孔系、惯量"
+    },
+    {
+      "id": "TM-17x5.8CF",
+      "version": "1.0.0",
+      "kind": "prop",
+      "category": "旋翼桨",
+      "vendor": "T-Motor",
+      "model": "17x5.8CF",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "prop"
+      },
+      "parameters": {
+        "spec": "17x5.8 英寸，碳纤维",
+        "diameter_in": 17.0,
+        "pitch_in": 5.8,
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://store.tmotor.com/product/mn4014-kv400-motor-navigator-type.html",
+      "note": "台架表桨名，待核商品版本、旋向、孔系、惯量"
+    },
+    {
+      "id": "APC-15055MR",
+      "version": "1.0.0",
+      "kind": "prop",
+      "category": "旋翼桨",
+      "vendor": "APC",
+      "model": "LP15055MR",
+      "mass_g": 36.0,
+      "ports": [],
+      "visual": {
+        "template": "prop"
+      },
+      "parameters": {
+        "mass_basis": "原值1.27 oz",
+        "dimensions_mm": "轴孔6.35，桨毂厚9.14",
+        "spec": "15×5.5英寸",
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://www.apcprop.com/product/15x5-5mr/?v=84de8e2b14bb",
+      "note": "只录几何和质量，不套用其他品牌曲线"
+    },
+    {
+      "id": "X500V2",
+      "version": "1.0.0",
+      "kind": "frame",
+      "category": "参考机架",
+      "vendor": "Holybro",
+      "model": "X500 V2",
+      "mass_g": 610.0,
+      "ports": [],
+      "visual": {
+        "template": "frame"
+      },
+      "parameters": {
+        "mass_basis": "机架规格栏，待核所含件",
+        "dimensions_mm": "轴距500，臂管Φ16，电机孔距16×16，起落架高215",
+        "supply": "套件推荐4S 2000–5000 mAh",
+        "spec": "中心板144×144×2，双Φ10×250导杆"
+      },
+      "source": "https://docs.holybro.com/drone-development-kit/px4-development-kit-x500v2",
+      "note": "套件另列2216 KV920、20A电调、1045桨，拆件须复核称重范围"
+    },
+    {
+      "id": "HB-2216",
+      "version": "1.0.0",
+      "kind": "motor",
+      "category": "无刷电机",
+      "vendor": "Holybro",
+      "model": "2216 KV920",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "motor"
+      },
+      "parameters": {
+        "supply": "套件4S",
+        "spec": "920 rpm/V，套件预装",
+        "kv_rpm_V": 920,
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://docs.holybro.com/drone-development-kit/px4-development-kit-x500v2",
+      "note": "待补独立台架表"
+    },
+    {
+      "id": "HB-20",
+      "version": "1.0.0",
+      "kind": "esc",
+      "category": "电调",
+      "vendor": "Holybro",
+      "model": "BLHeli S 20A",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "esc"
+      },
+      "parameters": {
+        "supply": "兼容4S",
+        "spec": "20 A，XT30"
+      },
+      "source": "https://docs.holybro.com/drone-development-kit/px4-development-kit-x500v2",
+      "note": "套件版，待核持续时间"
+    },
+    {
+      "id": "HB-1045",
+      "version": "1.0.0",
+      "kind": "prop",
+      "category": "旋翼桨",
+      "vendor": "Holybro",
+      "model": "1045",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "prop"
+      },
+      "parameters": {
+        "spec": "零件包6片，四旋翼在机4片",
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://docs.holybro.com/drone-development-kit/px4-development-kit-x500v2",
+      "note": "缺旋向、孔系和曲线"
+    },
+    {
+      "id": "X650",
+      "version": "1.0.0",
+      "kind": "aircraft",
+      "category": "参考整机",
+      "vendor": "Holybro",
+      "model": "X650",
+      "mass_g": 2000.0,
+      "ports": [],
+      "visual": {
+        "template": "aircraft"
+      },
+      "parameters": {
+        "mass_basis": "全套不含电池",
+        "dimensions_mm": "轴距650，臂管Φ20，电机安装16–25，双Φ10×320导杆",
+        "supply": "推荐6S 5000–12000 mAh",
+        "spec": "MN4014 KV330，Tekko32 F4 45A，Gemfan 1555，6.3 kg起飞重量限制（70%油门）"
+      },
+      "source": "https://docs.holybro.com/drone-development-kit/x650-development-kit/overview",
+      "note": "按总成或拆件计算，避免重复加质量"
+    },
+    {
+      "id": "GF1555",
+      "version": "1.0.0",
+      "kind": "prop",
+      "category": "旋翼桨",
+      "vendor": "Gemfan",
+      "model": "1555 CF",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "prop"
+      },
+      "parameters": {
+        "spec": "X650原配碳桨",
+        "airframe_use": "多旋翼"
+      },
+      "source": "https://docs.holybro.com/drone-development-kit/x650-development-kit/overview",
+      "note": "不得复用TM-15x5CF曲线"
+    },
+    {
+      "id": "HB-PDB",
+      "version": "1.0.0",
+      "kind": "pdb",
+      "category": "配电板",
+      "vendor": "Holybro",
+      "model": "X650配电板",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "pdb"
+      },
+      "parameters": {
+        "supply": "套件6S",
+        "spec": "XT60电池端，XT30分支"
+      },
+      "source": "https://docs.holybro.com/drone-development-kit/x650-development-kit/overview",
+      "note": "待核配电限流"
+    },
+    {
+      "id": "HB-45",
+      "version": "1.0.0",
+      "kind": "esc",
+      "category": "电调",
+      "vendor": "Holybro",
+      "model": "Tekko32 F4 45A AM32",
+      "mass_g": 5.8,
+      "ports": [],
+      "visual": {
+        "template": "esc"
+      },
+      "parameters": {
+        "mass_basis": "商品页",
+        "dimensions_mm": "17.3×34.3×4.5",
+        "supply": "2–6S",
+        "spec": "设计值45 A，支持DShot1200"
+      },
+      "source": "https://holybro.com/products/tekko32-f4-45a-esc",
+      "note": "单体版，套件预装固件另核"
+    },
+    {
+      "id": "X6PG2",
+      "version": "1.0.0",
+      "kind": "power_unit",
+      "category": "集成动力",
+      "vendor": "Hobbywing",
+      "model": "X6 Plus G2",
+      "mass_g": 748.0,
+      "ports": [],
+      "visual": {
+        "template": "power_unit"
+      },
+      "parameters": {
+        "mass_basis": "含线含桨 ±10 g",
+        "dimensions_mm": "适配Φ30管",
+        "supply": "12–14S，最高63 V",
+        "spec": "海平面额定单轴负载6 kg，最大推力12.5 kgf，额定输入820 W，PWM+CAN"
+      },
+      "source": "https://www.hobbywing.com/en/uploads/file/20250908/30e4cda2632c2286f9cadaf70812d6f2.pdf#page=1",
+      "note": "总成计重，不重复添加电调和桨"
+    },
+    {
+      "id": "TA4053",
+      "version": "1.0.0",
+      "kind": "battery",
+      "category": "电池",
+      "vendor": "Tattu",
+      "model": "UAV Classic TA4053",
+      "mass_g": 436.5,
+      "ports": [
+        {
+          "id": "p1",
+          "kind": "dc",
+          "standard": "XT60"
+        }
+      ],
+      "visual": {
+        "template": "battery"
+      },
+      "parameters": {
+        "mass_basis": "标称 ±20 g",
+        "dimensions_mm": "133×45×33.5",
+        "supply": "4S 14.8 V",
+        "spec": "5200 mAh，35C，XT60，76.96 Wh",
+        "capacity_mAh": 5200,
+        "voltage_V": 14.8
+      },
+      "source": "https://genstattu.com/tattu-5200mah-14-8v-35c-4s1p-lipo-battery-pack-with-xt60-plug.html",
+      "note": "容量超过X500 V2推荐上限，需复核"
+    },
+    {
+      "id": "TAA10K6SP25E5",
+      "version": "1.0.0",
+      "kind": "battery",
+      "category": "电池",
+      "vendor": "Tattu",
+      "model": "Plus EC5 新版",
+      "mass_g": 1517.0,
+      "ports": [
+        {
+          "id": "p1",
+          "kind": "dc",
+          "standard": "EC5"
+        }
+      ],
+      "visual": {
+        "template": "battery"
+      },
+      "parameters": {
+        "mass_basis": "规格表 ±20 g，页面另处公差不同",
+        "dimensions_mm": "186×70×63",
+        "supply": "6S 22.2 V",
+        "spec": "10000 mAh，25C，EC5，222 Wh",
+        "capacity_mAh": 10000,
+        "voltage_V": 22.2
+      },
+      "source": "https://www.genstattu.com/tattu-plus-22-2v-25c-10000mah-6s-lipo-smart-battery-pack-with-ec5-plug.html",
+      "note": "X650原装配电板XT60，需核转接与托板"
+    },
+    {
+      "id": "P6C",
+      "version": "1.0.0",
+      "kind": "fc",
+      "category": "飞控",
+      "vendor": "Holybro",
+      "model": "Pixhawk 6C 塑壳",
+      "mass_g": 34.6,
+      "ports": [],
+      "visual": {
+        "template": "fc"
+      },
+      "parameters": {
+        "mass_basis": "塑壳",
+        "dimensions_mm": "84.8×44×12.4",
+        "supply": "主电源最高6 V",
+        "spec": "16 PWM输出，IO与FMU各8路"
+      },
+      "source": "https://docs.holybro.com/autopilot/pixhawk-6c/technical-specification",
+      "note": "电源与信号分开校验"
+    },
+    {
+      "id": "M10V2",
+      "version": "1.0.0",
+      "kind": "gnss",
+      "category": "导航",
+      "vendor": "Holybro",
+      "model": "Standard M10 V2",
+      "mass_g": 36.8,
+      "ports": [],
+      "visual": {
+        "template": "gnss"
+      },
+      "parameters": {
+        "mass_basis": "V2",
+        "dimensions_mm": "Φ51×18.5",
+        "supply": "4.7–5.2 V",
+        "spec": "JST-GH-10P，UBX/NMEA，4星座最高10 Hz，IST8310"
+      },
+      "source": "https://docs.holybro.com/gps-and-rtk-system/m8n-m9n-m10-gps/standard-m10-m9n-m8n-gps/overview",
+      "note": "后续补噪声模型"
+    },
+    {
+      "id": "ST3215",
+      "version": "1.1.0",
+      "kind": "servo",
+      "category": "舵机",
+      "vendor": "Waveshare",
+      "model": "ST3215 12V",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "joint"
+      },
+      "parameters": {
+        "voltage_V": "6–12.6",
+        "stall_kgf_cm": "30（12 V）",
+        "speed_s_60deg": "0.222（12 V）",
+        "encoder": "12 bit / 4096 步",
+        "protocol": "TTL 串行总线",
+        "dimensions_mm": "45.22 × 24.72 × 35",
+        "spline_mm": 5.9
+      },
+      "source": "https://docs.waveshare.com/ST3215_Servo",
+      "note": "参数以所列型号的厂家资料为准。"
+    }
+  ],
+  "bench": [
+    {
+      "id": "B01",
+      "motor": "MN2212-780",
+      "prop": "TM-9545B",
+      "voltage_V": 14.8,
+      "source": "https://store.tmotor.com/product/mn2212-v2-motor-navigator-type.html",
+      "samples": [
+        {
+          "throttle_pct": 50.0,
+          "current_A": 2.1,
+          "power_W": 31.08,
+          "thrust_N": 2.8733,
+          "rpm": 4260.0
+        },
+        {
+          "throttle_pct": 65.0,
+          "current_A": 4.0,
+          "power_W": 59.2,
+          "thrust_N": 4.668,
+          "rpm": 5300.0
+        },
+        {
+          "throttle_pct": 75.0,
+          "current_A": 5.6,
+          "power_W": 82.88,
+          "thrust_N": 5.933,
+          "rpm": 5960.0
+        },
+        {
+          "throttle_pct": 85.0,
+          "current_A": 7.4,
+          "power_W": 109.52,
+          "thrust_N": 7.2765,
+          "rpm": 6000.0
+        },
+        {
+          "throttle_pct": 100.0,
+          "current_A": 10.3,
+          "power_W": 152.44,
+          "thrust_N": 9.0025,
+          "rpm": 7350.0
+        }
+      ]
+    },
+    {
+      "id": "B02",
+      "motor": "MN2212-920",
+      "prop": "TM-9545B",
+      "voltage_V": 11.1,
+      "source": "https://store.tmotor.com/product/mn2212-v2-motor-navigator-type.html",
+      "samples": [
+        {
+          "throttle_pct": 50.0,
+          "current_A": 1.6,
+          "power_W": 17.76,
+          "thrust_N": 1.726,
+          "rpm": 4400.0
+        },
+        {
+          "throttle_pct": 65.0,
+          "current_A": 3.0,
+          "power_W": 33.3,
+          "thrust_N": 2.8341,
+          "rpm": 5500.0
+        },
+        {
+          "throttle_pct": 75.0,
+          "current_A": 4.3,
+          "power_W": 47.73,
+          "thrust_N": 3.7756,
+          "rpm": 6400.0
+        },
+        {
+          "throttle_pct": 85.0,
+          "current_A": 5.8,
+          "power_W": 64.38,
+          "thrust_N": 4.6582,
+          "rpm": 7000.0
+        },
+        {
+          "throttle_pct": 100.0,
+          "current_A": 8.1,
+          "power_W": 89.91,
+          "thrust_N": 6.0507,
+          "rpm": 7800.0
+        }
+      ]
+    },
+    {
+      "id": "B03",
+      "motor": "MN3508-380",
+      "prop": "TM-14x4.8CF",
+      "voltage_V": 14.8,
+      "source": "https://store.tmotor.com/product/mn3508-motor-navigator-type.html",
+      "samples": [
+        {
+          "throttle_pct": 50.0,
+          "current_A": 1.3,
+          "power_W": 19.24,
+          "thrust_N": 3.4323,
+          "rpm": 2700.0
+        },
+        {
+          "throttle_pct": 65.0,
+          "current_A": 2.9,
+          "power_W": 42.92,
+          "thrust_N": 5.4917,
+          "rpm": 3500.0
+        },
+        {
+          "throttle_pct": 75.0,
+          "current_A": 4.0,
+          "power_W": 59.2,
+          "thrust_N": 6.8647,
+          "rpm": 4000.0
+        },
+        {
+          "throttle_pct": 85.0,
+          "current_A": 5.2,
+          "power_W": 76.96,
+          "thrust_N": 8.2376,
+          "rpm": 4500.0
+        },
+        {
+          "throttle_pct": 100.0,
+          "current_A": 6.3,
+          "power_W": 93.24,
+          "thrust_N": 9.2183,
+          "rpm": 4700.0
+        }
+      ]
+    },
+    {
+      "id": "B04",
+      "motor": "MN3508-380",
+      "prop": "TM-15x5CF",
+      "voltage_V": 14.8,
+      "source": "https://store.tmotor.com/product/mn3508-motor-navigator-type.html",
+      "samples": [
+        {
+          "throttle_pct": 50.0,
+          "current_A": 1.6,
+          "power_W": 23.68,
+          "thrust_N": 4.2169,
+          "rpm": 2600.0
+        },
+        {
+          "throttle_pct": 65.0,
+          "current_A": 3.4,
+          "power_W": 50.32,
+          "thrust_N": 6.5705,
+          "rpm": 3400.0
+        },
+        {
+          "throttle_pct": 75.0,
+          "current_A": 5.0,
+          "power_W": 74.0,
+          "thrust_N": 8.0415,
+          "rpm": 3800.0
+        },
+        {
+          "throttle_pct": 85.0,
+          "current_A": 6.4,
+          "power_W": 94.72,
+          "thrust_N": 9.8066,
+          "rpm": 4200.0
+        },
+        {
+          "throttle_pct": 100.0,
+          "current_A": 7.5,
+          "power_W": 111.0,
+          "thrust_N": 10.7873,
+          "rpm": 4500.0
+        }
+      ]
+    },
+    {
+      "id": "B05",
+      "motor": "MN3508-380",
+      "prop": "TM-13x4.4CF",
+      "voltage_V": 22.2,
+      "source": "https://store.tmotor.com/product/mn3508-motor-navigator-type.html",
+      "samples": [
+        {
+          "throttle_pct": 50.0,
+          "current_A": 2.1,
+          "power_W": 46.62,
+          "thrust_N": 5.3937,
+          "rpm": 4300.0
+        },
+        {
+          "throttle_pct": 65.0,
+          "current_A": 3.7,
+          "power_W": 82.14,
+          "thrust_N": 7.9434,
+          "rpm": 5300.0
+        },
+        {
+          "throttle_pct": 75.0,
+          "current_A": 5.5,
+          "power_W": 122.1,
+          "thrust_N": 9.8066,
+          "rpm": 6000.0
+        },
+        {
+          "throttle_pct": 85.0,
+          "current_A": 7.1,
+          "power_W": 157.62,
+          "thrust_N": 12.7486,
+          "rpm": 6700.0
+        },
+        {
+          "throttle_pct": 100.0,
+          "current_A": 8.4,
+          "power_W": 186.48,
+          "thrust_N": 13.5332,
+          "rpm": 7040.0
+        }
+      ]
+    },
+    {
+      "id": "B06",
+      "motor": "MN3508-380",
+      "prop": "TM-14x4.8CF",
+      "voltage_V": 22.2,
+      "source": "https://store.tmotor.com/product/mn3508-motor-navigator-type.html",
+      "samples": [
+        {
+          "throttle_pct": 50.0,
+          "current_A": 2.9,
+          "power_W": 64.38,
+          "thrust_N": 6.9627,
+          "rpm": 4300.0
+        },
+        {
+          "throttle_pct": 65.0,
+          "current_A": 5.3,
+          "power_W": 117.66,
+          "thrust_N": 10.7873,
+          "rpm": 5300.0
+        },
+        {
+          "throttle_pct": 75.0,
+          "current_A": 7.5,
+          "power_W": 166.5,
+          "thrust_N": 13.239,
+          "rpm": 5700.0
+        },
+        {
+          "throttle_pct": 85.0,
+          "current_A": 9.8,
+          "power_W": 217.56,
+          "thrust_N": 15.4945,
+          "rpm": 6000.0
+        },
+        {
+          "throttle_pct": 100.0,
+          "current_A": 11.5,
+          "power_W": 255.3,
+          "thrust_N": 16.9655,
+          "rpm": 6500.0
+        }
+      ]
+    },
+    {
+      "id": "B07",
+      "motor": "MN4014-330",
+      "prop": "TM-15x5CF",
+      "voltage_V": 22.2,
+      "source": "https://store.tmotor.com/product/mn4014-kv400-motor-navigator-type.html",
+      "samples": [
+        {
+          "throttle_pct": 50.0,
+          "current_A": 3.6,
+          "power_W": 79.92,
+          "thrust_N": 8.1395,
+          "rpm": 3900.0
+        },
+        {
+          "throttle_pct": 65.0,
+          "current_A": 5.9,
+          "power_W": 130.98,
+          "thrust_N": 11.2776,
+          "rpm": 4600.0
+        },
+        {
+          "throttle_pct": 75.0,
+          "current_A": 7.8,
+          "power_W": 173.16,
+          "thrust_N": 14.0235,
+          "rpm": 5100.0
+        },
+        {
+          "throttle_pct": 85.0,
+          "current_A": 10.1,
+          "power_W": 224.22,
+          "thrust_N": 16.5732,
+          "rpm": 5600.0
+        },
+        {
+          "throttle_pct": 100.0,
+          "current_A": 11.9,
+          "power_W": 264.18,
+          "thrust_N": 18.8288,
+          "rpm": 6000.0
+        }
+      ]
+    },
+    {
+      "id": "B08",
+      "motor": "MN4014-330",
+      "prop": "TM-16x5.4CF",
+      "voltage_V": 22.2,
+      "source": "https://store.tmotor.com/product/mn4014-kv400-motor-navigator-type.html",
+      "samples": [
+        {
+          "throttle_pct": 50.0,
+          "current_A": 4.3,
+          "power_W": 95.46,
+          "thrust_N": 9.3163,
+          "rpm": 3700.0
+        },
+        {
+          "throttle_pct": 65.0,
+          "current_A": 7.0,
+          "power_W": 155.4,
+          "thrust_N": 13.9254,
+          "rpm": 4400.0
+        },
+        {
+          "throttle_pct": 75.0,
+          "current_A": 9.6,
+          "power_W": 213.12,
+          "thrust_N": 17.1616,
+          "rpm": 4900.0
+        },
+        {
+          "throttle_pct": 85.0,
+          "current_A": 12.5,
+          "power_W": 277.5,
+          "thrust_N": 20.2017,
+          "rpm": 5400.0
+        },
+        {
+          "throttle_pct": 100.0,
+          "current_A": 14.7,
+          "power_W": 326.34,
+          "thrust_N": 23.4379,
+          "rpm": 5600.0
+        }
+      ]
+    },
+    {
+      "id": "B09",
+      "motor": "MN4014-330",
+      "prop": "TM-17x5.8CF",
+      "voltage_V": 22.2,
+      "source": "https://store.tmotor.com/product/mn4014-kv400-motor-navigator-type.html",
+      "samples": [
+        {
+          "throttle_pct": 50.0,
+          "current_A": 4.7,
+          "power_W": 104.34,
+          "thrust_N": 10.297,
+          "rpm": 3400.0
+        },
+        {
+          "throttle_pct": 65.0,
+          "current_A": 8.0,
+          "power_W": 177.6,
+          "thrust_N": 15.4945,
+          "rpm": 4100.0
+        },
+        {
+          "throttle_pct": 75.0,
+          "current_A": 10.7,
+          "power_W": 237.54,
+          "thrust_N": 19.3191,
+          "rpm": 4600.0
+        },
+        {
+          "throttle_pct": 85.0,
+          "current_A": 14.4,
+          "power_W": 319.68,
+          "thrust_N": 22.5553,
+          "rpm": 5100.0
+        },
+        {
+          "throttle_pct": 100.0,
+          "current_A": 17.0,
+          "power_W": 377.4,
+          "thrust_N": 25.4973,
+          "rpm": 5400.0
+        }
+      ]
+    },
+    {
+      "id": "B10",
+      "motor": "MN4014-400",
+      "prop": "TM-15x5CF",
+      "voltage_V": 22.2,
+      "source": "https://store.tmotor.com/product/mn4014-kv400-motor-navigator-type.html",
+      "samples": [
+        {
+          "throttle_pct": 50.0,
+          "current_A": 5.7,
+          "power_W": 126.54,
+          "thrust_N": 12.2583,
+          "rpm": 4500.0
+        },
+        {
+          "throttle_pct": 65.0,
+          "current_A": 9.1,
+          "power_W": 202.02,
+          "thrust_N": 15.9848,
+          "rpm": 5200.0
+        },
+        {
+          "throttle_pct": 75.0,
+          "current_A": 12.0,
+          "power_W": 266.4,
+          "thrust_N": 19.123,
+          "rpm": 5800.0
+        },
+        {
+          "throttle_pct": 85.0,
+          "current_A": 15.8,
+          "power_W": 350.76,
+          "thrust_N": 23.2418,
+          "rpm": 6400.0
+        },
+        {
+          "throttle_pct": 100.0,
+          "current_A": 18.7,
+          "power_W": 415.14,
+          "thrust_N": 25.6934,
+          "rpm": 6700.0
+        }
+      ]
+    }
+  ]
+}

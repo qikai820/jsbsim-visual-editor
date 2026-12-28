@@ -1,0 +1,243 @@
+{
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "jsbsim.parts/1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+          },
+          "kind": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "vendor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "mass_g": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "exclusiveMinimum": 0
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$"
+                },
+                "kind": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$"
+                },
+                "standard": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "position_mm": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "standard"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 0,
+            "maxItems": 1000
+          },
+          "visual": {
+            "type": "object",
+            "properties": {
+              "template": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$"
+              }
+            },
+            "required": [
+              "template"
+            ],
+            "additionalProperties": false
+          },
+          "parameters": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$"
+            },
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ],
+              "maxLength": 600
+            }
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "kind",
+          "category",
+          "vendor",
+          "model",
+          "mass_g",
+          "ports",
+          "visual",
+          "parameters",
+          "source",
+          "note"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 1000
+    },
+    "bench": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$"
+          },
+          "motor": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$"
+          },
+          "prop": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$"
+          },
+          "voltage_V": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000000.0
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "throttle_pct": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000000.0
+                },
+                "current_A": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000000.0
+                },
+                "power_W": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000000.0
+                },
+                "thrust_N": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000000.0
+                },
+                "rpm": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000000.0
+                }
+              },
+              "required": [
+                "throttle_pct",
+                "current_A",
+                "power_W",
+                "thrust_N",
+                "rpm"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 2,
+            "maxItems": 1000
+          }
+        },
+        "required": [
+          "id",
+          "motor",
+          "prop",
+          "voltage_V",
+          "source",
+          "samples"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 1000
+    }
+  },
+  "required": [
+    "format",
+    "id",
+    "version",
+    "parts",
+    "bench"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

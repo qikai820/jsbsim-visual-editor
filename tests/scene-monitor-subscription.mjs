@@ -18,8 +18,10 @@ try {
     }
   }
   const scene = sceneSignalKeys('voliro_t');
-  assert.equal(scene.length, 32); assert.equal(scene[0], 'fcs/voliro_t/pitch-rad');
-  assert.ok(scene.includes('fcs/voliro_t/rpm[4]'));
+  assert.equal(scene.length, 30); assert.equal(scene[0], 'fcs/voliro_t/pitch-rad');
+  for (const key of ['fcs/voliro_t/rpm[5]', 'fcs/esc-out[5]', 'fcs/voliro_t/total-thrust-lbf']) {
+    assert.ok(mergeSceneMonitorKeys([], sceneMonitorKeys('voliro_t')).includes(key), key);
+  }
   for (const model of ['voliro_t','F450','MorphQuad']) {
     const keys=mergeSceneMonitorKeys([],sceneSignalKeys(model));
     for(const axis of ['north','east','down'])assert.ok(keys.includes(`atmosphere/total-wind-${axis}-fps`));

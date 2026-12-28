@@ -1,0 +1,42 @@
+.urdf-flight {
+  flex:1; min-width:0; min-height:0; display:flex; flex-direction:column;
+  color:var(--text-primary); background:var(--bg-secondary); font-size:13px; font-variant-numeric:tabular-nums;
+}
+.urdf-flight header,.urdf-flight footer {display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 14px}
+.urdf-flight header {border-bottom:1px solid var(--border)}
+.urdf-flight header i {flex:1}
+.urdf-flight header label {display:flex;gap:4px;align-items:center;cursor:pointer}
+.urdf-flight header b,.urdf-flight h3 small {color:#098873}
+.urdf-flight [data-warning=true] {color:var(--danger)}
+.urdf-flight :is(select,button) {
+  cursor:pointer;font:inherit;border:1px solid var(--border);border-radius:5px;
+  padding:5px 10px;background:var(--bg-primary);color:inherit
+}
+.urdf-flight button {background:var(--theme-action,#176acc);color:white;border-color:transparent}
+.urdf-flight [data-action=stop] {background:#b94534}
+.urdf-flight main {display:flex;flex:1;min-height:0}
+.uf-stage {position:relative;min-width:0;flex:1;background:#dce7f1}
+.uf-legend,.uf-stage [role=alert],.uf-report {
+  position:absolute;left:14px;bottom:14px;background:var(--bg-primary);border:1px solid var(--border);
+  padding:9px 13px;border-radius:7px;box-shadow:0 3px 15px #21345122
+}
+.uf-legend {bottom:auto;top:14px;color:#e64a22;font-weight:600}
+.uf-stage [role=alert],.uf-report {max-width:calc(100% - 56px);overflow-wrap:anywhere;user-select:text}
+.uf-report {display:flex;gap:6px 20px;flex-wrap:wrap;line-height:1.6}
+.uf-stage [role=alert] {color:var(--danger)}
+.urdf-flight aside {
+  width:clamp(258px,24vw,340px);overflow:auto;padding:0 15px 14px;border-left:1px solid var(--border);background:var(--bg-primary)
+}
+.urdf-flight h3,.uf-row {display:flex;justify-content:space-between;align-items:center;gap:4px}
+.urdf-flight h3 {font-size:14px;padding:12px 0 7px;margin:0 0 5px;border-bottom:1px solid var(--border)}
+.uf-row {min-height:26px;white-space:nowrap;font-size:12px}
+.uf-row b {font:600 12px ui-monospace,monospace}
+.uf-row small,.urdf-flight p,.urdf-flight footer {color:var(--text-secondary);font-size:12px;line-height:1.6}
+.urdf-flight p {font-size:11px;line-height:1.6}
+.urdf-flight aside svg {
+  width:100%;height:clamp(36px,6vh,75px);margin-top:5px;background:var(--bg-secondary);border-radius:4px
+}
+.urdf-flight footer {
+  display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;user-select:text;
+  border-top:1px solid var(--border);font:12px ui-monospace,monospace
+}

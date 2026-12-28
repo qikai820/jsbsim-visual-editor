@@ -127,11 +127,12 @@ function dynamicsError(d: DynamicsConfig | undefined, model: string, zh: boolean
   const mount = d?.attachments?.[0];
   if (!combined && d?.backend !== 'bullet')
     return zh ? '请选择动力学后端。' : 'Choose a dynamics backend.';
-  if (combined && (d.attachments?.length !== 1 || mount?.type !== 'manipulator' ||
+  if (combined && ((d.attachments !== undefined && (!Array.isArray(d.attachments) ||
+    d.attachments.length > 1 || (d.attachments.length === 1 && mount?.type !== 'manipulator'))) ||
     (d.aircraft !== undefined && d.aircraft !== model) || (d.physics !== undefined && d.physics !== 'bullet')))
-    return zh ? '组合模式需要当前机型、Bullet 和一个机械臂。' : 'Combined mode requires the current aircraft, Bullet and one manipulator.';
+    return zh ? '组合模式需使用当前机型和 Bullet，最多挂载一个机械臂。' : 'Combined mode supports the current aircraft, Bullet and up to one manipulator.';
   const file = (combined ? mount?.model : d.model) ?? '';
-  if (!/^[A-Za-z0-9_.-]+\.urdf$/.test(file) || file.includes('..'))
+  if ((!combined || mount) && (!/^[A-Za-z0-9_.-]+\.urdf$/.test(file) || file.includes('..')))
     return zh ? '请输入机型目录内的 URDF 文件名，例如 arm.urdf。' : 'Enter a local URDF filename such as arm.urdf.';
   const steps = d.substeps ?? 2;
   if (!Number.isInteger(steps) || steps < 1 || steps > 8)
@@ -149,12 +150,13 @@ function DynamicsFields({ value, model, isZh, onChange }: {
   const tr = (zh: string, en: string) => isZh ? zh : en;
   const d = value ?? { backend: 'jsbsim' };
   const combined = d.backend === 'combined';
-  const attachment = d.attachments?.[0] ?? { type: 'manipulator', model: 'arm.urdf' };
-  const offset = attachment.position_m ?? [0, 0, 0];
+  const attachment = d.attachments?.[0];
+  const armDraft = useRef({ type: 'manipulator', model: 'arm.urdf', position_m: [0, 0, .1] as Vector3 });
+  const offset = attachment?.position_m ?? [0, 0, 0];
   const update = (change: Partial<DynamicsConfig>) => onChange({ ...d, ...change });
   const choose = (backend: DynamicsConfig['backend']) => {
     if (backend === 'combined') update({backend, aircraft: model, physics: 'bullet',
-      attachments: [{...attachment, type: 'manipulator', position_m: attachment.position_m ?? [0, 0, .1]}]});
+      attachments: d.attachments ?? []});
     else if (backend === 'bullet') update({backend, model: d.model ?? 'rover.urdf'});
     else update({backend});
   };
@@ -163,25 +165,31 @@ function DynamicsFields({ value, model, isZh, onChange }: {
       <SelectField label={tr('动力学后端', 'Dynamics backend')} value={d.backend} onChange={choose}>
         <option value="jsbsim">JSBSim</option>
         <option value="bullet">{tr('Bullet 小车或机械臂', 'Bullet rover or arm')}</option>
-        <option value="combined">{tr('JSBSim + Bullet 机载机械臂', 'JSBSim + Bullet aerial arm')}</option>
+        <option value="combined">{tr('JSBSim + Bullet 联合动力学', 'JSBSim + Bullet combined')}</option>
       </SelectField>
       {(combined || d.backend === 'bullet') && <>
         <NumberField label={tr('每步物理子步数', 'Physics substeps')} value={d.substeps ?? 2} min={1} max={8}
           onChange={(substeps: number) => update({substeps})} />
-        <label className="sim-config-field"><span>{tr('URDF 文件名', 'URDF filename')}</span>
-          <div><input value={(combined ? attachment.model : d.model) ?? ''} onChange={e => {
+        {combined && <label className="sim-config-check">
+          <input type="checkbox" checked={!!attachment} onChange={e => {
+            if (attachment) armDraft.current = {...attachment, position_m: offset};
+            update({attachments: e.target.checked ? [armDraft.current] : []});
+          }} />{tr('挂载机械臂', 'Attach manipulator')}
+        </label>}
+        {(!combined || attachment) && <label className="sim-config-field"><span>{tr('URDF 文件名', 'URDF filename')}</span>
+          <div><input value={(combined ? attachment?.model : d.model) ?? ''} onChange={e => {
             const file = e.target.value;
-            update(combined ? {attachments: [{...attachment, model: file}]} : {model: file});
+            update(combined && attachment ? {attachments: [{...attachment, model: file}]} : {model: file});
           }} /></div>
-        </label>
-        {combined ? [tr('安装位置 X 向前', 'Mount X forward'),tr('安装位置 Y 向右', 'Mount Y right'),tr('安装位置 Z 向下', 'Mount Z down')].map((label, i) =>
+        </label>}
+        {combined && attachment && [tr('安装位置 X 向前', 'Mount X forward'),tr('安装位置 Y 向右', 'Mount Y right'),tr('安装位置 Z 向下', 'Mount Z down')].map((label, i) =>
           <NumberField key={i} label={label} value={offset[i]} unit="m" step={.01} commit
             onChange={(v: number) => {
               const position: Vector3 = [...offset];
               position[i] = v;
               update({attachments: [{...attachment, position_m: position}]});
-            }} />)
-          : <label className="sim-config-check"><input type="checkbox" checked={d.fixed_base ?? false}
+            }} />)}
+        {!combined && <label className="sim-config-check"><input type="checkbox" checked={d.fixed_base ?? false}
               onChange={e => update({fixed_base: e.target.checked})} />{tr('固定基座', 'Fixed base')}</label>}
         <NumberField label={tr('桌面高度，0 为地面', 'Table height, 0 for ground')} unit="m" min={0} step={.01}
           value={d.table_height_m ?? 0} onChange={(table_height_m: number) => update({table_height_m})} />
@@ -190,7 +198,9 @@ function DynamicsFields({ value, model, isZh, onChange }: {
           onChange={(grams: number) => update({payload: {...d.payload, mass_kg: grams/1000}})} />
       </>}
     </div>
-    {d.backend !== 'jsbsim' && <p style={{marginTop: 14}}>{tr(
+    {d.backend !== 'jsbsim' && <p style={{marginTop: 14}}>{combined && !attachment ? tr(
+      '裸机使用机型 XML 的质量和惯量，无需 URDF。仿真机需启用 Bullet。请从空中启动，当前接地使用简化碰撞体。',
+      'Bare aircraft use mass and inertia from the aircraft XML. Enable Bullet and start airborne. Ground contacts use simplified geometry.') : tr(
       '仿真机需启用 Bullet。将 URDF 放入机型目录，按桌面高度设置初始离地高度。安装位置相对裸机重心。',
       'Enable Bullet on the simulator and place the URDF in the aircraft folder. Adjust the starting height for the table. Mount offsets are relative to the bare aircraft CG.')}</p>}
   </>;
@@ -940,7 +950,7 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
             {plotRateStatus && <small role="status">{plotRateStatus}</small>}
           </div></section>}
           {modelReady && tab === '数值积分' && <section><h3>{tr('数值积分','Numerical Integration')}</h3><p>{tr('修改后需重新加载模型。','Reload the model to apply changes.')}</p>
-            <DynamicsFields model={model} isZh={isZh} value={config.dynamics}
+            <DynamicsFields key={model} model={model} isZh={isZh} value={config.dynamics}
               onChange={dynamics => setConfig((current: any) => ({...current, dynamics}))} />
             {(!config.dynamics || config.dynamics.backend === 'jsbsim') && <div className="sim-config-grid">
             {([['rotationalRate',tr('旋转角速度','Rotational rate')],['translationalRate',tr('平移速度','Translational rate')],['rotationalPosition',tr('旋转姿态','Rotational position')],['translationalPosition',tr('平移位置','Translational position')]] as const).map(([key,label]) => <SelectField key={key} label={label} value={String(config.integrators[key])} onChange={(v:any)=>set('integrators',key,Number(v))}>{integratorOptions(isZh)}</SelectField>)}

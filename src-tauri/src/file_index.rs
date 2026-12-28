@@ -79,7 +79,13 @@ fn find_xml_files(dir: &PathBuf, results: &mut Vec<(PathBuf, String)>) {
 
 /// Build the JSBSim file index from known search directories.
 pub fn build_file_index() -> FileIndex {
-    let jsbsim_root = jsbsim_root();
+    let mut jsbsim_root = jsbsim_root();
+    if !jsbsim_root.is_dir() && std::env::var_os("JSBSIM_ROOT").is_none() {
+        let runtime = std::env::var_os("JSBSIM_REALTIME_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../jsbsim_realtime"));
+        jsbsim_root = runtime.join("data/aviation");
+    }
 
     let search_dirs = vec![
         jsbsim_root.join("systems"),

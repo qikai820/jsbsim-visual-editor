@@ -1,0 +1,47 @@
+{
+  "format": "jsbsim.parts/1",
+  "id": "user.example",
+  "version": "1.0.0",
+  "parts": [
+    {
+      "id": "link-180",
+      "version": "1.0.0",
+      "kind": "link",
+      "category": "机械臂连杆",
+      "vendor": "Workshop",
+      "model": "轻量连杆 180 mm",
+      "mass_g": null,
+      "ports": [
+        {
+          "id": "p1",
+          "kind": "mount",
+          "standard": "demo-flange-A",
+          "position_mm": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "id": "p2",
+          "kind": "mount",
+          "standard": "demo-flange-A",
+          "position_mm": [
+            0,
+            -180,
+            0
+          ]
+        }
+      ],
+      "visual": {
+        "template": "arm"
+      },
+      "parameters": {
+        "length_mm": 180
+      },
+      "source": "自定义演示件",
+      "note": "仅用于预览，安装标准为本原型自定义标识"
+    }
+  ],
+  "bench": []
+}

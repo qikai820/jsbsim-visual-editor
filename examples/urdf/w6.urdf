@@ -1,0 +1,348 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="W6PX4" self_collision="false">
+  <link name="Body">
+    <inertial>
+      <mass value="2.053" />
+      <inertia ixx="0.008438685" iyy="0.014550466" izz="0.018463998" />
+    </inertial>
+    <collision>
+      <geometry>
+        <box size="0.268 0.19 0.115" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="Electrics">
+    <inertial>
+      <mass value="2.1" />
+      <inertia ixx="0.0033628" iyy="0.0072828" izz="0.00742" />
+    </inertial>
+    <collision>
+      <geometry>
+        <box size="0.18 0.1 0.096" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="Top">
+    <inertial>
+      <mass value="0.39" />
+      <inertia ixx="0.001053293" iyy="0.002334573" izz="0.00338728" />
+    </inertial>
+    <collision>
+      <geometry>
+        <box size="0.268 0.18 0.003" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="L_FrontHip">
+    <inertial>
+      <mass value="0.53" />
+      <inertia ixx="0.000387495" iyy="0.000616937" izz="0.000387495" />
+    </inertial>
+    <collision>
+      <origin rpy="1.570796327 0 0" />
+      <geometry>
+        <cylinder radius="0.04825" length="0.0423" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="L_FrontArm">
+    <inertial>
+      <mass value="0.1255" />
+      <inertia ixx="0.000014223" iyy="0.0001401" izz="0.000127215" />
+      <origin xyz="0.055 0 0" />
+    </inertial>
+    <collision>
+      <geometry>
+        <box size="0.11 0.008 0.036" />
+      </geometry>
+      <origin xyz="0.055 0 0" />
+    </collision>
+  </link>
+  <link name="L_FrontRod">
+    <inertial>
+      <mass value="0.411333333" />
+      <inertia ixx="0.000037294" iyy="0.001338513" izz="0.001305606" />
+      <origin xyz="0.0975 0 0" />
+    </inertial>
+    <collision>
+      <geometry>
+        <box size="0.195 0.008 0.032" />
+      </geometry>
+      <origin xyz="0.0975 0 0" />
+    </collision>
+  </link>
+  <link name="L_RearHip">
+    <inertial>
+      <mass value="0.53" />
+      <inertia ixx="0.000387495" iyy="0.000616937" izz="0.000387495" />
+    </inertial>
+    <collision>
+      <origin rpy="1.570796327 0 0" />
+      <geometry>
+        <cylinder radius="0.04825" length="0.0423" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="L_RearArm">
+    <inertial>
+      <mass value="0.1255" />
+      <inertia ixx="0.000014223" iyy="0.0001401" izz="0.000127215" />
+      <origin xyz="0.055 0 0" />
+    </inertial>
+    <collision>
+      <geometry>
+        <box size="0.11 0.008 0.036" />
+      </geometry>
+      <origin xyz="0.055 0 0" />
+    </collision>
+  </link>
+  <link name="L_RearRod">
+    <inertial>
+      <mass value="0.198166667" />
+      <inertia ixx="0.000017967" iyy="0.000644851" izz="0.000628998" />
+      <origin xyz="0.0975 0 0" />
+    </inertial>
+    <collision>
+      <geometry>
+        <box size="0.195 0.008 0.032" />
+      </geometry>
+      <origin xyz="0.0975 0 0" />
+    </collision>
+  </link>
+  <link name="L_WheelMotor">
+    <inertial>
+      <mass value="0.53" />
+      <inertia ixx="0.000387495" iyy="0.000616937" izz="0.000387495" />
+    </inertial>
+    <collision>
+      <origin rpy="1.570796327 0 0" />
+      <geometry>
+        <cylinder radius="0.04825" length="0.0423" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="L_Wheel">
+    <inertial>
+      <mass value="1.1875" />
+      <inertia ixx="0.004759896" iyy="0.00855" izz="0.004759896" />
+    </inertial>
+    <collision>
+      <origin rpy="1.570796327 0 0" />
+      <geometry>
+        <cylinder radius="0.12" length="0.07" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="R_FrontHip">
+    <inertial>
+      <mass value="0.53" />
+      <inertia ixx="0.000387495" iyy="0.000616937" izz="0.000387495" />
+    </inertial>
+    <collision>
+      <origin rpy="1.570796327 0 0" />
+      <geometry>
+        <cylinder radius="0.04825" length="0.0423" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="R_FrontArm">
+    <inertial>
+      <mass value="0.1255" />
+      <inertia ixx="0.000014223" iyy="0.0001401" izz="0.000127215" />
+      <origin xyz="0.055 0 0" />
+    </inertial>
+    <collision>
+      <geometry>
+        <box size="0.11 0.008 0.036" />
+      </geometry>
+      <origin xyz="0.055 0 0" />
+    </collision>
+  </link>
+  <link name="R_FrontRod">
+    <inertial>
+      <mass value="0.411333333" />
+      <inertia ixx="0.000037294" iyy="0.001338513" izz="0.001305606" />
+      <origin xyz="0.0975 0 0" />
+    </inertial>
+    <collision>
+      <geometry>
+        <box size="0.195 0.008 0.032" />
+      </geometry>
+      <origin xyz="0.0975 0 0" />
+    </collision>
+  </link>
+  <link name="R_RearHip">
+    <inertial>
+      <mass value="0.53" />
+      <inertia ixx="0.000387495" iyy="0.000616937" izz="0.000387495" />
+    </inertial>
+    <collision>
+      <origin rpy="1.570796327 0 0" />
+      <geometry>
+        <cylinder radius="0.04825" length="0.0423" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="R_RearArm">
+    <inertial>
+      <mass value="0.1255" />
+      <inertia ixx="0.000014223" iyy="0.0001401" izz="0.000127215" />
+      <origin xyz="0.055 0 0" />
+    </inertial>
+    <collision>
+      <geometry>
+        <box size="0.11 0.008 0.036" />
+      </geometry>
+      <origin xyz="0.055 0 0" />
+    </collision>
+  </link>
+  <link name="R_RearRod">
+    <inertial>
+      <mass value="0.198166667" />
+      <inertia ixx="0.000017967" iyy="0.000644851" izz="0.000628998" />
+      <origin xyz="0.0975 0 0" />
+    </inertial>
+    <collision>
+      <geometry>
+        <box size="0.195 0.008 0.032" />
+      </geometry>
+      <origin xyz="0.0975 0 0" />
+    </collision>
+  </link>
+  <link name="R_WheelMotor">
+    <inertial>
+      <mass value="0.53" />
+      <inertia ixx="0.000387495" iyy="0.000616937" izz="0.000387495" />
+    </inertial>
+    <collision>
+      <origin rpy="1.570796327 0 0" />
+      <geometry>
+        <cylinder radius="0.04825" length="0.0423" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="R_Wheel">
+    <inertial>
+      <mass value="1.1875" />
+      <inertia ixx="0.004759896" iyy="0.00855" izz="0.004759896" />
+    </inertial>
+    <collision>
+      <origin rpy="1.570796327 0 0" />
+      <geometry>
+        <cylinder radius="0.12" length="0.07" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="Electrics_mount" type="fixed">
+    <parent link="Body" />
+    <child link="Electrics" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+  </joint>
+  <joint name="Top_mount" type="fixed">
+    <parent link="Body" />
+    <child link="Top" />
+    <origin xyz="0 0 0.056" rpy="0 0 0" />
+  </joint>
+  <joint name="L_FrontHip_mount" type="fixed">
+    <parent link="Body" />
+    <child link="L_FrontHip" />
+    <origin xyz="0.065 0.10815 0" rpy="0 0 0" />
+  </joint>
+  <joint name="L_FrontArm_mount" type="revolute" drive="servo">
+    <parent link="Body" />
+    <child link="L_FrontArm" />
+    <origin xyz="0.065 0.1333 0" rpy="0 0.980367276 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.55" upper="0.55" effort="23.7" velocity="30" />
+  </joint>
+  <joint name="L_FrontRod_mount" type="revolute" drive="passive">
+    <parent link="L_FrontArm" />
+    <child link="L_FrontRod" />
+    <origin xyz="0.11 0.0107 0" rpy="0 1.294569696 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.1" upper="1.1" effort="23.7" velocity="30" />
+  </joint>
+  <joint name="L_RearHip_mount" type="fixed">
+    <parent link="Body" />
+    <child link="L_RearHip" />
+    <origin xyz="-0.065 0.10815 0" rpy="0 0 0" />
+  </joint>
+  <joint name="L_RearArm_mount" type="revolute" drive="servo">
+    <parent link="Body" />
+    <child link="L_RearArm" />
+    <origin xyz="-0.065 0.1333 0" rpy="0 2.161225378 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.55" upper="0.55" effort="23.7" velocity="30" />
+  </joint>
+  <joint name="L_RearRod_mount" type="revolute" drive="passive">
+    <parent link="L_RearArm" />
+    <child link="L_RearRod" />
+    <origin xyz="0.11 -0.0107 0" rpy="0 -1.294569696 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.1" upper="1.1" effort="23.7" velocity="30" />
+  </joint>
+  <joint name="L_WheelMotor_mount" type="fixed">
+    <parent link="L_FrontRod" />
+    <child link="L_WheelMotor" />
+    <origin xyz="0.195 0.02915 0" rpy="0 -2.274936972 0" />
+  </joint>
+  <joint name="L_Wheel_drive" type="continuous" drive="torque">
+    <parent link="L_WheelMotor" />
+    <child link="L_Wheel" />
+    <origin xyz="0 0.02185 0" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit effort="23.7" velocity="30" />
+  </joint>
+  <joint name="R_FrontHip_mount" type="fixed">
+    <parent link="Body" />
+    <child link="R_FrontHip" />
+    <origin xyz="0.065 -0.10815 0" rpy="0 0 0" />
+  </joint>
+  <joint name="R_FrontArm_mount" type="revolute" drive="servo">
+    <parent link="Body" />
+    <child link="R_FrontArm" />
+    <origin xyz="0.065 -0.1333 0" rpy="0 0.980367276 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.55" upper="0.55" effort="23.7" velocity="30" />
+  </joint>
+  <joint name="R_FrontRod_mount" type="revolute" drive="passive">
+    <parent link="R_FrontArm" />
+    <child link="R_FrontRod" />
+    <origin xyz="0.11 -0.0107 0" rpy="0 1.294569696 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.1" upper="1.1" effort="23.7" velocity="30" />
+  </joint>
+  <joint name="R_RearHip_mount" type="fixed">
+    <parent link="Body" />
+    <child link="R_RearHip" />
+    <origin xyz="-0.065 -0.10815 0" rpy="0 0 0" />
+  </joint>
+  <joint name="R_RearArm_mount" type="revolute" drive="servo">
+    <parent link="Body" />
+    <child link="R_RearArm" />
+    <origin xyz="-0.065 -0.1333 0" rpy="0 2.161225378 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.55" upper="0.55" effort="23.7" velocity="30" />
+  </joint>
+  <joint name="R_RearRod_mount" type="revolute" drive="passive">
+    <parent link="R_RearArm" />
+    <child link="R_RearRod" />
+    <origin xyz="0.11 0.0107 0" rpy="0 -1.294569696 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.1" upper="1.1" effort="23.7" velocity="30" />
+  </joint>
+  <joint name="R_WheelMotor_mount" type="fixed">
+    <parent link="R_FrontRod" />
+    <child link="R_WheelMotor" />
+    <origin xyz="0.195 -0.02915 0" rpy="0 -2.274936972 0" />
+  </joint>
+  <joint name="R_Wheel_drive" type="continuous" drive="torque">
+    <parent link="R_WheelMotor" />
+    <child link="R_Wheel" />
+    <origin xyz="0 -0.02185 0" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit effort="23.7" velocity="30" />
+  </joint>
+  <loop a="L_FrontRod" b="L_RearRod" xyz_a=".195 0 0" xyz_b="0.195 0.0214 0" />
+  <loop a="R_FrontRod" b="R_RearRod" xyz_a=".195 0 0" xyz_b="0.195 -0.0214 0" />
+</robot>

@@ -9,6 +9,9 @@ import { isXcd20 } from '../../sim/sceneXcd20';
 import { SceneGroundAlignment } from '../../sim/sceneGroundAlignment';
 import { SceneAirframe } from './SceneAirframes';
 import { isRadialVectorQuad } from '../../sim/sceneRadialVectorQuad';
+import { isW6PX4, isWorkshopQuad } from '../../workshop/assembly';
+import { WorkTable, Workpiece } from './HoverArmAirframe';
+import { isHoverArm } from '../../sim/sceneHoverArm';
 export { MorphQuadAirframe, Xcd20Airframe } from './SceneAirframes';
 import { Field, SCENE_FOG, SceneSky } from './FlightSceneEnvironment';
 import { createSceneSurfaceTextures, loadSceneSurfaceTextures, type SceneSurfaceTextures } from './sceneSurfaceTextures';
@@ -24,6 +27,7 @@ type Props = {
   editor: SceneEditor;
   hiddenRoof?: string;
   alignGroundStarts: boolean;
+  localBench?: boolean;
   selectedModelGround: number | undefined;
   sensorMounts?: SceneSensorMounts;
   sensorAlignedInstance?: string;
@@ -48,11 +52,13 @@ function Aircraft({ id, feed, layers, onSelect, groundY, groundKnown, alignGroun
   const group = useRef<Group>(null);
   const airframe = useRef<Group>(null);
   const placement = useRef<Group>(null);
+  const payload = useRef<Group>(null), table = useRef<Group>(null);
   const entry = feed.aircraft.get(id)!;
   const alignment = useMemo(() => new SceneGroundAlignment(), [entry]);
   const inverseAttitude = useMemo(() => new Quaternion(), []);
   const shadow = useRef<Mesh>(null), shadowMaterial = useRef<MeshBasicMaterial>(null);
   const latest = entry.latest;
+  const hoverArm = latest.armGeometry?.enabled ?? isHoverArm(latest.model);
   const color = SCENE_COLORS[(Number(id) - 1) % SCENE_COLORS.length];
   const stale = performance.now() - latest.receivedAt > 2000;
   const trail = feed.aircraft.get(id)!.trail, lastTrail = trail[trail.length - 1];
@@ -60,6 +66,20 @@ function Aircraft({ id, feed, layers, onSelect, groundY, groundKnown, alignGroun
   useFrame(({ clock }) => {
     if (feed.aircraft.get(id) !== entry) return;
     const sample = feed.sample(id, clock.oldTime);
+    if (payload.current) {
+      const position = sample?.hoverArm?.payload;
+      payload.current.visible = !!position;
+      if (position) payload.current.position.copy(position);
+      if (sample?.hoverArm?.rotation) payload.current.quaternion.copy(sample.hoverArm.rotation);
+    }
+    if (table.current) {
+      table.current.visible = !!sample?.hoverArm;
+      if (sample?.hoverArm) {
+        table.current.position.copy(sample.hoverArm.origin);
+        table.current.position.x += sample.pose.armGeometry?.tableEast ?? 0;
+        table.current.position.z -= sample.pose.armGeometry?.tableNorth ?? 0;
+      }
+    }
     const platformLift = feed.platformDisplayLift(id);
     if (placement.current) placement.current.position.y = platformLift;
     if (sample && group.current && airframe.current && feed.origin) {
@@ -70,7 +90,7 @@ function Aircraft({ id, feed, layers, onSelect, groundY, groundKnown, alignGroun
       group.current.userData.displayTime = time;
       // XCD20 can publish body pose before the platform probe is answered.
       const platformPending = isXcd20(pose.model) && pose.platformEnabled === undefined && pose.platformAvailable !== false;
-      const enabled = alignGroundStarts && !onPlatform && !platformPending;
+      const enabled = alignGroundStarts && !hoverArm && !isW6PX4(pose.model) && !onPlatform && !platformPending;
       const lift = enabled ? alignment.update(airframe.current, pose, time, clock.oldTime,
         sample.position.y + feed.origin.altitude, feed.origin.altitude, modelGround) : 0;
       entry.visualGroundCorrectionM = enabled ? alignment.correction : undefined;
@@ -91,6 +111,12 @@ function Aircraft({ id, feed, layers, onSelect, groundY, groundKnown, alignGroun
     }
   });
   return <>
+    {hoverArm && <group ref={payload} name={`scene-hoverarm-payload-${id}`} visible={false}>
+      <Workpiece size={latest.armGeometry?.size}/>
+    </group>}
+    {hoverArm && !!latest.armGeometry?.table && <group ref={table} name={`scene-hoverarm-table-${id}`} visible={false}>
+      <WorkTable height={latest.armGeometry.table} stand={latest.armGeometry.stand}/>
+    </group>}
     <mesh ref={shadow} name={`scene-ground-shade-${id}`} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
       <planeGeometry /><meshBasicMaterial ref={shadowMaterial} map={maps.shadow} color="#1b251d" transparent opacity={0} depthWrite={false} polygonOffset polygonOffsetFactor={-1} />
     </mesh>
@@ -118,8 +144,10 @@ function Rig({ feed, selected, mode, onFps, cameraVersion, groundY, editor, hidd
   const reset = useRef(true);
   const fps = useRef({ elapsed: 0, frames: 0 });
   const focus = useRef(-1);
-  const radialVector = isRadialVectorQuad(feed.aircraft.get(selected)?.latest.model ?? '');
-  useEffect(() => { reset.current = true; }, [selected, mode, cameraVersion, feed.origin, radialVector, hiddenRoof]);
+  const model = feed.aircraft.get(selected)?.latest.model ?? '';
+  const radialVector = isRadialVectorQuad(model), hoverArm = feed.aircraft.get(selected)?.latest.armGeometry?.enabled ?? isHoverArm(model);
+  const w6 = isW6PX4(model);
+  useEffect(() => { reset.current = true; }, [selected, mode, cameraVersion, feed.origin, radialVector, hoverArm, w6, hiddenRoof]);
   useEffect(() => { if (mode === 'ground') reset.current = true; }, [mode, groundY]);
   useFrame(({ camera, clock, scene }, dt) => {
     fps.current.elapsed += dt; fps.current.frames++;
@@ -159,10 +187,16 @@ function Rig({ feed, selected, mode, onFps, cameraVersion, groundY, editor, hidd
       camera.up.copy(new Vector3(0, 1, 0).applyQuaternion(sample.quaternion));
       camera.lookAt(new Vector3(0, 0, -10).applyQuaternion(sample.quaternion).add(target));
     } else {
+      if (hoverArm && (mode === 'follow' || mode === 'free')) target.y -= .22;
       camera.up.set(0, 1, 0);
       if (reset.current) {
         let offset = new Vector3(2.5, 1.8, 3.8);
+        if (w6 && (mode === 'follow' || mode === 'free')) offset.set(.91, .45, -.88);
         if (radialVector && (mode === 'follow' || mode === 'free')) offset.multiplyScalar(.30);
+        if (hoverArm && (mode === 'follow' || mode === 'free')) {
+          if (isWorkshopQuad(model)) offset.set(1.52, .53, .77);
+          else offset.set(.99,.23,.38);
+        }
         if (sample && mode === 'follow') offset.applyAxisAngle(new Vector3(0, 1, 0), -sample.pose.yaw * Math.PI / 180);
         let focus = target;
         if (mode === 'free' && hiddenRoof && !editor.enabled) {
@@ -202,7 +236,8 @@ export default function FlightSceneCanvas(props: Props) {
     const stop = loadSceneSurfaceTextures(maps);
     return () => { stop(); for (const map of Object.values(maps)) map.dispose(); };
   }, [maps]);
-  const baseline = props.editor.document.georeference?.altitude ?? props.groundAltitude;
+  const baseline = props.localBench ? props.groundAltitude
+    : props.editor.document.georeference?.altitude ?? props.groundAltitude;
   const visualOffset = props.editor.document.visualGroundOffsetM ?? 0;
   const groundY = (baseline !== null && props.feed.origin ? baseline - props.feed.origin.altitude : 0)
     + visualOffset;

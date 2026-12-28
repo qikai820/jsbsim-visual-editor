@@ -59,12 +59,29 @@ fn visual_property(path: &str, id: u8) -> Option<String> {
             path == format!("/moving-platform/relative-position-m{index}")
                 || path == format!("/moving-platform/angles-rad{index}")
         });
-    let selected = platform ||
+    // Preserve the arm channels in both native property batches and VMON
+    // samples. Index zero has already been normalized above.
+    let robot = matches!(path.as_str(),
+        "/robot/joint/position" | "/robot/joint[1]/position" | "/robot/joint[2]/position" |
+        "/robot/base/north-m" | "/robot/base/east-m" | "/robot/base/down-m" |
+        "/robot/payload/north-m" | "/robot/payload/east-m" | "/robot/payload/down-m" |
+        "/robot/payload/roll-rad" | "/robot/payload/pitch-rad" | "/robot/payload/yaw-rad" |
+        "/robot/arm/vertical-gripper" | "/robot/table-height-m" | "/robot/table-north-m" | "/robot/table-east-m" |
+        "/robot/skid-stand-height-m" | "/robot/payload/mass-kg" |
+        "/robot/arm/mount-x-m" | "/robot/arm/mount-y-m" | "/robot/arm/mount-z-m" |
+        "/robot/payload/size-x-m" | "/robot/payload/size-y-m" | "/robot/payload/size-z-m");
+    let workshop = (3..10).any(|joint| path == format!("/robot/joint[{joint}]/position"))
+        || matches!(path.as_str(), "/w6/active" | "/w6/sequence" |
+        "/workshop/w6-leg-mm" | "/workshop/upper-mm" | "/workshop/prop-in" | "/workshop/layout-a" | "/workshop/layout-b")
+        || path.strip_prefix("/workshop/gear-").and_then(|key| key.parse::<u8>().ok()).is_some_and(|i| i < 8)
+        || path.strip_prefix("/workshop/boom-").and_then(|key| key.parse::<u8>().ok()).is_some_and(|i| i < 4)
+        || path.strip_prefix("/workshop/mount-").and_then(|key| key.parse::<u8>().ok()).is_some_and(|i| i < 14);
+    let selected = workshop || robot || platform ||
     ["/position/h-agl-ft", "/position/terrain-elevation-asl-ft", "/fcs/voliro_t/pitch-rad",
-        "/fcs/voliro_t/rpm-model/version", "/fcs/voliro_t/rpm-model/tail-calibrated",
+        "/fcs/voliro_t/total-thrust-lbf", "/fcs/voliro_t/rpm-model/version", "/fcs/voliro_t/rpm-model/tail-calibrated",
         "/atmosphere/total-wind-north-fps", "/atmosphere/total-wind-east-fps", "/atmosphere/total-wind-down-fps"]
         .contains(&path.as_str())
-        || (0..5).any(|i| {
+        || (0..6).any(|i| {
             let index = if i == 0 { String::new() } else { format!("[{i}]") };
             path == format!("/fcs/esc-out{index}") || path == format!("/fcs/voliro_t/thrust-lbf{index}")
                 || path == format!("/fcs/voliro_t/rpm{index}")
@@ -273,11 +290,40 @@ fn global() -> &'static Mutex<SceneTelemetry> {
     CACHE.get_or_init(|| Mutex::new(SceneTelemetry::default()))
 }
 pub fn ingest(packet: &Value) { if let Ok(mut cache) = global().lock() { cache.ingest(packet); } }
+pub fn clear() { if let Ok(mut cache) = global().lock() { *cache = Default::default(); } }
 pub fn snapshots() -> Vec<Value> { global().lock().map(|cache| cache.snapshots()).unwrap_or_default() }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workshop_channels_are_scoped_to_the_current_instance() {
+        for key in ["workshop/w6-leg-mm", "workshop/upper-mm", "workshop/prop-in", "workshop/mount-13", "workshop/boom-3", "workshop/gear-7",
+                    "robot/joint[3]/position", "robot/joint[4]/position", "robot/skid-stand-height-m",
+                    "robot/table-north-m", "robot/table-east-m"] {
+            let path = format!("/01/jsbsim/{key}");
+            assert_eq!(visual_property(&path, 1), Some(format!("/{key}")));
+            assert_eq!(visual_property(&path, 2), None);
+        }
+        assert_eq!(visual_property("/workshop/mount-14", 1), None);
+    }
+
+    #[test]
+    fn arm_state_survives_native_scene_filter() {
+        let mut packet = frame(1.0, 1);
+        packet["properties"] = json!({"/01/jsbsim/robot/joint[0]/position":0.24,
+            "/01/jsbsim/robot/arm/vertical-gripper":1, "/01/jsbsim/robot/payload/down-m":-0.225,
+            "/02/jsbsim/robot/payload/down-m":9, "/01/jsbsim/robot/joint[0]/target":1});
+        let mut cache = SceneTelemetry::default();
+        cache.ingest(&packet);
+        let snapshots = cache.snapshots();
+        let props = &snapshots[0]["properties"];
+        assert_eq!(props["/robot/joint/position"], 0.24);
+        assert_eq!(props["/robot/arm/vertical-gripper"], 1);
+        assert_eq!(props["/robot/payload/down-m"], -0.225);
+        assert!(props.get("/robot/joint/target").is_none());
+    }
+
     #[test]
     fn moving_platform_pose_geometry_and_instances_are_preserved() {
         assert_eq!(visual_property("/01/jsbsim/moving-platform/relative-position-m[0]", 1).as_deref(), Some("/moving-platform/relative-position-m"));
@@ -529,10 +575,12 @@ mod tests {
         assert_eq!(snapshot["properties"]["/propulsion/engine[1]/propeller-rpm"],3500);
         assert_eq!(snapshot["properties"].as_object().unwrap().len(),3);
         cache.ingest(&json!({"instance_id":"01","model":"voliro_t","tree_generation":1,
-            "timestamp":1.1,"monitor":{"version":1,"sequence":1,"samples":{"fcs/voliro_t/rpm[4]":[-6200,1.1,false],
+            "timestamp":1.1,"monitor":{"version":1,"sequence":1,"samples":{"fcs/voliro_t/rpm[5]":[6200,1.1,false],
+                "fcs/voliro_t/total-thrust-lbf":[8.5,1.1,false],
                 "fcs/voliro_t/rpm-model/version":[1,1.1,false],"fcs/voliro_t/rpm-model/tail-calibrated":[0,1.1,false]}}}));
         assert_eq!(cache.entries[&1].received,received,"rotor sampling cannot refresh body pose");
-        assert_eq!(cache.snapshots()[0]["properties"]["/fcs/voliro_t/rpm[4]"],-6200);
+        assert_eq!(cache.snapshots()[0]["properties"]["/fcs/voliro_t/rpm[5]"],6200);
+        assert_eq!(cache.snapshots()[0]["properties"]["/fcs/voliro_t/total-thrust-lbf"],8.5);
         assert_eq!(cache.snapshots()[0]["properties"]["/fcs/voliro_t/rpm-model/version"],1);
         assert_eq!(cache.snapshots()[0]["properties"]["/fcs/voliro_t/rpm-model/tail-calibrated"],0);
         cache.ingest(&frame(0.0,2));assert!(cache.snapshots()[0]["properties"].as_object().unwrap().is_empty());

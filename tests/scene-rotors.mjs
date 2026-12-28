@@ -22,13 +22,18 @@ try {
   assert.ok(visible/40>.05 && visible/40<Math.PI/3);
   assert.ok(visibleRotorVelocity(-physical)<0);assert.equal(visibleRotorVelocity(0),0);
   assert.equal(visibleRotorVelocity(2),2,'low-speed rotation stays at actual speed');
-  assert.equal(rotorCount('voliro_t'),5);assert.equal(rotorCount('F450_PX4'),4);assert.equal(rotorCount('F210'),4);assert.equal(rotorCount('c172p'),1);
+  assert.equal(rotorCount('voliro_t'),6);assert.equal(rotorCount('F450_PX4'),4);assert.equal(rotorCount('F210'),4);assert.equal(rotorCount('c172p'),1);
   assert.equal(rotorLabel('voliro_t',0),'M1 · 右上');
   const packet=demoPackets(10)[0];
-  // Current Voliro has ESC/thrust signals but no RPM state.
+  // Exercise the fallback when the RPM state is absent.
   for (const key of Object.keys(packet.properties)) if (key.includes('/rpm[')) delete packet.properties[key];
-  packet.properties['/fcs/esc-out[0]']=.33;packet.properties['/fcs/esc-out[1]']=.33;packet.properties['/fcs/esc-out[4]']=-.5;
+  packet.properties['/fcs/esc-out[0]']=.33;packet.properties['/fcs/esc-out[1]']=.33;packet.properties['/fcs/esc-out[4]']=.5;
+  packet.properties['/fcs/voliro_t/thrust-lbf[4]']=0;
+  packet.properties['/fcs/voliro_t/thrust-lbf[5]']=1;
   const pose=decodeScenePose(packet,1000);
+  assert.ok(Math.abs(pose.thrust - (4*2.9-1)*4.4482216153)<1e-6);
+  assert.equal(pose.motors.length,6);
+  assert.equal(rotorLabel('voliro_t',5),'M6 · 尾下');
   const front=rotorReading(pose,0,1000),lower=rotorReading(pose,1,1000),tail=rotorReading(pose,4,1000);
   assert.equal(front.source,'bench');assert.equal(front.rpm,2465);assert.ok(front.angularVelocity>0);
   assert.ok(lower.angularVelocity<0,'coaxial lower rotor spins in the opposite direction');
@@ -44,13 +49,16 @@ try {
   const feed=new FlightSceneFeed();feed.ingest(packet,1000);
   const seen=feed.aircraft.get('01').latest.receivedAt;
   feed.ingestMonitor({instance_id:'01',model:'voliro_t',tree_generation:'demo',timestamp:10.1,
-    monitor:{version:1,revision:42,sequence:1,samples:{'fcs/voliro_t/rpm[0]':[4200,10.1,false], 'fcs/voliro_t/rpm[4]':[-6000,10.1,false],
+    monitor:{version:1,revision:42,sequence:1,samples:{'fcs/voliro_t/rpm[0]':[4200,10.1,false], 'fcs/voliro_t/rpm[4]':[6000,10.1,false], 'fcs/voliro_t/rpm[5]':[400,10.1,false],
+      'fcs/voliro_t/total-thrust-lbf':[8.5,10.1,false],
       'fcs/voliro_t/rpm-model/version':[1,10.1,false],'fcs/voliro_t/rpm-model/tail-calibrated':[0,10.1,false]}}},1100);
   const measured=feed.aircraft.get('01').latest;
   assert.equal(measured.receivedAt,seen,'RPM-only packets cannot freshen body pose');
   assert.equal(measured.rpmModelVersion,1);assert.equal(measured.rpmTailCalibrated,false);
   assert.equal(rotorReading(measured,0,1100).rpm,4200);assert.equal(rotorReading(measured,0,1100).source,'model');
-  assert.equal(rotorReading(measured,4,1100).rpm,-6000);assert.ok(rotorReading(measured,4,1100).angularVelocity<0);
+  assert.equal(rotorReading(measured,4,1100).rpm,6000);assert.ok(rotorReading(measured,4,1100).angularVelocity<0);
+  assert.equal(rotorReading(measured,5,1100).rpm,400);assert.ok(rotorReading(measured,5,1100).angularVelocity>0);
+  assert.ok(Math.abs(measured.thrust - 8.5*4.4482216153)<1e-6);
   assert.equal(rotorReading(measured,0,3200).angularVelocity,0,'expired real RPM freezes instead of falling back to an estimate');
   feed.ingest({...packet,timestamp:10.2,capture_monotonic_us:10.2e6},1200);
   assert.equal(feed.aircraft.get('01').latest.rpm[0],4200,'native property slices do not blank monitored RPM');

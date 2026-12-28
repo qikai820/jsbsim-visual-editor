@@ -1,3 +1,4 @@
+import { isWorkshopW6 } from '../workshop/assembly';
 import type { ScenePose } from './flightSceneState';
 import { isMorphQuad, MORPHQUAD_ARMS } from './sceneMorphQuad';
 import { isRadialVectorQuad, RADIAL_VECTOR_ARMS } from './sceneRadialVectorQuad';
@@ -6,11 +7,11 @@ import { isXcd20, XCD20_ROTORS } from './sceneXcd20';
 export const isVoliro = (model: string) => /voliro/i.test(model);
 export const isF210 = (model: string) => /^f210$/i.test(model);
 export const isQuadrotor = (model: string) => isF210(model) || isXcd20(model) || /f450|quad|multi|h7|morph/i.test(model);
-export const rotorCount = (model: string) => isVoliro(model) ? 5 : isMorphQuad(model) || isXcd20(model) ? 8 : isQuadrotor(model) ? 4 : 1;
+export const rotorCount = (model: string) => isWorkshopW6(model) ? 0 : isVoliro(model) ? 6 : isMorphQuad(model) || isXcd20(model) ? 8 : isQuadrotor(model) ? 4 : 1;
 export const rotorRpmKey = (model: string, index: number) => isVoliro(model)
   ? `fcs/voliro_t/rpm[${index}]` : `propulsion/engine[${index}]/propeller-rpm`;
 export const rotorLabel = (model: string, index: number) => isVoliro(model)
-  ? [`M1 · 右上`, `M2 · 右下`, `M3 · 左上`, `M4 · 左下`, `M5 · 尾桨`][index]
+  ? [`M1 · 右上`, `M2 · 右下`, `M3 · 左上`, `M4 · 左下`, `M5 · 尾上`, `M6 · 尾下`][index]
   : isXcd20(model) ? `M${index + 1} · ${XCD20_ROTORS[index]?.label ?? ''}` : isMorphQuad(model) ? `M${index + 1} · ${MORPHQUAD_ARMS[Math.floor(index / 2)].label}${index % 2 ? '下' : '上'}` : `M${index + 1}`;
 
 // Existing model's 23 V single-prop bench CSV: M6208 KV310 / 22 x 7.8.
@@ -50,7 +51,7 @@ export function rotorReading(pose: ScenePose, index: number, now = performance.n
     else source = 'visual'; // No measured tail RPM curve: animate without inventing an RPM.
   }
   // Front motor order and reaction-torque signs match voliro_t.xml.
-  const sense = voliro ? [1, -1, -1, 1, 1][index] : pose.rpmSense?.[index]
+  const sense = voliro ? [1, -1, -1, 1, -1, 1][index] : pose.rpmSense?.[index]
     ?? (isXcd20(pose.model) ? XCD20_ROTORS[index]?.sense ?? 1 : isRadialVectorQuad(pose.model) ? RADIAL_VECTOR_ARMS[index]?.sense ?? 1
       : isMorphQuad(pose.model) ? MORPHQUAD_ARMS[Math.floor(index / 2)].senses[index % 2]
       : isF210(pose.model) && index >= 2 ? -1 : 1);

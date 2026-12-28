@@ -30,6 +30,9 @@ import ScopeWindow from './components/monitor/ScopeWindow';
 import { useSignalMonitor } from './sim/useSignalMonitor';
 import { useFlightTestStore, testIsActive } from './flight-test/session';
 import type { McpSceneLoad, McpSceneLoader, McpSceneResult } from './flight-test/mcp';
+import type { WorkshopMcpHandler } from './workshop/mcp';
+import type { BindWorkshop } from './workshop/slots';
+import type { Trial } from './workshop/f450/assembly';
 import { xcd20ObservationKeys } from './flight-test/xcd20Monitor';
 import { sceneMonitorPlan, type SceneMonitorTarget } from './sim/sceneSignals';
 import { useSignalMonitorStore } from './store/signalMonitorStore';
@@ -45,6 +48,10 @@ import { defaultFleetSlots, fleetNetwork, usbConflict, fleetSlotIds, FLEET_SLOT_
 import { INSTANCE_FRESH_MS } from './utils/fleetInstanceStatus';
 import { readCanvasClipboard, writeCanvasClipboard, type CanvasClipboardCommands } from './utils/canvasClipboard';
 
+import { useUrdfSession } from './urdf/session';
+const UrdfEditor = lazy(() => import('./urdf/UrdfEditor'));
+const UrdfFlightScene = lazy(() => import('./urdf/UrdfFlightScene'));
+const WorkshopHost = lazy(() => import('./workshop/WorkshopHost'));
 const FlightScene = lazy(() => import('./components/flight-scene/FlightScene'));
 
 function sameHistoryValue(previous: unknown, next: unknown): boolean {
@@ -233,11 +240,28 @@ function AppContent() {
   const [hudLayout, setHudLayout] = useState(loadHudLayout);
   const [hudEditing, setHudEditing] = useState(false);
   const [hudVisible, setHudVisible] = useState(() => modelStorage.getItem('jsbsim-hud-visible') !== 'false');
-  const [workspace, setWorkspace] = useState<'editor' | 'multi' | 'scene'>(() => {
+  const [workspace, setWorkspace] = useState<'editor' | 'multi' | 'scene' | 'workshop'>(() => {
     const requested = new URLSearchParams(window.location.search).get('workspace');
-    return requested === 'multi' || requested === 'scene' ? requested : 'editor';
+    return requested === 'workshop' || requested === 'multi' || requested === 'scene' ? requested : 'editor';
   });
+  const [workshopOpened, setWorkshopOpened] = useState(workspace === 'workshop');
+  const workshopHost = useRef<{ request: WorkshopMcpHandler }>(null);
+  const workshopBinding = useRef<BindWorkshop>(null);
   const [sceneOpened, setSceneOpened] = useState(workspace === 'scene');
+  const [graspTrial, setGraspTrial] = useState<Trial | null>(null);
+  const urdfTrial = useUrdfSession(s=>s.trial);
+  const urdfEditor = useUrdfSession(s=>s.editor);
+  const initialSource = useUrdfSession(s=>s.initialSource);
+  const structureEpoch = useUrdfSession(s=>s.epoch);
+  const joined = useUrdfSession(s=>s.joined);
+  const boundFile = useFlowStore(s=>s.aircraft.urdf?.file);
+  const [structurePalette, setStructurePalette] = useState(false);
+  const previousWorkspace = useRef(workspace);
+  useEffect(()=>{
+    if (!urdfTrial) return;
+    previousWorkspace.current=workspace;
+    setWorkspace('scene');
+  },[urdfTrial]);
   const [mcpSceneLoad, setMcpSceneLoad] = useState<McpSceneLoad | null>(null);
   useEffect(() => { if (workspace === 'scene') setSceneOpened(true); }, [workspace]);
   const [multiConfigEdited, setMultiConfigEdited] = useState(false);
@@ -260,6 +284,9 @@ function AppContent() {
   const [initialOverrides, setInitialOverrides] = useState(savedInitialOverrides);
   const [networkOverrides, setNetworkOverrides] = useState(savedNetworkOverrides);
   const [editorSwitchRequest, setEditorSwitchRequest] = useState<string | null>(null);
+  const [editorBinding, setEditorBinding] = useState(instanceSlots[activeInstance]);
+  // A fleet edit can rebind the same instance while the editor is hidden.
+  const canResumeEditor = workspace === 'scene' && editorBinding === instanceSlots[activeInstance];
   const [canvasRevision, setCanvasRevision] = useState(0);
   const [sourceJump, setSourceJump] = useState<{ moduleId: string; componentId: string } | null>(null);
   const [webglFail, setWebglFail] = useState(false);
@@ -267,6 +294,7 @@ function AppContent() {
   const { telemetry, connected } = useSimSocket();
   const [sceneMonitorTarget, setSceneMonitorTarget] = useState<SceneMonitorTarget | null>(null);
   const [sceneToolbarHost, setSceneToolbarHost] = useState<HTMLDivElement | null>(null);
+  const [workshopToolbarHost, setWorkshopToolbarHost] = useState<HTMLDivElement | null>(null);
   const [scenePx4StatusHost, setScenePx4StatusHost] = useState<HTMLDivElement | null>(null);
   const [canvasStatusHost, setCanvasStatusHost] = useState<HTMLDivElement | null>(null);
   // Test observations share the existing simulator monitor. Their freshness
@@ -766,18 +794,40 @@ function AppContent() {
   };
 
   const selectWorkspace = (next: typeof workspace) => {
+    if (urdfTrial) return;
     if (next === workspace || editorSwitchRequest) return;
     if (workspace === 'multi' && multiConfigEdited &&
         !window.confirm(uiText("当前模型配置尚未保存，离开后会丢失本页修改。继续吗？", "The current model configuration has not yet been saved, and changes to this page will be lost when you leave. Continue?"))) return;
     setShow3D(false);
+    if (workspace === 'editor') setEditorBinding(instanceSlots[activeInstance]);
     const target = workspace === 'multi' ? multiSelectedInstance : workspace === 'scene' ? sceneInstance : activeInstance;
     const instance = instanceIds.includes(target) ? target : instanceIds[0];
-    if (next === 'editor') {
+    if (next === 'editor' && workspace !== 'workshop' && (!canResumeEditor || instance !== activeInstance)) {
       setEditorSwitchRequest(instance);
       return;
     }
     if (next === 'scene') setSceneInstance(instance);
+    if (next !== 'scene') setGraspTrial(null);
+    if (next === 'workshop') setWorkshopOpened(true);
     setWorkspace(next);
+  };
+
+  const runWorkshopMcp: WorkshopMcpHandler = async (id, request) => {
+    if (request.name === 'upper_workshop_open') {
+      if (editorSwitchRequest || (workspace === 'multi' && multiConfigEdited)) {
+        throw Error(uiText('请先完成当前工作区的切换或保存配置。', 'Finish switching workspaces or save the current configuration first.'));
+      }
+      selectWorkspace('workshop');
+      setShowLogCenter(false);
+    } else if (!workshopOpened) {
+      throw Error('请先打开装配中心或调用 upper_workshop_open');
+    }
+    const deadline = performance.now() + 10_000;
+    while (!workshopHost.current && performance.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    if (!workshopHost.current) throw Error('装配中心未就绪');
+    return workshopHost.current.request(id, request);
   };
 
   const loadMcpScene: McpSceneLoader = async (id, path, focusObject) => {
@@ -804,12 +854,19 @@ function AppContent() {
     }
   };
 
+  const inModel = workspace === 'editor' && !focusedModule;
+  const together = !!(urdfEditor && joined && joined.file === boundFile && joined.model === modelName);
+  const modelCanvas = <ReactFlowProvider key={`${activeInstance}:${canvasRevision}`}>
+    <Canvas dragType={dragType} onDragStart={handleDragStart} statusHost={canvasStatusHost}
+      clipboard={canvasClipboard} onCopy={copyCanvasText} onPaste={handlePaste} />
+  </ReactFlowProvider>;
   return (
     <div className="app">
       <Toolbar onShow3D={handleShow3D} sceneToolbarRef={setSceneToolbarHost} scenePx4StatusHost={scenePx4StatusHost}
         onMcpLoadScene={loadMcpScene}
+        onWorkshopMcp={runWorkshopMcp} workshopBindingRef={workshopBinding}
         onShowLogCenter={() => setShowLogCenter(true)}
-        workspace={workspace} onSelectWorkspace={selectWorkspace}
+        workspace={workspace} onSelectWorkspace={selectWorkspace} workshopToolbarRef={setWorkshopToolbarHost}
         fleetControls={{ connected, configuredCount: instanceIds.filter(id => !!instanceSlots[id]).length,
           runningCount: fleetState.running, pausedCount: fleetState.paused,
           busy: fleetBusy, error: fleetError, onCommand: action => void runFleetCommand(action) }}
@@ -818,9 +875,9 @@ function AppContent() {
         instanceSnapshot={instanceSnapshot}
         sceneInstance={sceneInstance} onSelectSceneInstance={setSceneInstance}
         onSceneRuntimeChange={setSceneRuntime}
-        editorSwitchRequest={editorSwitchRequest} onEditorSwitchHandled={switched => {
+        editorSwitchRequest={editorSwitchRequest} onEditorSwitchHandled={result => {
           setEditorSwitchRequest(null);
-          if (switched) setWorkspace('editor');
+          if (result === 'switched' || (result === 'failed' && canResumeEditor)) setWorkspace('editor');
         }}
         onSelectInstance={id => { setActiveInstance(id); setMultiSelectedInstance(id); }}
         onSelectMultiInstance={selectMultiInstanceFromToolbar}
@@ -834,6 +891,8 @@ function AppContent() {
           if (instanceSlots[id] !== model) setNetworkOverrides(current => {
             const next = { ...current }; delete next[id]; return next;
           });
+          // Selecting a model for the active instance in Flight Scene also loads its canvas.
+          if (workspace === 'scene' && id === activeInstance) setEditorBinding(model);
           setInstanceSlots(current => ({ ...current, [id]: model }));
         }}
         initialOverrides={initialOverrides} onInitialOverridesChange={setInitialOverrides}
@@ -869,15 +928,27 @@ function AppContent() {
       <div className="main-content">
         {(workspace === 'scene' || sceneOpened) && (
           <Suspense fallback={workspace === 'scene' ? <div style={{ padding: 24, paddingInlineStart: 'calc(var(--workspace-menu-size) + 8px)' }}>{uiText("加载飞行视景…", "Loading Flight Scene…")}</div> : null}>
-            <FlightScene active={workspace === 'scene'} slots={instanceSlots} liveInstance={sceneInstance} onSelectLiveInstance={setSceneInstance}
-              mcpSceneLoad={mcpSceneLoad}
-              runtimeStatus={isTauri ? sceneRuntime : undefined}
+            {urdfTrial ? <UrdfFlightScene request={urdfTrial} back={()=>{
+              setWorkspace(previousWorkspace.current);
+              useUrdfSession.setState({trial:undefined});
+            }}/> : <FlightScene active={workspace === 'scene'} slots={instanceSlots} liveInstance={sceneInstance} onSelectLiveInstance={setSceneInstance}
+              mcpSceneLoad={mcpSceneLoad} graspTrial={graspTrial}
+              runtimeStatus={isTauri && new URLSearchParams(window.location.search).get('simulation') !== 'w6' ? sceneRuntime : undefined}
               toolbarHost={sceneToolbarHost} px4StatusRef={setScenePx4StatusHost} monitorKeys={monitorTarget ? monitorKeys : []}
               onMonitorTargetChange={setSceneMonitorTarget}
-              onClose={() => selectWorkspace('editor')} />
+              onClose={() => selectWorkspace(graspTrial ? 'workshop' : 'editor')} />}
           </Suspense>
         )}
-        {workspace === 'scene' ? null : workspace === 'multi' ? (
+        {workshopOpened && <Suspense fallback={null}>
+          <WorkshopHost ref={workshopHost} active={workspace === 'workshop'} toolbarHost={workshopToolbarHost}
+            onFlight={trial => {
+              if (workspace !== 'workshop' || editorSwitchRequest || !isTauri) return;
+              setGraspTrial(trial);
+              selectWorkspace('scene');
+            }}
+            slots={instanceSlots} bindingRef={workshopBinding} />
+        </Suspense>}
+        {workspace === 'scene' || workspace === 'workshop' ? null : workspace === 'multi' ? (
           <MultiSimPanel connected={connected} singleTelemetry={telemetry} onFleetStateChange={setFleetState}
             selected={multiSelectedInstance} onSelect={setMultiSelectedInstance}
             slots={instanceSlots} onSlotsChange={change => {
@@ -971,16 +1042,20 @@ function AppContent() {
           />
         ) : (
           <>
-            <Palette onDragStart={handleDragStart} collapsed={paletteCollapsed} onToggle={() => setPaletteCollapsed(value => !value)} width={paletteWidth}
+            <Palette onDragStart={handleDragStart} collapsed={together ? !structurePalette : paletteCollapsed}
+              onToggle={() => together ? setStructurePalette(value=>!value) : setPaletteCollapsed(value => !value)} width={paletteWidth}
               onResizeStart={e => { e.preventDefault(); paletteResize.current = { x: e.clientX, width: paletteWidth }; }} />
-            <ReactFlowProvider key={`${activeInstance}:${canvasRevision}`}>
-              <Canvas dragType={dragType} onDragStart={handleDragStart} statusHost={canvasStatusHost}
-                clipboard={canvasClipboard} onCopy={copyCanvasText} onPaste={handlePaste} />
-            </ReactFlowProvider>
+            {!together && modelCanvas}
           </>
         )}
+        {urdfEditor && <Suspense fallback={null}>
+          <UrdfEditor key={structureEpoch} entry={urdfEditor} initialSource={initialSource} inModel={inModel}
+            main={together ? (inModel ? modelCanvas : <></>) : undefined}
+            onClose={()=>useUrdfSession.setState({editor:undefined,joined:undefined,initialSource:undefined,draft:undefined,
+              layout:undefined,settings:undefined,layoutDirty:false})}/>
+        </Suspense>}
         <div className="right-workspace-dock">
-          {showHud && <FlightHud instance={activeInstance} telemetry={hudTelemetry} connected={hudConnected}
+          {showHud && !(together && inModel) && <FlightHud instance={activeInstance} telemetry={hudTelemetry} connected={hudConnected}
             model={typeof hudTelemetry?.model === 'string' && hudTelemetry.model ? hudTelemetry.model : instanceSlots[activeInstance] || modelName}
             layout={hudLayout} position={hudPos} editing={hudEditing}
             onLayoutChange={setHudLayout} onPositionChange={setHudPos} onEditChange={setHudEditing} onHide={() => setHudVisible(false)} />}
@@ -993,7 +1068,7 @@ function AppContent() {
         </div>
       </div>
 
-      {workspace !== 'scene' && <footer className="app-status-bar editor-status-bar">
+      {workspace !== 'scene' && workspace !== 'workshop' && <footer className="app-status-bar editor-status-bar">
         <RuntimeTuningPanel />
         <div className="canvas-status-host" ref={setCanvasStatusHost} />
       </footer>}

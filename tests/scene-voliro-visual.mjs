@@ -25,7 +25,8 @@ try {
   await new Promise(r=>setTimeout(r,400));
   const stats=await evaluate(`(()=>{const v=window.__voliro;return{pods:v.model.model.pods.map(p=>p.position.toArray()),draws:v.renderer.info.render.calls,triangles:v.renderer.info.render.triangles,props:v.model.props.map(p=>p.visible)}})()`);
   assert.deepEqual(stats.pods,[[-.45,0,-.07],[.45,0,-.07]]);
-  assert.deepEqual(stats.props,[true,true,true,true,true]);assert.ok(stats.draws<40,JSON.stringify(stats));
+  assert.deepEqual(stats.props,[true,true,true,true,true,true]);assert.ok(stats.draws<40,JSON.stringify(stats));
+  assert.deepEqual(await evaluate('window.__voliro.model.props.slice(4).map(p=>[p.name,p.position.y,p.rotation.x])'),[['M5',.031,0],['M6',-.031,Math.PI]]);
   const batteryBounds=await evaluate(`(()=>{const root=window.__voliro.model.root;root.updateMatrixWorld(true);const pack=root.getObjectByName('voliro-t-battery-pack');const m=pack.children[0];m.geometry.computeBoundingBox();const b=m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld);return{min:b.min.toArray(),max:b.max.toArray()}})()`);
   const close=(a,b)=>Math.abs(a-b)<1e-7;
   // Inspect the rendered pack, including its real world transform: front face at
@@ -50,7 +51,7 @@ try {
   await new Promise(r=>setTimeout(r,200));
   const tilt=await evaluate('window.__voliro.model.model.pods.map(p=>p.rotation.x)');
   assert.ok(tilt.every(a=>Math.abs(a+65*Math.PI/180)<1e-10));
-  assert.equal(await evaluate('window.__voliro.model.props.filter(p=>p.visible).length'),5);
+  assert.equal(await evaluate('window.__voliro.model.props.filter(p=>p.visible).length'),6);
   assert.deepEqual(await evaluate(`window.__voliro.model.root.getObjectByName('voliro-t-battery').position.toArray()`),batteryPosition);
   await writeFile(path.join(output,'voliro_t_tilt.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
   await evaluate(`document.querySelector('[data-view="top"]').click();document.getElementById('tilt').value='0';document.getElementById('tilt').dispatchEvent(new Event('input'))`);
@@ -59,7 +60,7 @@ try {
   await evaluate(`document.querySelector('[data-view="side"]').click()`);
   await new Promise(r=>setTimeout(r,200));
   await writeFile(path.join(output,'voliro_t_battery_side.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
-  assert.deepEqual(errors,[]);console.log('Voliro photo visual: 190 mm landing contacts and matching preview ground; underside battery clearance, full/bare geometry, fixed battery during linked tilt, five props, no WebGL errors;',JSON.stringify({stats,batteryBounds,gear}));
+  assert.deepEqual(errors,[]);console.log('Voliro photo visual: 190 mm landing contacts and matching preview ground; underside battery clearance, full/bare geometry, fixed battery during linked tilt, six props, no WebGL errors;',JSON.stringify({stats,batteryBounds,gear}));
 } finally {
   ws?.close();chrome.kill('SIGTERM');await new Promise(r=>chrome.once('exit',r));await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:150});
 }

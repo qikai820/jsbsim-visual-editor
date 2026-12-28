@@ -27,7 +27,15 @@ def main():
     args = parser.parse_args()
     if sys.platform != 'linux' or platform.machine() != 'x86_64':
         parser.error('the built-in simulation payload currently targets x86-64 Linux')
-    native = args.project/'build/x86_64/bin/jsbsim_realtime'
+    # The workshop needs combined dynamics. Keep legacy-only builds available
+    # on development machines which do not have the optional Bullet SDK.
+    physics = args.project/'build/pc-bullet'
+    with_bullet = ((physics/'bin/jsbsim_realtime').is_file()
+                   and (physics/'CMakeCache.txt').is_file()
+                   and 'JSBSIM_ENABLE_BULLET:BOOL=ON' in (physics/'CMakeCache.txt').read_text())
+    native = (physics if with_bullet else args.project/'build/x86_64')/'bin/jsbsim_realtime'
+    if not with_bullet:
+        print('Warning: workshop simulation requires a PC build with JSBSIM_ENABLE_BULLET=ON')
     for required in (native, args.px4_build/'bin/px4', args.px4_build/'etc/init.d-posix/rcS'):
         if not required.is_file(): parser.error(f'missing build input: {required}')
     # Keep the staged directory separate until all dependencies have been collected.
@@ -35,6 +43,8 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='.builtin-simulation-', dir=args.output.parent))
     try:
         copy(native, work/'bin/jsbsim_realtime')
+        if with_bullet:
+            copy(args.project/'libs/bullet3/LICENSE.txt',work/'licenses/Bullet-LICENSE')
         copy(args.px4_build/'bin/px4', work/'px4/bin/px4')
         copy(args.px4_build/'bin/px4-alias.sh', work/'px4/bin/px4-alias.sh')
         shutil.copytree(args.px4_build/'etc', work/'px4/etc', symlinks=False)

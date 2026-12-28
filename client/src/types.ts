@@ -187,6 +187,7 @@ export interface PropulsionBattery {
 }
 
 export interface AircraftProjectInfo {
+  urdf?: Record<string,string>;
   name: string;
   version: string;
   release: string;

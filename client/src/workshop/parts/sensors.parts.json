@@ -1,0 +1,115 @@
+{
+  "format": "jsbsim.parts/1",
+  "id": "workshop.sensors",
+  "version": "1.0.0",
+  "parts": [
+    {
+      "id": "MID-360",
+      "kind": "lidar",
+      "category": "激光雷达",
+      "vendor": "Livox",
+      "model": "Mid-360",
+      "version": "1.0.0",
+      "mass_g": 265,
+      "ports": [
+        {
+          "id": "base",
+          "kind": "mount",
+          "standard": "workshop-surface-mm"
+        },
+        {
+          "id": "data",
+          "kind": "data",
+          "standard": "100BASE-TX"
+        }
+      ],
+      "visual": {
+        "template": "lidar"
+      },
+      "parameters": {
+        "width_mm": 65,
+        "depth_mm": 65,
+        "height_mm": 60,
+        "rate_hz": 10,
+        "hfov_deg": 360,
+        "min_elevation_deg": -7,
+        "max_elevation_deg": 52,
+        "near_m": 0.1,
+        "range_m": 40,
+        "points_s": 200000
+      },
+      "source": "https://www.livoxtech.com/mid-360/specs",
+      "note": "默认量程对应 100 klx、10% 反射率，80% 反射率时标称 70 m。点频按首回波。"
+    },
+    {
+      "id": "CAMERA-3",
+      "kind": "camera",
+      "category": "摄像头",
+      "vendor": "Raspberry Pi",
+      "model": "Camera Module 3",
+      "version": "1.0.0",
+      "mass_g": 4,
+      "ports": [
+        {
+          "id": "base",
+          "kind": "mount",
+          "standard": "workshop-surface-mm"
+        },
+        {
+          "id": "data",
+          "kind": "data",
+          "standard": "CSI-2"
+        }
+      ],
+      "visual": {
+        "template": "camera"
+      },
+      "parameters": {
+        "width_mm": 25,
+        "depth_mm": 11.5,
+        "height_mm": 24,
+        "rate_hz": 50,
+        "hfov_deg": 66,
+        "vfov_deg": 41,
+        "width_px": 1920,
+        "height_px": 1080
+      },
+      "source": "https://www.raspberrypi.com/documentation/accessories/camera.html",
+      "note": "标准版 IMX708，默认 1080p50。采用标称镜头视场，未模拟视频裁切或镜头畸变。"
+    },
+    {
+      "id": "M10-GPS-V2",
+      "kind": "gps",
+      "category": "GPS 定位模块",
+      "vendor": "Holybro",
+      "model": "M10 GPS V2",
+      "version": "1.0.0",
+      "mass_g": 36.8,
+      "ports": [
+        {
+          "id": "base",
+          "kind": "mount",
+          "standard": "workshop-surface-mm"
+        },
+        {
+          "id": "data",
+          "kind": "data",
+          "standard": "JST-GH-10P · UBX / NMEA"
+        }
+      ],
+      "visual": {
+        "template": "gps"
+      },
+      "parameters": {
+        "diameter_mm": 51,
+        "height_mm": 18.5,
+        "rate_hz": 10,
+        "cep_m": 2,
+        "baud": 115200
+      },
+      "source": "https://docs.holybro.com/gps-and-rtk-system/m8n-m9n-m10-gps/standard-m10-m9n-m8n-gps/overview",
+      "note": "四星座并发最高 10 Hz。CEP 是水平圆概率误差指标。"
+    }
+  ],
+  "bench": []
+}

@@ -1000,6 +1000,11 @@ fn parse_component_section(
 
         let sys_def = el;
 
+        if component_type == "system" {
+            if let Some(phase) = get_attr(sys_def, "sample_phase") {
+                params["sample_phase"] = json!(phase);
+            }
+        }
         if let Some(name) = get_attr(sys_def, "name") {
             params["name"] = json!(name);
         }
@@ -1195,28 +1200,30 @@ fn parse_component_section(
         // exist (all PX4 sensor models use both forms).
         {
             let mut top_func_items: Vec<Value> = Vec::new();
-            for fk in &["function", "fcs_function"] {
-                let top_funcs = find_children(sys_def, fk);
-                for f in &top_funcs {
-                    let f_name = get_attr(f, "name").unwrap_or("").to_string();
-                    if f_name.is_empty() {
+            let mut preceding_channels = 0usize;
+            for f in &sys_def.children {
+                let body = match f.tag.as_str() {
+                    "channel" => {
+                        preceding_channels += 1;
                         continue;
                     }
-                    let body = if *fk == "fcs_function" {
-                        find_child(f, "function").unwrap_or(f)
-                    } else {
-                        *f
-                    };
-                    let expression = xml_to_expr(body);
-                    let expr_val = serde_json::to_value(&expression).unwrap_or(json!({"kind": "value", "value": 0}));
-                    let mut item = json!({
-                        "type": fk,
-                        "name": f_name,
-                        "expression": expr_val
-                    });
-                    if f.disabled { item["disabled"] = json!(true); }
-                    top_func_items.push(item);
+                    "function" => f,
+                    "fcs_function" => find_child(f, "function").unwrap_or(f),
+                    _ => continue,
+                };
+                let name = get_attr(f, "name").unwrap_or("");
+                if name.is_empty() { continue; }
+                let mut item = json!({
+                    "type": f.tag,
+                    "name": name,
+                    "expression": xml_to_expr(body)
+                });
+                if preceding_channels > 0 {
+                    item["afterChannels"] = json!(preceding_channels);
                 }
+                if let Some(kind) = get_attr(f, "type") { item["functionType"] = json!(kind); }
+                if f.disabled { item["disabled"] = json!(true); }
+                top_func_items.push(item);
             }
             if !top_func_items.is_empty() {
                 params["topLevelItems"] = json!(serde_json::to_string(&top_func_items).unwrap_or_default());
@@ -2015,6 +2022,14 @@ pub fn parse_xml(xml: &str, file_map: &HashMap<String, String>) -> Result<Value,
     // Detect aircraft type
     let aircraft_type = detect_aircraft_type(xml, file_map);
     aircraft["type"] = json!(aircraft_type);
+    let urdf = find_children(&fdm_config, "urdf");
+    if let Some(tag) = urdf.first() {
+        if urdf.len() != 1 || !tag.children.is_empty() || !tag.text.trim().is_empty() ||
+            !tag.attrs.contains_key("file") {
+            return Err("Expected one empty <urdf file=\"...\"> declaration".into());
+        }
+        aircraft["urdf"] = json!(tag.attrs);
+    }
 
     let mut layout = LayoutState::new();
     let mut nodes: Vec<Value> = Vec::new();
@@ -2334,6 +2349,33 @@ mod ownership_tests {
     }
 
     #[test]
+    fn f450_imu_unit_conversion_stays_between_channels() {
+        let xml = include_str!("../../../jsbsim_realtime/data/aviation/systems/SensorImuPX4.xml");
+        let parsed = crate::expression_xml::parse_subfile_xml(xml, "system").unwrap();
+        let saved = crate::xml_generator::generate_subfile_xml(
+            "system", "Sensor - IMU", &parsed["params"]
+        ).unwrap();
+        let raw = saved.find("channel name=\"Temp Accelerometers\"").unwrap();
+        let conversion = saved.find("function name=\"sensor/imu/accelZ_true_mps2\"").unwrap();
+        let sensor = saved.find("channel name=\"Accelerometer Error Model\"").unwrap();
+        assert!(raw < conversion && conversion < sensor);
+    }
+
+    #[test]
+    fn preserve_sensor_phase_on_aircraft_save() {
+        let xml = r#"<fdm_config name="F450_PX4" version="2.0">
+  <system file="Effectors.xml"/>
+  <system file="SensorImuPX4.xml" sample_phase="post-dynamics"/>
+</fdm_config>"#;
+        let mut files = HashMap::new();
+        files.insert("SensorImuPX4.xml".to_string(), r#"<system name="IMU"/>"#.to_string());
+        let parsed = parse_xml(xml, &files).unwrap();
+        let saved = crate::xml_generator::generate_xml(&parsed).unwrap();
+        assert!(saved.contains(r#"<system file="SensorImuPX4.xml" sample_phase="post-dynamics""#));
+        assert_eq!(saved.matches("sample_phase").count(), 1);
+    }
+
+    #[test]
     fn file_backed_sensor_is_owned_by_systems_xml() {
         let xml = r#"<?xml version="1.0"?>
 <fdm_config name="F450" version="2.0" release="PRODUCTION">
@@ -2387,7 +2429,7 @@ mod ownership_tests {
 
     #[test]
     fn inline_aero_ball_adds_read_only_dynamics_nodes() {
-        let ball = include_str!("../../../sdcard/jsbsim/aircraft/ball/ball.xml");
+        let ball = include_str!("../../../jsbsim_realtime/data/aviation/aircraft/ball/ball.xml");
 
         let parsed = parse_xml(ball, &HashMap::new()).expect("parse ball with inline aerodynamics");
         node(&parsed, "aero_coefficients");
@@ -2405,8 +2447,8 @@ mod ownership_tests {
 
     #[test]
     fn f450_px4_aero_xml_adds_read_only_dynamics_nodes() {
-        let f450 = include_str!("../../../sdcard/jsbsim/aircraft/F450_PX4/F450_PX4.xml");
-        let aero = include_str!("../../../sdcard/jsbsim/aircraft/F450_PX4/Aero.xml");
+        let f450 = include_str!("../../../jsbsim_realtime/data/aviation/aircraft/F450_PX4/F450_PX4.xml");
+        let aero = include_str!("../../../jsbsim_realtime/data/aviation/aircraft/F450_PX4/Aero.xml");
         let mut files = HashMap::new();
         files.insert("Aero.xml".to_string(), aero.to_string());
 

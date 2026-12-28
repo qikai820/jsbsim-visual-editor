@@ -371,9 +371,15 @@ mod tests {
         assert!(entries.iter().any(|entry| entry.directory && entry.relative_path == "sub/empty"));
         assert!(entries.iter().any(|entry| !entry.directory && entry.relative_path == "sub/model.xml"));
 
-        std::fs::write(root.join("a".repeat(33)), b"invalid").unwrap();
-        assert!(collect_folder(&root, "", "sd/models", &mut Vec::new()).is_err());
-        std::fs::remove_file(root.join("a".repeat(33))).unwrap();
+        // Collection accepts the current 64-byte limit. prepare_folder checks
+        // the legacy 32-byte limit separately after probing the destination.
+        for len in [32, 33, 64, 65] {
+            let name = "a".repeat(len);
+            std::fs::write(root.join(&name), b"test").unwrap();
+            assert_eq!(collect_folder(&root, "", "sd/models", &mut Vec::new()).is_ok(), len <= 64);
+            assert_eq!(crate::sim_files::has_long_component(&format!("sd/models/{name}")), len > 32);
+            std::fs::remove_file(root.join(name)).unwrap();
+        }
         #[cfg(unix)] {
             std::os::unix::fs::symlink(root.join("sub/model.xml"), root.join("link.xml")).unwrap();
             assert!(collect_folder(&root, "", "sd/models", &mut Vec::new()).is_err());

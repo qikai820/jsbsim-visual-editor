@@ -20,7 +20,7 @@ function carbonMaterial() {
   return new MeshStandardMaterial({ color: '#a2a8ae', map, roughness: .52, metalness: .22 });
 }
 
-export function createVoliroTModel(accent = '#25bbc1') {
+export function createVoliroTModel(accent = '#25bbc1', separateParts = false) {
   const frame = new Group(); frame.name = 'voliro-t-photo-airframe';
   const carbon = carbonMaterial();
   const black = new MeshStandardMaterial({ color: '#171b20', roughness: .64, metalness: .25 });
@@ -105,20 +105,28 @@ export function createVoliroTModel(accent = '#25bbc1') {
   tube(frame, new Vector3(-.037, .047, .025), new Vector3(.038, .05, -.12), .0013, red, 6);
   tube(frame, new Vector3(-.035, .048, .027), new Vector3(.04, .051, -.12), .0013, black, 6);
   tube(frame, new Vector3(.055, .046, -.045), new Vector3(.065, .14, -.035), .0008, black, 6);
+  // The workshop can disassemble these parts. Keep the flight scene batched.
+  function fixedGroup(name: string) {
+    if (!separateParts) return frame;
+    const group = new Group(); group.name = name; frame.add(group); return group;
+  }
+  const gear = fixedGroup('voliro-t-gear'), tail = fixedGroup('voliro-t-tail');
   for (let i = 0; i < 3; i++) {
     const a = bodyToVisual(g.gear.attachmentsBody[i]), b = bodyToVisual(g.gear.contactsBody[i]);
     // End-cap projection must end at the contact plane even on splayed legs.
     const direction = b.clone().sub(a).normalize(), radius = g.gear.diameter * .57;
     const capDrop = radius * Math.sqrt(Math.max(0, 1 - direction.y * direction.y));
     const end = b.clone().addScaledVector(direction, -capDrop / Math.abs(direction.y));
-    tube(frame, a, end, g.gear.diameter / 2);
-    tube(frame, end.clone().lerp(a, .08), end, radius, black);
-    box(frame, [.034, .034, .035], a.toArray());
+    tube(gear, a, end, g.gear.diameter / 2);
+    tube(gear, end.clone().lerp(a, .08), end, radius, black);
+    box(gear, [.034, .034, .035], a.toArray());
   }
-  // Fixed reversible tail motor: three-blade propeller supplied by live renderer.
-  box(frame, [.032, .028, .044], [0, -.006, -g.tailBodyX], silver);
-  mesh(frame, new CylinderGeometry(.016, .016, .018, 16), black, [0, .018, -g.tailBodyX]);
-  mesh(frame, new CylinderGeometry(.012, .012, .003, 16), copper, [0, .029, -g.tailBodyX]);
+  // Opposed, fixed tail assemblies. The rotor meshes are animated separately.
+  box(tail, [.032, .018, .044], [0, 0, -g.tailBodyX], silver);
+  for (const side of [1, -1]) {
+    mesh(tail, new CylinderGeometry(.016, .016, .018, 16), black, [0, side * .018, -g.tailBodyX]);
+    mesh(tail, new CylinderGeometry(.012, .012, .003, 16), copper, [0, side * .029, -g.tailBodyX]);
+  }
 
   const pods = [-1, 1].map(side => {
     const group = new Group(); group.name = side > 0 ? 'voliro-right-coaxial-pod' : 'voliro-left-coaxial-pod';
@@ -157,9 +165,9 @@ export function createVoliroTModel(accent = '#25bbc1') {
       if (combined) root.add(new Mesh(combined, material));
     }
   }
-  [frame, ...pods, battery].forEach(batch);
+  new Set([frame, ...pods, battery, gear, tail]).forEach(batch);
   const materials = [carbon, black, silver, copper, white, red, yellow, batteryGold, marking];
-  return { frame, pods, dispose() {
+  return { frame, pods, gear, tail, battery, dispose() {
     [frame, ...pods].forEach(root => root.traverse(object => { if (object instanceof Mesh) object.geometry.dispose(); }));
     materials.forEach(material => material.dispose()); carbon.map?.dispose();
   } };

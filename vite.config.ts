@@ -24,6 +24,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL('./client/index.html', import.meta.url)),
+        workshop: fileURLToPath(new URL('./client/workshop.html', import.meta.url)),
         movingPlatform: fileURLToPath(new URL('./client/moving-platform-preview.html', import.meta.url)),
       },
     },

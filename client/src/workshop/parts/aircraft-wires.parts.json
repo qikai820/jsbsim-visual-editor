@@ -1,0 +1,512 @@
+{
+  "format": "jsbsim.parts/1",
+  "id": "workshop.aircraft-wires",
+  "version": "1.0.0",
+  "parts": [
+    {
+      "id": "Daburn-2616-12",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Daburn",
+      "model": "2616/12",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "2616 · UL 3135",
+        "wire_gauge": "12 AWG",
+        "wire_conductor": "镀锡铜",
+        "wire_insulation": "硅橡胶（硅胶线）",
+        "wire_stranding": "65 股 × 30 号单丝",
+        "temperature_C": "−40 至 +200",
+        "wire_voltage_V": 600,
+        "outer_mm": 3.95,
+        "wire_resistance_nom_mohm_m": 5.64,
+        "wire_mass_g_m": 40.25,
+        "wire_use": "电池 / 电调 / 电机引线"
+      },
+      "source": "https://www.daburn.com/UL-3135-Silicone-Rubber-Wire-2616-Ultra-Flexible.aspx",
+      "note": "UL 3135 单芯柔性导线。外径、直流电阻和线重为厂家标称值。"
+    },
+    {
+      "id": "Daburn-2616-14",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Daburn",
+      "model": "2616/14",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "2616 · UL 3135",
+        "wire_gauge": "14 AWG",
+        "wire_conductor": "镀锡铜",
+        "wire_insulation": "硅橡胶（硅胶线）",
+        "wire_stranding": "41 股 × 30 号单丝",
+        "temperature_C": "−40 至 +200",
+        "wire_voltage_V": 600,
+        "outer_mm": 3.46,
+        "wire_resistance_nom_mohm_m": 8.96,
+        "wire_mass_g_m": 27.65,
+        "wire_use": "电池 / 电调 / 电机引线"
+      },
+      "source": "https://www.daburn.com/UL-3135-Silicone-Rubber-Wire-2616-Ultra-Flexible.aspx",
+      "note": "UL 3135 单芯柔性导线。外径、直流电阻和线重为厂家标称值。"
+    },
+    {
+      "id": "Daburn-2616-16",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Daburn",
+      "model": "2616/16",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "2616 · UL 3135",
+        "wire_gauge": "16 AWG",
+        "wire_conductor": "镀锡铜",
+        "wire_insulation": "硅橡胶（硅胶线）",
+        "wire_stranding": "50 股 × 33 号单丝",
+        "temperature_C": "−40 至 +200",
+        "wire_voltage_V": 600,
+        "outer_mm": 3.06,
+        "wire_resistance_nom_mohm_m": 14.6,
+        "wire_mass_g_m": 20.12,
+        "wire_use": "电调 / 电机引线"
+      },
+      "source": "https://www.daburn.com/UL-3135-Silicone-Rubber-Wire-2616-Ultra-Flexible.aspx",
+      "note": "UL 3135 单芯柔性导线。外径、直流电阻和线重为厂家标称值。"
+    },
+    {
+      "id": "Daburn-2616-18",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Daburn",
+      "model": "2616/18",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "2616 · UL 3135",
+        "wire_gauge": "18 AWG",
+        "wire_conductor": "镀锡铜",
+        "wire_insulation": "硅橡胶（硅胶线）",
+        "wire_stranding": "41 股 × 34 号单丝",
+        "temperature_C": "−40 至 +200",
+        "wire_voltage_V": 600,
+        "outer_mm": 2.74,
+        "wire_resistance_nom_mohm_m": 23.2,
+        "wire_mass_g_m": 14.0,
+        "wire_use": "电调 / 电机引线"
+      },
+      "source": "https://www.daburn.com/UL-3135-Silicone-Rubber-Wire-2616-Ultra-Flexible.aspx",
+      "note": "UL 3135 单芯柔性导线。外径、直流电阻和线重为厂家标称值。"
+    },
+    {
+      "id": "Daburn-2616-20",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Daburn",
+      "model": "2616/20",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "2616 · UL 3135",
+        "wire_gauge": "20 AWG",
+        "wire_conductor": "镀锡铜",
+        "wire_insulation": "硅橡胶（硅胶线）",
+        "wire_stranding": "19 股 × 33 号单丝",
+        "temperature_C": "−40 至 +200",
+        "wire_voltage_V": 600,
+        "outer_mm": 2.51,
+        "wire_resistance_nom_mohm_m": 36.7,
+        "wire_mass_g_m": 10.66,
+        "wire_use": "机载供电支路"
+      },
+      "source": "https://www.daburn.com/UL-3135-Silicone-Rubber-Wire-2616-Ultra-Flexible.aspx",
+      "note": "UL 3135 单芯柔性导线。外径、直流电阻和线重为厂家标称值。"
+    },
+    {
+      "id": "Daburn-2616-22",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Daburn",
+      "model": "2616/22",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "2616 · UL 3135",
+        "wire_gauge": "22 AWG",
+        "wire_conductor": "镀锡铜",
+        "wire_insulation": "硅橡胶（硅胶线）",
+        "wire_stranding": "17 股 × 34 号单丝",
+        "temperature_C": "−40 至 +200",
+        "wire_voltage_V": 600,
+        "outer_mm": 2.32,
+        "wire_resistance_nom_mohm_m": 59.4,
+        "wire_mass_g_m": 8.26,
+        "wire_use": "舵机 / 机载设备引线"
+      },
+      "source": "https://www.daburn.com/UL-3135-Silicone-Rubber-Wire-2616-Ultra-Flexible.aspx",
+      "note": "UL 3135 单芯柔性导线。外径、直流电阻和线重为厂家标称值。"
+    },
+    {
+      "id": "Daburn-2616-24",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Daburn",
+      "model": "2616/24",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "2616 · UL 3135",
+        "wire_gauge": "24 AWG",
+        "wire_conductor": "镀锡铜",
+        "wire_insulation": "硅橡胶（硅胶线）",
+        "wire_stranding": "7 股 × 32 号单丝",
+        "temperature_C": "−40 至 +200",
+        "wire_voltage_V": 600,
+        "outer_mm": 2.15,
+        "wire_resistance_nom_mohm_m": 94.2,
+        "wire_mass_g_m": 6.64,
+        "wire_use": "舵机 / 机载信号线"
+      },
+      "source": "https://www.daburn.com/UL-3135-Silicone-Rubber-Wire-2616-Ultra-Flexible.aspx",
+      "note": "UL 3135 单芯柔性导线。外径、直流电阻和线重为厂家标称值。"
+    },
+    {
+      "id": "Daburn-2616-26",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Daburn",
+      "model": "2616/26",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "2616 · UL 3135",
+        "wire_gauge": "26 AWG",
+        "wire_conductor": "镀锡铜",
+        "wire_insulation": "硅橡胶（硅胶线）",
+        "wire_stranding": "7 股 × 34 号单丝",
+        "temperature_C": "−40 至 +200",
+        "wire_voltage_V": 600,
+        "outer_mm": 2.05,
+        "wire_resistance_nom_mohm_m": 150.0,
+        "wire_mass_g_m": 5.55,
+        "wire_use": "舵机 / 机载信号线"
+      },
+      "source": "https://www.daburn.com/UL-3135-Silicone-Rubber-Wire-2616-Ultra-Flexible.aspx",
+      "note": "UL 3135 单芯柔性导线。外径、直流电阻和线重为厂家标称值。"
+    },
+    {
+      "id": "Thermax-M22759-22-20",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Thermax",
+      "model": "M22759/22-20",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "M22759/22 · AS22759/22",
+        "wire_gauge": "20 AWG",
+        "wire_conductor": "镀银高强度铜合金",
+        "wire_insulation": "薄壁挤出 PTFE（聚四氟乙烯）",
+        "wire_stranding": "19 股 × 32 号单丝",
+        "temperature_C": "−55 至 +200",
+        "wire_voltage_V": 600,
+        "outer_mm": "1.42–1.52",
+        "wire_resistance_max_mohm_m": 35.1,
+        "wire_mass_g_m": 7.72,
+        "wire_use": "高温区机载线束 / 设备引线"
+      },
+      "source": "https://www.amphenol-cit.com/wp-content/uploads/pdfs/prodinfo/M22759.pdf#page=9",
+      "note": "单芯高强度铜合金导线。订货型号需补颜色代码。"
+    },
+    {
+      "id": "Thermax-M22759-22-22",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Thermax",
+      "model": "M22759/22-22",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "M22759/22 · AS22759/22",
+        "wire_gauge": "22 AWG",
+        "wire_conductor": "镀银高强度铜合金",
+        "wire_insulation": "薄壁挤出 PTFE（聚四氟乙烯）",
+        "wire_stranding": "19 股 × 34 号单丝",
+        "temperature_C": "−55 至 +200",
+        "wire_voltage_V": 600,
+        "outer_mm": "1.19–1.30",
+        "wire_resistance_max_mohm_m": 57.4,
+        "wire_mass_g_m": 5.28,
+        "wire_use": "高温区机载线束 / 设备引线"
+      },
+      "source": "https://www.amphenol-cit.com/wp-content/uploads/pdfs/prodinfo/M22759.pdf#page=9",
+      "note": "单芯高强度铜合金导线。订货型号需补颜色代码。"
+    },
+    {
+      "id": "Thermax-M22759-22-24",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Thermax",
+      "model": "M22759/22-24",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "M22759/22 · AS22759/22",
+        "wire_gauge": "24 AWG",
+        "wire_conductor": "镀银高强度铜合金",
+        "wire_insulation": "薄壁挤出 PTFE（聚四氟乙烯）",
+        "wire_stranding": "19 股 × 36 号单丝",
+        "temperature_C": "−55 至 +200",
+        "wire_voltage_V": 600,
+        "outer_mm": "1.04–1.14",
+        "wire_resistance_max_mohm_m": 93.2,
+        "wire_mass_g_m": 3.74,
+        "wire_use": "高温区机载线束 / 设备引线"
+      },
+      "source": "https://www.amphenol-cit.com/wp-content/uploads/pdfs/prodinfo/M22759.pdf#page=9",
+      "note": "单芯高强度铜合金导线。订货型号需补颜色代码。"
+    },
+    {
+      "id": "Thermax-M22759-22-26",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Thermax",
+      "model": "M22759/22-26",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "M22759/22 · AS22759/22",
+        "wire_gauge": "26 AWG",
+        "wire_conductor": "镀银高强度铜合金",
+        "wire_insulation": "薄壁挤出 PTFE（聚四氟乙烯）",
+        "wire_stranding": "19 股 × 38 号单丝",
+        "temperature_C": "−55 至 +200",
+        "wire_voltage_V": 600,
+        "outer_mm": "0.91–1.02",
+        "wire_resistance_max_mohm_m": 147,
+        "wire_mass_g_m": 2.74,
+        "wire_use": "高温区机载线束 / 设备引线"
+      },
+      "source": "https://www.amphenol-cit.com/wp-content/uploads/pdfs/prodinfo/M22759.pdf#page=9",
+      "note": "单芯高强度铜合金导线。订货型号需补颜色代码。"
+    },
+    {
+      "id": "Thermax-M22759-22-28",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Thermax",
+      "model": "M22759/22-28",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "M22759/22 · AS22759/22",
+        "wire_gauge": "28 AWG",
+        "wire_conductor": "镀银高强度铜合金",
+        "wire_insulation": "薄壁挤出 PTFE（聚四氟乙烯）",
+        "wire_stranding": "7 股 × 36 号单丝",
+        "temperature_C": "−55 至 +200",
+        "wire_voltage_V": 600,
+        "outer_mm": "0.79–0.89",
+        "wire_resistance_max_mohm_m": 244,
+        "wire_mass_g_m": 1.89,
+        "wire_use": "高温区机载线束 / 设备引线"
+      },
+      "source": "https://www.amphenol-cit.com/wp-content/uploads/pdfs/prodinfo/M22759.pdf#page=9",
+      "note": "单芯高强度铜合金导线。订货型号需补颜色代码。"
+    },
+    {
+      "id": "Thermax-M22759-23-20",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Thermax",
+      "model": "M22759/23-20",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "M22759/23 · AS22759/23",
+        "wire_gauge": "20 AWG",
+        "wire_conductor": "镀镍高强度铜合金",
+        "wire_insulation": "薄壁挤出 PTFE（聚四氟乙烯）",
+        "wire_stranding": "19 股 × 32 号单丝",
+        "temperature_C": "−55 至 +260",
+        "wire_voltage_V": 600,
+        "outer_mm": "1.42–1.52",
+        "wire_resistance_max_mohm_m": 37.4,
+        "wire_mass_g_m": 7.84,
+        "wire_use": "高温区机载线束 / 设备引线"
+      },
+      "source": "https://www.amphenol-cit.com/wp-content/uploads/pdfs/prodinfo/M22759.pdf#page=9",
+      "note": "单芯高强度铜合金导线。订货型号需补颜色代码。"
+    },
+    {
+      "id": "Thermax-M22759-23-22",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Thermax",
+      "model": "M22759/23-22",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "M22759/23 · AS22759/23",
+        "wire_gauge": "22 AWG",
+        "wire_conductor": "镀镍高强度铜合金",
+        "wire_insulation": "薄壁挤出 PTFE（聚四氟乙烯）",
+        "wire_stranding": "19 股 × 34 号单丝",
+        "temperature_C": "−55 至 +260",
+        "wire_voltage_V": 600,
+        "outer_mm": "1.19–1.30",
+        "wire_resistance_max_mohm_m": 61,
+        "wire_mass_g_m": 5.39,
+        "wire_use": "高温区机载线束 / 设备引线"
+      },
+      "source": "https://www.amphenol-cit.com/wp-content/uploads/pdfs/prodinfo/M22759.pdf#page=9",
+      "note": "单芯高强度铜合金导线。订货型号需补颜色代码。"
+    },
+    {
+      "id": "Thermax-M22759-23-24",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Thermax",
+      "model": "M22759/23-24",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "M22759/23 · AS22759/23",
+        "wire_gauge": "24 AWG",
+        "wire_conductor": "镀镍高强度铜合金",
+        "wire_insulation": "薄壁挤出 PTFE（聚四氟乙烯）",
+        "wire_stranding": "19 股 × 36 号单丝",
+        "temperature_C": "−55 至 +260",
+        "wire_voltage_V": 600,
+        "outer_mm": "1.04–1.14",
+        "wire_resistance_max_mohm_m": 98.7,
+        "wire_mass_g_m": 3.79,
+        "wire_use": "高温区机载线束 / 设备引线"
+      },
+      "source": "https://www.amphenol-cit.com/wp-content/uploads/pdfs/prodinfo/M22759.pdf#page=9",
+      "note": "单芯高强度铜合金导线。订货型号需补颜色代码。"
+    },
+    {
+      "id": "Thermax-M22759-23-26",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Thermax",
+      "model": "M22759/23-26",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "M22759/23 · AS22759/23",
+        "wire_gauge": "26 AWG",
+        "wire_conductor": "镀镍高强度铜合金",
+        "wire_insulation": "薄壁挤出 PTFE（聚四氟乙烯）",
+        "wire_stranding": "19 股 × 38 号单丝",
+        "temperature_C": "−55 至 +260",
+        "wire_voltage_V": 600,
+        "outer_mm": "0.91–1.02",
+        "wire_resistance_max_mohm_m": 162,
+        "wire_mass_g_m": 2.77,
+        "wire_use": "高温区机载线束 / 设备引线"
+      },
+      "source": "https://www.amphenol-cit.com/wp-content/uploads/pdfs/prodinfo/M22759.pdf#page=9",
+      "note": "单芯高强度铜合金导线。订货型号需补颜色代码。"
+    },
+    {
+      "id": "Thermax-M22759-23-28",
+      "version": "1.0.0",
+      "kind": "wire",
+      "category": "高温导线",
+      "vendor": "Thermax",
+      "model": "M22759/23-28",
+      "mass_g": null,
+      "ports": [],
+      "visual": {
+        "template": "wire"
+      },
+      "parameters": {
+        "series": "M22759/23 · AS22759/23",
+        "wire_gauge": "28 AWG",
+        "wire_conductor": "镀镍高强度铜合金",
+        "wire_insulation": "薄壁挤出 PTFE（聚四氟乙烯）",
+        "wire_stranding": "7 股 × 36 号单丝",
+        "temperature_C": "−55 至 +260",
+        "wire_voltage_V": 600,
+        "outer_mm": "0.79–0.89",
+        "wire_resistance_max_mohm_m": 259,
+        "wire_mass_g_m": 1.92,
+        "wire_use": "高温区机载线束 / 设备引线"
+      },
+      "source": "https://www.amphenol-cit.com/wp-content/uploads/pdfs/prodinfo/M22759.pdf#page=9",
+      "note": "单芯高强度铜合金导线。订货型号需补颜色代码。"
+    }
+  ],
+  "bench": []
+}

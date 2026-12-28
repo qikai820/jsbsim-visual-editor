@@ -29,7 +29,7 @@ export function useSignalMonitor(instance: string, sceneKeys: string[] = [], res
   const keys = mergeSceneMonitorKeys(userKeys, sceneKeys, reserved);
   const omitted = new Set(userKeys.filter(key => !keys.includes(key))).size;
   const reservation = reserved.some(key => key.startsWith('moving-platform/'))
-    ? 'XCD20 移动平台与电机转速' : '视景舵机';
+    ? 'XCD20 移动平台与电机转速' : reserved.some(key => key.startsWith('robot/')) ? 'HoverArm 机械臂与载荷' : '视景舵机';
   const notice = omitted ? `${reservation}已保留快速通道，${omitted} 项数值标签或示波器信号暂未订阅。` : '';
   useEffect(() => {
     let cancelled = false; let stop: (() => void) | undefined;
