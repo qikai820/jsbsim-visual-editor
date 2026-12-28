@@ -359,6 +359,37 @@ try {
   assert.equal(await evaluate('JSON.parse(window.__stored).diagnostics.usbDebugPrint'), false);
   const usbShot = await send('Page.captureScreenshot', {format:'png'});
   await writeFile('/tmp/jsbsim-usb-debug-config.png', Buffer.from(usbShot.data, 'base64'));
+  assert.equal(await evaluate('JSON.parse(window.__stored).dynamics'), undefined, 'old configs stay unchanged');
+  await evaluate(`${configPage('Integration')}.click()`);
+  const backend = `[...document.querySelectorAll('.sim-config-field')].find(el => el.querySelector('span')?.textContent === 'Dynamics backend')?.querySelector('select')`;
+  const robotField = name => `[...document.querySelectorAll('.sim-config-field')].find(el => el.querySelector('span')?.textContent === ${JSON.stringify(name)})?.querySelector('input')`;
+  const file = robotField('URDF filename');
+  const mass = robotField('Payload mass, 0 for unloaded');
+  await until(`${backend}.value === 'jsbsim'`);
+  const changeBackend = value => evaluate(`(() => {
+    const select = ${backend};
+    select.value = ${JSON.stringify(value)};
+    select.dispatchEvent(new Event('change', {bubbles:true}));
+  })()`);
+  await changeBackend('bullet');
+  await until(`${file}.value === 'rover.urdf'`);
+  await changeBackend('combined');
+  await until(`${file}.value === 'arm.urdf'`);
+  await setValue(file, '../unsafe.urdf');
+  await evaluate(`${save}.click()`);
+  await until(`document.querySelector('.sim-config-dialog footer').textContent.includes('Enter a local URDF filename')`);
+  assert.equal(await evaluate('window.__uploads.length'), 3);
+  await setValue(file, 'vertical.urdf');
+  await setValue(mass, '250');
+  await evaluate(`${save}.click()`);
+  await until('window.__uploads.length === 4');
+  await evaluate('window.__saveSuccess()');
+  await until(`${save}.disabled && ${save}.textContent === 'Save Model Configuration'`);
+  const dynamics = await evaluate('JSON.parse(window.__stored).dynamics');
+  assert.equal(dynamics.backend,'combined');
+  assert.equal(dynamics.payload.mass_kg,.25);
+  assert.deepEqual(dynamics.attachments,[{type:'manipulator', model:'vertical.urdf', position_m:[0,0,.1]}]);
+  console.log('PASS: optional dynamics, URDF validation, arm mount and payload conversion.');
   console.log('PASS: MCAP threshold old-config default, bounds, capacity reduction, fractional value, save/retry/reopen; network Save & Apply, display rate and USB debug persistence. Desktop IPC mocked.');
 } finally {
   ws?.close();
