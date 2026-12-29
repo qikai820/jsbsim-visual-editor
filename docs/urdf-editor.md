@@ -4,18 +4,25 @@
 
 ## 在 JSBSim 画布上展开机械结构
 
-1. 在模型编辑器导入含 `<urdf>` 引用的飞机 XML。例如导入 W6PX4 目录下的 `W6PX4.xml`，在画布左上点 **展开 URDF**（Expand URDF）。桌面端会查找本次导入目录里的 `w6.urdf`。重启后从缓存恢复的工程和浏览器版需重新选择同名 URDF。
+1. 打开本地装配副本、模型目录或 `.jve` 工程。JVE 读取主 XML 的 `<urdf>` 或配置 JSON 的 `dynamics`，查找本机型引用的 URDF。文件齐全时自动展开。手动选择文件时点 **展开 URDF**，核对文件名和来源。XML 与 JSON 同时指定求解器会报冲突。
 2. 已经在 URDF 编辑器中打开文件时，点 **合并画布**（Join JSBSim）。若按钮是灰色，先核对文件名，按需在下方 **<urdf>** 面板写入模型引用。内置示例、车间装配与磁盘文件各自独立，请确认顶部文件名和底部路径。
-3. 青色虚线连接机身与 URDF 根连杆。用右上角 **全图 / JSBSim / URDF** 调整取景。点 JSBSim 卡片查看部件属性，点机械节点查看关节、连杆和三维模型。机械节点底部可以连到其他机械节点顶部以修改父关节，信号端口与机械端口互相隔离。
+3. 机身经求解器节点连接根连杆。用右上角 **全图 / JSBSim / URDF** 调整取景。点 JSBSim 卡片查看部件属性，点机械节点查看关节、连杆和三维模型。机械节点底部可以连到其他机械节点顶部以修改父关节，信号端口与机械端口互相隔离。
 4. 点 **保存工程** 或按 Ctrl+S，一次写入 JSBSim 和 URDF。点 **单独编辑** 可切回独立 URDF 编辑器，保留属性和撤销记录。单独编辑时 Ctrl+S 只保存 URDF。
+
+## 动力学、信号与三维视图
+
+- 简化 W6 默认显示 Bullet、机身、两个轮子和固定件分组。点 **展开固定件** 查看其余 16 件，点 **JSBSim** 查看机体与控制器。机械臂挂载模型同时显示 JSBSim 和 Bullet。普通飞机保持原画布。
+- 单击求解器编辑子步数、固定基座或挂点。若配置含桌面或载荷，可编辑运行环境，然后点 **应用到工程配置**。保存工程时保留原配置来源。结构预览和闭环测试各自使用独立试验场景。
+- 点 **控制与反馈**。从控制器输出拖到活动关节左侧的目标端口，可生成增益为 1 的 JSBSim 控制通道。将右侧的位置或速度拖回控制器输入，可接入反馈。请在控制器中核对方向、量纲和增益。被动关节没有目标端口。调整关节顺序前需解除受影响的控制和监视引用。
+- 选中关节，点 **示波器** 查看目标、位置和速度。点 **跟随** 后按当前实例和机型匹配关节采样，数据过期、型号不符或采样不全时显示等待。三维预览支持关节轴、质心、碰撞体和透视。
+- 点击属性中的 **定位车间零件**，跳到当前装配草稿中对应的零件。反向操作在 **模型参数 → 零件对应** 中点 **画布 → 连杆名**。定位不会用装配草稿覆盖当前动力学。重新生成前先确认实例和差异，独立修改请先另存工程。
 
 ## 统一工程
 
-带机械结构的模型使用 v4 `*.project.json`。文件内包含主 XML、关联 XML、URDF 正文、装配附加件、闭环任务设置、两类节点的坐标和 JSBSim 编辑基线。工程只保存必要的结构数据，W6 和 F450 的三维资源由编辑器提供。视角、选择状态和撤销记录不随文件保存。
+共用画布默认保存为 [JVE 多机型工程](JVE_PROJECT.md)。包内带机械结构的画布采用 v4，保存主 XML、关联 XML、URDF 正文、动力学配置、装配附加件、闭环任务设置、两类节点的坐标、折叠状态、显示模式和 JSBSim 编辑基线。视角、选择状态和撤销记录不随文件保存。
 
-- 新建工程第一次保存到应用数据目录，状态栏显示完整路径。对从文件选择框打开的 v4 工程，保存会原子替换所选文件，检测到磁盘文件被其他程序修改时会拒绝覆盖。
-- 共用画布点 **打开工程** 或按 Ctrl+O，可直接选择工程文件。也可从主菜单的 **文件 → 浏览工程文件** 打开。工程在本机应用目录时可用 **最近打开**。载入后直接恢复共用画布，无需原 XML 和 URDF 所在的目录。
-- 无机械结构的项目继续使用 v3。旧 v3 中只有 URDF 引用时，展开并选中对应文件，再保存即可升级。单独的 **保存 URDF** 用于更新原始 URDF 或导出副本。
+- 在共用画布按 Ctrl+O 或选择「文件 → 打开工程」可以打开 `.jve` 或旧版 `*.project.json`。首次保存旧工程时选择新的 `.jve` 路径。若已打开的包被其他程序修改，保存时会提示另存或重新打开。
+- 无机械结构的画布采用 v3。旧 v3 中只有 URDF 引用时，展开并选中对应文件，再保存即可升级。单独的 **保存 URDF** 用于更新原始 URDF 或导出副本。
 - 共用画布的 **PX4 闭环** 使用当前 XML、关联文件与机械结构快照。W6 使用变腿长、静止或抗推扰任务。F450 使用预设的抓取台、滑橇、IMU 滤波、载荷和起降脚本。两者均在临时目录运行本机 PX4 SITL，使用私有回环端口。独立 URDF 模式没有飞机工程时继续使用试验模板。
 
 ## 试用两套模型
@@ -110,4 +117,15 @@ export JSBSIM_PROJECT_FIXTURES="$out/input"
 cargo test --offline --manifest-path src-tauri/Cargo.toml --bin jsbsim-visual-editor urdf_files -- --include-ignored
 node tests/urdf-project-ui.mjs "$out"
 python3 -B tests/urdf-project-sitl.py "$out"
+```
+
+车间联动测试在临时目录生成两个 W6 工程，验证脚本、控制通道、三维反馈、装配定位、原生 ZIP 和完整五连杆闭环。Node 20 下需要启用 WebSocket。
+
+```sh
+export NODE_OPTIONS=--experimental-websocket
+export JVE_WORKSHOP_FIXTURES="$(mktemp -d)"
+cargo test --offline --manifest-path src-tauri/Cargo.toml --bin jsbsim-visual-editor workshop::tests
+node tests/urdf-workshop-ui.mjs "$JVE_WORKSHOP_FIXTURES"
+cargo test --offline --manifest-path src-tauri/Cargo.toml --bin jsbsim-visual-editor workshop_canvas_roundtrip -- --ignored
+python3 -B tests/urdf-project-sitl.py "$JVE_WORKSHOP_FIXTURES" full-slot
 ```

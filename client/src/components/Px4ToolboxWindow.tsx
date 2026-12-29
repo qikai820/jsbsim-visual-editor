@@ -52,6 +52,7 @@ async function toolboxWindow():Promise<WebviewWindow>{
 export default function Px4ToolboxWindowHost({visible,visited,onShowScene,instance,instanceIds}: ToolboxInstances & {visible:boolean;visited:boolean;onShowScene:()=>void}){
   const native=isNativeToolboxHost(),[error,setError]=useState(''),[retry,setRetry]=useState(0);
   const openRequest=useFlightTestStore(s=>s.toolboxOpenRequest);
+  const autoAttach=useFlightTestStore(s=>s.toolboxAutoAttach);
   const onScene=useRef(onShowScene);onScene.current=onShowScene;
   const instances=useRef({instance,instanceIds});instances.current={instance,instanceIds};
   const instanceList=instanceIds.join(',');
@@ -82,14 +83,14 @@ export default function Px4ToolboxWindowHost({visible,visited,onShowScene,instan
   useEffect(()=>{
     if(native&&visited)void hostReady.current.then(()=>sendToolboxView(instances.current)).catch(()=>{});
   },[native,visited,instance,instanceList]);
-  if(!native)return visited?<Px4Toolbox visible={visible} defaultInstance={instance} instanceIds={instanceIds} onClose={hideTestToolbox} onShowScene={onShowScene} onOpenVoice={()=>{hideTestToolbox();openVoice();}}/>:null;
+  if(!native)return visited?<Px4Toolbox visible={visible} autoAttach={autoAttach} defaultInstance={instance} instanceIds={instanceIds} onClose={hideTestToolbox} onShowScene={onShowScene} onOpenVoice={()=>{hideTestToolbox();openVoice();}}/>:null;
   return error&&visible?<div className="px4-window-error" role="alert">{error}<button onClick={()=>setRetry(v=>v+1)}>{uiText("重试打开", "Try Again")}</button><button onClick={hideTestToolbox}>{uiText("关闭", "Close")}</button></div>:null;
 }
 
 export function NativePx4Toolbox(){
   const { language } = useLanguage();
   const [visible,setVisible]=useState(true),[error,setError]=useState('');
-  const [instances,setInstances]=useState<ToolboxInstances>();
+  const [instances,setInstances]=useState<ToolboxInstances & { autoAttach: boolean }>();
   const hide=async()=>{try{await getCurrentWebviewWindow().hide();setVisible(false);await notifyToolboxHidden();}catch(e){setError(String(e));}};
   useEffect(() => {
     const title = language === 'zh-CN' ? 'PX4 工具箱' : 'PX4 Toolbox';
@@ -109,7 +110,7 @@ export function NativePx4Toolbox(){
     keep(child.onCloseRequested(event=>{event.preventDefault();void hide();}));
     keep(child.onMoved(save));keep(child.onResized(save));
     keep(installToolboxOwner(view=>{
-      setInstances({instance:view.instance,instanceIds:view.instanceIds});
+      setInstances({instance:view.instance,instanceIds:view.instanceIds,autoAttach:view.autoAttach});
       setVisible(view.visible);
       if(view.visible)void child.show().catch(e=>setError(String(e)));else void child.hide().catch(e=>setError(String(e)));
     }));
@@ -119,7 +120,7 @@ export function NativePx4Toolbox(){
   },[]);
   const scene=()=>{void notifyToolboxScene().then(()=>hide()).catch(e=>setError(String(e)));};
   const maximize=()=>{void getCurrentWebviewWindow().toggleMaximize().catch(e=>setError(String(e)));};
-  return <div className="px4-toolbox-native-root">{error&&<div className="px4-notice error" role="alert">{error}</div>}{instances&&<Px4Toolbox nativeWindow visible={visible} defaultInstance={instances.instance} instanceIds={instances.instanceIds} onClose={()=>void hide()} onShowScene={scene} onOpenVoice={()=>void notifyToolboxVoice().catch(e=>setError(String(e)))}
+  return <div className="px4-toolbox-native-root">{error&&<div className="px4-notice error" role="alert">{error}</div>}{instances&&<Px4Toolbox nativeWindow visible={visible} autoAttach={instances.autoAttach} defaultInstance={instances.instance} instanceIds={instances.instanceIds} onClose={()=>void hide()} onShowScene={scene} onOpenVoice={()=>void notifyToolboxVoice().catch(e=>setError(String(e)))}
     windowControls={<WindowControls onClose={hide}/>} onWindowMaximize={maximize}
     onWindowDrag={event=>{if(event.button!==0||(event.target as HTMLElement).closest('button,input,select,textarea,a'))return;event.preventDefault();void getCurrentWebviewWindow().startDragging().catch(e=>setError(String(e)));}}/>}
     {(['North','NorthEast','East','SouthEast','South','SouthWest','West','NorthWest'] as const).map(direction=><div key={direction} className={'px4-window-resize px4-resize-'+direction} aria-hidden="true" onPointerDown={event=>{if(event.button!==0)return;event.preventDefault();event.stopPropagation();void getCurrentWebviewWindow().startResizeDragging(direction).catch(e=>setError(String(e)));}}/>)}</div>;

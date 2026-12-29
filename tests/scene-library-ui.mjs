@@ -64,6 +64,10 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><div style=
 const setup = `window.sceneCalls=[];
 window.sceneInstalls=[];
 localStorage.setItem('jsbsim-language','zh-CN');
+localStorage.setItem('jsbsim-scene-library-v1',JSON.stringify({
+  defaultId:'airfield', views:{},
+  entries:Array.from({length:24},(_,index)=>({id:'custom-'+String(index).padStart(24,'0'),name:'本机场景 '+index})),
+}));
 window.boardScene={connected:true,supported:true,state:'stopped',canReload:true};
 window.auxScene={connected:true,supported:true,state:'running',canReload:false};
 const lookup = key => key.id === 'airfield' ? {...key,revision:3868584921}
@@ -94,27 +98,42 @@ unregisterCallback(){},invoke:async(command,args)=>{
   return null;
 }};`;
 
-const ui = await uiBrowser(source, { port: 5197, setup,
+const ui = await uiBrowser(source, { port: 5197, width: 800, height: 710, setup,
   graphics: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const entry = name => `[...document.querySelectorAll('.scene-library-entry')].find(element=>element.textContent.includes(${JSON.stringify(name)}))`;
 const rendered = 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))';
 try {
   await ui.until(`window.sceneObject?.('modern-villa')?.visible`);
   await ui.ev(`document.querySelector('.scene-library').open=true`);
-  await ui.ev(`${entry('工业仓库')}.click()`);
+  await ui.click(entry('工业仓库'));
   await ui.until(`window.sceneObject('warehouse-equipment')?.visible && !window.sceneObject('warehouse-roof')?.visible`);
   assert.deepEqual(await ui.ev('window.warehouseRackSupports()'), Array(24).fill(true));
-  await ui.ev(`document.querySelector('.scene-library-settings input').click()`);
+  assert.ok(await ui.ev(`(() => {
+    const list = document.querySelector('.scene-library-list');
+    list.scrollTop = list.scrollHeight;
+    return list.scrollTop > 0 && document.querySelector('.scene-library-menu').scrollTop === 0;
+  })()`), 'the long catalog scrolls within the menu');
+  await ui.click(`document.querySelector('.scene-library-options > summary')`);
+  await ui.until(`document.querySelector('.scene-library-options[open]')`);
+  await ui.click(`document.querySelector('.scene-library-settings input')`);
   await ui.until(`window.sceneObject('warehouse-roof')?.visible`);
-  await ui.ev(`document.querySelector('.scene-library-settings input').click()`);
+  await ui.click(`document.querySelector('.scene-library-settings input')`);
   await ui.until(`!window.sceneObject('warehouse-roof')?.visible`);
+  await ui.ev(`(() => {
+    const spawn = document.querySelector('.scene-library-settings select');
+    const rect = spawn.getBoundingClientRect();
+    if (!spawn.contains(document.elementFromPoint(rect.x + 4, rect.y + 4))) throw Error('Spawn point is obscured');
+    spawn.value = '1';
+    spawn.dispatchEvent(new Event('change', { bubbles:true }));
+  })()`);
   await ui.until(`!document.querySelector('.scene-library-apply')?.disabled`);
-  await ui.ev(`document.querySelector('.scene-library-apply').click()`);
+  await ui.click(`document.querySelector('.scene-library-apply')`);
   await ui.until(`window.sceneCalls.length===1 && document.querySelector('.scene-library summary').title==='待启动'`);
   const applied = await ui.ev('window.sceneCalls[0]');
   assert.equal(applied.key.id, 'warehouse');
   assert.equal(applied.model, 'MorphQuad');
   assert.equal(applied.instanceId, 1);
+  assert.equal(applied.spawn.yaw, 270);
   assert(Math.abs(applied.spawn.latitude - 34.0718902) < .001);
   assert.equal(applied.spawn.elevation, 582.57);
   if (output) {
@@ -143,7 +162,8 @@ try {
   await ui.until(`!document.querySelector('.scene-library-apply')?.disabled`);
   await ui.ev(`document.querySelector('.scene-library-apply').click()`);
   await ui.until(`window.sceneCalls.length===2 && document.querySelector('.scene-library summary').title==='已同步'`);
-  await ui.ev(`document.querySelector('.scene-library').open=true; ${entry('综合试验场')}.click()`);
+  await ui.ev(`document.querySelector('.scene-library').open=true; document.querySelector('.scene-library-list').scrollTop=0`);
+  await ui.click(entry('综合试验场'));
   await ui.until(`window.sceneObject('modern-villa')?.visible && !window.sceneObject('warehouse-equipment')`);
   await ui.until(`!document.querySelector('.scene-library-apply')?.disabled`);
   await ui.ev(`document.querySelector('.scene-library-apply').click()`);
@@ -169,6 +189,11 @@ try {
   const queued = await ui.ev('window.sceneCalls[3]');
   assert.equal(queued.model, 'F450_PX4');
   assert.equal(queued.instanceId, 3);
+  assert.equal(queued.spawn, undefined);
+  const airfieldDocument = await ui.ev("fetch('/scenery/scene-library/airfield.scene.json').then(result => result.json()).then(scene => scene.georeference)");
+  assert.equal(queued.fallbackSpawn.latitude, airfieldDocument.latitude);
+  assert(Math.abs(queued.fallbackSpawn.longitude - airfieldDocument.longitude) < 1e-10);
+  assert.equal(queued.fallbackSpawn.elevation, airfieldDocument.altitude);
   await ui.ev(`window.auxScene={...window.auxScene,report:{model:'F450_PX4',request_id:2,load_state:'ready',scene:${JSON.stringify({ ...airfield.key, revision: airfield.revision, camera: 'ready', lidar: 'ready' })}}}`);
   await ui.until(`document.querySelector('.scene-library summary').title==='已同步'`);
   if (output) {

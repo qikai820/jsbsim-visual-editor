@@ -1,3 +1,4 @@
+import { targetOrigin } from './toolbar';
 import type { PartBinding } from './modelParts';
 import type { WorkshopAssembly } from './assembly';
 import { compileAssembly } from './compile';
@@ -18,6 +19,7 @@ export function partMap(current: () => WorkshopAssembly, locate: (id: string) =>
   const role = el('partRole') as HTMLSelectElement;
   const slot = el('slotTarget') as HTMLSelectElement;
   let rows: PartBinding[] = [];
+  let bound:{project:string;links:{id:string;link:string}[]}|undefined;
   let focus = '';
   let status = '';
   function render() {
@@ -47,6 +49,17 @@ export function partMap(current: () => WorkshopAssembly, locate: (id: string) =>
         row.sense === undefined ? '' : 'sense ' + (row.sense > 0 ? '+1' : '−1'),
         row.centerMm && '右 / 前 / 上 ' + row.centerMm.map(x => +x.toFixed(1)).join(' / ') + ' mm',
       ].filter(Boolean);
+      if(bound && bound.project===document.body.dataset.project) {
+        for(const {id,link} of bound.links.filter(b=>b.id===row.id)) {
+          const focus=text('span','画布 → '+link);
+          focus.tabIndex=0;
+          focus.setAttribute('role','button');
+          const go=()=>{dialog.close();parent.postMessage({type:'workshop.focusLink',project:bound?.project,id,link},targetOrigin);};
+          focus.onclick=e=>{e.stopPropagation();go();};
+          focus.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();go();}};
+          head.append(focus);
+        }
+      }
       item.append(head);
       if (labels.length) item.append(text('div', labels.join(' · ')));
       item.append(text('code', row.file + '  →  ' + row.fields.join(' · ')));
@@ -57,7 +70,9 @@ export function partMap(current: () => WorkshopAssembly, locate: (id: string) =>
     if (!dialog.open || document.body.dataset.project === 'f450') return;
     const id = el('slotBinding').hidden ? '' : slot.value;
     try {
-      rows = JSON.parse(compileAssembly(current(), id || undefined)['assembly.json']).bindings;
+      const draft=current();
+      const full='kind' in draft && draft.kind==='w6' && (el('w6Dynamics') as HTMLSelectElement).value==='full';
+      rows = JSON.parse(compileAssembly(full?{...draft,articulated:true}:draft, id || undefined)['assembly.json']).bindings;
       status = id ? '实例 ' + id + ' 预览，导出使用草稿名' : '当前草稿';
     } catch (e) {
       rows = [];
@@ -80,6 +95,7 @@ export function partMap(current: () => WorkshopAssembly, locate: (id: string) =>
   el('mapParts').onclick = () => toggle(true);
   search.oninput = role.onchange = render;
   slot.addEventListener('change', refresh);
+  el('w6Dynamics').addEventListener('change',refresh);
   slot.addEventListener('workshop-options', refresh);
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
@@ -87,6 +103,10 @@ export function partMap(current: () => WorkshopAssembly, locate: (id: string) =>
     el('partList').replaceChildren();
   });
   return {
+    bind(project:string,links:{id:string;link:string}[]){
+      bound=Array.isArray(links)?{project,links}:undefined;
+      if(dialog.open && !el('partMap').hidden)render();
+    },
     refresh,
     open(id = '') {
       focus = id;

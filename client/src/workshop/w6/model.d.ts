@@ -3,6 +3,7 @@ export interface W6Assembly {
   installed: number[];
   additions?: import('../construction').Piece[];
   legMm: number;
+  articulated?:boolean;
 }
 export const w6Key: string;
 export const w6Name: string;

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-root = Path(__file__).resolve().parents[2] / 'jsbsim_realtime'
+root = Path(os.environ.get('JSBSIM_REALTIME_ROOT', Path(__file__).resolve().parents[2] / 'jsbsim_realtime')).resolve()
 out = Path(sys.argv[1]).resolve()
 
 
@@ -32,13 +32,19 @@ def available(i):
 
 
 def check(model):
-    project = json.loads((out / (model+'.project.json')).read_text())
     request = json.loads((out / (model+'.request.json')).read_text())
-    assert project['version'] == 4
-    assert project['files']['urdf']['xml'] == request['xml']
-    assert project['project']['aircraft']['urdf'] == request['binding']
-    for k in ['main', 'references']:
-        assert project['files'][k] == request['project'][k]
+    workshop = model == 'full-slot'
+    if workshop:
+        assert request['project']['main']['name'] == 'W6PX4.xml'
+        robot = ET.fromstring(request['xml'])
+        assert robot.get('name').startswith('WorkshopW6_') and len(robot.findall('joint')) >= 10
+    else:
+        project = json.loads((out / (model+'.project.json')).read_text())
+        assert project['version'] == 4
+        assert project['files']['urdf']['xml'] == request['xml']
+        assert project['project']['aircraft']['urdf'] == request['binding']
+        for k in ['main', 'references']:
+            assert project['files'][k] == request['project'][k]
     instance = next(i for i in range(29, 9, -1) if available(i))
     folder = out / ('sitl-'+model)
     folder.mkdir()
@@ -55,6 +61,8 @@ def check(model):
         assert not status, status
     arm = model == 'F450_PX4'
     library = folder / ('run/px4-f450/jsbsim' if arm else 'legs/aviation')
+    if workshop:
+        model = 'W6PX4'
     aircraft = library / 'aircraft' / model
     assert (aircraft/request['binding']['file']).read_text() == request['xml']
     xml = ET.parse(aircraft/(model+'.xml'))
@@ -64,7 +72,7 @@ def check(model):
         assert all(o.get('host') == '127.0.0.1' for o in xml.findall('output'))
         assert xml.find("system[@name='Arm clearance skids']") is not None
     else:
-        assert xml.findtext('metrics/wingspan') == '0.4617'
+        assert xml.findtext('metrics/wingspan') == ('0.4616' if workshop else '0.4617')
     report = json.loads((folder/'summary.json').read_text())
     frames = [json.loads(line[6:])['frame'] for line in (folder/'frames.log').read_text().splitlines()
               if line.startswith('@SITL {"frame"')]

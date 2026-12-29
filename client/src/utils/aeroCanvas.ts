@@ -60,7 +60,7 @@ const voliroParts = [
   { id: 'fuselage', zh: '机身', en: 'Fuselage', station: /^(fuselage|gps_and_electronics)$/ },
   { id: 'cross-tube', zh: '横杆', en: 'Cross Tube', station: /^cross_(left|right)_\d+$/ },
   { id: 'tail-tube', zh: '尾管', en: 'Tail Tube', station: /^tail_tube_\d+$/ },
-  { id: 'motors', zh: '电机', en: 'Motors', station: /^(motor_(left|right)_(upper|lower)|tail_motor)$/ },
+  { id: 'motors', zh: '电机', en: 'Motors', station: /^(motor_(left|right)_(upper|lower)|tail_motor(_(upper|lower))?)$/ },
   { id: 'gear', zh: '起落架', en: 'Landing Gear', station: /^leg_\d+_\d+$/ },
 ];
 const voliroTopLevel = { id: 'common', zh: '本级', en: 'Top Level' };

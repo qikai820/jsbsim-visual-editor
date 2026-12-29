@@ -30,10 +30,18 @@ window.__TAURI_INTERNALS__={
         return {xml:modified?fixture.after:fixture.before};
       }
       case 'get_project_path':return {path:args.filename,exists:false};
-      case 'save_project':
-        window.saved=JSON.parse(JSON.stringify(args.data));
-        return {path:args.filename};
-      case 'load_project':case 'pick_project':return structuredClone(window.saved);
+      case 'jve_collect':return structuredClone(args.files);
+      case 'jve_save':{
+        window.entries=structuredClone(args.entries);
+        const model=JSON.parse(entries['project.jveproj']).active;
+        window.saved=JSON.parse(entries['models/'+model+'/editor/canvas.json']);
+        return args.filename+'.jve';
+      }
+      case 'load_project':case 'pick_project':{
+        const copy=structuredClone(window.entries);
+        copy['models/'+saved.model+'/editor/canvas.json']=JSON.stringify(saved);
+        return {format:'jve-project',entries:copy,_projectPath:'test.jve'};
+      }
       case 'urdf_sitl_start':
         window.launch=structuredClone(args.request);
         return {cancelled:true};

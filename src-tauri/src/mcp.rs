@@ -38,6 +38,7 @@ struct Pending {
     request: Value,
     expires: Instant,
     claimed: bool,
+    read_only: bool,
     reply: oneshot::Sender<Result<Value, String>>,
 }
 #[derive(Deserialize)]
@@ -177,13 +178,15 @@ fn audit(name: &str, ok: bool) {
         }
     }
 }
-async fn ui_request(app: &tauri::AppHandle, name: &str, arguments: Value) -> Result<Value, String> {
+pub(crate) async fn ui_request(app: &tauri::AppHandle, name: &str, arguments: Value) -> Result<Value, String> {
     let s = SERVICE.get().ok_or("MCP bridge not running")?;
     let (tx, mut rx) = oneshot::channel();
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let read_only = matches!(name, "upper_app_status" | "upper_list_instances" |
+        "upper_get_instance_config" | "upper_instance_status" | "upper_diagnose" | "upper_wait_ready" | "upper_signal_read" | "upper_signal_sample" | "upper_scene_list");
     {
         let mut pending = s.pending.lock().map_err(|e| e.to_string())?;
-        if !pending.is_empty() {
+        if pending.len() >= 16 || (!read_only && pending.values().any(|request| !request.read_only)) {
             return Err("另一个 MCP 控制请求正在处理；状态查询仍可用".into());
         }
         pending.insert(
@@ -192,6 +195,7 @@ async fn ui_request(app: &tauri::AppHandle, name: &str, arguments: Value) -> Res
                 request: json!({"name":name,"arguments":arguments}),
                 expires: Instant::now() + Duration::from_secs(5),
                 claimed: false,
+                read_only,
                 reply: tx,
             },
         );
@@ -230,7 +234,7 @@ async fn ui_request(app: &tauri::AppHandle, name: &str, arguments: Value) -> Res
         _ => Err("上位机未及时完成请求，请先查询当前状态；不要盲目重试控制操作".into()),
     }
 }
-fn arguments(value: &Value, allowed: &[&str]) -> Result<(), String> {
+pub(crate) fn arguments(value: &Value, allowed: &[&str]) -> Result<(), String> {
     let a = value.as_object().ok_or("arguments must be an object")?;
     if a.keys().any(|k| !allowed.contains(&k.as_str())) {
         return Err("Unknown tool argument".into());
@@ -274,6 +278,17 @@ fn workshop_arguments(name: &str, args: &Value) -> Result<(), String> {
 }
 
 async fn dispatch(app: tauri::AppHandle, name: &str, args: Value) -> Result<Value, String> {
+    if crate::mcp_phase_two::TOOLS.contains(&name) {
+        return crate::mcp_phase_two::dispatch(&app, name, args).await;
+    }
+    if crate::mcp_phase_one::TOOLS.contains(&name) {
+        return crate::mcp_phase_one::dispatch(&app, name, args).await;
+    }
+    let _operation = if matches!(name, "upper_sim_start" | "upper_sim_stop" |
+        "upper_f210_hil_control" | "upper_start_test" | "upper_select_rc_source" |
+        "upper_nsh_command" | "upper_firmware_start" | "upper_download_log" | "upper_list_logs") {
+        Some(crate::mcp_phase_one::MUTATION.try_lock().map_err(|_| "UPPER_BUSY: 另一项 MCP 操作正在执行")?)
+    } else { None };
     match name {
         "upper_workshop_open" | "upper_workshop_get" | "upper_workshop_list_parts"
         | "upper_workshop_compile" | "upper_workshop_apply" | "upper_workshop_publish" => {
@@ -345,6 +360,28 @@ async fn dispatch(app: tauri::AppHandle, name: &str, args: Value) -> Result<Valu
             arguments(&args,&["id"])?;
             Ok(json!(crate::px4_firmware::cancel(args["id"].as_u64().filter(|v|*v>0).ok_or("A current upgrade id is required")?)?))
         }
+        "upper_f210_hil_control" => {
+            arguments(&args, &["action", "sessionId"])?;
+            if !matches!(args["action"].as_str(), Some("start" | "stop" | "hold")) {
+                return Err("无效的 F210 HIL 操作".into());
+            }
+            let connection = crate::flight_test::connection_snapshot();
+            if connection["fresh"] != true || connection["forwarded"] != true ||
+                connection["hil"] != true || connection["armed"] != false ||
+                connection["values"]["test/fc/landed"].as_f64() != Some(1.) ||
+                args["sessionId"].as_u64().filter(|id| *id > 0) != connection["sessionId"].as_u64() {
+                return Err("需要同一会话中落地上锁的 HIL 飞控".into());
+            }
+            let simulation = crate::sim_status(app.clone(), None)?;
+            let controller = &simulation["flightControllers"]["03"];
+            if simulation["external"] != true || simulation["connected"] != true ||
+                controller["status_stale"] != false || controller["bound"] != true ||
+                controller["heartbeat_alive"] != true || controller["armed"] != false ||
+                !controller["base_mode"].as_u64().is_some_and(|mode| mode & 32 != 0) {
+                return Err("03 的飞控绑定或 HIL 心跳未确认".into());
+            }
+            ui_request(&app, name, args).await
+        }
         "upper_sim_start" | "upper_sim_stop" => {
             if name=="upper_sim_start" {let _=sim_validation::start(&args)?;} else {arguments(&args,&[])?;}
             let connection=crate::flight_test::connection_snapshot();
@@ -367,9 +404,13 @@ async fn dispatch(app: tauri::AppHandle, name: &str, args: Value) -> Result<Valu
         }
         "upper_get_status" => {
             arguments(&args, &[])?;
+            let instance = crate::sim_instance_snapshot(app.clone(), "03".into())?;
+            let hil03 = instance.as_ref().map(|frame| json!({
+                "state": frame["state"], "model": frame["model"], "age_ms": frame["age_ms"]
+            }));
             Ok(
                 json!({"connection":crate::flight_test::connection_snapshot(),"test":crate::flight_test::status(),
-                "scene":crate::scene_telemetry::snapshots(),"simulation":crate::sim_status(app.clone(), None)?,"localSimulation":crate::local_sim::mcp_status(),"logDownload":crate::mcp_logs::status(),"bridge":mcp_bridge_status()}),
+                "scene":crate::scene_telemetry::snapshots(),"simulation":crate::sim_status(app.clone(), None)?,"hil03":hil03,"localSimulation":crate::local_sim::mcp_status(),"logDownload":crate::mcp_logs::status(),"simulatorConnection":crate::mcp_phase_one::simulator_status(&app)?,"bridge":mcp_bridge_status()}),
             )
         }
         "upper_select_rc_source" => {

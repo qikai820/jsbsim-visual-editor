@@ -1,3 +1,4 @@
+import { checkHilScope, type HilScope } from './hilScope';
 import { uiText } from '../i18n';
 import { useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -83,6 +84,8 @@ export interface SessionState {
   snapshot: TestSnapshot | null; starting: boolean; stopping: boolean; error: string; statusError: string;
   workspace: TestWorkspace; context: TestContext | null; runDocument: TestDocument | null; runInstance: number | null;
   runProgress: RunProgressPlan | null; timingHistory: TimingHistory;
+  toolboxTransportEnabled: boolean;
+  toolboxAutoAttach: boolean;
   display: TestDisplay; toolboxVisible: boolean; toolboxVisited: boolean; toolboxTestingRequest: number; toolboxOpenRequest: number;
   runOrigin: 'ui' | 'mcp' | null;
   allocatorAb: AllocatorAbStatus | null;
@@ -92,7 +95,7 @@ export const useFlightTestStore = create<SessionState>(() => ({
   snapshot: null, starting: false, stopping: false, error: '', statusError: '', workspace: initialWorkspace(),
   context: null, runDocument: null, runInstance: null, display: initialDisplay(),
   runProgress: null, timingHistory: readTestTimingHistory(savedTestText(TEST_TIMING_STORAGE)),
-  toolboxVisible: false, toolboxVisited: false, toolboxTestingRequest: 0, toolboxOpenRequest: 0,
+  toolboxTransportEnabled: false, toolboxAutoAttach: true, toolboxVisible: false, toolboxVisited: false, toolboxTestingRequest: 0, toolboxOpenRequest: 0,
   runOrigin: null, allocatorAb: null,
   rcSource: null, rcSourceSwitching: false, rcSourceError: '', rcSourceStatusError: '',
 }));
@@ -101,8 +104,8 @@ export function setTestDisplay(display: TestDisplay) {
   useFlightTestStore.setState({ display });
   try { localStorage.setItem(DISPLAY_STORAGE, display); } catch { /* Keep the current window usable. */ }
 }
-export function openTestToolbox(testing = false) {
-  useFlightTestStore.setState(state => ({ toolboxVisible: true, toolboxVisited: true, toolboxOpenRequest: state.toolboxOpenRequest + 1,
+export function openTestToolbox(testing = false, autoAttach = true) {
+  useFlightTestStore.setState(state => ({ toolboxVisible: true, toolboxVisited: true, toolboxAutoAttach: autoAttach, toolboxOpenRequest: state.toolboxOpenRequest + 1,
     toolboxTestingRequest: state.toolboxTestingRequest + (testing ? 1 : 0) }));
 }
 export const hideTestToolbox = () => useFlightTestStore.setState({ toolboxVisible: false });
@@ -110,7 +113,7 @@ export const hideTestToolbox = () => useFlightTestStore.setState({ toolboxVisibl
 // The native toolbox is the sole connection owner. The main scene and MCP
 // delegate commands to it; a mirrored context is only used for UI availability.
 export type RemoteTestController = {
-  start: (dryRun: boolean, source?: string, origin?: 'ui' | 'mcp') => Promise<TestSnapshot>;
+  start: (dryRun: boolean, source?: string, origin?: 'ui' | 'mcp', expected?: HilScope) => Promise<TestSnapshot>;
   stop: () => Promise<void>;
   selectRcSource: (source: RcSource) => Promise<RcSourceStatus>;
 };
@@ -261,22 +264,23 @@ export async function readAllocatorAbRound(id: number) {
 }
 // MCP enters through the same UI reservation and beforeRun handover as a click.
 // The editor's workspace/draft is never overwritten by an external script.
-export async function startMcpFlightTest(source: string, dryRun: boolean) {
-  return startSuppliedTest(source, dryRun, 'mcp');
+export async function startMcpFlightTest(source: string, dryRun: boolean, expected?: HilScope) {
+  return startSuppliedTest(source, dryRun, 'mcp', expected);
 }
-export async function startSuppliedTest(source: string, dryRun: boolean, origin: 'ui' | 'mcp') {
+export async function startSuppliedTest(source: string, dryRun: boolean, origin: 'ui' | 'mcp', expected?: HilScope) {
   const state = useFlightTestStore.getState();
   if (sessionIsActive(state)) throw Error(uiText("已有仿真测试正在运行", "A simulation test is already running"));
   if (state.rcSourceSwitching) throw Error(uiText("遥控器来源切换中，请等待飞控确认", "Remote control source is switching. Please wait for flight confirmation."));
   if (state.context?.disabled) throw Error(uiText("其他飞控操作进行中", "Other flying operations are in progress"));
   if (!dryRun && (!state.context?.link?.alive || !state.context.link.hilEnabled || !state.context.bidirectional)) throw Error(uiText("请先在工具箱连接双向 HIL 飞控", "Connect the two-way HIL flight first in the toolbox"));
   if (!dryRun) { const reason=rcSourceStartReason(state,source);if(reason)throw Error(reason); }
+  if (expected && state.context) checkHilScope(expected, state.context.instance, state.context.link);
   if (!source) throw Error(uiText("测试脚本为空", "Test script is empty"));
-  if (remoteController) return remoteCommand('starting', () => remoteController!.start(dryRun, source, origin));
+  if (remoteController) return remoteCommand('starting', () => remoteController!.start(dryRun, source, origin, expected));
   const metadata=documentFromXml(source);
-  return startSource(source, dryRun, metadata, origin, metadata);
+  return startSource(source, dryRun, metadata, origin, metadata, undefined, expected);
 }
-async function startSource(source: string, dryRun: boolean, document: TestDocument | null, origin: 'ui' | 'mcp', runDocument = document, signal?: AbortSignal) {
+async function startSource(source: string, dryRun: boolean, document: TestDocument | null, origin: 'ui' | 'mcp', runDocument = document, signal?: AbortSignal, expected?: HilScope) {
   const previous = useFlightTestStore.getState();
   const context = previous.context;
   if (!context) throw Error(uiText("请先打开 PX4 工具箱选择测试实例", "Please open the PX4 toolbox first to select the test instance"));
@@ -287,6 +291,7 @@ async function startSource(source: string, dryRun: boolean, document: TestDocume
     await context.beforeRun();
     const current = useFlightTestStore.getState().context;
     if (current?.link !== context.link || current?.instance !== context.instance || current?.disabled) throw Error(uiText("飞控连接或实例在启动前发生变化，请重新查询", "The flight connection or instance changes before startup. Please re-examine"));
+    if (expected) checkHilScope(expected, current.instance, current.link);
     const progress = runDocument ? planTestProgress(runDocument, testTimingKey(runDocument, dryRun, current)) : null;
     const reportMetadata = {
       aircraftLabel: document?.aircraft,

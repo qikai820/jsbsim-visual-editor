@@ -11,8 +11,9 @@ import { isXcd20 } from './sceneXcd20';
 import { PLATFORM_SIGNAL_KEYS } from './sceneMovingPlatform';
 import { ARM_ANGLES, ARM_GEOMETRY, ARM_MARKER, HOVER_ARM_SIGNALS, isHoverArm } from './sceneHoverArm';
 
-const W6_KEYS = ['workshop/w6-leg-mm', 'robot/joint[0]/position', 'robot/joint[1]/position'];
 export const W6_PX4_JOINTS = Array.from({ length: 10 }, (_, joint) => `robot/joint[${joint}]/position`);
+// A slot keeps its name when switching between fixed and articulated W6.
+const W6_KEYS = ['workshop/w6-leg-mm', ...W6_PX4_JOINTS.slice(0,2)];
 const WORKSHOP_KEYS = [...geometryKeys,...designKeys, ...offsetKeys, ...jointKeys, 'robot/base/north-m','robot/base/east-m','robot/base/down-m'];
 const WORKSHOP_PAYLOAD = ['robot/payload/north-m', 'robot/payload/east-m', 'robot/payload/down-m', 'robot/table-height-m'];
 const STAND = 'robot/skid-stand-height-m';
@@ -34,7 +35,7 @@ export function sceneSignalKeys(model: string): string[] {
   const ground = [...COLLISION_KEYS, ...GROUND_HEIGHT_KEYS];
   const rpm = Array.from({ length: rotorCount(model) }, (_, i) => rotorRpmKey(model, i));
   if (isW6PX4(model)) return [...W6_PX4_JOINTS, 'w6/active', 'w6/sequence', ...SCENE_POSE_KEYS, ...ground];
-  if (isWorkshopW6(model)) return [...W6_KEYS, ...SCENE_POSE_KEYS, ...ground];
+  if (isWorkshopW6(model)) return [...W6_KEYS, 'robot/joint-count', ...W6_PX4_JOINTS.slice(2), ...SCENE_POSE_KEYS, ...ground];
   if (isWorkshop(model)) {
     // The main telemetry packet already supplies aircraft pose. Use all
     // remaining monitor slots for the measured payload and support surface.

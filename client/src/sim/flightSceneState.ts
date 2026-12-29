@@ -154,7 +154,8 @@ export function decodeScenePose(packet: ScenePacket, now: number): ScenePose | n
     east: winds[1]!.value * .3048, down: winds[2]!.value * .3048 } : null;
   const model = typeof packet.model === 'string' ? packet.model : '未知机型';
   const w6 = isWorkshopW6(model);
-  const articulated = isW6PX4(model);
+  const count=w6?scenePropertyReading(packet,'robot/joint-count')?.value:undefined;
+  const articulated = isW6PX4(model) || (w6 && (count==null?!!scenePropertyReading(packet, W6_PX4_JOINTS[9]):count===10));
   const jointValues = articulated ? W6_PX4_JOINTS.map(key => scenePropertyReading(packet, key)?.value) : [];
   const joints = jointValues.length && jointValues.every(finite) ? jointValues : undefined;
   const legLength = (i: number) => 110 * Math.sin(.980367276 + joints![i])

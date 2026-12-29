@@ -4,18 +4,11 @@ import { IEA_22MW_BLADE_NAME, type SceneEditor } from './useSceneEditor';
 import type { SceneModelOrigin } from './useSceneModelOrigin';
 import { defaultSceneTransform, MAX_VISUAL_GROUND_OFFSET_M, sceneObjectVisible, type Triple } from '../../sim/sceneDocument';
 import { isTauri } from '../../utils/tauriApi';
+import SceneNumberField from './SceneNumberField';
+import SceneSpawnSettings from './SceneSpawnSettings';
 
-function NumberField({ label, value, min = -1e7, max = 1e7, digits = 4, step = .1, onChange }: {
-  label: string; value?: number; min?: number; max?: number; digits?: number; step?: number; onChange: (n: number) => void;
-}) {
-  const formatted = value === undefined ? '' : String(Number(value.toFixed(digits)));
-  const [draft, setDraft] = useState(formatted);
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (document.activeElement !== input.current) setDraft(formatted); }, [formatted]);
-  return <input ref={input} aria-label={label} type="number" step={step} min={min} max={max} value={draft} placeholder={uiText("等待模型配置", "Waiting for model configuration")}
-    onChange={event => { setDraft(event.target.value); const n = event.target.valueAsNumber;
-      if (Number.isFinite(n) && n >= min && n <= max) onChange(n); }}
-    onBlur={() => setDraft(formatted)} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />;
+function NumberField(props: React.ComponentProps<typeof SceneNumberField>) {
+  return <SceneNumberField placeholder={uiText('等待模型配置', 'Waiting for model configuration')} {...props} />;
 }
 
 export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, sceneRevision, sceneContacts, editor, groundAltitude, onSceneFile, onCollapse, airframeGroundCorrection, platformEnabled, libraryInstall }: {
@@ -90,6 +83,7 @@ export default function SceneEditorPanel({ model, modelOrigin, sceneLoaded, scen
         <button className="scene-action" disabled={editor.document.objects.length >= 1000}
           onClick={() => void editor.addWindTurbineBlade()}>{uiText("添加 ", "Add ")}{IEA_22MW_BLADE_NAME}</button>
       </details>
+      <SceneSpawnSettings editor={editor} />
       <details className="scene-editor-section"><summary>{uiText("场景与资源", "Scenes and resources")}</summary>
         <label className="scene-editor-name">{uiText("场景名称", "Scene Name")}<input aria-label={uiText("场景名称", "Scene Name")} maxLength={200} value={editor.document.name} onChange={event => editor.updateDocument({ name: event.target.value })} /></label>
         <div className="scene-editor-actions">

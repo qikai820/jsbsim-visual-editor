@@ -1,3 +1,6 @@
+import {assemblyLinks} from '../urdf/parts';
+import {useUrdfSession} from '../urdf/session';
+import {useJve} from '../project/state';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -29,7 +32,30 @@ export default forwardRef<WorkshopHostHandle, {
   const [toolbar, setToolbar] = useState<WorkshopToolbarState | null>(null);
   // A null host means the toolbar is temporarily unmounted. Keep the same frame URL.
   const hosted = toolbarHost !== undefined;
-  const preset = new URLSearchParams(location.search).get('assembly');
+  const locate=useUrdfSession(s=>s.locate);
+  const snapshot=useUrdfSession(s=>s.joined?s.saved?.assembly:undefined);
+  useEffect(()=>{
+    const target=frame.current?.contentWindow;
+    if(!active||!target||!toolbar)return;
+    const mapping=assemblyLinks(snapshot);
+    target.postMessage({type:'workshop.links',project:mapping?.project,
+      links:mapping&&Array.from(mapping.parts,([link,p])=>({id:p.id,link}))},targetOrigin);
+    if(locate&&mapping?.project===locate.project&&!toolbar.modal){
+      target.postMessage({type:'workshop.locate',...locate},targetOrigin);
+      useUrdfSession.setState({locate:undefined});
+    }
+    function receive(event:MessageEvent){
+      if(!mapping||event.source!==target||!workshopOrigin(event.origin)||
+        event.data?.type!=='workshop.focusLink'||event.data.project!==mapping.project)return;
+      const {id,link}=event.data;
+      if(typeof link==='string'&&typeof id==='string'&&mapping.parts.get(link)?.id===id)
+        useUrdfSession.setState({focusLink:link});
+    }
+    window.addEventListener('message',receive);
+    return ()=>window.removeEventListener('message',receive);
+  },[active,locate,snapshot,!!toolbar,toolbar?.modal,toolbar?.project]);
+  const revision=useJve(s=>s.workshopRevision);
+  const preset = useJve(s=>s.workshop) ?? new URLSearchParams(location.search).get('assembly');
   const query = new URLSearchParams();
   if (hosted) query.set('toolbar', 'host');
   if (isTauri() && onFlight) query.set('sitl','1');
@@ -102,7 +128,9 @@ export default forwardRef<WorkshopHostHandle, {
         try {
           const files = compileAssembly(assembly);
           const model = modelName(assembly);
-          const status = isTauri()
+          const status = useJve.getState().workshop
+            ? model + ' 的工程草稿已更新，可在工程管理器中收录。'
+            : isTauri()
             ? await invoke<string>('publish_workshop_model', { model, files })
             : model + ' 已在浏览器中生成，可导出模型包。';
           reply({ status });
@@ -120,6 +148,7 @@ export default forwardRef<WorkshopHostHandle, {
         <WorkshopToolbar state={toolbar} send={send} />, toolbarHost,
       )}
       <iframe
+        key={revision}
         ref={frame}
         src={'./workshop.html' + (query.toString() ? '?' + query : '')}
         onLoad={() => {

@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod native_extensions;
+mod jve;
 mod scene_collision;
 mod scene_library;
 
@@ -58,6 +59,8 @@ mod serial_assistant;
 mod tool_transport;
 mod flight_test;
 mod mcp;
+mod mcp_phase_one;
+mod mcp_phase_two;
 mod mcp_logs;
 mod px4_files;
 mod px4_log_relay;
@@ -188,6 +191,7 @@ async fn select_model_import(window: tauri::WebviewWindow, directory: bool, init
         let model = model_import::pick_model(window, directory, initial_directory, language.unwrap_or_default()).await?;
         if let Some(selected) = &model {
             app.state::<urdf_files::Documents>().allow_model(&selected.directory)?;
+            app.state::<jve::Projects>().sources.lock().map_err(|e| e.to_string())?.insert(selected.directory.clone().into());
         }
         Ok(model)
     }
@@ -370,8 +374,11 @@ fn project_path(dir: &std::path::Path, filename: Option<String>) -> Result<std::
 async fn pick_project(window: tauri::WebviewWindow, language: DialogLanguage) -> Result<Option<serde_json::Value>,String> {
     let app = window.app_handle().clone();
     let title = language.text("打开工程", "Open project");
-    let Some(path) = px4_files::choose(window, false, title, "", &["*.project.json"], language).await?
+    let Some(path) = px4_files::choose(window, false, title, "", &["*.jve", "*.jveproj", "*.project.json"], language).await?
     else {return Ok(None)};
+    if matches!(path.extension().and_then(|s|s.to_str()), Some("jve"|"jveproj")) {
+        return run_blocking(move || jve::open(&app,path).map(Some)).await
+    }
     if !path.to_string_lossy().ends_with(".project.json") {return Err("Expected *.project.json".into())}
     run_blocking(move || read_project(&app,path).map(Some)).await
 }
@@ -626,18 +633,26 @@ fn sim_instance_fields(app: tauri::AppHandle, paths: Vec<String>) -> Result<Vec<
     Ok(client.instance_field_values(&paths))
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct InstanceHilGuard {
+    simulator: std::net::Ipv4Addr,
+    session_id: u64,
+    hardware_uid: String,
+}
+
 #[tauri::command]
 async fn sim_instance_control(app: tauri::AppHandle, instance_id: String, action: String,
                         model: Option<String>, host: Option<String>, port: Option<u16>,
                         initial: Option<sim_client::InstanceInitial>,
-                        network: Option<sim_client::InstanceNetwork>) -> Result<serde_json::Value, String> {
-    run_blocking(move || sim_instance_control_blocking(app, instance_id, action, model, host, port, initial, network)).await
+                        network: Option<sim_client::InstanceNetwork>, expected_hil: Option<InstanceHilGuard>) -> Result<serde_json::Value, String> {
+    run_blocking(move || sim_instance_control_blocking(app, instance_id, action, model, host, port, initial, network, expected_hil)).await
 }
 
 fn sim_instance_control_blocking(app: tauri::AppHandle, instance_id: String, action: String,
                                  model: Option<String>, host: Option<String>, port: Option<u16>,
                                  initial: Option<sim_client::InstanceInitial>,
-                                 network: Option<sim_client::InstanceNetwork>) -> Result<serde_json::Value, String> {
+                                 network: Option<sim_client::InstanceNetwork>, expected_hil: Option<InstanceHilGuard>) -> Result<serde_json::Value, String> {
     if !external_sim_mode() { return Err("多机控制需要连接网口半实物仿真机".into()); }
     let id = instance_id.parse::<u8>().map_err(|_| "无效实例编号".to_string())?;
     let command = match action.as_str() {
@@ -663,8 +678,26 @@ fn sim_instance_control_blocking(app: tauri::AppHandle, instance_id: String, act
     }
     let state = app.state::<AppState>();
     let client = state.sim_client.lock().map_err(|error| error.to_string())?.clone();
-    client.send_instance_command(id, command, model.as_deref(), host.as_deref(), port, initial.as_ref(), network.as_ref())
-        .map_err(|error| error.to_string())?;
+    let send = |pinned_host| client.send_instance_command(id, command, model.as_deref(),
+        host.as_deref(), port, initial.as_ref(), network.as_ref(), pinned_host).map_err(|error| error.to_string());
+    if let Some(expected) = expected_hil {
+        let controllers = client.instance_flight_controller_statuses();
+        let controller = controllers.get(&format!("{id:02}")).ok_or("未收到该实例飞控状态")?;
+        if transport::known_network_host() != Some(expected.simulator) || !client.is_connected() ||
+            controller["status_stale"] != false || controller["heartbeat_alive"] != true ||
+            controller["bound"] != true || controller["armed"] != false ||
+            !controller["base_mode"].as_u64().is_some_and(|mode| mode & 32 != 0)
+        {
+            return Err("HIL_TARGET_CHANGED: 仿真机目标或实例飞控状态已变化".into());
+        }
+        let uid = u64::from_str_radix(&expected.hardware_uid, 16).ok().filter(|uid| *uid != 0)
+            .ok_or("飞控硬件 UID 未确认")?;
+        flight_test::with_ground_hil(expected.session_id, expected.simulator, uid, || {
+            send(Some(expected.simulator))
+        })?;
+    } else {
+        send(None)?;
+    }
     Ok(serde_json::json!({"instance_id": format!("{id:02}"), "action": action, "sent": true}))
 }
 
@@ -1428,14 +1461,14 @@ async fn scene_library_install(key: scene_library::SceneKey, collision: String, 
 
 #[tauri::command]
 async fn scene_library_select(model: String, key: scene_library::SceneKey, spawn: Option<scene_library::Spawn>,
-    instance_id: Option<u8>, app: tauri::AppHandle) -> Result<serde_json::Value, String>
+    fallback_spawn: Option<scene_library::Spawn>, instance_id: Option<u8>, app: tauri::AppHandle) -> Result<serde_json::Value, String>
 {
     let instance_id = instance_id.unwrap_or(1);
     if !(1..=sim_client::MAX_SIM_INSTANCES).contains(&instance_id) {
         return Err("实例编号必须为 01～32".into());
     }
     let client = app.state::<AppState>().sim_client.lock().map_err(|e| e.to_string())?.clone();
-    run_blocking(move || scene_library::select(&client, &model, &key, spawn, instance_id == 1)).await
+    run_blocking(move || scene_library::select(&client, &model, &key, spawn, fallback_spawn, instance_id == 1)).await
 }
 
 #[tauri::command]
@@ -1798,6 +1831,16 @@ fn simulator_transport_get() -> String {
 }
 
 #[tauri::command]
+fn upper_simulator_status(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    mcp_phase_one::simulator_status(&app)
+}
+
+#[tauri::command]
+fn upper_connection_snapshot() -> serde_json::Value {
+    flight_test::connection_snapshot()
+}
+
+#[tauri::command]
 fn simulator_network_target_get() -> Option<String> {
     transport::network_host().map(|host| host.to_string())
 }
@@ -1986,11 +2029,15 @@ fn main() {
             } else {
                 "com.jsbsim.visual_editor.Launcher"
             }),
-            gio::ApplicationFlags::empty(),
+            gio::ApplicationFlags::HANDLES_OPEN,
         );
         match application.register(gio::Cancellable::NONE) {
             Ok(()) if application.is_remote() => {
-                application.activate();
+                if let Some(path) = jve::startup_path() {
+                    application.open(&[gio::File::for_path(path)], "");
+                } else {
+                    application.activate();
+                }
                 return;
             }
             Ok(()) => Some(application),
@@ -2025,13 +2072,20 @@ fn main() {
     builder
         .manage(urdf_files::Documents::default())
         .manage(OpenProjects::default())
+        .manage(jve::Projects::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(move |app| {
+            if let Ok(mut requested) = app.state::<jve::Projects>().requested.lock() {
+                *requested = jve::startup_path();
+            }
             if !isolated {
                 local_sim::initialize(app.handle());
             }
-            let sim_client = sim_client::SimClient::new(if isolated { 0 } else { 5801 });
+            let cbf_relay_config = if isolated { None } else {
+                app.path().app_config_dir().ok().map(|directory| directory.join("cbf-pose-relay.json"))
+            };
+            let sim_client = sim_client::SimClient::new(if isolated { 0 } else { 5801 }, cbf_relay_config.as_deref());
             if !isolated {
                 if let Err(error) = mcp::start(app.handle().clone()) {
                     eprintln!("MCP bridge unavailable: {error}");
@@ -2122,6 +2176,9 @@ fn main() {
             get_jsbsim_files,
             generate_subfile,
             parse_subfile,
+            jve::jve_requested,
+            jve::jve_save,
+            jve::jve_collect,
             save_project,
             pick_project,
             get_project_path,
@@ -2246,6 +2303,8 @@ fn main() {
             px4_firmware::px4_firmware_select,
             simulator_transport_get,
             simulator_network_target_get,
+            upper_simulator_status,
+            upper_connection_snapshot,
             px4_router_read,
             px4_router_sync_idle_usb,
             px4_router_apply,
@@ -2257,6 +2316,7 @@ fn main() {
             tool_transport::tool_transport_pin_peer,
             tool_transport::tool_simulator_nsh_target,
             flight_test::flight_test_validate,
+            flight_test::flight_test_f210_ground_hold,
             flight_test::flight_test_start,
             flight_test::flight_test_status,
             flight_test::flight_test_rc_source_status,
@@ -2337,8 +2397,18 @@ fn main() {
                 if let (Some(activation), Some(window)) =
                     (&desktop_activation, app.get_webview_window("main"))
                 {
-                    if let Ok(window) = window.gtk_window() {
-                        activation.connect_activate(move |_| window.present());
+                    if let Ok(gtk_window) = window.gtk_window() {
+                        let present = gtk_window.clone();
+                        activation.connect_activate(move |_| present.present());
+                        activation.connect_open(move |_, files, _| {
+                            gtk_window.present();
+                            let Some(path) = files.first().and_then(|f| f.path()) else { return };
+                            if path.extension() != Some("jve".as_ref()) { return; }
+                            if let Ok(mut request) = window.state::<jve::Projects>().requested.lock() {
+                                *request=Some(path);
+                            }
+                            let _ = window.emit("jve-open-requested", ());
+                        });
                     }
                 }
             }

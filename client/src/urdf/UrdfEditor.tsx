@@ -10,6 +10,7 @@ import { isTauri } from '../utils/tauriApi';
 import { examples, identify } from './examples';
 import { closureError, forward, parseUrdf, validate, value, type Changes, type Field, type Mutation } from './model';
 import Workspace from './Workspace';
+import {requireStableChannels} from './signals';
 import './urdf.css';
 
 import { useUrdfSession, type Source } from './session';
@@ -37,14 +38,17 @@ export default function UrdfEditor({entry,initialSource,...host}:Host & {entry:'
 function Editor({source,workshop,onClose,main,inModel}:Host & {source:Source; workshop:boolean}) {
   const trial=useUrdfSession(s=>s.trial);
   const model=useFlowStore(s=>s.aircraft.name);
-  const bound=useFlowStore(s=>s.aircraft.urdf?.file);
+  const jsonFile=useUrdfSession(s=>s.saved?.model===model?s.saved.json?.file:undefined);
+  const bound=useFlowStore(s=>s.aircraft.urdf?.file)??jsonFile;
   const integrated=!!main;
+  const view=useUrdfSession(s=>s.view);
+  const configDirty=useUrdfSession(s=>s.configDirty);
   const {language} = useLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [file,setFile] = useState(source);
   const [example,setExample] = useState<Example|''>(source===examples.w6?'w6':'');
-  const [selected,setSelected] = useState(source.trial?'palm':'L_FrontArm');
+  const [selected,setSelected] = useState(source.trial?'palm':jsonFile==='w6.urdf'?'L_Wheel':'L_FrontArm');
   const select=useCallback((id:string)=>{
     if (integrated) {
       const state=useFlowStore.getState();
@@ -60,12 +64,19 @@ function Editor({source,workshop,onClose,main,inModel}:Host & {source:Source; wo
   const grouping = useRef('');
   const {base,edits} = history.steps[history.index];
   const robot = useMemo(()=>parseUrdf(base),[base]);
+  const focusLink=useUrdfSession(s=>s.focusLink);
+  useEffect(()=>{
+    if(integrated&&inModel&&focusLink){
+      if(robot.links.has(focusLink))select(focusLink);
+      useUrdfSession.setState({focusLink:undefined});
+    }
+  },[focusLink,integrated,inModel,robot,select]);
   const active = robot.links.has(selected)||robot.loops.some(l=>l.id===selected) ? selected : robot.root;
   const xml = useMemo(()=>robot.serialize(edits),[robot,edits]);
   const [projectCopy,setProjectCopy]=useState<string>();
   const moved=useUrdfSession(s=>s.layoutDirty);
   const saving=useUrdfSession(s=>s.saving);
-  const dirty = xml!==(projectCopy??file.xml) || !!moved;
+  const dirty = xml!==(projectCopy??file.xml) || !!moved || !!configDirty;
   const problem = validate(robot,edits);
   const rest = problem ? null : forward(robot,edits,{});
   const gap = rest ? Math.max(0,...robot.loops.map(l=>closureError(l,rest,edits))) : 0;
@@ -108,6 +119,7 @@ function Editor({source,workshop,onClose,main,inModel}:Host & {source:Source; wo
       const next = parseUrdf(xml).mutate(change);
       if (next.xml===xml) return;
       const parsed = parseUrdf(next.xml);
+      if(integrated)requireStableChannels(robot,parsed);
       const issue = validate(parsed,{});
       if (issue) throw Error(issue);
       const steps = [...history.steps.slice(0,history.index+1),{base:next.xml,edits:{}}].slice(-101);
@@ -119,12 +131,17 @@ function Editor({source,workshop,onClose,main,inModel}:Host & {source:Source; wo
   function step(delta:number) {
     finish(); notify(''); fail('');
     const index=Math.min(history.steps.length-1,Math.max(0,history.index+delta));
-    if (history.steps[index].base!==base) refresh(n=>n+1);
+    if (history.steps[index].base!==base) {
+      try{if(integrated)requireStableChannels(robot,parseUrdf(history.steps[index].base));}
+      catch(error){fail(String(error));return;}
+      refresh(n=>n+1);
+    }
     setHistory({...history,index});
   }
   function load(source:Source, preset:Example|''='') {
     try {
       const next = parseUrdf(source.xml);
+      if(integrated&&source.name===bound)requireStableChannels(robot,next);
       const problem = validate(next,{});
       if (problem) throw Error(problem);
       const kind = identify(next);
@@ -239,6 +256,12 @@ function Editor({source,workshop,onClose,main,inModel}:Host & {source:Source; wo
     <fieldset className="ue-shell" disabled={busy||!!pending||saving}>
       <div className="ue-top">
         <strong><MenuIcon name="cube"/>{integrated?'JSBSim · '+model:title}</strong>
+        {integrated&&<div className="ue-modes">{(['split','graph','scene'] as const).map((m,i)=>
+          <button key={m} data-mode={m} aria-pressed={(view?.mode??'split')===m} onClick={()=>{
+            useFlowStore.getState().setSelectedNode(null);
+            useFlowStore.getState().setEditingSubFile(null);
+            useUrdfSession.setState({view:{...view,mode:m},layoutDirty:true});
+          }}>{[tr('分屏','Split'),tr('画布','Canvas'),tr('三维','3D')][i]}</button>)}</div>}
         <select aria-label={tr('示例模型','Example model')} value={example} onChange={e=>request(e.target.value as Example)}>
           {!example && <option value="" disabled>{workshop&&!version?tr('车间 · ','Workshop · '):''}{file.name}</option>}
           <option value="w6">{tr('W6 轮足','W6 wheel-leg')} · w6.urdf</option>

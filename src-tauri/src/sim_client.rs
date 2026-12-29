@@ -6,6 +6,9 @@
 //!   - Sends 72-byte VisControlFrame (magic "VCTL" + override + 16×f32) back
 //!     to the simulation host.
 
+#[path = "sim_client/cbf_pose_relay.rs"]
+mod cbf_pose_relay;
+
 use serde_json::{json, Value};
 use serde::Deserialize;
 use std::collections::{HashMap, VecDeque};
@@ -489,6 +492,40 @@ const _: fn() = || {
     _assert_clone_send_sync::<SimClient>();
 };
 
+impl SimClientInner {
+    fn empty() -> Self {
+        SimClientInner {
+                observations: crate::signal_monitor::ObservationQueue::default(),
+                latest: None,
+                latest_sim_status: None,
+                instance_frames: HashMap::new(),
+                instance_rtf: HashMap::new(),
+                last_visual_status_time: None,
+                active_load_id: None,
+                latest_load_diagnostic: None,
+                diagnostic_protocol: false,
+                scene_library_heartbeat: None,
+                scene_load_report: None,
+                latest_task_top: None,
+                latest_flight_controller: None,
+                last_flight_controller_time: None,
+                instance_flight_controllers: HashMap::new(),
+                last_health_packet_time: None,
+                task_list_assembler: TaskListAssembler::default(),
+                last_complete_task_list_time: None,
+                commanded_lifecycle_state: None,
+                scene_upload: SceneUploadGate::default(),
+                last_simulation_progress: None,
+                last_simulation_timestamp: None,
+                connected: false,
+            last_packet_time: Instant::now(),
+            packets: 0,
+        }
+    }
+}
+
+use crate::transport::{SimulatorSelection, SIMULATOR_SELECTION};
+
 // ── implementation ─────────────────────────────────────────────────────────
 
 impl SimClient {
@@ -503,12 +540,35 @@ impl SimClient {
 
     pub fn set_control_host(&self, host: std::net::Ipv4Addr) {
         if crate::sim_backend::active() { return; }
-        if let Ok(mut configured) = self.configured_ctrl_addr.lock() {
-            let address = SocketAddr::new(host.into(), configured.port());
-            *configured = address;
-            if let Ok(mut learned) = self.ctrl_addr.lock() { *learned = address; }
+        let selection = SIMULATOR_SELECTION.read().unwrap();
+        if *selection == SimulatorSelection::Automatic {
+            self.update_control_host(host);
         }
     }
+
+    fn update_control_host(&self, host: std::net::Ipv4Addr) {
+        let mut learned = self.ctrl_addr.lock().unwrap();
+        let mut configured = self.configured_ctrl_addr.lock().unwrap();
+        let address = SocketAddr::new(host.into(), configured.port());
+        *configured = address;
+        *learned = address;
+    }
+
+    pub fn select_simulator(&self, next: SimulatorSelection) -> Result<(), String> {
+        if crate::sim_backend::active() {
+            return Err("本地仿真服务正在使用此连接".into());
+        }
+        let mut selection = SIMULATOR_SELECTION.write().map_err(|e| e.to_string())?;
+        if *selection == next { return Ok(()); }
+        if let SimulatorSelection::Network(host) = next {
+            self.update_control_host(host);
+        }
+        *self.inner.lock().map_err(|e| e.to_string())? = SimClientInner::empty();
+        crate::scene_telemetry::clear();
+        *selection = next;
+        Ok(())
+    }
+
 
     pub fn send_monitor_packet(&self, packet: &[u8]) -> std::io::Result<()> {
         if !crate::sim_backend::active() && matches!(std::env::var("SIM_EXTERNAL").ok().as_deref(), Some("0" | "false" | "no" | "FALSE" | "NO")) {
@@ -518,7 +578,12 @@ impl SimClient {
     }
 
     fn send_to_control_addresses(&self, packet: &[u8]) -> std::io::Result<()> {
-        let mode = crate::transport::mode();
+        let selection = SIMULATOR_SELECTION.read().unwrap();
+        let mode = match *selection {
+            SimulatorSelection::Disconnected => return Err(std::io::Error::other("Simulator disconnected")),
+            SimulatorSelection::Network(_) => crate::transport::TransportMode::Network,
+            SimulatorSelection::Automatic => crate::transport::configured_mode(),
+        };
         let mut last_error = None;
         if packet.starts_with(b"VCMD") {
             if let Ok(mut state) = self.inner.lock() {
@@ -576,7 +641,15 @@ impl SimClient {
     ///
     /// * `listen_port` – UDP port to bind for incoming telemetry (default 5801).
     ///   Control frames are sent back to `127.0.0.1:5802`.
-    pub fn new(listen_port: u16) -> Self {
+    pub fn new(listen_port: u16, cbf_relay_config: Option<&std::path::Path>) -> Self {
+        let pose_relay = cbf_relay_config.and_then(|path| match cbf_pose_relay::PoseRelay::start(path) {
+            Ok(relay) => relay,
+            Err(error) => {
+                eprintln!("CBF pose relay unavailable: {error}");
+                None
+            }
+        });
+        let receive_poll = Duration::from_millis(if pose_relay.is_some() { 5 } else { 50 });
         let ctrl_port = if crate::sim_backend::active() { crate::sim_backend::CONTROL_PORT } else { std::env::var("SIM_UDP_CTRL_PORT")
             .ok()
             .and_then(|v| v.parse::<u16>().ok())
@@ -609,33 +682,7 @@ impl SimClient {
 
         let ctrl_addr = Arc::new(Mutex::new(initial_ctrl_addr));
         let configured_ctrl_addr = Arc::new(Mutex::new(initial_ctrl_addr));
-        let inner = Arc::new(Mutex::new(SimClientInner {
-                observations: crate::signal_monitor::ObservationQueue::default(),
-                latest: None,
-                latest_sim_status: None,
-                instance_frames: HashMap::new(),
-                instance_rtf: HashMap::new(),
-                last_visual_status_time: None,
-                active_load_id: None,
-                latest_load_diagnostic: None,
-                diagnostic_protocol: false,
-                scene_library_heartbeat: None,
-                scene_load_report: None,
-                latest_task_top: None,
-                latest_flight_controller: None,
-                last_flight_controller_time: None,
-                instance_flight_controllers: HashMap::new(),
-                last_health_packet_time: None,
-                task_list_assembler: TaskListAssembler::default(),
-                last_complete_task_list_time: None,
-                commanded_lifecycle_state: None,
-                scene_upload: SceneUploadGate::default(),
-                last_simulation_progress: None,
-                last_simulation_timestamp: None,
-                connected: false,
-            last_packet_time: Instant::now(),
-            packets: 0,
-        }));
+        let inner = Arc::new(Mutex::new(SimClientInner::empty()));
 
         // A zero port explicitly selects an isolated workshop. Do not start
         // hardware discovery, USB readers, or telemetry heartbeats there.
@@ -656,15 +703,25 @@ impl SimClient {
                     loop {
                         match sock.recv_from(&mut buf) {
                             Ok((n, peer)) => {
+                                let received = Instant::now();
+                                let selection = SIMULATOR_SELECTION.read().unwrap();
+                                match *selection {
+                                    SimulatorSelection::Disconnected => continue,
+                                    SimulatorSelection::Network(host) if peer.ip() != std::net::IpAddr::V4(host) => continue,
+                                    _ => {}
+                                }
                                 if !crate::sim_backend::accepts_telemetry(peer) { continue; }
-                                if !peer.ip().is_loopback() &&
-                                    !crate::transport::allows_network()
+                                if *selection == SimulatorSelection::Automatic && !peer.ip().is_loopback() &&
+                                    crate::transport::configured_mode() == crate::transport::TransportMode::Usb
                                 {
                                     continue;
                                 }
                                 if let Ok(text) = std::str::from_utf8(&buf[..n]) {
                                     if let Ok(val) = serde_json::from_str::<Value>(text) {
                                         if val.is_object() {
+                                            if let Some(relay) = &pose_relay {
+                                                relay.ingest(peer, &val, received);
+                                            }
                                             crate::telemetry_recorder::global().record(&peer.to_string(), &val);
                                             crate::plotjuggler::submit(&buf[..n]);
                                             /* Telemetry is authoritative proof of which board is
@@ -672,7 +729,7 @@ impl SimClient {
                                              * source IP: discovery packets or an outdated setting
                                              * must never leave the UI receiving telemetry from one
                                              * target while controlling another. */
-                                            if !peer.ip().is_loopback() {
+                                            if *selection == SimulatorSelection::Automatic && !peer.ip().is_loopback() {
                                               if let std::net::IpAddr::V4(host) = peer.ip() {
                                                 crate::transport::set_network_host_override(host);
                                               }
@@ -839,7 +896,7 @@ impl SimClient {
                                 // No data right now — sleep briefly then check
                                 // the disconnect timeout ourselves so we don't
                                 // need a second thread just for watchdog.
-                                std::thread::sleep(Duration::from_millis(50));
+                                std::thread::sleep(receive_poll);
 
                                 let mut state = inner.lock().unwrap();
                                 if state.connected
@@ -868,7 +925,7 @@ impl SimClient {
                         .expect("SimClient: bind USB telemetry injector");
                     let destination = format!("127.0.0.1:{listen_port}");
                     loop {
-                        if !crate::transport::allows_usb() {
+                        if crate::transport::simulator_selection() != SimulatorSelection::Automatic || !crate::transport::allows_usb() {
                             std::thread::sleep(Duration::from_millis(200));
                             continue;
                         }
@@ -906,7 +963,8 @@ impl SimClient {
                     let mut buf = [0u8; 128];
                     let mut last_neighbor_probe = Instant::now() - Duration::from_secs(5);
                     loop {
-                        if crate::sim_backend::active() || !crate::transport::allows_network() {
+                        if crate::transport::simulator_selection() != SimulatorSelection::Automatic ||
+                            crate::sim_backend::active() || !crate::transport::allows_network() {
                             std::thread::sleep(Duration::from_secs(1));
                             continue;
                         }
@@ -929,6 +987,8 @@ impl SimClient {
                                     crate::transport::network_host_override()));
                             if let Some(host) = crate::network_discovery::discover(
                                 crate::transport::network_host_override()) {
+                                let selection = SIMULATOR_SELECTION.read().unwrap();
+                                if *selection != SimulatorSelection::Automatic { continue; }
                                 if let Ok(mut addr) = discovered_ctrl.lock() {
                                     *addr = SocketAddr::new(host.into(), ctrl_port);
                                 }
@@ -944,6 +1004,8 @@ impl SimClient {
                                 Ok((n, peer)) if &buf[..n] == b"JSBSIM-HERE" => {
                                     if let std::net::IpAddr::V4(host) = peer.ip() {
                                       if crate::network_discovery::verify(host) {
+                                        let selection = SIMULATOR_SELECTION.read().unwrap();
+                                        if *selection != SimulatorSelection::Automatic { continue; }
                                         if let Ok(mut addr) = discovered_ctrl.lock() {
                                             *addr = SocketAddr::new(host.into(), ctrl_port);
                                         }
@@ -977,15 +1039,19 @@ impl SimClient {
                 .name("sim-client-heartbeat".into())
                 .spawn(move || loop {
                     let packet = [b'V', b'C', b'M', b'D', 7u8];
-                    if crate::transport::allows_usb() {
+                    {
+                    let selection = SIMULATOR_SELECTION.read().unwrap();
+                    if *selection == SimulatorSelection::Automatic && crate::transport::configured_mode() != crate::transport::TransportMode::Network {
                         /* The USB receiver owns the interface during each
                          * 100 ms read. Heartbeats wait up to 250 ms for it,
                          * independently of the EP3 file/NSH response lock. */
                         let _ = crate::usb_file::sim_write_control(&packet);
                     }
-                    if crate::transport::allows_network() {
+                    if matches!(*selection, SimulatorSelection::Network(_))
+                        || (*selection == SimulatorSelection::Automatic && crate::transport::configured_mode() != crate::transport::TransportMode::Usb) {
                         let addr = heartbeat_addr.lock().map(|a| *a).ok();
                         if let Some(addr) = addr { let _ = sock.send_to(&packet, addr); }
+                    }
                     }
                     std::thread::sleep(Duration::from_secs(1));
                 })
@@ -1318,8 +1384,17 @@ impl SimClient {
     /// queueing separately; telemetry confirms whether the model loaded.
     pub fn send_instance_command(&self, id: u8, action: u8, model: Option<&str>,
                                  host: Option<&str>, port: Option<u16>, initial: Option<&InstanceInitial>,
-                                 network: Option<&InstanceNetwork>) -> std::io::Result<()> {
+                                 network: Option<&InstanceNetwork>,
+                                 pinned_host: Option<std::net::Ipv4Addr>) -> std::io::Result<()> {
         let packet = instance_command_packet(id, action, model, host, port, initial, network)?;
+        if let Some(target) = pinned_host {
+            let selection = SIMULATOR_SELECTION.read().unwrap();
+            let (address, _) = self.control_addresses()?;
+            if *selection == SimulatorSelection::Disconnected || address.ip() != std::net::IpAddr::V4(target) {
+                return Err(std::io::Error::other("Simulator target changed before send"));
+            }
+            return self.send_socket.send_to(&packet, address).map(|_| ());
+        }
         self.send_to_control_addresses(&packet)
     }
 

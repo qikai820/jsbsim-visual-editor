@@ -1,12 +1,13 @@
+import { checkHilScope, type HilScope } from '../flight-test/hilScope';
 import { uiText } from '../i18n';
 import { aborted, type Px4Connection } from './connection';
 import { validateParameterEdit, type MetadataCatalog } from './metadata';
 import { readParameter, writeParameter, type Parameter } from './services';
 
-export type Px4VoiceParameterRequest =
+export type Px4VoiceParameterRequest = (
   | { kind: 'read'; instance: string; name?: string }
   | { kind: 'prepare'; instance: string; name?: string; value: number }
-  | { kind: 'commit'; instance: string; previewId: string };
+  | { kind: 'commit'; instance: string; previewId: string }) & { expectedHil?: HilScope };
 
 type ParameterResult = { name: string; value: number; type: number; target: string; units?: string; rebootRequired?: boolean };
 export type Px4VoiceParameterPreview = ParameterResult & { kind: 'preview'; previewId: string; expiresAt: number; next: number };
@@ -69,6 +70,7 @@ export function createPx4VoiceParameterHandler(
         if (Number(context.instance) !== Number(request.instance)) throw Error(uiText("工具箱正在切换实例，请重新查询", "The toolbox is changing the example. Please re-examine."));
         if (!context.bidirectional || !link?.alive || link.transport.sessionId === null)
           throw Error(uiText("请先连接双向 PX4 工具箱并等待新鲜心跳", "Please connect to the PX4 toolbox and wait for a fresh heartbeat"));
+        if (request.expectedHil) checkHilScope(request.expectedHil, context.instance, link);
         if (writing && link.armed !== false) throw Error(uiText("语音写入需要确认飞控已上锁", "Voice writing requires confirmation that the flight is locked."));
         return { context, link, identity: fingerprint(context, link) };
       };

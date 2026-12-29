@@ -98,7 +98,7 @@ try {
   await new Promise(r => setTimeout(r, 700));
   assert.equal(await evaluate('window.__layerWrites'), 0, 'inspector refresh must not rewrite unchanged layer controls');
   assert.ok(await evaluate(`window.__layerInputs.every((input,i)=>input===document.querySelectorAll('.scene-layer-list input')[i])`), 'layer controls keep their DOM identity');
-  await until(`window.__calls.some(c=>c.command==='sim_monitor_subscribe'&&c.args.instanceId===1&&c.args.keys.includes('fcs/voliro_t/pitch-rad')&&c.args.keys.length===32)`);
+  await until(`window.__calls.some(c=>c.command==='sim_monitor_subscribe'&&c.args.instanceId===1&&c.args.keys.includes('fcs/voliro_t/pitch-rad')&&c.args.keys.includes('fcs/voliro_t/rpm[5]')&&c.args.keys.length<=32)`);
   await evaluate(`(async()=>{const{demoPackets}=await import('/src/sim/flightSceneState.ts');window.__packets=demoPackets(12);Object.assign(window.__packets[0],{roll_deg:-12,pitch_deg:-10});window.__emit('scene-frames',window.__packets)})()`);
   await until(`document.querySelectorAll('[data-aircraft]').length===8 && !document.querySelector('.scene-empty')`);
   await until(`document.querySelector('.scene-status').textContent.includes('8 / 8 在线')`);
@@ -136,13 +136,13 @@ try {
   await until(`document.querySelector('.scene-mechanism-status').textContent.includes('高速采样')`);
   // Actual RPM is sampled independently of the inspector render timer.
   await until(`window.__sceneRoots.get(document.querySelector('canvas'))?.store.getState().scene.getObjectByName('scene-rotor-01-0')`);
-  await evaluate(`window.__rotorSequence=4;window.__pushRotor=(samples,t)=>{const revision=window.__calls.filter(c=>c.command==='sim_monitor_subscribe'&&c.args.instanceId===1&&c.args.keys.length).at(-1).args.revision;window.__sampleQueue.push({instance_id:'01',model:'voliro_t',tree_generation:'demo',state:'running',timestamp:t,monitor:{version:1,revision,sequence:window.__rotorSequence++,samples:Object.fromEntries(Object.entries(samples).map(([i,rpm])=>[Number.isInteger(Number(i))?'fcs/voliro_t/rpm['+i+']':i,[rpm,t,false]]))}})};window.__pushRotor({0:2400,4:-1200,'fcs/voliro_t/rpm-model/version':1,'fcs/voliro_t/rpm-model/tail-calibrated':0},13.04)`);
+  await evaluate(`window.__rotorSequence=4;window.__pushRotor=(samples,t)=>{const revision=window.__calls.filter(c=>c.command==='sim_monitor_subscribe'&&c.args.instanceId===1&&c.args.keys.length).at(-1).args.revision;window.__sampleQueue.push({instance_id:'01',model:'voliro_t',tree_generation:'demo',state:'running',timestamp:t,monitor:{version:1,revision,sequence:window.__rotorSequence++,samples:Object.fromEntries(Object.entries(samples).map(([i,rpm])=>[Number.isInteger(Number(i))?'fcs/voliro_t/rpm['+i+']':i,[rpm,t,false]]))}})};window.__pushRotor({0:2400,4:1200,5:400,'fcs/voliro_t/rpm-model/version':1,'fcs/voliro_t/rpm-model/tail-calibrated':0},13.04)`);
   await until(`document.querySelector('.scene-rpm-row[data-rotor="0"]').textContent.includes('2400')`);
   assert.ok(await evaluate(`document.querySelector('.scene-rpm-row[data-rotor="4"]').textContent.includes('未标定')`),'uncalibrated tail model state is identified');
   await until(`(()=>{const d=window.__sceneRoots.get(document.querySelector('canvas')).store.getState().scene.getObjectByName('scene-rotor-01-0').userData;return d.rpm===2400 && Math.abs(d.visualAngularVelocity)<Math.abs(d.angularVelocity)})()`);
   assert.equal(await evaluate(`window.__sceneRoots.get(document.querySelector('canvas')).store.getState().scene.getObjectByName('scene-rotor-01-0').parent.parent.position.x`),.45,'M1 is the right upper rotor');
   assert.equal(await evaluate(`window.__sceneRoots.get(document.querySelector('canvas')).store.getState().scene.getObjectByName('scene-rotor-01-1').parent.position.y`),-.055,'M2 is the right lower rotor');
-  assert.ok(await evaluate(`(()=>{const s=window.__sceneRoots.get(document.querySelector('canvas')).store.getState().scene;return s.getObjectByName('scene-rotor-01-0').userData.angularVelocity>0 && s.getObjectByName('scene-rotor-01-1').userData.angularVelocity<0 && s.getObjectByName('scene-rotor-01-4').userData.angularVelocity<0})()`),'coaxial pair and reversible tail follow the sampled directions');
+  assert.ok(await evaluate(`(()=>{const s=window.__sceneRoots.get(document.querySelector('canvas')).store.getState().scene;return s.getObjectByName('scene-rotor-01-0').userData.angularVelocity>0 && s.getObjectByName('scene-rotor-01-1').userData.angularVelocity<0 && s.getObjectByName('scene-rotor-01-4').userData.angularVelocity<0 && s.getObjectByName('scene-rotor-01-5').userData.angularVelocity>0})()`),'coaxial pair and opposed tail rotors follow the sampled directions');
   await evaluate(`window.__holdInspector=true;window.__pushRotor({0:0},13.05)`);
   await until(`window.__sceneRoots.get(document.querySelector('canvas')).store.getState().scene.getObjectByName('scene-rotor-01-0').userData.angularVelocity===0`);
   const stoppedAngle=await evaluate(`window.__sceneRoots.get(document.querySelector('canvas')).store.getState().scene.getObjectByName('scene-rotor-01-0').rotation.y`);
@@ -214,10 +214,29 @@ try {
   assert.equal(await evaluate('window.__layerWrites'), 0, 'running fleet telemetry and FPS updates leave the layer controls untouched');
   assert.ok(await evaluate('document.activeElement===window.__layerInputs[0]'), 'layer keyboard focus survives telemetry updates');
   await evaluate(`document.querySelector('button[aria-label="收起侧栏"]').click()`);
-  for (const label of ['自由', '地面', '机载', '编队', '跟随']) {
-    await evaluate(`document.querySelector('.scene-camera-tabs button:nth-child(${['自由','跟随','地面','机载','编队'].indexOf(label)+1})').click()`);
+  for (const label of ['自由', '地面', '机载', '第一视角', '编队', '跟随']) {
+    await evaluate(`document.querySelector('.scene-camera-select summary').click()`);
+    await evaluate(`Array.from(document.querySelectorAll('.scene-camera-select[open] .scene-camera-tabs button')).find(button => button.textContent === ${JSON.stringify(label)}).click()`);
     await until(`document.querySelector('.scene-camera-tabs button.active').textContent===${JSON.stringify(label)}`);
+    if (label === '第一视角') {
+      const viewMatches = id => `(() => {
+        const {camera, controls, scene} = window.__sceneRoots.get(document.querySelector('canvas')).store.getState();
+        const aircraft = scene.getObjectByName('scene-aircraft-${id}');
+        const other = scene.getObjectByName('scene-aircraft-${id === '01' ? '02' : '01'}');
+        const eye = aircraft.localToWorld(camera.position.clone().set(0, .15, -.25));
+        return !controls.enabled && !aircraft.visible && other.visible
+          && camera.position.distanceTo(eye) < 1e-5 && Math.abs(camera.quaternion.dot(aircraft.quaternion)) > 1 - 1e-8;
+      })()`;
+      await until(viewMatches('01'));
+      assert.match(await evaluate(`document.querySelector('.scene-viewport-caption').textContent`), /第一视角 01/);
+      assert.ok(await evaluate(`Array.from(document.querySelectorAll('.scene-aircraft-label')).every(label=>!label.textContent.startsWith('01 · '))`));
+      await evaluate(`document.querySelector('[data-aircraft="02"]').click()`);
+      await until(viewMatches('02'));
+      await evaluate(`document.querySelector('[data-aircraft="01"]').click()`);
+      await until(viewMatches('01'));
+    }
   }
+  await until(`window.__sceneRoots.get(document.querySelector('canvas')).store.getState().scene.getObjectByName('scene-aircraft-01').visible`);
   const callsBefore = await evaluate(`window.__calls.filter(c=>c.command==='sim_instance_control').length`);
   await toggleScenePause();
   await new Promise(r => setTimeout(r, 2300));
@@ -270,7 +289,7 @@ try {
   await until(`document.querySelector('.scene-empty') && window.__events.get('scene-frames')?.size===1`);
   // The approved Voliro fallback uses the actual ESC output and the bench
   // curve, with no fabricated tail RPM value.
-  await evaluate(`(async()=>{const{demoPackets}=await import('/src/sim/flightSceneState.ts');window.__bench=demoPackets(20)[0];for(const k of Object.keys(window.__bench.properties))if(k.includes('/rpm['))delete window.__bench.properties[k];for(let i=0;i<5;i++)window.__bench.properties['/fcs/esc-out['+i+']']=i===4?-.5:.33;window.__emit('scene-frames',[window.__bench])})()`);
+  await evaluate(`(async()=>{const{demoPackets}=await import('/src/sim/flightSceneState.ts');window.__bench=demoPackets(20)[0];for(const k of Object.keys(window.__bench.properties))if(k.includes('/rpm['))delete window.__bench.properties[k];for(let i=0;i<6;i++)window.__bench.properties['/fcs/esc-out['+i+']']=i===4?.5:i===5?0:.33;window.__emit('scene-frames',[window.__bench])})()`);
   await until(`document.querySelector('.scene-rpm-row[data-rotor="0"]').dataset.source==='bench' && document.querySelector('.scene-rpm-row[data-rotor="0"]').textContent.includes('2465')`);
   assert.equal(await evaluate(`document.querySelector('.scene-rpm-row[data-rotor="4"]').dataset.source`),'visual');
   assert.ok(await evaluate(`document.querySelector('.scene-rpm-row[data-rotor="4"]>div').textContent==='随输出'`),'tail indication does not display an invented RPM');

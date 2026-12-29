@@ -29,7 +29,7 @@ fn correlated_xml_load_over_real_udp() {
     board.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     std::env::set_var("SIM_UDP_HOST", "127.0.0.1");
     std::env::set_var("SIM_UDP_CTRL_PORT", board.local_addr().unwrap().port().to_string());
-    let client = sim_client::SimClient::new(0);
+    let client = sim_client::SimClient::new(0, None);
     let id = client.send_load("ball").unwrap();
     let mut buffer = [0; 256];
     let peer = loop {

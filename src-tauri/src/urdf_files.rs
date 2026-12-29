@@ -343,6 +343,33 @@ mod tests {
         }
     }
     #[test]
+    #[ignore = "optional JSBSim-only model fixture directories"]
+    fn aircraft_only_fixtures() {
+        let Some(dirs) = std::env::var_os("JVE_AIRFRAMES") else { return };
+        let out = PathBuf::from(std::env::var_os("JVE_WORKSHOP_FIXTURES").unwrap());
+        for dir in std::env::split_paths(&dirs) {
+            let model = dir.file_name().unwrap().to_str().unwrap();
+            let mut files = HashMap::new();
+            for base in [&dir, &dir.join("Systems"), &dir.join("Engines")] {
+                let Ok(entries) = fs::read_dir(base) else {continue};
+                for file in entries.flatten() {
+                    let path = file.path();
+                    if path.extension().is_some_and(|ext|ext=="xml") {
+                        let xml = fs::read_to_string(&path).unwrap();
+                        for name in [path.file_name().unwrap(), path.file_stem().unwrap()] {
+                            files.insert(name.to_str().unwrap().to_string(),xml.clone());
+                        }
+                    }
+                }
+            }
+            let parsed = crate::xml_parser::parse_xml(&files[model], &files).unwrap();
+            assert!(parsed["aircraft"]["urdf"].is_null());
+            assert!(parsed["nodes"].as_array().unwrap().len()>=4);
+            fs::write(out.join(format!("{model}.plain.json")),serde_json::to_vec(&parsed).unwrap()).unwrap();
+        }
+    }
+
+    #[test]
     fn only_open_companions_of_the_imported_model() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();

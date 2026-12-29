@@ -15,8 +15,8 @@ flowchart LR
 ## 使用
 
 1. 启动 JSBSim Visual Editor。本机端点文件位置见下文。
-2. 执行飞控测试时，在 PX4 工具箱建立双向 HIL 连接并选择测试实例。装配中心的工具可离线运行。
-3. 在支持本地 stdio MCP 的客户端中添加：
+2. 用下文的连接工具建立双向 HIL 会话。工具箱隐藏后连接继续保留。装配中心的工具可离线运行。
+3. 在支持本地 stdio MCP 的客户端中添加以下配置。
 
 ```json
 {
@@ -43,7 +43,69 @@ tool_timeout_sec = 180
 
 也可用 `codex mcp add jsbsim-upper -- python3 /home/qikai820/src/jsbsim-visual-editor/tools/upper-mcp/server.py` 注册，再在该项补上超时配置。配置位置与加载规则见 [OpenAI 官方 MCP 文档](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)。配置不会把新工具自动注入已经运行的本次工具调用清单；客户端重新加载后以实际出现的 `upper_*` 工具为准。
 
-接口提供：
+## 无鼠标连接与实例管理
+
+第一阶段增加以下 20 个工具。使用新版上位机与同一工作树中的 stdio 适配器。工具目录更新后，重新加载 MCP 客户端会话即可发现新增工具。
+
+如需从上位机未运行的状态启动，在适配器参数中加入 `--app-binary /absolute/path/jsbsim-visual-editor`，也可以配置环境变量 `JSBSIM_UPPER_APP_BINARY`。适配器默认查找 PATH 中的已安装程序。工具调用本身不接受程序路径或命令。上位机沿用适配器进程所在的桌面会话。`upper_app_launch` 在已有上位机就绪时直接返回该进程。
+
+| 工具 | 输入和效果 |
+|---|---|
+| `upper_app_status` | 查询上位机是否运行、前端是否就绪、工作区、实例和工具箱。 |
+| `upper_app_launch` | 启动本机已配置的程序，返回就绪结果。 |
+| `upper_get_capabilities` | 列出适配器和当前上位机支持的能力。 |
+| `upper_discover_simulators` | 查询上位机已发现的局域网仿真机。 |
+| `upper_connect_simulator` | 选定 `simulator` IPv4，等待该仿真机的遥测。 |
+| `upper_disconnect_simulator` | 按 `simulator` 断开上位机仿真连接。先断开 PX4 工具箱。 |
+| `upper_list_instances` | 获取编组、每个实例的遥测与飞控状态。 |
+| `upper_select_instance` | 用 `instanceId` 在工作区选中编组实例。 |
+| `upper_get_instance_config` | 按 `instanceId` 查询模型、位姿与 HIL 连接配置。 |
+| `upper_set_instance_config` | 用 `simulator`、`instanceId` 和至少一项 `model`、`initial`、`network` 更新已停止实例。 |
+| `upper_list_controllers` | 获取仿真机 USB 设备和按实例划分的飞控状态。 |
+| `upper_bind_controller` | 用 `simulator`、`instanceId`、`kind` 为已停止实例配置 USB 或 UDP HIL 绑定。USB 另传设备列表中的 `port`。 |
+| `upper_connect_px4` | 用 `simulator`、`instanceId` 建立工具箱会话。可用 `startRouter: true` 启动已有配置的转发服务。 |
+| `upper_disconnect_px4` | 用 `simulator`、`instanceId`、`sessionId` 断开指定工具箱会话。 |
+| `upper_instance_start` | 用 `simulator`、`instanceId`、`sessionId` 启动实例。 |
+| `upper_instance_stop` | 按相同参数停止实例。 |
+| `upper_instance_restart` | 按相同参数重载实例并确认 FDM 代次变化。 |
+| `upper_instance_status` | 按 `instanceId` 查询实例遥测、数据年龄、PX4 会话及就绪状态。 |
+| `upper_wait_ready` | 用 `simulator`、`instanceId`、`condition` 等待仿真机、PX4、落地上锁 HIL 或实例运行状态。 |
+| `upper_diagnose` | 按 `instanceId` 检查实例链路，返回条件结果和对应工具。 |
+
+常用流程是先发现并连接仿真机，再选实例、检查配置及飞控绑定、建立 PX4 会话。空闲 USB 绑定生效后可在 FDM 停止时建立工具箱会话。网络 HIL 绑定使用实例已配置的 `input`、`sensor` 和 `gps` 地址及端口，各项可为 `null`。初始位姿使用 `latitudeDeg`、`longitudeDeg`、`altitudeM`、`rollDeg`、`pitchDeg`、`yawDeg` 六项，`initial: null` 清除覆盖。配置结果的 `appliedOnNextStart` 指编组配置已保存到上位机，板端绑定及实际模型状态以回读为准。
+
+控制前可调用 `upper_wait_ready`，例如：
+
+```json
+{"simulator":"192.168.101.82","instanceId":"03","condition":"hil_ground","timeoutMs":15000}
+```
+
+用此结果中的 `connection.sessionId` 发出一次操作。仿真启动、重启、USB 重新枚举等情况可能更换工具箱会话。每次生命周期变化后重新查询 `hil_ground`，使用最新的会话 ID。发送前会上锁校验现有双向会话、飞控硬件 UID、板端实例飞控状态和落地状态。超时后查询状态。启停、配置与绑定依赖板端对对应实例的有效状态回报。未上报实例状态的固件、未建立可确认的 HIL 会话或缺少 FDM 代次的重启会明确返回阻塞原因。
+
+断开仿真机只断开桌面通信。选择新仿真机后只接收其遥测，已有实例配置依然要按目标重新核对。
+
+## HIL 测试和数据采集
+
+第二阶段提供以下 17 个工具。先用 `upper_wait_ready` 等待 `hil_ground`，从同一份结果取出 `simulator`、`instanceId`、`connection.sessionId` 和 `connection.hardwareUid`。参数写入、场景选择和 HIL 启动绑定这四项，并校验飞控仍落地上锁。仿真重启后重新读取当前会话。
+
+| 工具 | 行为 |
+|---|---|
+| `upper_param_get`、`upper_param_snapshot` | 读取指定参数或最多 24 项参数的快照，返回当前值和 PX4 类型。 |
+| `upper_param_set`、`upper_param_apply` | 用 `name`、`expected`、`value` 逐项核对后写入和回读。批量传 `changes`，最多 12 项，失败返回已生效项。用快照中的旧值和当前回读值构建恢复请求。实体和工具箱模式仍用 `upper_select_rc_source`。 |
+| `upper_scene_list`、`upper_scene_status` | 查询上位机场景库和指定实例板端实际加载的场景版本。 |
+| `upper_scene_sync` | 按 `sceneId` 安装或复用并选择场景包，可传 `spawnIndex`。返回 `requiresRestart` 时需重启辅助实例，再核对 ID、包版本、碰撞版本及相机和雷达状态。选择记录按机型保存。 |
+| `upper_hil_reboot` | 停模、落地且上锁时，通过现有 PX4 会话重启飞控，等待同一硬件重新连接并核对启动时间。 |
+| `upper_hil_start`、`upper_hil_status`、`upper_hil_stop` | 运行起飞、定高悬停、降落和上锁测试。启动需显式给 `dryRun`，测试高度默认 2 m、悬停 8 s。引擎按现有降落策略处理结束和终止，按本次 `id` 查询或停止。 |
+| `upper_signal_read`、`upper_signal_sample` | 读取或有界采样已接收的 JSBSim 和 PX4 缓存。按实例取值，缺失或过期值返回空。 |
+| `upper_sim_console` | 读取当前仿真机运行控制台的有界尾部。 |
+| `upper_record_start`、`upper_record_status`、`upper_record_stop` | 按仿真机及实例写入上位机 `mcp-telemetry` 目录中的 JSONL。按返回的 `path` 停止，等待写入队列排空并返回丢弃计数。PX4 ULog 仍通过机载日志接口获取。 |
+
+信号名使用 `sim.altitude_m`、`sim./position/h-agl-ft`、`px4.test/fc/relative-alt-m` 这类带来源的字段。采样工具按每秒 1～10 次读缓存，最多 30 秒，统计的是缓存读取结果。源数据更新比采样慢时，同一源样本可能被读到多次。需要逐帧数据时使用 JSONL 或飞控日志。
+
+建议先获取板载日志列表基线，随后启动记录和 HIL 测试。落地上锁后完成记录、保存测试报告，重新列出机载日志并按日志 ID、大小和时间核对本次新增 ULog。下载完成以 `upper_get_status.logDownload` 的状态和实际文件为准。
+
+## 兼容工具
+
 
 | 工具 | 行为 |
 |---|---|

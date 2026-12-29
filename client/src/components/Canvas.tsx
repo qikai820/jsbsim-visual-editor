@@ -151,7 +151,8 @@ export default memo(function Canvas({ dragType, statusHost, clipboard, onCopy, o
   const onDrop = useCallback((event: React.DragEvent) => {
     event.preventDefault();
     const droppedType = (event.dataTransfer.getData('application/x-jsbsim-component') || dragType) as ComponentType | '';
-    if (!droppedType) return;
+    const part=event.dataTransfer.getData('application/x-jve-mechanism');
+    if (!part && !droppedType) return;
 
     if (!reactFlowWrapper.current || !rfInstance.current) return;
 
@@ -163,9 +164,11 @@ export default memo(function Canvas({ dragType, statusHost, clipboard, onCopy, o
       y: event.clientY,
     });
 
+    if (part) {layer?.drop(part,position);return;}
+    if (!droppedType) return;
     if (droppedType === 'scope') { addScopeInView('main', rfInstance.current, reactFlowWrapper.current, position); return; }
     addNode(droppedType, position);
-  }, [dragType, addNode]);
+  }, [dragType, addNode,layer]);
 
   const onNodeClick = useCallback((_: any, node: any) => {
     setSelectedNode(node.id);
@@ -309,8 +312,8 @@ export default memo(function Canvas({ dragType, statusHost, clipboard, onCopy, o
       <div className="aircraft-flow-pane" ref={reactFlowWrapper} data-reduced={zoom <= 0.8 || undefined}>
       <CanvasDensityContext.Provider value={density}><RepeatedAircraftTypesContext.Provider value={repeatedTypes}>
       <MonitorGraphProvider value={monitor.context}><ReactFlow
-        nodes={layer ? [...displayedNodes,...layer.nodes] : displayedNodes}
-        edges={layer ? [...displayedEdges,...layer.edges] : displayedEdges}
+        nodes={layer ? [...(layer.hideAircraft?displayedNodes.filter(n=>n.type==='monitorScope'):displayedNodes),...layer.nodes] : displayedNodes}
+        edges={layer ? [...(layer.hideAircraft?[]:displayedEdges),...layer.edges] : displayedEdges}
         onNodesChange={changes => {
           layer?.move(changes);
           const modelChanges = monitor.filterChanges(layer ? changes.filter(c=>!layer.nodeIds.has(c.type==='add'?c.item.id:c.id)) : changes);
@@ -320,14 +323,14 @@ export default memo(function Canvas({ dragType, statusHost, clipboard, onCopy, o
           const aircraft=layer ? changes.filter(c=>!layer.edgeIds.has(c.type==='add'?c.item.id:c.id)) : changes;
           if (aircraft.length) onEdgesChange(aircraft);
         }}
-        isValidConnection={layer ? c=>layer.nodeIds.has(c.source)===layer.nodeIds.has(c.target) : undefined}
+        isValidConnection={layer ? c=>layer.nodeIds.has(c.source)||layer.nodeIds.has(c.target)?layer.valid({...c,sourceHandle:c.sourceHandle??null,targetHandle:c.targetHandle??null}):true : undefined}
         edgesReconnectable={layer ? false : undefined}
         onReconnect={layer ? (edge,c)=>{
           if (layer.edgeIds.has(edge.id) && edge.reconnectable==='source') layer.reparent(edge.target,c.source);
         } : undefined}
         onConnect={connection => {
           if (layer && (layer.nodeIds.has(connection.source)||layer.nodeIds.has(connection.target))) {
-            layer.reparent(connection.target,connection.source);
+            layer.connect(connection);
             return;
           }
           if (disabledNodeIds.has(connection.source!) || disabledNodeIds.has(connection.target!)) return;

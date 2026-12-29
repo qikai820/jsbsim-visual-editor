@@ -9,6 +9,8 @@ export function slotBinding(current: () => { name: string; assembly: string; rev
   const panel = document.getElementById('slotBinding')!;
   const select = document.getElementById('slotTarget') as HTMLSelectElement;
   const button = document.getElementById('bindModel') as HTMLButtonElement;
+  const variant = document.getElementById('w6Variant')!;
+  const dynamics = document.getElementById('w6Dynamics') as HTMLSelectElement;
   const hint = document.getElementById('slotHint')!;
   const result = document.getElementById('slotResult')!;
   let slots: Record<string, string> = {};
@@ -17,13 +19,20 @@ export function slotBinding(current: () => { name: string; assembly: string; rev
   function refresh() {
     const { name, assembly } = current();
     const id = select.value;
+    variant.hidden=name!=='WorkshopW6';
+    if(variant.hidden)dynamics.value='simple';
+    const full=!variant.hidden&&dynamics.value==='full';
     button.disabled = !assembly || !id || pending !== undefined;
     result.textContent = '';
     if (!assembly) hint.textContent = '请先修正装配错误，再生成模型。';
+    else if (full&&JSON.parse(assembly).legMm!==240) {
+      button.disabled=true;
+      hint.textContent='完整模型要求初始腿长 240 mm，运行时可改变腿长。';
+    }
     else if (!id) hint.textContent = '没有空闲实例。请选择要替换的绑定，或在多机仿真中添加实例。';
     else {
       const model = slotModel(name, id);
-      hint.textContent = (slots[id] ? '将更新实例 ' + id + ' 的绑定。' : '') +
+      hint.textContent = (full?'完整 W6PX4 · 10 个活动关节，2 个闭环。':'') + (slots[id] ? '将更新实例 ' + id + ' 的绑定。' : '') +
         '生成独立副本 ' + model + ' 并在模型编辑中打开。' +
         (managed ? '写入本机运行库，不自动启动。' : '仅保存到本地，不上传仿真机。') +
         (id === '01' ? '' : '电脑端仿真仅能运行实例 01。');
@@ -44,7 +53,7 @@ export function slotBinding(current: () => { name: string; assembly: string; rev
   }
   dialog.addEventListener('cancel', event => { if (pending !== undefined) event.preventDefault(); });
   dialog.addEventListener('close', () => { if (!dialog.open) options(); });
-  select.onchange = refresh;
+  select.onchange = dynamics.onchange = refresh;
   button.onclick = () => {
     const { assembly, revision } = current();
     const id = select.value;
@@ -53,7 +62,9 @@ export function slotBinding(current: () => { name: string; assembly: string; rev
     lock(true);
     result.dataset.error = 'false';
     result.textContent = '正在生成并加载模型…';
-    parent.postMessage({ type: 'workshop.bind', id, previous: slots[id], revision, assembly: JSON.parse(assembly) }, targetOrigin);
+    const draft=JSON.parse(assembly);
+    if(draft.kind==='w6'&&dynamics.value==='full')draft.articulated=true;
+    parent.postMessage({ type: 'workshop.bind', id, previous: slots[id], revision, assembly:draft }, targetOrigin);
   };
   window.addEventListener('message', event => {
     if (event.source !== parent || !workshopOrigin(event.origin)) return;

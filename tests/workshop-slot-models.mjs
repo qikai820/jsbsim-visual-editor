@@ -23,13 +23,22 @@ try {
   assert.throws(() => api.compileAssembly(quad, '33'));
   const packages = {};
   const paths = new Set();
-  for (const [id, assembly] of [['03', quad], ['04', {...quad, prop:2}], ['05', {...quad, standalone:true}], ['32', api.defaultVoliro()], ['06', api.defaultW6()]]) {
+  for (const [id, assembly] of [['03', quad], ['04', {...quad, prop:2}], ['05', {...quad, standalone:true}], ['32', api.defaultVoliro()], ['06', api.defaultW6()], ['07', {...api.defaultW6(),articulated:true}]]) {
     const base = api.modelName(assembly);
     const model = base + '_' + id;
     const files = api.compileAssembly(assembly, id);
     assert.ok(files['aircraft/'+model+'/'+model+'.xml'].includes('fdm_config name="'+model+'"'));
     assert.ok(files['scripts/'+model+'.xml'].includes('aircraft="'+model+'"'));
     assert.deepEqual(api.sceneMonitorPlan({model, instance:id}), api.sceneMonitorPlan({model:base, instance:id}));
+    if(base==='WorkshopW6'){
+      const xml=files['aircraft/'+model+'/'+model+'.xml'];
+      const cfg=JSON.parse(files['config/models/'+model+'.json']);
+      const robot=files['aircraft/'+model+'/w6.urdf'];
+      assert.equal(!!cfg.dynamics,!assembly.articulated);
+      assert.equal(xml.includes('<urdf '),!!assembly.articulated);
+      assert.equal((robot.match(/<loop /g)||[]).length,assembly.articulated?2:0);
+      assert.equal((robot.match(/type="(?:continuous|revolute)"/g)||[]).length,assembly.articulated?10:2);
+    }
     packages[model] = files;
     for (const [name, body] of Object.entries(files)) {
       const path = name === 'assembly.json' ? 'aircraft/'+model+'/assembly.json' : name;

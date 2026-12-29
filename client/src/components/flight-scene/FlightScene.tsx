@@ -1,3 +1,5 @@
+import {useJve, registerScene, asBase64} from '../../project/state';
+import { installMcpSceneLibrary } from '../../flight-test/mcpSceneLibrary';
 import { uiText, useLanguage } from '../../i18n';
 import { Component, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -21,6 +23,7 @@ import { isWorkshop, isWorkshopW6 } from '../../workshop/assembly';
 import FlightSceneCanvas, { type SceneLayers } from './FlightSceneCanvas';
 import SceneEditorPanel from './SceneEditorPanel';
 import SceneLibraryMenu from './SceneLibraryMenu';
+import ThirdPersonSettings from './ThirdPersonSettings';
 import { useSceneEditor } from './useSceneEditor';
 import { useSceneLibrary } from './useSceneLibrary';
 import { useSceneModelOrigin } from './useSceneModelOrigin';
@@ -36,7 +39,15 @@ import './flightSceneWorkspace.css';
 const GraspScene = lazy(() => import('../../workshop/f450/GraspScene'));
 const LiveGrasp = lazy(() => import('./LiveGrasp'));
 
-const cameraModes: [CameraMode, string, string][] = [['free', '自由', 'Free'], ['follow', '跟随', 'Follow'], ['ground', '地面', 'Ground'], ['cockpit', '机载', 'Cockpit'], ['fleet', '编队', 'Fleet']];
+const cameraModes: [CameraMode, string, string][] = [
+  ['free', '自由', 'Free'],
+  ['follow', '跟随', 'Follow'],
+  ['ground', '地面', 'Ground'],
+  ['cockpit', '机载', 'Cockpit'],
+  ['first-person', '第一视角', 'First Person'],
+  ['third-person', '第三视角', 'Third Person'],
+  ['fleet', '编队', 'Fleet'],
+];
 const cameraLabel = (mode: CameraMode) => {
   const entry = cameraModes.find(([id]) => id === mode);
   return entry ? uiText(entry[1], entry[2]) : '';
@@ -208,7 +219,7 @@ function ConnectedScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInsta
   const [busy, setBusy] = useState(false);
   const [visible, setVisible] = useState(!document.hidden);
   const [display, setDisplay] = useState<SceneDisplay>(loadSceneDisplay);
-  const [panel, setPanel] = useState<'aircraft' | 'layers' | 'settings' | 'telemetry' | 'instruments' | 'editor' | null>(null);
+  const [panel, setPanel] = useState<'aircraft' | 'layers' | 'settings' | 'camera' | 'telemetry' | 'instruments' | 'editor' | null>(null);
   const [focus, setFocus] = useState(false), [valueSelected, setValueSelected] = useState(0), [hudSettings, setHudSettings] = useState(false);
   const testDisplay = useFlightTestStore(state => state.display), testRunning = useFlightTestStore(sessionIsActive);
   const [storageError, setStorageError] = useState(false);
@@ -259,6 +270,9 @@ function ConnectedScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInsta
   }, [mcpSceneLoad, sceneReceipt]);
   useEffect(() => { if (!editor.enabled) setPanel(current => current === 'editor' ? null : current); }, [editor.enabled]);
   const viewMode = editor.enabled ? 'free' : mode;
+  const personView = viewMode === 'first-person' || viewMode === 'third-person';
+  const viewCaption = editor.enabled ? uiText('场景编辑', 'Scene Edit')
+    : personView ? cameraLabel(viewMode) : uiText('{0}视角', '{0} Perspective', cameraLabel(viewMode));
   const demoTime = useRef(0);
   useEffect(() => { void preloadMovingPlatformAsset().catch(() => {}); }, []);
   const groundPlane = useRef<{ feed: FlightSceneFeed; altitude: number | null }>({ feed, altitude: null });
@@ -299,8 +313,11 @@ function ConnectedScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInsta
   const modelFor = (id: string) => feed.aircraft.get(id)?.latest.model || bindings[id] || '';
   const selectedModel = modelFor(selected);
   const sensorMounts = useSensorMounts(selectedModel, pose?.generation, active && !demo);
+  const projectRevision = useJve(s => s.sceneRevision);
+  const restoringScene = useRef(0);
+  const restoredScene = useRef(0);
   const library = useSceneLibrary(editor, {
-    active, live: active && !demo, externalLoad: !!mcpSceneLoad, model: selectedModel, instanceId: selected,
+    active, live: active && !demo, externalLoad: !!mcpSceneLoad || !!useJve.getState().project?.scene, model: selectedModel, instanceId: selected,
     legacyRevision: pose?.sceneLoaded === 1 && (propertyAgeMs(pose.sceneStatusSampleAt) ?? Infinity) < 2000 ? pose.sceneRevision : null,
     onLoaded: (document, view) => {
       setGroundAltitude(undefined);
@@ -309,10 +326,38 @@ function ConnectedScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInsta
       else if (pose) feed.recenter(selected);
       feed.clearTrails();
       setMode(view.mode);
+      if (view.mode !== 'third-person') setPanel(current => current === 'camera' ? null : current);
       setCameraVersion(value => value + 1);
     },
   });
+  const sceneSync = useRef(library.syncFromMcp);
+  sceneSync.current = library.syncFromMcp;
+  useEffect(() => {
+    if (!active || demo) return;
+    return installMcpSceneLibrary(async (...args) => sceneSync.current(...args));
+  }, [active, demo]);
   preserveLibrary.current = library.saveCurrent;
+  useEffect(() => {
+    const scene = useJve.getState().project?.scene;
+    if (!scene || !projectRevision || !active || editor.busy || library.busy || restoringScene.current === projectRevision) return;
+    let stopped = false;
+    queueMicrotask(() => {
+      if (stopped) return;
+      restoringScene.current=projectRevision;
+      void loadScene.current(scene.name, async () => {
+        await preserveLibrary.current();
+        return new File([JSON.stringify(scene)],'project.scene.json');
+      }, document => {
+        library.adoptProject();
+        setGroundAltitude(undefined);
+        groundPlane.current = {feed, altitude:document.groundAltitude};
+        if(document.georeference)feed.origin=document.georeference;
+        feed.clearTrails();
+        restoredScene.current = projectRevision;
+      });
+    });
+    return () => { stopped=true; };
+  },[active,projectRevision,editor.busy,library.busy]);
   const viewportEditor = library.busy && !editor.busy ? { ...editor, busy: true, busyMessage: library.message || uiText('正在处理场景', 'Preparing scene') } : editor;
   const radialVector = isRadialVectorQuad(selectedModel);
   const gimbalArms = radialVector ? RADIAL_VECTOR_ARMS.map(arm => uiText(arm.zh, arm.en))
@@ -344,6 +389,16 @@ function ConnectedScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInsta
     : pose && !demo ? null : editor.document.groundAltitude;
   const ground = groundAltitude ?? pose?.ground ?? (pose?.agl != null ? pose.altitude - pose.agl
     : modelOrigin.origin?.altitude ?? null);
+  useEffect(() => registerScene(async () => {
+    const existing=useJve.getState().project;
+    if (existing?.scene && projectRevision && restoredScene.current!==projectRevision)
+      return {scene:existing.scene,sceneFiles:existing.sceneFiles};
+    if(editor.busy || library.busy)throw Error(uiText('请等待场景加载完成','Wait for the scene to load'));
+    const scene={...editor.document,groundAltitude:ground};
+    if(!scene.georeference||!scene.objects.some(o=>o.visible&&o.collision))return {scene,sceneFiles:undefined};
+    const generated=await editor.getSensorScene(()=>{});
+    return {scene,sceneFiles:{'scene.collision':generated.collision,[generated.visualName]:{base64:asBase64(generated.visual)}}};
+  }),[editor.document,editor.models,editor.busy,library.busy,projectRevision,ground]);
   // Workshop exports use a local (0, 0) test bench. Render it in metres
   // from its own datum without rewriting the saved airfield georeference.
   const benchOrigin = !demo && (isWorkshop(selectedModel) || isWorkshopW6(selectedModel)) && runtimeOrigin &&
@@ -402,7 +457,18 @@ function ConnectedScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInsta
   const platformChannelsAvailable = PLATFORM_SIGNAL_KEYS.every(key => subscribed.has(canonicalMonitorProperty(key)));
   const unavailableKeys = demo ? [] : customKeys.filter(key => !subscribed.has(canonicalMonitorProperty(key)));
   const rightOpen = !focus && (panel === 'telemetry' || panel === 'instruments' || editor.enabled && panel === 'editor');
-  const testVisible = testDisplay !== 'hidden' && !focus && !editor.enabled && !['aircraft', 'layers', 'settings'].includes(panel ?? '');
+  const sidebarOpen = ['aircraft', 'layers', 'settings', 'camera'].includes(panel ?? '');
+  const cameraSettingsLabel = uiText('设置第三视角', 'Configure Third Person');
+  const sidebarTitle = panel === 'camera' ? cameraSettingsLabel
+    : panel === 'layers' ? uiText('场景图层', 'Scene layer')
+    : panel === 'settings' ? uiText('视图设置', 'View Settings') : uiText('飞行器 · {0} 架', 'Aircraft {0}', ids.length);
+  const testVisible = testDisplay !== 'hidden' && !focus && !editor.enabled && !sidebarOpen;
+  const selectCamera = (next: CameraMode, button: HTMLButtonElement) => {
+    setMode(next);
+    library.remember({ mode: next });
+    button.closest('details')?.removeAttribute('open');
+    if (next !== 'third-person' && panel === 'camera') setPanel(null);
+  };
   const restoreTest = () => { setFocus(false); setPanel(null); editor.setEnabled(false); setTestDisplay('compact'); };
   const paused = demo ? demoPaused : managedRuntime ? !!runtime?.paused : pose?.state === 'paused';
   const pauseAction = paused ? uiText("继续", "Resume") : uiText("暂停", "Pause");
@@ -443,7 +509,7 @@ function ConnectedScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInsta
       <GraspScene playback onClose={() => setGrasp(false)} />
     </Suspense>, document.body)}
     {error && <div className="scene-error" role="alert">{error}<button onClick={() => setError('')}>{uiText("关闭", "Close")}</button></div>}
-    {storageError && <div className="scene-error" role="status">{uiText("本机存储不可用，本次数值布局将在当前窗口内保留。", "This memory is not available and this numerical layout will be kept in the current window.")}</div>}
+    {storageError && <div className="scene-error" role="status">{uiText('本机存储不可用，显示设置仅在当前窗口保留。', 'Local storage is unavailable. Display settings will be kept in this window.')}</div>}
     <div className={`scene-layout ${rightOpen && (display.pinned || editor.enabled || panel === 'instruments') ? 'scene-panel-docked' : ''}`}>
       <nav className="scene-tool-rail" aria-label={uiText("视景工具", "View Tool")}>
         <button aria-label={uiText("飞行器列表", "List of aircraft")} aria-pressed={panel === 'aircraft'} onClick={() => togglePanel('aircraft')}><SceneIcon name="plane" /><span>{uiText("飞机", "Aircraft")}</span></button>
@@ -453,7 +519,7 @@ function ConnectedScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInsta
         <button className="scene-test-tool" aria-label={testVisible ? uiText("隐藏仿真测试", "Hide Simulation Test") : uiText("显示仿真测试", "Show simulation tests")} aria-pressed={testVisible} onClick={() => testVisible ? setTestDisplay('hidden') : restoreTest()}><SceneIcon name="test" /><span>{uiText("测试", "Test")}</span>{testRunning && <i />}</button>
         <button aria-label={uiText("视图设置", "View Settings")} aria-pressed={panel === 'settings'} onClick={() => togglePanel('settings')}><SceneIcon name="settings" /><span>{uiText("设置", "Settings")}</span></button>
       </nav>
-      <aside className="scene-sidebar" hidden={focus || !['aircraft', 'layers', 'settings'].includes(panel ?? '')}><header><strong>{panel === 'layers' ? uiText("场景图层", "Scene layer") : panel === 'settings' ? uiText("视图设置", "View Settings") : uiText("飞行器 · {0} 架", "Aircraft {0}", ids.length)}</strong><button className="scene-panel-close" aria-label={uiText("收起侧栏", "Close Sidebar")} onClick={() => setPanel(null)}><SceneIcon name="close" /></button></header>
+      <aside className="scene-sidebar" hidden={focus || !sidebarOpen}><header><strong>{sidebarTitle}</strong><button className="scene-panel-close" aria-label={uiText("收起侧栏", "Close Sidebar")} onClick={() => setPanel(null)}><SceneIcon name="close" /></button></header>
         <div hidden={panel !== 'aircraft'}>
         <div className="scene-aircraft-list">{ids.length ? ids.map(id => {
           const item = feed.aircraft.get(id)?.latest;
@@ -475,16 +541,18 @@ function ConnectedScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInsta
           <details><summary>{uiText("参考地面与场景原点", "Reference ground and scene sites")}</summary><label>{uiText("参考地面海拔 / m", "Reference Earth Altitude / m")}<input aria-label={uiText("参考地面海拔", "Reference to Earth Altitude")} type="number" placeholder={uiText("使用遥测地面", "Use telemetric ground")} value={groundAltitude ?? ''} onChange={event => setGroundAltitude(event.target.value === '' || !Number.isFinite(event.target.valueAsNumber) ? null : event.target.valueAsNumber)} /></label>
             <p className="scene-muted">{uiText("未收到地面高程时显示参考平面，离地高度留空。", "The reference plane is displayed when no ground altitude is received and the altitude is left empty.")}</p><button className="scene-action" disabled={!pose || !!editor.document.georeference} onClick={() => { feed.recenter(selected); setCameraVersion(v => v + 1); }}>{uiText("以所选飞机重设场景原点", "Reset the scene with the selected aircraft")}</button></details>
         </div>
+        {panel === 'camera' && <ThirdPersonSettings camera={display.thirdPerson}
+          onChange={settings => setDisplay(current => ({ ...current, thirdPerson: { ...current.thirdPerson, ...settings } }))} />}
       </aside>
       <main className="scene-main"><div className="scene-viewport">
         <SceneBoundary resetKey={cameraVersion}>{visible && <FlightSceneCanvas feed={feed} selected={selected} onSelect={setSelected} mode={w6Live && viewMode === 'free' ? 'follow' : viewMode} layers={layers} onFps={setFps} groundAltitude={groundPlane.current.altitude}
           localBench={!!benchOrigin} alignGroundStarts={active && !demo} selectedModelGround={modelOrigin.origin?.altitude ?? groundAltitude ?? undefined} cameraVersion={cameraVersion} editor={viewportEditor}
-          sensorMounts={sensorMounts}
+          sensorMounts={sensorMounts} thirdPerson={display.thirdPerson}
           sensorAlignedInstance={library.matches && (sensorMounts?.camera || sensorMounts?.mid360) ? selected : undefined}
           hiddenRoof={library.view.roofHidden ? library.entry?.roof : undefined} />}</SceneBoundary>
         {platformEnabled && <div style={{ position: 'absolute', left: 12, top: 48, color: '#d4e9ed', background: '#17303cdd', padding: '6px 10px', borderRadius: 5, fontSize: 12 }} role="status">{uiText("移动平台 · ", "Mobile platform ")}{!platformChannelsAvailable ? uiText("订阅通道不足，请减少观察信号", "Insufficient subscription channel, reduce observation signal") : pose?.platform ? (propertyAgeMs(pose.platform.sampleAt, now) ?? Infinity) < STALE_MS ? uiText("仿真遥测", "Simulation of telemetry") : uiText("数据已过期 · 保持最后位姿", "The data is out of date. Keep the last position.") : uiText("等待完整位姿和尺寸", "Waiting for full position and size")} · Kenney CC0</div>}
         {pose?.armGeometry?.layoutMissing && <div className="scene-stale" role="status">{uiText("本机缺少该装配版本，当前显示参考机架", "Local layout missing. Showing the reference frame.")}</div>}
-        <div className="scene-viewport-caption">◉ {editor.enabled ? uiText("场景编辑", "Scene Edit") : uiText("{0}视角", "{0} Perspective", cameraLabel(mode))} <span>{selected} · {selectedModel || uiText("等待数据", "Waiting for data")}</span></div>
+        <div className="scene-viewport-caption">◉ {viewCaption} <span>{selected} · {selectedModel || uiText("等待数据", "Waiting for data")}</span></div>
         {w6Live && <div className="scene-stale" role="status">
           {w6Error || (w6Run === 'finished' ? uiText('W6 已完成 20 秒 UDP 回环仿真', 'W6 UDP loopback run complete')
             : uiText('W6 · JSBSim/Bullet · PX4 UDP 回环', 'W6 · JSBSim/Bullet · PX4 UDP loopback'))}
@@ -500,7 +568,18 @@ function ConnectedScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInsta
           {runtime ? uiText('实例 {0} · {1}。', 'Instance {0} · {1}. ', selected, runtime.label) : `${selected} · `}
           {uiText('位姿遥测已过期，视景显示最后位姿。', 'Pose telemetry is stale. Showing the last pose.')}
         </div>}
-        <details className="scene-camera-select"><summary><SceneIcon name="camera" />{cameraLabel(viewMode)}<SceneIcon name="chevron" /></summary><div className="scene-camera-tabs" aria-label={uiText("相机视角", "Camera Perspective")}>{cameraModes.map(([key, zh, en]) => <button key={key} disabled={editor.enabled && key !== 'free'} aria-pressed={viewMode === key} className={viewMode === key ? 'active' : ''} onClick={event => { setMode(key); library.remember({ mode: key }); event.currentTarget.closest('details')?.removeAttribute('open'); }}>{uiText(zh, en)}</button>)}</div></details>
+        <details className="scene-camera-select">
+          <summary><SceneIcon name="camera" />{cameraLabel(viewMode)}<SceneIcon name="chevron" /></summary>
+          <div className="scene-camera-tabs" aria-label={uiText('相机视角', 'Camera Perspective')}>
+            {cameraModes.map(([key, zh, en]) => <button key={key} type="button" disabled={editor.enabled && key !== 'free'}
+              aria-pressed={viewMode === key} className={viewMode === key ? 'active' : ''}
+              onClick={event => selectCamera(key, event.currentTarget)}>{uiText(zh, en)}</button>)}
+            <button type="button" className="scene-camera-configure" disabled={editor.enabled} onClick={event => {
+              selectCamera('third-person', event.currentTarget);
+              setPanel('camera');
+            }}>{cameraSettingsLabel}</button>
+          </div>
+        </details>
         <button className="scene-minimap-toggle" aria-label={uiText("切换小地图", "Switch Small Maps")} aria-pressed={display.minimap} onClick={() => setDisplay(current => ({ ...current, minimap: !current.minimap }))}><SceneIcon name="map" /><span>{uiText("小地图", "Small Map")}</span></button>
         {display.minimap && <MiniMap feed={feed} selected={selected} onSelect={setSelected} />}
         {!editor.enabled && <div className={`scene-instruments ${display.hud ? 'with-hud' : ''}`}>
@@ -542,7 +621,7 @@ function ConnectedScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInsta
           <div className="scene-sampling-status scene-mechanism-status" data-source={pose?.tiltSource ?? 'none'}>{pose?.tilt == null ? uiText("等待机构属性", "Waiting for institutional attributes") : (propertyAgeMs(pose.tiltSampleAt, now) ?? Infinity) >= STALE_MS ? uiText("保留上次采样", "Keep the last sample") : pose.tiltSource === 'monitor' ? uiText("机构高速采样", "Institutional high-speed sampling") : uiText("属性轮询采样", "Properties Round Sample")}<span>{sampleAgeText(pose?.tiltSampleAt, now)}</span></div>
           <div className="scene-tilt"><span>{uiText("共用倾转角", "Common tipping")}</span><SampleValue sampleAt={pose?.tiltSampleAt} now={now}>{pose?.tilt == null ? '—' : `${format(pose.tilt * 180 / Math.PI)}°`}</SampleValue></div>
           <div className="scene-tilt-track"><i style={{ width: `${Math.min(100, Math.abs(pose?.tilt ?? 0) / Math.PI * 100)}%` }} /></div>
-          {(pose?.motors ?? [null, null, null, null, null]).map((value, i) => <div className={`scene-motor ${(propertyAgeMs(pose?.motorSampleAt[i], now) ?? 0) >= STALE_MS ? 'stale' : ''}`} key={i}><span>M{i + 1}</span><div className={i === 4 ? 'signed' : ''}>{value !== null && <i style={{ width: `${Math.min(1, Math.abs(value)) * (i === 4 ? 50 : 100)}%`, ...(i === 4 ? { left: value < 0 ? `${50 - Math.min(1, Math.abs(value)) * 50}%` : '50%' } : {}) }} />}</div><SampleValue sampleAt={pose?.motorSampleAt[i]} now={now}>{value === null ? '—' : `${Math.round(value * 100)}%`}</SampleValue></div>)}
+          {(pose?.motors ?? Array<number | null>(rotorCount(selectedModel)).fill(null)).map((value, i) => <div className={`scene-motor ${(propertyAgeMs(pose?.motorSampleAt[i], now) ?? 0) >= STALE_MS ? 'stale' : ''}`} key={i}><span>M{i + 1}</span><div>{value !== null && <i style={{ width: `${Math.min(1, Math.max(0, value)) * 100}%` }} />}</div><SampleValue sampleAt={pose?.motorSampleAt[i]} now={now}>{value === null ? '—' : `${Math.round(value * 100)}%`}</SampleValue></div>)}
           <div className="scene-total"><span>{uiText("合计有符号推力", "Total Signed Thrust")}</span><SampleValue sampleAt={pose?.thrustSampleAt} now={now}>{format(pose?.thrust)} N</SampleValue></div><p className="scene-muted">{uiText("显示实际采样值；灰色数值为上次采样，悬停可查看采样年龄。尚未收到的属性显示为空。", "Displays the actual sample value; the grey value is the last sample, suspended to see the age of the sample. Properties not yet received are shown as empty.")}</p>
         </section>}
         <RotorMetrics pose={pose} model={selectedModel} now={now} />
@@ -592,10 +671,10 @@ function RotorMetrics({ pose, model, now }: { pose: ScenePose | undefined; model
       const reading = pose ? rotorReading(pose, index, now) : null;
       const source = reading?.source ?? 'none';
       return <div className="scene-rpm-row" key={index} data-rotor={index} data-source={source}>
-        <span>{rotorLabel(model, index)}<small>{labels[source]}{source === 'model' && index === 4 && pose?.rpmModelVersion != null && pose.rpmTailCalibrated !== true ? uiText(" · 未标定", " • Unmarked") : ''}</small></span>
+        <span>{rotorLabel(model, index)}<small>{labels[source]}{source === 'model' && /voliro/i.test(model) && index >= 4 && pose?.rpmModelVersion != null && pose.rpmTailCalibrated !== true ? uiText(" · 未标定", " • Unmarked") : ''}</small></span>
         <div><SampleValue sampleAt={reading?.sampleAt} now={now}>{reading?.rpm != null ? `${source === 'bench' ? '≈ ' : ''}${format(reading.rpm, 0)}` : source === 'visual' ? uiText("随输出", "Follow Output") : '—'}</SampleValue>{reading?.rpm != null && <small>RPM</small>}</div>
       </div>;
     })}
-    <p className="scene-muted">{pose?.rpmModelVersion != null ? uiText("直接读取 JSBSim 独立转速状态。尾桨未标定时采用 KV 空载参考模型。", "Reads the JSBSim independent rate state. The KV empty reference model is used when the tail oar is not marked.") : /voliro/i.test(model) ? uiText("尚未收到模型 RPM；≈ 为台架估算，尾桨仅旋转示意。", "Model RPM is unavailable. ≈ marks a bench estimate. Tail rotor rotation is illustrative.") : uiText("显示 JSBSim 螺旋桨 RPM；未提供的转速留空。", "Displays JSBSim propeller RPM; unprovided rotation speed left empty.")}{uiText(" 动画作可视化降速，RPM 数值保持原值。", " Animation can be visualized at speeds, and RPM values remain original.")}</p>
+    <p className="scene-muted">{pose?.rpmModelVersion != null ? uiText("读取 JSBSim 独立转速。M5、M6 使用单向电机模型，尾桨负载待标定。", "Independent JSBSim rotor speeds. M5 and M6 use one-way motor models with estimated propeller loads.") : /voliro/i.test(model) ? uiText("尚未收到模型 RPM；≈ 为台架估算，尾桨仅旋转示意。", "Model RPM is unavailable. ≈ marks a bench estimate. Tail rotor rotation is illustrative.") : uiText("显示 JSBSim 螺旋桨 RPM；未提供的转速留空。", "Displays JSBSim propeller RPM; unprovided rotation speed left empty.")}{uiText(" 动画作可视化降速，RPM 数值保持原值。", " Animation can be visualized at speeds, and RPM values remain original.")}</p>
   </section>;
 }

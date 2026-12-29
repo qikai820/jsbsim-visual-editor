@@ -162,6 +162,10 @@
         <div id="slotBinding" hidden>
           <div class="slot-row">
             <label>目标实例<select id="slotTarget" aria-label="目标实例"></select></label>
+            <label id="w6Variant" hidden>动力学<select id="w6Dynamics" aria-label="W6 动力学">
+              <option value="simple">简化 · 双轮</option>
+              <option value="full">完整 · W6PX4 五连杆</option>
+            </select></label>
             <button type="button" id="bindModel" class="primary">生成并绑定到实例</button>
           </div>
           <div id="slotHint"></div>

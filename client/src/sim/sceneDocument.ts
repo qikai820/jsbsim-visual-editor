@@ -8,10 +8,13 @@ export type SceneObject = {
 };
 export type SceneAsset = { id: string; entry: string; files: { path: string; data: string }[] };
 export type SceneSourceFile = SceneAsset['files'][number];
+export type SpawnPoint = { name: string; east: number; south: number; height: number; yaw: number };
 export type SceneDocument = {
   format: 'jsbsim-flight-scene'; version: 2; name: string;
   georeference?: { latitude: number; longitude: number; altitude: number }; collisionRadius?: number;
   visualGroundOffsetM?: number; // Display only: positive raises scenery, never exported to collision.
+  spawns?: SpawnPoint[];
+  defaultSpawn?: number;
   groundAltitude: number | null; showBase: boolean; assets: SceneAsset[]; objects: SceneObject[];
 };
 export const MAX_SCENE_BYTES = 140 * 1024 * 1024;
@@ -102,6 +105,12 @@ export function validateSceneDocument(value: unknown): SceneDocument {
   if (typeof doc.name !== 'string' || doc.name.length > 200 || typeof doc.showBase !== 'boolean'
     || !(doc.groundAltitude === null || (typeof doc.groundAltitude === 'number' && Number.isFinite(doc.groundAltitude)))) fail('场景设置');
   if (!Array.isArray(doc.assets) || !Array.isArray(doc.objects) || doc.assets.length > 200 || doc.objects.length > 1000) fail('物体或资源数量');
+  if (doc.spawns !== undefined && (!Array.isArray(doc.spawns) || doc.spawns.length > 32 ||
+    !doc.spawns.every(point => point && typeof point.name === 'string' && point.name.trim() && point.name.length <= 100 &&
+      [point.east, point.south, point.height].every(n => Number.isFinite(n) && Math.abs(n) <= 1e5) &&
+      Number.isFinite(point.yaw) && Math.abs(point.yaw) <= 360))) fail('出生点');
+  if (doc.defaultSpawn !== undefined && (!Number.isInteger(doc.defaultSpawn) || doc.defaultSpawn < 0 ||
+    doc.defaultSpawn >= (doc.spawns?.length ?? 0))) fail('默认出生点');
   if (doc.georeference && (!Number.isFinite(doc.georeference.latitude) || Math.abs(doc.georeference.latitude) > 90
     || !Number.isFinite(doc.georeference.longitude) || Math.abs(doc.georeference.longitude) > 180
     || !Number.isFinite(doc.georeference.altitude) || Math.abs(doc.georeference.altitude) > 100000)) fail('地理基准');

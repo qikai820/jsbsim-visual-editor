@@ -7,13 +7,17 @@ import argparse
 import concurrent.futures
 import json
 import ipaddress
-import math
 import os
 from pathlib import Path
 import socket
+import shutil
+import subprocess
 import stat
 import sys
 import threading
+import time
+import phase_one
+import phase_two
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_MESSAGE = 8 * 1024 * 1024
@@ -35,6 +39,9 @@ TOOLS = [
     tool("upper_download_log", "异步下载选定机载日志到应用数据目录 px4-logs；id/expectedSize/expectedTime 必须来自当前列表。复用唯一飞控连接，不弹保存框、不覆盖文件。通过 upper_get_status.logDownload 查看进度；失败不自动重启下载。", {"id":{"type":"integer","minimum":0,"maximum":65534},"expectedSize":{"type":"integer","minimum":16,"maximum":536870912},"expectedTime":{"type":"integer","minimum":0,"maximum":4294967295}}, ("id","expectedSize","expectedTime"), False),
     tool("upper_cancel_log_download", "取消指定 jobId 的日志下载，清理未完成文件；不影响飞控解锁状态或仿真。", {"jobId":{"type":"integer","minimum":1}}, ("jobId",), False),
     tool("upper_get_status", "读取上位机已有飞控/视景缓存、数据年龄、共享测试状态和 MCP 调用记录；不向飞控追加遥测请求。"),
+    tool("upper_f210_hil_control", "使用上位机当前 F210 03 编组配置启停仿真模型，或请求落地上锁的 HIL 飞控切入 Hold。",
+         {"action": {"type": "string", "enum": ["start", "stop", "hold"]},
+          "sessionId": {"type": "integer", "minimum": 1}}, ("action", "sessionId"), False),
     tool("upper_load_scene", "从上位机本地绝对路径读取 .scene.json，校验并加载内嵌模型，打开飞行视景并替换当前布局。可按 ID 或名称定位物体。返回已加载场景和物体数量。仅操作上位机视景。",
          {"path": {"type": "string", "minLength": 1, "maxLength": 4096},
           "focusObject": {"type": "string", "minLength": 1, "maxLength": 200}}, ("path",), False),
@@ -78,6 +85,8 @@ TOOLS = [
     tool("upper_nsh_command", "通过工具箱现有 NSH 会话执行一条非交互命令，返回输出及成功标记。需要新鲜双向连接且飞控未解锁，与测试/参数操作互斥；超时不自动重试。",
          {"command": {"type": "string", "minLength": 1, "maxLength": 256}, "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 30000}}, ("command",), False),
 ]
+TOOLS.extend(phase_one.tools(tool))
+TOOLS.extend(phase_two.tools(tool))
 CATALOG = {item["name"]: item for item in TOOLS}
 
 
@@ -102,17 +111,7 @@ def validate(name, arguments):
     if set(schema["required"]) - set(arguments):
         raise ValueError("Missing required argument")
     for key, value in arguments.items():
-        spec = schema["properties"][key]
-        checks = {"string": lambda: isinstance(value, str), "boolean": lambda: type(value) is bool,
-                  "integer": lambda: type(value) is int, "object": lambda: isinstance(value, dict),
-                  "number": lambda: type(value) in (int, float) and math.isfinite(value)}
-        good = checks[spec["type"]]()
-        if not good or ("enum" in spec and value not in spec["enum"]):
-            raise ValueError("Invalid argument: " + key)
-        if spec["type"] == "string" and not spec.get("minLength", 0) <= len(value) <= spec.get("maxLength", math.inf):
-            raise ValueError("Argument length out of range: " + key)
-        if ("minimum" in spec and value < spec["minimum"]) or ("maximum" in spec and value > spec["maximum"]):
-            raise ValueError("Argument out of range: " + key)
+        phase_one.validate_value(schema["properties"][key], value, key)
     if name in ("upper_validate_script", "upper_start_test"):
         if ("source" in arguments) == ("script" in arguments) or arguments.get("source") == "":
             raise ValueError("Provide exactly one nonempty source or script")
@@ -169,9 +168,66 @@ def call_upper(endpoint, name, arguments):
     return result["result"]
 
 
-class Server:
-    def __init__(self, endpoint):
+class Desktop:
+    def __init__(self, endpoint, app_binary):
         self.endpoint = endpoint
+        self.app_binary = app_binary
+        self.lock = threading.Lock()
+        self.process = None
+
+    def status(self):
+        try:
+            return call_upper(self.endpoint, "upper_app_status", {})
+        except (FileNotFoundError, ConnectionRefusedError):
+            return {"running": False, "frontendReady": False}
+        except ValueError as error:
+            try:
+                call_upper(self.endpoint, "upper_get_status", {})
+            except (OSError, ValueError):
+                raise error
+            return {"running": True, "frontendReady": False, "reason": str(error)}
+
+    def capabilities(self):
+        try:
+            return {"running": True, **call_upper(self.endpoint, "upper_get_capabilities", {})}
+        except (FileNotFoundError, ConnectionRefusedError):
+            return {"running": False, "phaseOne": None}
+
+    def launch(self):
+        with self.lock:
+            current = self.status()
+            if current["running"]:
+                return current
+            binary = self.app_binary or shutil.which("jsbsim-visual-editor")
+            if not binary:
+                raise ValueError("请在 MCP 客户端为适配器配置 --app-binary <上位机绝对路径>")
+            executable = Path(binary)
+            if not executable.is_absolute() or not executable.is_file():
+                raise ValueError("上位机启动路径必须指向本机已安装的可执行文件")
+            self.endpoint.parent.mkdir(parents=True, exist_ok=True)
+            log_path = self.endpoint.parent / "upper-launch.log"
+            if self.process is None or self.process.poll() is not None:
+                # Keep app output off the MCP stdio stream. Do not accept paths or
+                # shell fragments as arguments from a tool call.
+                with log_path.open("ab") as log:
+                    self.process = subprocess.Popen([str(executable)], cwd=executable.parent,
+                                                    stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                                    start_new_session=(os.name == "posix"))
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if self.process.poll() is not None:
+                    raise ValueError(f"上位机已退出，启动日志在 {log_path}")
+                status = self.status()
+                if status["running"] and status["frontendReady"]:
+                    return status
+                time.sleep(.25)
+            raise ValueError(f"未确认上位机就绪，请查询 upper_app_status。启动日志在 {log_path}")
+
+
+class Server:
+    def __init__(self, endpoint, app_binary=None):
+        self.endpoint = endpoint
+        self.desktop = Desktop(endpoint, app_binary)
         self.initialized = False
         self.ready = False
 
@@ -190,7 +246,7 @@ class Server:
             version = params.get("protocolVersion") if isinstance(params, dict) else None
             result = {"protocolVersion": version if version in VERSIONS else VERSIONS[0],
                       "capabilities": {"tools": {"listChanged": False}},
-                      "serverInfo": {"name": "jsbsim-upper-mcp", "version": "0.1.0"},
+                      "serverInfo": {"name": "jsbsim-upper-mcp", "version": "0.2.0"},
                       "instructions": "上位机是唯一飞控连接拥有者。先用 upper_get_status 核对状态和数据年龄；控制操作不要自动重试。UI 终止操作始终有效。"}
             self.initialized = True
         elif not self.ready:
@@ -202,10 +258,21 @@ class Server:
                 params = request.get("params", {})
                 if not isinstance(params, dict):
                     raise ValueError("Invalid params")
-                value = call_upper(self.endpoint, params.get("name"), params.get("arguments", {}))
+                name, arguments = params.get("name"), params.get("arguments", {})
+                local = {
+                    "upper_app_status": self.desktop.status, "upper_app_launch": self.desktop.launch,
+                    "upper_get_capabilities": self.desktop.capabilities,
+                }
+                if name in local:
+                    validate(name, arguments)
+                    value = local[name]()
+                    if name == "upper_get_capabilities":
+                        value["adapterTools"] = list(CATALOG)
+                else:
+                    value = call_upper(self.endpoint, name, arguments)
                 result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False, allow_nan=False)}], "isError": False}
             except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
-                message = "上位机未连接，请启动带 MCP 的上位机。" if isinstance(error, (FileNotFoundError, ConnectionRefusedError)) else str(error)
+                message = "上位机未连接；可调用 upper_app_launch 或启动已安装的上位机。" if isinstance(error, (FileNotFoundError, ConnectionRefusedError)) else str(error)
                 result = {"content": [{"type": "text", "text": message}], "isError": True}
         else:
             return {"jsonrpc": "2.0", "id": identity, "error": {"code": -32601, "message": "Method not found"}}
@@ -215,8 +282,9 @@ class Server:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--endpoint", type=Path, default=Path(os.environ.get("JSBSIM_MCP_ENDPOINT", str(default_endpoint()))))
+    parser.add_argument("--app-binary", default=os.environ.get("JSBSIM_UPPER_APP_BINARY"))
     args = parser.parse_args()
-    server, lock = Server(args.endpoint), threading.Lock()
+    server, lock = Server(args.endpoint, args.app_binary), threading.Lock()
 
     def respond(request):
         response = server.handle(request)

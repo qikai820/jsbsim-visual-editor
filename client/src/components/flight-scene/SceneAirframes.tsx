@@ -1,3 +1,5 @@
+import {useJve} from '../../project/state';
+import {ProjectAirframe} from '../../project/ProjectAirframe';
 import { W6Airframe } from '../../workshop/w6/W6Airframe';
 import { isWorkshop, isWorkshopW6 } from '../../workshop/assembly';
 import { WorkshopAirframe } from '../../workshop/WorkshopAirframe';
@@ -215,6 +217,11 @@ export function SceneAirframe({ model, color, feed, id, showThrust, showAxes }: 
     if (measured?.tilt != null && (propertyAgeMs(measured.tiltSampleAt) ?? Infinity) < STALE_MS) lastTilt.current = measured.tilt;
     for (const pivot of pivots.current) if (pivot) pivot.rotation.x = -lastTilt.current;
   });
+  const visual=useJve(s=>s.project?.models.find(m=>m.name===model)?.visual);
+  if(visual?.renderer==='asset')return <group>
+    <ProjectAirframe visual={visual} id={id} feed={feed}/>
+    {showAxes && <axesHelper args={[1]} quaternion={bodyToSceneBasis()} />}
+  </group>;
   if (isF210(model)) return <group name={`scene-f210-${id}`}>
     <F210Airframe key={latest?.generation} feed={feed} id={id} />
     {showAxes && <axesHelper args={[1]} quaternion={bodyToSceneBasis()} />}

@@ -309,6 +309,7 @@ export async function saveUserModelFiles(key: string, model: string, name: strin
 }
 
 export interface CheckedEditorModel {
+  workshopFiles?: Record<string, string>;
   status: 'cached' | 'updated' | 'loaded' | 'offline' | 'workshop';
   data: any;
   fingerprint: string;
@@ -533,6 +534,7 @@ export async function simInstanceFields(paths: string[]): Promise<SimInstanceFie
 export async function simInstanceControl(options: {
   instanceId: string;
   action: 'start' | 'stop' | 'pause' | 'resume';
+  expectedHil?: { simulator: string; sessionId: number; hardwareUid: string };
   model?: string;
   host?: string;
   port?: number;

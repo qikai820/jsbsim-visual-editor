@@ -3,7 +3,7 @@ import { Suspense, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { Html, Line, OrbitControls } from '@react-three/drei';
 import { Box3, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Quaternion, Vector3 } from 'three';
-import { bodyToSceneBasis, FlightSceneFeed, localPosition, SCENE_COLORS, type CameraMode } from '../../sim/flightSceneState';
+import { bodyToSceneBasis, DEFAULT_THIRD_PERSON_CAMERA, FlightSceneFeed, localPosition, sceneAttitude, SCENE_COLORS, type CameraMode, type ThirdPersonCamera } from '../../sim/flightSceneState';
 import { cameraVerticalFov, type SceneSensorMount, type SceneSensorMounts } from '../../sim/sceneSensorMounts';
 import { isXcd20 } from '../../sim/sceneXcd20';
 import { SceneGroundAlignment } from '../../sim/sceneGroundAlignment';
@@ -31,11 +31,13 @@ type Props = {
   selectedModelGround: number | undefined;
   sensorMounts?: SceneSensorMounts;
   sensorAlignedInstance?: string;
+  thirdPerson?: ThirdPersonCamera;
 };
 
 const DEFAULT_FOV = 55;
 const FRD_AXES = bodyToSceneBasis();
 const MID360_AXES = bodyToSceneBasis().multiply(new Quaternion(1, 0, 0, 0));
+const FIRST_PERSON_MOUNT = { position: new Vector3(0, .15, -.25), orientation: new Quaternion() };
 
 function SensorOrigin({ name, mount, color, axes }: { name: string; mount: SceneSensorMount; color: string; axes: Quaternion }) {
   return <group name={name} position={mount.position} quaternion={mount.orientation}>
@@ -44,10 +46,10 @@ function SensorOrigin({ name, mount, color, axes }: { name: string; mount: Scene
   </group>;
 }
 
-function Aircraft({ id, feed, layers, onSelect, groundY, groundKnown, alignGroundStarts, modelGround, maps, sensorMounts }: {
+function Aircraft({ id, feed, layers, onSelect, groundY, groundKnown, alignGroundStarts, modelGround, maps, sensorMounts, showBody }: {
   id: string; feed: FlightSceneFeed; layers: SceneLayers;
   onSelect: (id: string) => void; groundY: number; groundKnown: boolean; maps: SceneSurfaceTextures;
-  alignGroundStarts: boolean; modelGround?: number; sensorMounts?: SceneSensorMounts;
+  alignGroundStarts: boolean; modelGround?: number; sensorMounts?: SceneSensorMounts; showBody: boolean;
 }) {
   const group = useRef<Group>(null);
   const airframe = useRef<Group>(null);
@@ -122,13 +124,14 @@ function Aircraft({ id, feed, layers, onSelect, groundY, groundKnown, alignGroun
     </mesh>
     <group ref={placement}>
       {layers.trails && points.length > 1 && <Line points={points} color={stale ? '#82919e' : color} lineWidth={1.4} transparent opacity={.7} />}
-      <group ref={group} name={`scene-aircraft-${id}`} onClick={event => { event.stopPropagation(); onSelect(id); }}>
+      <group ref={group} name={`scene-aircraft-${id}`} visible={showBody}
+        onClick={showBody ? event => { event.stopPropagation(); onSelect(id); } : undefined}>
         <group ref={airframe} name={`scene-airframe-${id}`}>
           <SceneAirframe model={latest.model} color={stale ? '#89949f' : color} feed={feed} id={id} showThrust={layers.thrust && !stale} showAxes={layers.axes} />
         </group>
         {layers.axes && sensorMounts?.camera && <SensorOrigin name="scene-camera-optical-center" mount={sensorMounts.camera} color="#8fd3ff" axes={FRD_AXES} />}
         {layers.axes && sensorMounts?.mid360 && <SensorOrigin name="scene-mid360-scan-origin" mount={sensorMounts.mid360} color="#ffc15d" axes={MID360_AXES} />}
-        {layers.labels && <Html position={[0, .55, 0]} center zIndexRange={[20, 0]}>
+        {showBody && layers.labels && <Html position={[0, .55, 0]} center zIndexRange={[20, 0]}>
           <button className={`scene-aircraft-label ${stale ? 'stale' : ''}`} style={{ borderColor: color }} onClick={() => onSelect(id)}>
             {id} · {latest.model}{stale ? uiText(" · 数据过期", " :: Expiry of data") : ''}
           </button>
@@ -138,12 +141,19 @@ function Aircraft({ id, feed, layers, onSelect, groundY, groundKnown, alignGroun
   </>;
 }
 
-function Rig({ feed, selected, mode, onFps, cameraVersion, groundY, editor, hiddenRoof, sensorMounts }: Props & { groundY: number }) {
+function Rig({ feed, selected, mode, onFps, cameraVersion, groundY, editor, hiddenRoof, sensorMounts,
+  thirdPerson = DEFAULT_THIRD_PERSON_CAMERA }: Props & { groundY: number }) {
   const controls = useRef<any>(null);
   const previous = useRef(new Vector3());
   const reset = useRef(true);
   const fps = useRef({ elapsed: 0, frames: 0 });
   const focus = useRef(-1);
+  // The scene body frame and camera both face -Z, with +Y up.
+  const thirdPersonMount = useMemo(() => ({
+    position: new Vector3(thirdPerson.right, thirdPerson.up, thirdPerson.back),
+    orientation: sceneAttitude(thirdPerson),
+  }), [thirdPerson]);
+  const bodyMount = mode === 'third-person' ? thirdPersonMount : mode === 'first-person' ? FIRST_PERSON_MOUNT : undefined;
   const model = feed.aircraft.get(selected)?.latest.model ?? '';
   const radialVector = isRadialVectorQuad(model), hoverArm = feed.aircraft.get(selected)?.latest.armGeometry?.enabled ?? isHoverArm(model);
   const w6 = isW6PX4(model);
@@ -182,7 +192,10 @@ function Rig({ feed, selected, mode, onFps, cameraVersion, groundY, editor, hidd
     }
     const target = sample?.position ?? new Vector3(0, 1, 0);
     target.y += feed.platformDisplayLift(selected);
-    if (mode === 'cockpit' && sample) {
+    if (bodyMount && sample) {
+      camera.position.copy(bodyMount.position).applyQuaternion(sample.quaternion).add(target);
+      camera.quaternion.copy(sample.quaternion).multiply(bodyMount.orientation);
+    } else if (mode === 'cockpit' && sample) {
       camera.position.copy(new Vector3(0, .15, -.25).applyQuaternion(sample.quaternion).add(target));
       camera.up.copy(new Vector3(0, 1, 0).applyQuaternion(sample.quaternion));
       camera.lookAt(new Vector3(0, 0, -10).applyQuaternion(sample.quaternion).add(target));
@@ -226,7 +239,7 @@ function Rig({ feed, selected, mode, onFps, cameraVersion, groundY, editor, hidd
     }
     previous.current.copy(target); reset.current = false;
   });
-  return <OrbitControls ref={controls} makeDefault enabled={mode !== 'cockpit' && mode !== 'ground'} enableDamping dampingFactor={.12}
+  return <OrbitControls ref={controls} makeDefault enabled={!bodyMount && mode !== 'cockpit' && mode !== 'ground'} enableDamping dampingFactor={.12}
     minDistance={.4} maxDistance={1500} maxPolarAngle={Math.PI * (mode === 'ground' ? .99 : .495)} />;
 }
 
@@ -254,6 +267,7 @@ export default function FlightSceneCanvas(props: Props) {
     {[...props.feed.aircraft].map(([id, entry]) =>
       <Suspense key={`${id}:${entry.latest.model}:${entry.latest.generation}:${entry.latest.epoch ?? ''}`} fallback={null}>
         <Aircraft id={id} {...props} groundY={groundY} groundKnown={props.groundAltitude !== null}
+          showBody={props.mode !== 'first-person' || id !== props.selected}
           alignGroundStarts={props.alignGroundStarts && !(id === props.sensorAlignedInstance && props.mode === 'cockpit')}
           sensorMounts={id === props.selected && props.mode !== 'cockpit' ? props.sensorMounts : undefined}
           modelGround={props.selected === id ? props.selectedModelGround : undefined} maps={maps} />

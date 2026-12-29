@@ -12,6 +12,7 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools/upper-mcp"))
 spec = importlib.util.spec_from_file_location("upper_mcp", ROOT / "tools/upper-mcp/server.py")
 mcp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mcp)
@@ -119,6 +120,20 @@ class ProxyTests(unittest.TestCase):
             ("upper_workshop_compile", {"includeFiles": "true"}),
             ("upper_workshop_apply", {"assembly": {}}),
             ("upper_workshop_publish", {"revision": "r1", "path": "/tmp/models"}),
+            ("upper_instance_start", {"instanceId": "03", "simulator": "192.0.2.1", "sessionId": 0}),
+            ("upper_instance_stop", {"instanceId": "3", "simulator": "192.0.2.1", "sessionId": 1}),
+            ("upper_instance_restart", {"instanceId": "03", "simulator": "invalid", "sessionId": 1}),
+            ("upper_set_instance_config", {"instanceId": "03", "simulator": "192.0.2.1",
+                                           "network": {"input": {"ip":"192.0.2.2","port":65536}}}),
+            ("upper_set_instance_config", {"instanceId": "03", "simulator": "192.0.2.1",
+                                           "initial": {"latitudeDeg": 30}}),
+            ("upper_app_launch", {"command": "sh"}),
+            ("upper_param_snapshot", {"simulator":"192.0.2.1", "instanceId":"03", "sessionId":1,
+                                      "hardwareUid":"abc", "names":["not a parameter"]}),
+            ("upper_param_apply", {"simulator":"192.0.2.1", "instanceId":"03", "sessionId":1,
+                                   "hardwareUid":"abc", "changes":[{"name":"MPC_TKO_SPEED","value":1}]}),
+            ("upper_hil_start", {"simulator":"192.0.2.1", "instanceId":"03", "sessionId":1,
+                                  "hardwareUid":"abc", "dryRun":False, "altitudeM":100}),
             ("raw_mavlink_write", {}),
             ("upper_firmware_start", {"selectionId":1,"port":"/dev/ttyACM0"}),
             ("upper_firmware_prepare", {"path":"/data/a.px4","source":"unknown"}),

@@ -1,7 +1,7 @@
 import type { CameraMode } from './flightSceneState';
-import type { SceneDocument } from './sceneDocument';
+import type { SceneDocument, SpawnPoint } from './sceneDocument';
 
-export type SpawnPoint = { name: string; east: number; south: number; height: number; yaw: number };
+export type { SpawnPoint } from './sceneDocument';
 export type SceneEntry = { id: string; name: string; file?: string; thumbnail?: string; roof?: string; spawns?: SpawnPoint[] };
 export type SceneKey = { id: string; bundle: string };
 export type SceneManifest = SceneKey & { revision: number };
@@ -23,7 +23,8 @@ export const BUILTIN_SCENES: SceneEntry[] = [
 ];
 
 const LIBRARY_PREFS = 'jsbsim-scene-library-v1';
-type Preferences = { defaultId: string; entries: SceneEntry[]; views: Record<string, SceneView> };
+type Preferences = { defaultId: string; entries: SceneEntry[]; views: Record<string, SceneView>;
+  modelSpawns?: Record<string, Record<string, Record<string, number>>> };
 export function readScenePreferences(): Preferences {
   try {
     const prefs = JSON.parse(localStorage.getItem(LIBRARY_PREFS) ?? 'null') as Preferences | null;
@@ -40,7 +41,7 @@ export function writeScenePreferences(prefs: Preferences) {
 
 export function newSceneEntry(document: SceneDocument, source?: SceneEntry): SceneEntry {
   const id = `custom-${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
-  return { id, name: document.name, roof: source?.roof, spawns: source?.spawns, thumbnail: source?.thumbnail };
+  return { id, name: document.name, roof: source?.roof, spawns: document.spawns ?? source?.spawns, thumbnail: source?.thumbnail };
 }
 
 export function sceneDocumentStore<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {

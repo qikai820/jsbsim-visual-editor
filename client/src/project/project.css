@@ -1,0 +1,160 @@
+.jve-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  background: #0a162866;
+  display: grid;
+  place-items: center;
+}
+.jve-manager {
+  width: min(920px, 96vw);
+  height: min(678px, 94vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #f7f9fc;
+  color: #1f3247;
+  border: 1px solid #b9c9da;
+  border-radius: 12px;
+  font: 13px/1.5 system-ui;
+  box-shadow: 0 20px 90px #071e3f42;
+}
+.jve-manager header,
+.jve-manager footer,
+.jve-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.jve-manager header,
+.jve-manager footer {
+  padding: 14px 18px;
+  background: #fff;
+}
+.jve-manager header {
+  border-bottom: 1px solid #d6e0eb;
+}
+.jve-manager footer {
+  border-top: 1px solid #d6e0eb;
+  justify-content: flex-end;
+}
+.jve-manager header span {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #516980;
+}
+.jve-manager strong {
+  font-size: 16px;
+  margin-right: 10px;
+}
+.jve-manager fieldset {
+  display: grid;
+  grid-template-columns: minmax(150px, 23%) 1fr;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+.jve-manager aside,
+.jve-manager main {
+  padding: 16px;
+  overflow: auto;
+  min-width: 0;
+}
+.jve-manager aside {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: #edf2f8;
+  border-right: 1px solid #d6e0eb;
+}
+.jve-manager aside hr {
+  border: none;
+  border-top: 1px solid #c8d4e1;
+  width: 100%;
+}
+.jve-manager button,
+.jve-manager select,
+.jve-manager input:not([hidden]),
+.jve-upload {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  background: white;
+  color: #244465;
+  border: 1px solid #c5d3df;
+  font: inherit;
+  padding: 4px 9px;
+  border-radius: 6px;
+  max-width: 100%;
+  cursor: pointer;
+}
+.jve-manager aside button {
+  text-align: left;
+  display: block;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jve-manager button:hover,
+.jve-manager .selected,
+.jve-upload:hover {
+  background: #dfedff;
+  color: #104e9c;
+  border-color: #6caaff;
+}
+.jve-manager button.primary {
+  background: #175db4;
+  border-color: #175db4;
+  color: white;
+}
+.jve-manager button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.jve-manager h4 {
+  margin: 14px 0 8px;
+  padding-top: 10px;
+  border-top: 1px solid #d6e0eb;
+}
+.jve-row {
+  margin: 7px 0;
+}
+.jve-manager small {
+  font-size: 12px;
+  color: #586e87;
+}
+.jve-manager summary {
+  cursor: pointer;
+  color: #2563a7;
+}
+.jve-manager pre,
+.jve-manager textarea {
+  display: block;
+  width: 100%;
+  max-height: 144px;
+  margin: 6px 0;
+  overflow: auto;
+  background: #fff;
+  color: #213c58;
+  padding: 8px;
+  border: 1px solid #cadaed;
+  box-sizing: border-box;
+  font: 12px/1.5 monospace;
+}
+.jve-manager textarea {
+  height: 132px;
+}
+.jve-manager [role='alert'] {
+  color: #a33522;
+  padding: 5px 18px;
+  max-height: 84px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}

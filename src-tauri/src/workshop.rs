@@ -254,7 +254,7 @@ fn slot_graph(model: &str, files: &Files, managed: bool) -> Result<serde_json::V
     let digest = Sha256::digest(serde_json::to_vec(files).map_err(|e| e.to_string())?);
     Ok(serde_json::json!({
         "status": if managed { "loaded" } else { "workshop" },
-        "data": data, "environment": config, "pwm": null, "serial": null,
+        "data": data, "workshopFiles": files, "environment": config, "pwm": null, "serial": null,
         "fingerprint": format!("workshop-{digest:x}"), "revision": null, "changed": [], "downloaded": []
     }))
 }
@@ -333,6 +333,17 @@ pub async fn publish_workshop_model(
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "optional existing workshop model, read only"]
+    fn existing_slot_fixture() {
+        let root = std::env::var_os("JVE_WORKSHOP_LIBRARY").unwrap();
+        let model = std::env::var("JVE_WORKSHOP_MODEL").unwrap();
+        let out = std::env::var_os("JVE_WORKSHOP_FIXTURES").unwrap();
+        let files = read_slot(Path::new(&root), &model).unwrap().unwrap();
+        let graph = slot_graph(&model, &files, false).unwrap();
+        fs::write(Path::new(&out).join(format!("{model}.json")), graph.to_string()).unwrap();
+    }
+
+    #[test]
     fn slot_packages_load_in_the_editor_and_reopen_locally() {
         let output = std::process::Command::new("node")
             .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
@@ -346,12 +357,18 @@ mod tests {
         );
         let packages: BTreeMap<String, Files> = serde_json::from_slice(&output.stdout).unwrap();
         let root = tempfile::tempdir().unwrap();
-        assert_eq!(packages.len(), 5);
+        assert_eq!(packages.len(), 6);
         for (model, files) in &packages {
             let graph = slot_graph(model, files, false).unwrap();
             assert_eq!(graph["data"]["model"], *model);
             assert!(!graph["data"]["nodes"].as_array().unwrap().is_empty());
             assert_eq!(graph["status"], "workshop");
+            assert_eq!(graph["workshopFiles"], serde_json::to_value(files).unwrap());
+            if let Some(output) = std::env::var_os("JVE_WORKSHOP_FIXTURES") {
+                let output = Path::new(&output);
+                fs::create_dir_all(output).unwrap();
+                fs::write(output.join(format!("{model}.json")), graph.to_string()).unwrap();
+            }
             publish(root.path(), model, files.clone()).unwrap();
         }
         for (model, files) in &packages {

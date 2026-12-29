@@ -415,7 +415,7 @@ export function mount({ signal, sync, mapping, modelPanel, setView, demo, catalo
     return { kind: 'w6', installed, additions: members.items, legMm: height.valueAsNumber };
   }
   $('syncHelp').textContent =
-    'Bullet 模型固定当前腿长。左轮与右轮为两个独立转动关节，示例脚本为零轮速接地检查。未包含自平衡控制、五连杆闭环动力学或导线电气仿真。';
+    '常规导出固定腿长，左右轮独立驱动。绑定实例时可选完整版，初始腿长 240 mm，包含双侧五连杆闭环。示例脚本只做接地检查，自平衡需另接控制器。';
   dialog.querySelector('main p').textContent =
     '模型包包含机型 XML、URDF、运行配置、脚本、装配快照和含完整线束的 GLB。透视、分解和隐藏导线不影响导出。';
 

@@ -33,6 +33,6 @@ export function usePx4Router() {
     catch(e){if(active.current)setOperationError(String(e));throw e;}
     finally{working.current=false;if(active.current)setBusy(false);void refresh();}
   };
-  return {snapshot,error:operationError||readError,busy,refresh,clearError:()=>setOperationError(''),apply:(config:RouterConfig,expected:RouterConfig,simulator:string)=>mutate('px4_router_apply',{config,expected,simulator}),control:(action:'start'|'stop')=>mutate('px4_router_control',{action,simulator:snapshot?.simulator})};
+  return {snapshot,error:operationError||readError,busy,refresh,clearError:()=>setOperationError(''),apply:(config:RouterConfig,expected:RouterConfig,simulator:string)=>mutate('px4_router_apply',{config,expected,simulator}),control:(action:'start'|'stop', simulator = snapshot?.simulator)=>mutate('px4_router_control',{action,simulator})};
 }
 export type RouterController=ReturnType<typeof usePx4Router>;

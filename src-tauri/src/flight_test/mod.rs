@@ -188,6 +188,48 @@ impl Options {
         Ok(())
     }
 }
+
+/// One ground-only mode request over the toolbox's already bound HIL link.
+#[tauri::command]
+pub async fn flight_test_f210_ground_hold(options: Options) -> Result<(), String> {
+    crate::run_blocking(move || {
+        let _gate = receiver::gate()?;
+        if options.dry_run || options.instance != 3 || running() || receiver::busy() {
+            return Err("切入 Hold 需要空闲的 F210 HIL 03 工具箱连接".into());
+        }
+        options.validate()?;
+        let check = |t: &Telemetry| {
+            let now = Instant::now();
+            if !t.fresh(now) || !t.hil || t.armed || t.signed ||
+                t.values(now).get("test/fc/landed") != Some(&1.) {
+                return Err("飞控须处于新鲜、落地上锁的 HIL 状态".to_owned());
+            }
+            Ok(())
+        };
+        let before = telemetry(&options)?;
+        check(&before)?;
+        if before.values(Instant::now()).get("test/fc/mode") == Some(&4.) {
+            return Ok(());
+        }
+        let mut sequence = 0;
+        let mut request = send_command(&options, Command {
+            owner: "f210-hil-hold".into(), kind: 3, argument: 4.,
+        }, &before, &mut sequence, false)?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let after = telemetry(&options)?;
+            check(&after)?;
+            if !same_target(&after, &before) {
+                return Err("飞控连接身份变化，请重新核对模式".into());
+            }
+            if confirmed(&mut request, &after)? {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        Err("Hold 模式未收到确认，请查询当前心跳".into())
+    }).await
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Log {
@@ -378,11 +420,32 @@ pub fn connection_snapshot() -> serde_json::Value {
         "heartbeatAgeMs":t.heartbeat.map(|at|now.duration_since(at).as_millis()),
         "fresh":s.connected && t.fresh(now), "hil":t.hil, "armed":t.armed,
         "hardwareUid":t.uid.map(|uid|format!("{uid:x}")), "values":t.values(now),
+        "valueAgesMs":t.samples.iter().map(|(key,(_,at))|(key,now.saturating_duration_since(*at).as_millis())).collect::<BTreeMap<_,_>>(),
         "parameters":t.params.iter().map(|(name,(value,kind,at))|(name,serde_json::json!({
             "value":value,"type":kind,"ageMs":now.duration_since(*at).as_millis()
         }))).collect::<BTreeMap<_,_>>()
     })
 }
+pub(crate) fn with_ground_hil<T>(
+    session_id: u64, host: std::net::Ipv4Addr, uid: u64, operation: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let _gate = receiver::gate()?;
+    if running() || receiver::busy() || crate::px4_firmware::busy() || crate::mcp_logs::active() {
+        return Err("HIL_BUSY: 当前飞控操作尚未结束".into());
+    }
+    let link = link().lock().map_err(|e| e.to_string())?;
+    let now = Instant::now();
+    let expected = Some(std::net::IpAddr::V4(host));
+    if !link.connected || !link.forwarded || link.session != session_id ||
+        link.expected_host != expected || link.peer.map(|peer| peer.ip()) != expected ||
+        link.telemetry.uid != Some(uid) || !link.telemetry.fresh(now) || !link.telemetry.hil || link.telemetry.armed ||
+        link.telemetry.values(now).get("test/fc/landed") != Some(&1.)
+    {
+        return Err("HIL_SESSION_CHANGED: 飞控会话或落地上锁状态已变化".into());
+    }
+    operation()
+}
+
 pub(crate) fn log_relay_generation(session: u64, host: std::net::Ipv4Addr, target: (u8, u8), uid: u64) -> Result<u64, String> {
     let link = link().lock().map_err(|e| e.to_string())?;
     let telemetry = &link.telemetry;
@@ -1543,7 +1606,9 @@ fn run(
     if options.dry_run && engine.needs_manual_takeoff() && !preview_voliro_takeoff {
         engine.set("test/rc/throttle-norm", 0.5);
     }
-    if powered_bench || preview_voliro_takeoff {
+    let preview_ground_hover = options.dry_run &&
+        engine.value("test/requirements/ground-hover-cycle") == Some(1.);
+    if powered_bench || preview_voliro_takeoff || preview_ground_hover {
         fake.insert("test/fc/armed".into(), 0.);
         fake.insert("test/fc/landed".into(), 1.);
         fake.insert("test/fc/relative-alt-m".into(), 0.);
@@ -1690,6 +1755,7 @@ fn run(
                         4 => {
                             fake.insert("test/fc/relative-alt-m".into(), c.argument);
                             fake.insert("test/fc/landed".into(), 0.);
+                            if preview_ground_hover { fake.insert("test/fc/mode".into(), 4.); }
                         }
                         5 => {
                             fake.insert("test/fc/landed".into(), 1.);

@@ -54,6 +54,24 @@ mod scene_telemetry {
 mod flight_test;
 #[path = "../src/mcp.rs"]
 mod mcp;
+// This fixture exercises runner and bridge validation without a desktop.
+mod mcp_phase_one {
+    pub const TOOLS: &[&str] = &[];
+    pub static MUTATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    pub fn simulator_status(_: &tauri::AppHandle) -> Result<serde_json::Value, String> {
+        Ok(serde_json::json!({"connected":false}))
+    }
+    pub async fn dispatch(_: &tauri::AppHandle, _: &str, _: serde_json::Value) -> Result<serde_json::Value, String> {
+        Err("offline test".into())
+    }
+}
+mod mcp_phase_two {
+    pub const TOOLS: &[&str] = &[];
+    pub use super::mcp_phase_one::dispatch;
+}
+fn sim_instance_snapshot(_: tauri::AppHandle, _: String) -> Result<Option<serde_json::Value>, String> {
+    Ok(None)
+}
 mod local_sim {
     pub fn mcp_status() -> serde_json::Value { serde_json::json!({"active":false,"bundled":false,"ready":false}) }
 }
@@ -68,6 +86,7 @@ mod mcp_logs {
     pub struct Request{pub id:u16,pub expected_size:u32,pub expected_time:u32}
     pub fn validate(_:serde_json::Value)->Result<Request,String>{Err("offline test".into())}
     pub fn status()->Option<Status>{None}
+    pub fn active()->bool{false}
 }
 
 fn fixture(name: &str) -> String {

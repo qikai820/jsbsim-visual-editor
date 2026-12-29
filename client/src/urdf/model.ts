@@ -24,6 +24,7 @@ export type Robot = ReturnType<typeof parseUrdf>;
 export type Pose = Record<string, number>;
 export type Mutation =
   | {op:'add'; parent:string; name:string; type:string}
+  | {op:'shape'; id:string; shape:string}
   | {op:'remove'; id:string}
   | {op:'parent'; id:string; parent:string}
   | {op:'loop'; a:string; b:string};
@@ -236,6 +237,14 @@ export function parseUrdf(source: string) {
       const pos = closingTag;
       if (pos<0) throw Error('Missing robot closing tag');
       return source.slice(0,pos)+fragment+'\n'+source.slice(pos);
+    }
+    if(change.op==='shape'){
+      const link=children(root,'link').find(l=>l.getAttribute('name')===change.id);
+      const shape=link?.querySelector('collision > geometry')?.firstElementChild;
+      const next=new Map([['box','<box size="0.04 0.04 0.04"/>'],['sphere','<sphere radius="0.02"/>'],['cylinder','<cylinder radius="0.02" length="0.04"/>']]).get(change.shape);
+      if(!shape||!next)throw Error(tr('请选择有效碰撞体','Choose a valid collision shape'));
+      const [start,end]=spans.get(shape)!;
+      return {xml:source.slice(0,start)+next+source.slice(end),selected:change.id};
     }
     if (change.op==='add') {
       const {name,parent,type} = change;

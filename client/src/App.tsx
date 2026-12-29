@@ -21,7 +21,7 @@ import MultiSimPanel from './components/MultiSimPanel';
 import { useSimSocket, type Telemetry } from './sim/useSimSocket';
 import { decodeHudLayout, decodeHudPosition, HUD_LAYOUT_KEY, hudMonitorKeys, loadHudLayout, loadHudPosition } from './sim/flightHud';
 import { resolveNodeOwnedPath, useFlowStore } from './store/flowStore';
-import { cachedEditBaseline } from './utils/modelChanges';
+import { cachedEditBaseline, editBaselineFor } from './utils/modelChanges';
 import type { ComponentType } from './types';
 import './App.css';
 import './components/EditorToolbar.css';
@@ -204,6 +204,7 @@ function AppContent() {
   const modelName = useFlowStore(state => state.aircraft.name);
   const focusedNode = useFlowStore(s => s.nodes.find(node => node.id === s.focusedNodeId));
   const focusedModule = focusedNode && ['system', 'flight_control', 'aero_coefficients'].includes(focusedNode.data.componentType) ? focusedNode : null;
+  const xmlEditBaseline = useFlowStore(state => state.xmlEditBaseline);
   const moduleDependencies = useMemo(() => disabledDependencies(modelNodes), [modelNodes]);
   const editingSubFileId = useFlowStore(state => state.editingSubFileId);
   const [showJsbsimLog, setShowJsbsimLog] = useState(false);
@@ -254,7 +255,8 @@ function AppContent() {
   const initialSource = useUrdfSession(s=>s.initialSource);
   const structureEpoch = useUrdfSession(s=>s.epoch);
   const joined = useUrdfSession(s=>s.joined);
-  const boundFile = useFlowStore(s=>s.aircraft.urdf?.file);
+  const jsonFile=useUrdfSession(s=>s.saved?.model===modelName?s.saved.json?.file:undefined);
+  const boundFile = useFlowStore(s=>s.aircraft.urdf?.file)??jsonFile;
   const [structurePalette, setStructurePalette] = useState(false);
   const previousWorkspace = useRef(workspace);
   useEffect(()=>{
@@ -307,7 +309,14 @@ function AppContent() {
   const monitorPlan = sceneMonitorPlan(monitorTarget, testKeys);
   const showHud = hudVisible && workspace === 'editor' && !focusedModule && !show3D && !showLogCenter;
   const hudKeys = showHud && monitorInstance === activeInstance ? hudMonitorKeys(hudLayout) : [];
-  const monitorKeys = useSignalMonitor(monitorInstance, [...monitorPlan.keys, ...hudKeys], monitorPlan.reserved);
+  const mechanismKeys=useUrdfSession(s=>s.liveKeys);
+  const monitoringMechanism=workspace==='editor' && monitorInstance===activeInstance &&
+    joined?.model===modelName && joined?.file===boundFile && !!mechanismKeys?.length;
+  const monitorKeys = useSignalMonitor(monitorInstance,
+    [...(monitoringMechanism?mechanismKeys:[]), ...monitorPlan.keys, ...hudKeys], monitorPlan.reserved);
+  useEffect(()=>{
+    useUrdfSession.setState({liveInstance:monitoringMechanism?monitorInstance:undefined});
+  },[monitoringMechanism,monitorInstance]);
   const armedScope = useSignalMonitorStore(state => state.armedScope);
   const monitorWindow = useSignalMonitorStore(state => state.openScope);
   const monitorError = useSignalMonitorStore(state => state.error);
@@ -630,6 +639,7 @@ function AppContent() {
         const data = JSON.parse(saved);
         if (data && data.nodes && data.nodes.length > 0) {
           useFlowStore.getState().loadProject({ ...data, preserveLayout: true });
+          void import('./urdf/resolve').then(m=>m.restoreSlotCache()).catch(e=>console.warn('[Bullet]',e));
         }
       }
     } catch (e) {
@@ -726,9 +736,8 @@ function AppContent() {
   if (focusedModule) {
     try {
       const model = modelStorage.getItem('jsbsim-remote-model') || useFlowStore.getState().aircraft.name || '';
-      const key = `jsbsim-remote-baseline:${model.replace(/[^a-zA-Z0-9_.-]/g, '_')}`;
-      const baseline = JSON.parse(modelStorage.getItem(key) || '{}');
-      const old = baseline.nodes?.find((node: any) => node.id === focusedModule.id && node.data?.componentType === focusedModule.data.componentType);
+      const baseline = editBaselineFor(model, xmlEditBaseline);
+      const old = baseline?.nodes.find(node => node.id === focusedModule.id && node.data?.componentType === focusedModule.data.componentType);
       if (old) {
         const params = old.data.params || {};
         if (focusedAero) baselineChannels = aeroCoefficientsToChannels(parseAeroCoefficients(params.coefficients || '[]'));
@@ -812,6 +821,11 @@ function AppContent() {
     setWorkspace(next);
   };
 
+  const locatePart=useUrdfSession(s=>s.locate);
+  const focusLink=useUrdfSession(s=>s.focusLink);
+  useEffect(()=>{if(locatePart)selectWorkspace('workshop');},[locatePart]);
+  useEffect(()=>{if(focusLink)selectWorkspace('editor');},[focusLink]);
+
   const runWorkshopMcp: WorkshopMcpHandler = async (id, request) => {
     if (request.name === 'upper_workshop_open') {
       if (editorSwitchRequest || (workspace === 'multi' && multiConfigEdited)) {
@@ -863,7 +877,12 @@ function AppContent() {
   return (
     <div className="app">
       <Toolbar onShow3D={handleShow3D} sceneToolbarRef={setSceneToolbarHost} scenePx4StatusHost={scenePx4StatusHost}
-        onMcpLoadScene={loadMcpScene}
+        onMcpOpenScene={id => {
+          if (editorSwitchRequest || (workspace === 'multi' && multiConfigEdited)) throw Error('当前工作区有未保存配置');
+          setSceneInstance(id);
+          selectWorkspace('scene');
+        }}
+        onMcpLoadScene={loadMcpScene} mcpConfigDirty={workspace === 'multi' && multiConfigEdited}
         onWorkshopMcp={runWorkshopMcp} workshopBindingRef={workshopBinding}
         onShowLogCenter={() => setShowLogCenter(true)}
         workspace={workspace} onSelectWorkspace={selectWorkspace} workshopToolbarRef={setWorkshopToolbarHost}

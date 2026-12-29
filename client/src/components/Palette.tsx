@@ -1,3 +1,4 @@
+import {useUrdfSession} from '../urdf/session';
 import { useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { getCategories } from '../utils/componentDefs';
 import type { ComponentDef, ComponentType } from '../types';
@@ -38,6 +39,7 @@ function compactName(def: ComponentDef) {
 
 export default function Palette({ onDragStart, collapsed, onToggle, width, onResizeStart }: PaletteProps) {
   const { isZh } = useLanguage();
+  const mechanical=useUrdfSession(s=>!!s.joined);
   const { openHelpMenu, componentHelp } = useComponentHelpMenu();
   const [query, setQuery] = useState('');
   const [folded, setFolded] = useState<string[]>([]);
@@ -96,6 +98,18 @@ export default function Palette({ onDragStart, collapsed, onToggle, width, onRes
       </header>
       {!collapsed && <>
         <div className="palette-list">
+          {mechanical&&<section className="palette-category" style={{'--group-color':'#168473'} as CSSProperties}>
+            <div className="palette-group-heading">{isZh?'多体动力学 · Bullet':'Bullet dynamics'}</div>
+            <div className="palette-grid">
+              {[['solver','求解器'],['fixed','固定刚体'],['revolute','旋转关节'],['continuous','连续转轴'],['prismatic','直线关节'],['loop','闭环约束'],['box','长方体'],['sphere','球体'],['cylinder','圆柱'],['signals','控制与反馈']]
+              .filter(([type,name])=>(type+name+'bullet').includes(filter)).map(([type,name])=>
+                <div className="palette-item" draggable key={type} data-bullet={type}
+                  title={isZh?'拖入画布，对选中连杆操作':'Drag to the canvas to operate on the selected link'}
+                  onDragStart={e=>{e.dataTransfer.setData('application/x-jve-mechanism',type);e.dataTransfer.effectAllowed='move';}}>
+                  <span className="palette-label">{isZh?name:type}</span>
+                </div>)}
+            </div>
+          </section>}
           {visibleGroups.map(group => {
             const open = Boolean(filter) || !folded.includes(group.name);
             const heading = <>

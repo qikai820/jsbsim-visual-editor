@@ -21,6 +21,9 @@ try {
   assert.equal(malformed.values.rows, 1); assert.equal(malformed.values.columns, 8);
   assert.equal(malformed.values.cells[0], null); assert.equal(malformed.values.cells[1].precision, 1);
   assert.deepEqual(decodeSceneDisplay(null), defaults);
+  assert.deepEqual(decodeSceneDisplay({ version: 1 }).thirdPerson, defaults.thirdPerson, 'older settings adopt the default camera');
+  assert.deepEqual(decodeSceneDisplay({ version: 1, thirdPerson: { back: 0, right: -1.5, up: '2', roll: Infinity } }).thirdPerson,
+    { ...defaults.thirdPerson, back: 0, right: -1.5 }, 'only valid stored camera fields override the defaults');
   assert.equal(sceneCustomPath('/01/jsbsim[0]/fcs/esc-out[0]'), 'fcs/esc-out');
   for (const invalid of ['x; reboot', '../secret', '<script>', 'x\ny', 'a'.repeat(201)]) assert.equal(sceneCustomPath(invalid), '');
   const pose = { ...decodeScenePose(demoPackets(12)[0], 1000), altitude: 110, roll: -12, pitch: 5, yaw: -1, speed: 10, verticalSpeed: -2, groundSampleAt: 1000 };

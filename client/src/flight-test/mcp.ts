@@ -1,3 +1,4 @@
+import { phaseTwoTools, runMcpPhaseTwo } from './mcpPhaseTwo';
 import { useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -6,7 +7,7 @@ import { hasLogHandler, requestMcpLog, type LogRequest } from './mcpLogs';
 import { hasNshHandler, requestMcpNsh, validateNshRequest } from './mcpNsh';
 import type { WorkshopMcpHandler, WorkshopMcpRequest } from '../workshop/mcp';
 
-type Request = { name: string; arguments: { source?: string; dryRun?: boolean; id?: number; command?: string; timeoutMs?: number; path?: string; focusObject?: string } };
+type Request = { name: string; arguments: { source?: string; dryRun?: boolean; id?: number; command?: string; timeoutMs?: number; path?: string; focusObject?: string; action?: string; sessionId?: number } };
 export type McpSceneResult = { name: string; objectCount: number; assetCount: number; focusedObject: string | null };
 export type McpSceneLoad = {
   id: number;
@@ -17,6 +18,7 @@ export type McpSceneLoad = {
   reject: (error: unknown) => void;
 };
 export type McpSceneLoader = (id: number, path: string, focusObject?: string) => Promise<McpSceneResult>;
+export type McpHilControl = (action: 'start' | 'stop' | 'hold', sessionId: number) => Promise<unknown>;
 let modelControlBusy=false;
 export async function executeMcpRequest(request: Request) {
   if(modelControlBusy)throw Error('模型启停正在处理中；请先查询状态，不要重复控制请求');
@@ -84,9 +86,16 @@ export async function executeMcpRequest(request: Request) {
 }
 // Mounted once with Toolbar; toolbox visibility and MCP process lifetime do
 // not own the runner or the device connection.
-export function useUpperMcp(loadScene?: McpSceneLoader, workshop?: WorkshopMcpHandler) {
+export function useUpperMcp(loadScene?: McpSceneLoader, controlHil?: McpHilControl,
+  phaseOne?: (name: string, args: Record<string, unknown>) => Promise<unknown>, openScene?: (instance: string) => void, workshop?: WorkshopMcpHandler) {
+  const sceneOpener = useRef(openScene);
+  sceneOpener.current = openScene;
+  const phaseOneHandler = useRef(phaseOne);
+  phaseOneHandler.current = phaseOne;
   const sceneLoader = useRef(loadScene);
   sceneLoader.current = loadScene;
+  const hilControl = useRef(controlHil);
+  hilControl.current = controlHil;
   const workshopHandler = useRef(workshop);
   workshopHandler.current = workshop;
   useEffect(() => {
@@ -108,6 +117,17 @@ export function useUpperMcp(loadScene?: McpSceneLoader, workshop?: WorkshopMcpHa
           }
           if (!sceneLoader.current) throw Error('主窗口的视景加载功能未就绪');
           result = await sceneLoader.current(event.payload.id, path, focusObject);
+        } else if (request.name === 'upper_f210_hil_control') {
+          const { action, sessionId } = request.arguments;
+          if (!hilControl.current || (action !== 'start' && action !== 'stop' && action !== 'hold') ||
+              typeof sessionId !== 'number' || !Number.isSafeInteger(sessionId) || sessionId < 1) {
+            throw Error('F210 HIL 控制请求无效');
+          }
+          result = await hilControl.current(action, sessionId);
+        } else if (phaseTwoTools.has(request.name)) {
+          result = await runMcpPhaseTwo(request.name, request.arguments, sceneOpener.current);
+        } else if (phaseOneHandler.current && phaseOneTools.has(request.name)) {
+          result = await phaseOneHandler.current(request.name, request.arguments);
         } else {
           result = await executeMcpRequest(request as Request);
         }
@@ -118,3 +138,10 @@ export function useUpperMcp(loadScene?: McpSceneLoader, workshop?: WorkshopMcpHa
     return () => { disposed = true; unlisten?.(); };
   }, []);
 }
+
+const phaseOneTools = new Set([
+  'upper_app_status', 'upper_list_instances', 'upper_select_instance', 'upper_get_instance_config',
+  'upper_set_instance_config', 'upper_bind_controller', 'upper_connect_px4', 'upper_disconnect_px4',
+  'upper_instance_start', 'upper_instance_stop', 'upper_instance_restart', 'upper_instance_status',
+  'upper_wait_ready', 'upper_diagnose',
+]);

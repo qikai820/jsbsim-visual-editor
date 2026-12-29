@@ -17,6 +17,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 flate2 = "1"
+zip = { version = "2.4.2", default-features = false, features = ["deflate-flate2", "flate2"] }
 libc = "0.2"
 tokio = { version = "1", features = ["full"] }
 quick-xml = { version = "0.41", features = ["serialize", "overlapped-lists", "escape-html"] }
@@ -25,6 +26,7 @@ serialport = { version = "4.10.1", default-features = false }
 xz2 = "0.1.7"
 getrandom = "0.3"
 sha2 = "0.10"
+hmac = "0.12"
 tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]

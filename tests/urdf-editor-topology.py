@@ -1,13 +1,14 @@
 """Use the actual preview runner, including XML mounting and private scene frames."""
 from pathlib import Path
 import json
+import os
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
 out = Path(sys.argv[1]).resolve()
 root = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(root.parent/'jsbsim_realtime/simulation'))
+sys.path.insert(0, str(Path(os.environ.get('JSBSIM_REALTIME_ROOT', root.parent/'jsbsim_realtime'))/'simulation'))
 from urdf_preview import simulate
 
 report = []

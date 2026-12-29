@@ -3,7 +3,7 @@ import type { Additions } from './session';
 import * as T from 'three';
 import { createRobot } from '../workshop/w6/visual';
 import { createF450 } from '../workshop/f450/rig';
-import { visualKind, reference } from './examples';
+import { visualKind, reference, fixedW6 } from './examples';
 import type { Sample } from './BulletPanel';
 import { forward, numbers, transform, type Changes, type Pose, type Robot } from './model';
 
@@ -26,6 +26,7 @@ export type Frame = {
   collision: boolean;
   transparent: boolean;
   showCom: boolean;
+  showAxis?:boolean;
   sample: Sample|null;
   offset: number[];
 };
@@ -50,6 +51,15 @@ export function createUrdfRig(robot:Robot, additions?:Additions) {
     new T.MeshBasicMaterial({color:0xf24120,depthTest:false,transparent:true}));
   center.renderOrder = 100;
   assembly.add(center);
+  const axis=new T.ArrowHelper(new T.Vector3(1,0,0),new T.Vector3(),.16,0xe04f12,.037,.019);
+  for(const line of [axis.line,axis.cone]){
+    line.renderOrder=110;
+    for(const material of [line.material].flat()){
+      material.depthTest=false;material.transparent=true;
+    }
+  }
+  assembly.add(axis);
+  const fixed=fixedW6(robot);
   const cad = new Map<T.Mesh,{name:string; original:T.Material | T.Material[]}>();
   const groups = new Map<string,T.Group>();
   const offsets = new Map<string,T.Matrix4>();
@@ -60,7 +70,10 @@ export function createUrdfRig(robot:Robot, additions?:Additions) {
     for (const group of w6.groups.values()) {
       groups.set(group.name,group);
       // W6 CAD has zero-pose rotations baked into its vertices.
-      offsets.set(group.name,rest.get(group.name)!.clone().setPosition(0,0,0).invert());
+      // The fixed-length assembly places each link at its midpoint.
+      const shift=fixed?(group.name.endsWith('Arm')?-.055:group.name.endsWith('Rod')?-.0975:0):0;
+      offsets.set(group.name,new T.Matrix4().makeTranslation(shift,0,0)
+        .multiply(rest.get(group.name)!.clone().setPosition(0,0,0).invert()));
     }
   }
   if (arm) {
@@ -117,6 +130,14 @@ export function createUrdfRig(robot:Robot, additions?:Additions) {
     const loop = robot.loops.find(l => l.id === selected);
     const marked = new Set(loop ? [loop.a,loop.b] : [selected]);
     const frames = forward(robot,edits,pose);
+    const joint=robot.incoming.get(selected);
+    axis.visible=!!frame.showAxis&&!!joint&&joint.index>=0;
+    if(axis.visible){
+      const transform=basis.clone().multiply(frames.get(selected)!);
+      const vector=joint?.axis?numbers(joint.axis,edits):[1,0,0];
+      axis.position.setFromMatrixPosition(transform).add(solids.position);
+      axis.setDirection(new T.Vector3().fromArray(vector).transformDirection(transform));
+    }
     center.visible = frame.showCom;
     if (center.visible) {
       const sum = new T.Vector3();
@@ -141,7 +162,7 @@ export function createUrdfRig(robot:Robot, additions?:Additions) {
       }
       w6.root.position.y = -(leg+120)/1000;
       const wires=w6.root.getObjectByName('W6 wiring');
-      if(wires) wires.visible=reference.w6.joints.every(j=>robot.incoming.get(j.child)?.parent===j.parent);
+      if(wires) wires.visible=fixed||reference.w6.joints.every(j=>robot.incoming.get(j.child)?.parent===j.parent);
       for (const [name,group] of groups) {
         group.visible=frames.has(name);
         if(!group.visible) continue;
@@ -187,6 +208,7 @@ export function createUrdfRig(robot:Robot, additions?:Additions) {
     arm?.dispose();
     w6?.dispose();
     solids.traverse(o => {if (o instanceof T.Mesh) o.geometry.dispose();});
+    axis.dispose();
     center.geometry.dispose();
     center.material.dispose();
     for (const m of [active,ghost,material]) m.dispose();

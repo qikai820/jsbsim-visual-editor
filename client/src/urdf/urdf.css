@@ -154,6 +154,9 @@
 }
 .ue-binding code { padding: 8px; background: var(--bg-primary); user-select: text; overflow-wrap: anywhere; }
 .ue-binding label { justify-content: space-between; }
+.ue-world {display:grid;gap:6px;border-block:var(--ue-line);padding-block:8px}
+.ue-integrated .ue-render .ue-bar {flex-wrap:wrap}
+.ue-integrated .ue-render .ue-bar>strong {flex-shrink:0}
 .ue-binding select, .ue-binding input[type=text] { width: 55%; }
 .ue-live {
   display: grid; grid-template-columns: 1fr 1fr; gap: 5px; font-variant-numeric: tabular-nums;
@@ -200,3 +203,37 @@
 @container (max-width: 455px) {
   .ue-integrated .ue-focus { top:34px; }
 }
+
+.ue-modes { display:flex; gap:2px; flex-shrink:0; }
+.ue-integrated .ue-work[data-mode=graph]:not([data-aircraft=true]) {grid-template-rows:minmax(0,1fr)}
+.ue-integrated .ue-work[data-mode=graph] .ue-render {display:none}
+.ue-integrated .ue-work[data-mode=graph] .ue-inspector {grid-row:1/3}
+.ue-integrated .ue-work[data-mode=scene]:not([data-aircraft=true]) {grid-template-rows:minmax(0,1fr)}
+.ue-integrated .ue-work[data-mode=scene]:not([data-aircraft=true]) .ue-structure {visibility:hidden;pointer-events:none}
+.ue-integrated .ue-work[data-mode=scene] .ue-render {grid-row:1/3;grid-column:1}
+.ue-integrated .ue-work[data-mode=scene] .ue-inspector {grid-row:1/3}
+.ue-solver,.ue-fold,.ue-io {
+  display:flex;flex-direction:column;justify-content:center;gap:4px;width:100%;height:100%;
+  padding:10px 15px;border:1.6px solid #138379;border-radius:10px;background:var(--bg-card);
+  box-shadow:0 3px 10px #0b254715;color:var(--text-primary);font-size:14px;
+}
+.ue-solver {background:color-mix(in srgb,#2bb28c 12%,var(--bg-card));border-width:2px}
+.ue-solver b{font-size:18px;color:var(--text-primary)}
+.ue-solver small,.ue-fold span,.ue-io span {font-size:12px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ue-fold {cursor:pointer;border-style:dashed}
+.ue-solver:hover,.ue-fold:hover,.ue-io:hover{outline:2px solid #17958870}
+.ue-airframe,.ue-outputs,.ue-script {border-style:solid}
+.ue-outputs {border-color:#397ab9;background:color-mix(in srgb,#397ab9 6%,var(--bg-card))}
+.ue-airframe {border-color:#8857ac;background:color-mix(in srgb,#8857ac 6%,var(--bg-card))}
+.ue-script {border-color:#a77828;cursor:default}
+.ue-io {border-color:#9869b4}
+.ue-io.ue-drive {border-color:#258376}
+.ue-io strong{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.ue-io .react-flow__handle{width:12px;height:12px;background:#9765b0;border:2px solid var(--bg-card)}
+.ue-drive .react-flow__handle-right,.ue-io:not(.ue-drive) .react-flow__handle-left{background:#397ab9}
+.ue-io button,.ue-feedback button{padding:1px 6px!important;font-size:12px!important;height:23px!important}
+.ue-feedback>div{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:3px;padding:3px}
+.ue-feedback code{font-size:11px;user-select:text}
+.ue-feedback small{color:var(--text-secondary)}
+.ue-integrated .ue-node:hover .react-flow__handle.connectable:is(.react-flow__handle-top,.react-flow__handle-bottom) {opacity:1}
+.ue-integrated .ue-binding>div {z-index:12}

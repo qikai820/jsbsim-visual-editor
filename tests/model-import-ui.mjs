@@ -80,6 +80,7 @@ try {
   }
   await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    localStorage.setItem('jsbsim-language','zh-CN');
     localStorage.setItem('jsbsim-multi-model-slots-v1', JSON.stringify({'01':'quadrotor_x'}));
     window.__fixture = ${JSON.stringify(fixture)};
     window.__firmwareSelection = ${JSON.stringify(firmwareFixture)};
@@ -90,6 +91,7 @@ try {
       transformCallback: () => 1,
       invoke: async (command, args) => {
         window.__calls.push({ command, args });
+        if (command === 'jve_requested') return null;
         if (command === 'select_model_import') return window.__fixture;
         if (command === 'select_firmware_file') return window.__firmwareSelection;
         if (command === 'sim_network_read') return [{name:'eth0',address:'192.0.2.1',netmask:'255.255.255.0',gateway:'192.0.2.254'}];
@@ -159,7 +161,8 @@ try {
     await evaluate(`document.querySelector('.workspace-menu-trigger').click()`);
     await evaluate(`Array.from(document.querySelectorAll('button')).find(button => /^(Simulation|仿真配置)$/.test(button.textContent)).click()`);
     await until('document.querySelector(".sim-config-overlay")');
-    await evaluate(`Array.from(document.querySelectorAll('.sim-config-overlay button')).find(button => /Upgrade Firmware|升级固件/.test(button.textContent)).click()`);
+    await evaluate(`document.querySelector('.sim-config-scope-tabs [role="tab"][id$="-system"]').click()`);
+    await evaluate(`Array.from(document.querySelectorAll('.sim-config-overlay button')).find(button => /Firmware & Versions|固件与版本|Upgrade Firmware|升级固件/.test(button.textContent)).click()`);
     await until('document.querySelector(".firmware-file-picker")');
   }
   await openFirmwarePage();

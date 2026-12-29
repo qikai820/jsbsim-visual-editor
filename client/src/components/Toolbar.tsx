@@ -1,9 +1,11 @@
+import { invoke } from '@tauri-apps/api/core';
+import {listen} from '@tauri-apps/api/event';
 import { modelStorage } from '../utils/modelStorage';
 import workspaceIcon from '../../../src-tauri/icons/128x128.png';
 import { version as configuredAppVersion } from '../../../src-tauri/tauri.conf.json';
 import { windProfileError } from '../sim/windProfile';
 import { useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import { cachedEditBaseline, changedModelPaths, compactModelBaseline, mainXmlPath, readRemoteBaseline, remoteBaselineKey, restoreModelBaseline, type ModelProject } from '../utils/modelChanges';
+import { cachedEditBaseline, changedModelPaths, compactModelBaseline, editBaselineFor, mainXmlPath, readRemoteBaseline, remoteBaselineKey, restoreModelBaseline, type ModelProject } from '../utils/modelChanges';
 import { environmentFromProject, environmentFields } from '../sim/runtimeParameters';
 import { getComponentDef } from '../utils/componentDefs';
 import { ftpDownloadSimConfig, ftpUploadSimConfig, openWorkshopSlot, missingUserModelFiles, saveUserModelFiles, syncSimulatorIdleUsbPorts } from '../utils/tauriApi';
@@ -11,7 +13,7 @@ import { prepareModelXml, compareModelXml, type RemoteXmlChange } from '../utils
 import { validatePropellerAero } from '../utils/propellerAero';
 import { batteryValidationError } from '../utils/propulsionBattery';
 import { useFlowStore } from '../store/flowStore';
-import { generateXml, generateSubfile, parseXml, saveProject, getProjectPath, loadProject as loadProjectApi, loadAircraft, simListModels, ftpDownloadXml, ftpUploadFile, ftpUploadModelAssets, checkModelAssets, listRemoteXmlParent, isRemoteUploadEnabled } from '../utils/tauriApi';
+import { generateXml, generateSubfile, parseXml, loadProject as loadProjectApi, loadAircraft, simListModels, ftpDownloadXml, ftpUploadFile, ftpUploadModelAssets, checkModelAssets, listRemoteXmlParent, isRemoteUploadEnabled } from '../utils/tauriApi';
 import { parseSerialSensors, serializeSerialSensors } from '../utils/serialSensorXml';
 import { parsePwmCaptures, serializePwmCaptures } from '../utils/pwmCaptureXml';
 import AircraftWizard from './AircraftWizard';
@@ -21,7 +23,7 @@ import JsbsimConsole, { type JsbsimConsoleProps, type JsbsimLogSink } from './Js
 import TelemetryRecorder from './TelemetryRecorder';
 import SimulationConfigDialog from './SimulationConfigDialog';
 import type { FleetOverrideProps } from './FleetInstanceOverrides';
-import { FLEET_INSTANCE_IDS, fleetSlotIds, instanceNetwork, type FleetModelGroup } from '../utils/fleetModelGroups';
+import { FLEET_INSTANCE_IDS, fleetNetwork, fleetSlotIds, instanceNetwork, type FleetModelGroup } from '../utils/fleetModelGroups';
 import LocalSettingsDialog from './LocalSettingsDialog';
 import VoiceAssistant from './VoiceAssistant';
 import J23GuideDialog from './J23GuideDialog';
@@ -29,7 +31,8 @@ import NshConsoleDialog from './NshConsoleDialog';
 import Px4ToolboxWindowHost from './Px4ToolboxWindow';
 import WindowControls from './WindowControls';
 import ToolbarMenu, { MenuIcon, visibleMenuTrigger, type CommandCategory, type MenuCategory, type MenuGroup, type ToolbarMenuId } from './ToolbarMenu';
-import { hideTestToolbox, openTestToolbox, setTestDisplay, useFlightTestStore } from '../flight-test/session';
+import { hideTestToolbox, openTestToolbox, rcSourceOptions, sessionIsActive, setTestDisplay, useFlightTestStore } from '../flight-test/session';
+import { phaseOneHandler } from '../flight-test/mcpPhaseOne';
 import { useUpperMcp, type McpSceneLoader } from '../flight-test/mcp';
 import type { WorkshopMcpHandler } from '../workshop/mcp';
 import { isSlotModel, type BindWorkshop } from '../workshop/slots';
@@ -54,13 +57,21 @@ import { loadHudLayout } from '../sim/flightHud';
 import { useEditorInstanceControl, type EditorSimInstance } from '../sim/useEditorInstanceControl';
 import { sameInstanceModel, startupSimulatorInstance } from '../utils/fleetInstanceStatus';
 
+import { applyResolved,reportMissing,resolveStructure } from '../urdf/resolve';
 import { restoreStructure, useUrdfSession } from '../urdf/session';
-import { pickProject, projectExists } from '../utils/tauriApi';
+import { pickProject } from '../utils/tauriApi';
+import {captureScene, setProject, useJve, type Project} from '../project/state';
+import {readPackage, savedProjectModel, writePackage} from '../project/archive';
+import {captureModel, includeModel, workshopModel} from '../project/capture';
+import {ProjectManager} from '../project/ProjectManager';
+import {listenProjectParameters} from '../project/controllerBridge';
 
 interface ToolbarProps extends FleetOverrideProps {
   onMcpLoadScene?: McpSceneLoader;
   onWorkshopMcp?: WorkshopMcpHandler;
   workshopBindingRef?: RefObject<BindWorkshop>;
+  onMcpOpenScene?: (instance: string) => void;
+  mcpConfigDirty?: boolean;
   sceneToolbarRef?: (element: HTMLDivElement | null) => void;
   workshopToolbarRef?: (element: HTMLDivElement | null) => void;
   scenePx4StatusHost?: HTMLDivElement | null;
@@ -338,7 +349,7 @@ function importCategoryLabel(category: ImportFileCategory | 'main', isZh: boolea
 }
 
 export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, onEditHud, hudVisible = true, onShowLogCenter, fleetControls, workspace = 'editor', onSelectWorkspace, activeInstance = '01', instanceSlots = {}, instanceSnapshot, simConnected = false, editorSwitchRequest,
-  onEditorSwitchHandled, onSelectInstance, onSelectMultiInstance, onAssignInstanceModel, initialOverrides, onInitialOverridesChange, networkOverrides, onNetworkOverridesChange, onLoadFleetGroup, onModelContextChange, onUndo, onRedo, onCopy, onPaste, sceneToolbarRef, workshopToolbarRef, workshopBindingRef, scenePx4StatusHost, sceneInstance, onSelectSceneInstance, onSceneRuntimeChange, onMcpLoadScene, onWorkshopMcp }: ToolbarProps) {
+  onEditorSwitchHandled, onSelectInstance, onSelectMultiInstance, onAssignInstanceModel, initialOverrides, onInitialOverridesChange, networkOverrides, onNetworkOverridesChange, onLoadFleetGroup, onModelContextChange, onUndo, onRedo, onCopy, onPaste, sceneToolbarRef, workshopToolbarRef, workshopBindingRef, scenePx4StatusHost, sceneInstance, onSelectSceneInstance, onSceneRuntimeChange, onMcpLoadScene, onWorkshopMcp, onMcpOpenScene, mcpConfigDirty }: ToolbarProps) {
   const { isZh } = useLanguage();
   const { aircraft, setAircraft, nodes, edges, subFiles, xmlFiles, xmlEditBaseline, loadProject, clearAll } = useFlowStore();
   const hasLoadedModel = nodes.length > 0 || xmlFiles.length > 0;
@@ -369,7 +380,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   const [startupSynchronized, setStartupSynchronized] = useState(false);
   const [startupInstances, setStartupInstances] = useState<SimInstanceSummary[]>();
   useEffect(() => {
-    if (!isTauri || startupSynchronized) return;
+    if (!isTauri || startupSynchronized || useJve.getState().project) return;
     if (!simConnected || workspace !== 'editor') {
       setStartupInstances(undefined);
       return;
@@ -408,7 +419,6 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   const [telemetryRecording, setTelemetryRecording] = useState(false);
   const [showNshConsole, setShowNshConsole] = useState(false);
   const showPx4Toolbox = useFlightTestStore(s => s.toolboxVisible);
-  useUpperMcp(onMcpLoadScene, onWorkshopMcp);
   const px4ToolboxVisited = useFlightTestStore(s => s.toolboxVisited);
   const setShowPx4Toolbox = (visible: boolean) => visible ? openTestToolbox() : hideTestToolbox();
   const [showSerialAssistant, setShowSerialAssistant] = useState(false);
@@ -449,14 +459,15 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
     return () => window.removeEventListener('jsbsim-remote-baseline-changed', refresh);
   }, []);
   const syncModel = loadedModelDirectory || remoteModelDirectory || aircraft.name;
-  const remoteBaseline = readRemoteBaseline(syncModel);
+  const packageModel = !!xmlEditBaseline?.fromPackage;
+  const remoteBaseline = packageModel ? null : readRemoteBaseline(syncModel);
   const localWorkshop = !!remoteBaseline?.localWorkshop && syncModel === instanceSlots[activeInstance];
   const editBaseline = remoteBaseline || xmlEditBaseline;
   const currentProject = { aircraft, nodes, edges, subFiles, xmlFiles };
   const modifiedXmlFiles = hasLoadedModel && editBaseline ? changedModelPaths(currentProject, editBaseline, syncModel) : [];
   const environmentPending = hasLoadedModel && environmentFromProject(currentProject) && JSON.stringify(environmentFromProject(currentProject)) !== JSON.stringify(editBaseline && environmentFromProject(editBaseline))
     ? [`config/models/${syncModel}.json`] : [];
-  const needsInitialUpload = hasLoadedModel && !remoteBaseline;
+  const needsInitialUpload = hasLoadedModel && !packageModel && !remoteBaseline;
   const localCopy = xmlFiles.find(file => file.category === 'main')?.userModel;
   const instanceLabel = (id: string) => localCopy && instanceSlots[id] === syncModel
     ? aircraft.name : instanceSlots[id] || (isZh ? '未绑定模型' : 'No model assigned');
@@ -471,7 +482,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   const pendingPaths = needsInitialUpload
     ? [...new Set([...initialPaths, ...modifiedXmlFiles])]
     : [...modifiedXmlFiles, ...environmentPending];
-  const pendingRevision = pendingPaths.length ? JSON.stringify([syncModel, compactModelBaseline(currentProject),
+  const pendingRevision = pendingPaths.length ? JSON.stringify([syncModel, needsInitialUpload, compactModelBaseline(currentProject),
     editBaseline ? compactModelBaseline(editBaseline) : null,
     xmlFiles.filter(file => file.currentXml !== file.originalXml).map(file => [file.path, file.currentXml])]) : '';
   const [pendingPreparation, setPendingPreparation] = useState<{ revision: string; paths: string[]; error?: string }>({ revision: '', paths: [] });
@@ -509,7 +520,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   };
   const [xmlSourceDocuments, setXmlSourceDocuments] = useState<XmlSourceDocument[]>([]);
   const [syncError, setSyncError] = useState('');
-  useEffect(() => setSyncError(''), [syncModel, hasLoadedModel]);
+  useEffect(() => setSyncError(''), [syncModel, hasLoadedModel, xmlEditBaseline]);
   const syncInFlight = useRef(false);
   const pendingVersion = useRef(new Map<string, { note: string; paths?: string[]; layoutOnly?: boolean }>());
   const pullContext = useRef('');
@@ -552,7 +563,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
 
   const rememberProject = (filename: string, path: string) => {
     setRecentProjects(current => {
-      const next = [{ filename, path, openedAt: new Date().toISOString() }, ...current.filter(item => item.filename !== filename)].slice(0, 6);
+      const next = [{ filename, path, openedAt: new Date().toISOString() }, ...current.filter(item => item.path !== path)].slice(0, 6);
       modelStorage.setItem('jsbsim-recent-projects', JSON.stringify(next));
       return next;
     });
@@ -617,7 +628,10 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
       const allXml = [mainXml, ...refFiles.map(file => file.xml)].join('\n').toLowerCase();
       const data = await parseXml(mainXml, refFiles,
         pending.sourceDirectory ? `${pending.sourceDirectory}/${pending.mainFileName}` : pending.mainFileName);
+      const mechanism=await resolveStructure(modelName,data,null,pending.sourceDirectory,mainXml)
+        .catch(error=>{onLog?.('载入机械结构失败 '+String(error));return reportMissing(data,error);});
       loadProject(data);
+      applyResolved(mechanism);
       const selectedFiles = refFiles.map(file => file.name);
       const parsedFiles = (data.xmlFiles || []).filter((file: any) => file.category !== 'main').map((file: any) => String(file.path || ''));
       const packageCategories = new Map<string, string>((data.packageFiles || []).map((file: any) => [String(file.path || ''), String(file.category || 'companion')]));
@@ -729,36 +743,32 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
     e.target.value = '';
   };
 
-  const currentSavedFile=useRef('');
-  const handleSave = async () => {
-    const session=useUrdfSession.getState();
-    if (session.saving || session.trial) return;
-    const model = syncModel || 'aircraft';
-    const safeModel = model.replace(/[^a-zA-Z0-9_.-]/g, '_');
-    const filename = `${safeModel}.project.json`;
-    const unified=!!aircraft.urdf?.file;
-    if (!unified) {
-    let targetPath = filename;
-    try { targetPath = await getProjectPath(filename); } catch { /* filename remains a safe fallback */ }
-    let changes: string[];
-    try { changes = await resolvePendingModelPaths(); }
-    catch (error: any) { setSyncError(error.message || String(error)); return; }
-    const fileList = changes.length ? changes.map(file => `  • ${file}`).join('\n') : uiText("  • 无 XML 内容变更", "  • No XML content changes");
-    if (!confirm(uiText("即将保存模型工程：{0}\n\n保存路径：\n{1}\n\n变更的 XML 文件：\n{2}\n\n工程将包含模型数据、XML 内容、布局和用户设置。确认继续吗？", "Save project {0}?\n\nSave location:\n{1}\n\nChanged XML files:\n{2}\n\nThe project includes model data, XML, layout and preferences.", filename, targetPath, fileList))) return;
-    }
-    useUrdfSession.setState({saving:true});
-    try {
+  useEffect(listenProjectParameters,[]);
+  const [manager,setManager]=useState(false);
+  const [projectBusy,setProjectBusy]=useState(false);
+  const jve=useJve(state=>state.project);
+  const stageProject = async ():Promise<Project|undefined> => {
+      if(!hasLoadedModel){
+        if(jve)return jve;
+        if(workspace==='workshop'){
+          const model=await workshopModel(localStorage.getItem('workshop.project')||'quad');
+          return includeModel(undefined,model,instanceSlots);
+        }
+        return;
+      }
+      const model=syncModel;
+      const session=useUrdfSession.getState();
+      const json=session.saved?.model===aircraft.name?session.saved.json:undefined;
+      const unified=!!aircraft.urdf?.file||!!json;
       const tools=unified ? await import('../urdf/project') : undefined;
       const embedded=await tools?.captureStructure(currentProject);
       if (unified && !embedded) return;
       const pending=session.joined && session.bindingDraft;
       if (pending?.issue) throw Error(pending.issue);
-      const snapshot=pending?{...currentProject,aircraft:{...aircraft,urdf:pending.binding}}:currentProject;
-      const baseline=unified ? xmlEditBaseline??currentProject : editBaseline;
-      const prepared=await tools?.projectXml(snapshot,baseline??currentProject,model);
-      const opened=unified && session.saved?.model===aircraft.name ? session.saved.opened : undefined;
-      if (unified && !opened && currentSavedFile.current!==filename && await projectExists(filename)
-        && !confirm(uiText('覆盖已有工程 {0}？','Replace the existing project {0}?',filename))) return;
+      const config=json && pending ? (await import('../urdf/binding')).applyBinding(session.config!,pending.binding) : session.config;
+      const snapshot=pending&&!json?{...currentProject,aircraft:{...aircraft,urdf:pending.binding}}:currentProject;
+      const baseline=xmlEditBaseline??currentProject;
+      const prepared=await tools?.projectXml(snapshot,baseline,model,!!json);
       const latest=useFlowStore.getState();
       if (latest.aircraft!==aircraft || latest.nodes!==nodes || latest.edges!==edges ||
         latest.xmlFiles!==xmlFiles || latest.subFiles!==subFiles || session.draft!==useUrdfSession.getState().draft) {
@@ -770,14 +780,14 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
         files: {
           main: { name: `${model}.xml`, xml: modelStorage.getItem('jsbsim-raw-xml') || '' },
           references: JSON.parse(modelStorage.getItem('jsbsim-reference-files') || '[]'),
-          ...(prepared && { ...prepared, urdf:embedded?.source,
+          ...(prepared && { ...prepared, urdf:embedded?.source, dynamicsConfig:config,
             originalReferences:JSON.parse(modelStorage.getItem('jsbsim-reference-files')||'[]') }),
           assets: JSON.parse(modelStorage.getItem('jsbsim-import-assets') || '[]'),
           assetSource: modelStorage.getItem('jsbsim-import-directory') || '',
           subFiles,
           xmlFiles,
         },
-        layout: { nodes: nodes.map(node => ({ id: node.id, position: node.position })), urdf:embedded?.layout },
+        layout: { nodes: nodes.map(node => ({ id: node.id, position: node.position })), urdf:embedded?.layout, physics:session.view },
         simulation:embedded?.settings,
         userSettings: {
           pinnedProperties: JSON.parse(modelStorage.getItem('jsbsim-pinned-properties') || '[]'),
@@ -788,33 +798,68 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
           hudLayout: loadHudLayout(),
         },
       };
-      if (localCopy) {
-        const documents = await prepareModelXml(currentProject, editBaseline || currentProject, model, { generateXml, generateSubfile });
-        const files = new Map(documents.map(file => [file.path, file.content]));
-        const environment = environmentFromProject(currentProject);
-        if (environment) {
-          const config = JSON.parse(localCopy.config || '{"version":1}');
-          files.set(`config/models/${model}.json`, JSON.stringify({ ...config, environment: { ...config.environment, ...environment } }));
-        }
-        await updateUserModel(currentProject, model, files);
-      }
-      const saved = await saveProject(filename, project, opened);
-      const savedPath = saved.path || filename;
-      if (!opened || currentSavedFile.current===filename) {
-        rememberProject(filename, savedPath);
-        currentSavedFile.current=filename;
-      }
-      if (embedded) {
-        if (pending && JSON.stringify(aircraft.urdf)!==JSON.stringify(pending.binding)) setAircraft(snapshot.aircraft);
-        useUrdfSession.setState({saved:{...embedded,opened},layoutDirty:false});
-        session.draft?.saved(savedPath);
-        if (session.draft) return;
-      }
-      alert(uiText("工程已保存：\n{0}", "Project saved:\n{0}", savedPath));
-    } catch (err: any) {
-      alert(uiText("保存失败: ", "Save failed: ") + (err.message||String(err)));
-    } finally {useUrdfSession.setState({saving:false});}
+      const before=jve?.models.find(item=>item.name===model);
+      const captured=await captureModel(project,baseline,before,
+        !before&&session.saved?.model===model?session.saved.workshopFiles:undefined);
+      if(useFlowStore.getState().nodes!==nodes||useFlowStore.getState().aircraft!==aircraft||useUrdfSession.getState().draft!==session.draft)
+        throw Error(uiText('收集资源时模型已改变，请重试','Model changed while collecting files. Retry.'));
+      return includeModel(jve,captured,instanceSlots,initialOverrides);
   };
+  const projectAction=async(action:'save'|'as'|'manage'|'unpack'|'pack'='save',mode:'full'|'light'|'archive'='full')=>{
+    const session=useUrdfSession.getState();
+    if(session.saving||session.trial)return;
+    useUrdfSession.setState({saving:true});
+    setProjectBusy(true);
+    try{
+      const project=await stageProject();
+      if(!project){
+        if(action==='manage')setManager(true);
+        else if(!hasLoadedModel)alert(uiText('请先添加模型','Add a model first'));
+        return;
+      }
+      if(action==='manage'){setProject(project);setManager(true);return;}
+      const scene=mode==='light'?undefined:await captureScene();
+      if(useJve.getState().project!==jve)throw Error('收集期间工程已变化，请重新保存');
+      const saved = action === 'save' || action === 'as';
+      const snapshot = { ...project, ...scene, models: saved ? project.models.map(savedProjectModel) : project.models };
+      const path=await writePackage(snapshot,action!=='save',action==='unpack',mode);
+      if(!path)return;
+      rememberProject(path.split(/[\\/]/).pop()!,path);
+      if(useJve.getState().project!==jve){
+        alert(uiText('已保存快照，期间发生的新修改请再次保存。','Snapshot saved. Save again for newer edits.'));
+        return;
+      }
+      setProject(saved?{...snapshot,path}:snapshot);
+      if(saved){
+        const entry = snapshot.models.find(m => m.name === syncModel);
+        // A local save advances the open package, never the baseline of a
+        // simulator model that was exported from its own editing session.
+        if (entry && hasLoadedModel && packageModel) {
+          const live = useFlowStore.getState();
+          if (live.xmlEditBaseline !== xmlEditBaseline || live.aircraft !== aircraft || live.nodes !== nodes ||
+              live.edges !== edges || live.subFiles !== subFiles || live.xmlFiles !== xmlFiles ||
+              useUrdfSession.getState().draft !== session.draft) {
+            alert(uiText('已保存快照，期间发生的新修改请再次保存。','Snapshot saved. Save again for newer edits.'));
+            return;
+          }
+          const { files, project: savedGraph } = entry.canvas;
+          modelStorage.setItem('jsbsim-raw-xml', files.main.xml);
+          modelStorage.setItem('jsbsim-reference-files', JSON.stringify(files.references));
+          useFlowStore.setState({ xmlEditBaseline: savedGraph.xmlEditBaseline, xmlFiles: savedGraph.xmlFiles });
+        }
+        if(entry?.canvas.version===4&&hasLoadedModel){
+          const embedded=(await import('../urdf/project')).embeddedFrom(entry.canvas);
+          if(session.bindingDraft&&!embedded.json)setAircraft(entry.canvas.project.aircraft);
+          useUrdfSession.setState({saved:{...embedded,assembly:entry.assembly,workshopFiles:session.saved?.workshopFiles},config:embedded.config,configDirty:false,layoutDirty:false});
+          session.draft?.saved(path);
+          if(session.draft)return;
+        }
+      }
+      alert(uiText('工程已写入 {0}','Project written to {0}',path));
+    }catch(e){alert(uiText('工程操作失败 {0}','Project operation failed {0}',String(e)));}
+    finally{setProjectBusy(false);useUrdfSession.setState({saving:false});}
+  };
+  const handleSave=()=>void projectAction();
 
   const layoutForLoad = (data: { editorLayout?: string | null; editorLayoutError?: string }, model: string) => {
     try {
@@ -837,11 +882,14 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
       throw new Error(uiText("当前模型与目标目录 {0} 不匹配，请先加载对应模型。", "The current model does not match folder {0}. Load the matching model first.", model));
     }
     const copy = main?.userModel;
-    const saved = readRemoteBaseline(model);
+    // Opening a package establishes a local baseline only. Compare its XML
+    // against actual simulator files during an explicit sync, even with a cache.
+    const fromPackage = !!state.xmlEditBaseline?.fromPackage;
+    const saved = fromPackage ? null : readRemoteBaseline(model);
     const baseline = saved || state.xmlEditBaseline || snapshot;
     const documents = await prepareModelXml(snapshot, baseline, model, { generateXml, generateSubfile,
       originalMainSource: modelStorage.getItem('jsbsim-raw-xml') || '' });
-    const candidates = new Map(documents.filter(file => force || file.dirty || !saved && (copy || ['main', 'hardware'].includes(file.category || '')))
+    const candidates = new Map(documents.filter(file => force || fromPackage || file.dirty || !saved && (copy || ['main', 'hardware'].includes(file.category || '')))
       .map(file => [file.path, file]));
     let assets: Array<{ name: string; size: number }> = [];
     let assetSource = '';
@@ -891,7 +939,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
       if (remote !== copy.parameters) changes.push({ path, remote, content: copy.parameters, dirty: true, category: 'parameters' });
     }
     const initialConfig = !saved && copy?.config;
-    const environmentChanged = environment && (force || JSON.stringify(environment) !== JSON.stringify(environmentFromProject(baseline)));
+    const environmentChanged = environment && (force || fromPackage || JSON.stringify(environment) !== JSON.stringify(environmentFromProject(baseline)));
     if (initialConfig || environmentChanged) {
       const path = `config/models/${model}.json`, remote = missing.has(path) ? null : await readEnvironmentConfig(path);
       const previous = JSON.parse(initialConfig || remote || '{"version":1}');
@@ -1056,9 +1104,11 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
         return { ...clean, currentXml: file.currentXml !== atStart?.currentXml ? file.currentXml : clean.currentXml };
       });
       for (const file of cleanFiles) if (!liveFiles.some(item => item.path === file.path)) liveFiles.push(file);
-      useFlowStore.setState({ xmlEditBaseline: baseline, xmlFiles: liveFiles });
-      const main = cleanFiles.find(file => file.category === 'main');
-      if (main) modelStorage.setItem('jsbsim-raw-xml', main.currentXml);
+      if (!live.xmlEditBaseline?.fromPackage) {
+        useFlowStore.setState({ xmlEditBaseline: baseline, xmlFiles: liveFiles });
+        const main = cleanFiles.find(file => file.category === 'main');
+        if (main) modelStorage.setItem('jsbsim-raw-xml', main.currentXml);
+      }
       modelStorage.setItem('jsbsim-remote-model', model);
       onAssignInstanceModel?.(activeInstance, model);
       setRemoteBaseline(model, projectFingerprint(baseline));
@@ -1121,13 +1171,14 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
       // Prepare actual local edits, including graph-only changes, before any
       // replacement. Never load the incoming graph merely to preview it.
       const local = snapshot.nodes.length || snapshot.xmlFiles?.length
-        ? await prepareModelXml(snapshot, readRemoteBaseline(syncModel) || state.xmlEditBaseline || snapshot, syncModel,
+        ? await prepareModelXml(snapshot, editBaselineFor(syncModel, state.xmlEditBaseline) || snapshot, syncModel,
           { generateXml, generateSubfile, originalMainSource: modelStorage.getItem('jsbsim-raw-xml') || '' }) : [];
       const hardware = new Map<string, string>();
       const onSource = (path: string, content: string) => { hardware.set(path, content); };
       const checked = ready ?? (isTauri ? await openCheckedEditorModel(model) : null);
       if (checked?.status === 'offline') throw new Error(uiText('仿真机模型未校验，无法进行在线对比。', 'The simulator model is unverified. Reconnect before comparing changes.'));
       const data = await readEditorModel(model, checked, onSource);
+      const mechanism=await resolveStructure(model,data,checked).catch(e=>{onLog?.(String(e));return reportMissing(data,e,checked?.environment);});
       const layout = layoutForLoad(data, model);
       if (!Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.sourceXml ||
           !data.xmlFiles?.some((file: any) => file.category === 'main')) {
@@ -1170,6 +1221,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
       const cache = keys.map(key => [key, modelStorage.getItem(key)] as const);
       try {
         loadProject({ ...data, editorLayout: layout });
+        applyResolved(mechanism);
         const saved = projectFingerprint(useFlowStore.getState());
         modelStorage.setItem('jsbsim-project', saved);
         modelStorage.setItem('jsbsim-raw-xml', data.sourceXml);
@@ -1229,7 +1281,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
     setLoading(true);
     try {
       const state = useFlowStore.getState();
-      const baseline = readRemoteBaseline(syncModel) || state.xmlEditBaseline || state;
+      const baseline = editBaselineFor(syncModel, state.xmlEditBaseline) || state;
       setXmlSourceDocuments(await prepareModelXml(state, baseline, syncModel, { generateXml, generateSubfile,
         originalMainSource: modelStorage.getItem('jsbsim-raw-xml') || '' }));
       setShowXmlSourceBrowser(true);
@@ -1266,26 +1318,16 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
     onLog?.(uiText("已关闭模型: {0}", "Closed model: {0}", closedName || uiText("未命名", "Unnamed")));
   };
 
-  const handleLoad = async (requestedFilename?: string, picker=false) => {
-    const session=useUrdfSession.getState();
-    if (session.saving || session.trial) return;
-    const model = modelStorage.getItem('jsbsim-remote-model') || aircraft.name || 'aircraft';
-    const filename = requestedFilename || `${model.replace(/[^a-zA-Z0-9_.-]/g, '_')}.project.json`;
-    useUrdfSession.setState({saving:true});
-    try {
-      const data = picker ? await pickProject() : await loadProjectApi(filename);
-      if (!data) return;
-      if (data.format !== 'jsbsim-model-project' || ![3,4].includes(data.version))
-        throw new Error(uiText("需要 v3 或 v4 模型工程", "Expected a v3 or v4 model project"));
+  const activateCanvas=async(data:any,runtime?:Record<string,unknown>,assembly?:string)=>{
       const content = data.project || data;
-      const embedded=data.version===4 ? (await import('../urdf/project')).embeddedFrom(data) : undefined;
-      if (session.draft?.dirty && !confirm(uiText('放弃尚未保存的机械结构修改并打开工程？','Discard unsaved structure edits and open this project?'))) return;
+      const embedded=data.version===4 ? {...(await import('../urdf/project')).embeddedFrom(data),assembly} :
+        runtime?(await import('../urdf/binding')).fromRuntime(data.model,content.aircraft,runtime,assembly):undefined;
       loadProject({ ...content, preserveLayout: true });
       restoreStructure(embedded);
       if (workspace!=='editor') onSelectWorkspace?.('editor');
       clearImportedSubFiles();
       const original=content.xmlFiles?.find((f:any)=>f.category==='main')?.originalXml;
-      modelStorage.setItem('jsbsim-raw-xml', original || data.files?.main?.xml || '');
+      modelStorage.setItem('jsbsim-raw-xml', original || data.files?.originalMain || data.files?.main?.xml || '');
       modelStorage.setItem('jsbsim-reference-files', JSON.stringify(data.files?.originalReferences??data.files?.references??[]));
       modelStorage.setItem('jsbsim-import-assets', JSON.stringify(data.files?.assets || []));
       if (data.files?.assetSource) modelStorage.setItem('jsbsim-import-directory', data.files.assetSource);
@@ -1299,17 +1341,58 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
         modelStorage.setItem('jsbsim-hud-position', JSON.stringify(data.userSettings.hudPosition || { x: 0, y: 0 }));
         window.dispatchEvent(new CustomEvent('jsbsim-project-settings-loaded', { detail: data.userSettings }));
       }
-      const openedPath = data._projectPath || filename;
-      currentSavedFile.current=picker?'':filename;
-      if (!picker) rememberProject(filename, openedPath);
-      if (!embedded) alert(uiText("工程已打开：\n{0}", "Project opened:\n{0}", openedPath));
+  };
+  const activateModel=async(project:Project,name:string)=>{
+    const model=project.models.find(item=>item.name===name);
+    if(!model)throw Error('未找到工程模型 '+name);
+    await activateCanvas(model.canvas,model.runtime,model.assembly);
+    setProject({...project,active:name});
+    setManager(false);
+  };
+  const handleLoad = async (requestedFilename?: string, requested=false) => {
+    const session=useUrdfSession.getState();
+    if (session.saving || session.trial) return;
+    useUrdfSession.setState({saving:true});
+    try {
+      const picked = requested || /\.jve(proj)?$/.test(requestedFilename??'')
+        ? await invoke<any>('jve_requested',{recent:requestedFilename??null})
+        : requestedFilename ? await loadProjectApi(requestedFilename) : await pickProject();
+      if (!picked || (requested && picked.format !== 'jve-project')) return;
+      const project=picked.format==='jve-project'?await readPackage(picked.entries,picked._projectPath):undefined;
+      const data=project?project.models.find(m=>m.name===project.active)!.canvas:picked;
+      if(data.format!=='jsbsim-model-project'||![3,4].includes(data.version))throw Error('不支持的工程格式');
+      if((jve||hasLoadedModel||session.draft?.dirty)&&!confirm(uiText('打开工程将替换当前工作区，请确认已保存所需修改。','Replace the current workspace? Save your changes first.')))return;
+      await activateCanvas(data);
+      setStartupSynchronized(true);
+      setProject(project,true);
+      setManager(false);
+      if(project?.path)rememberProject(project.path.split(/[\\/]/).pop()!,project.path);
+      else if(requestedFilename)rememberProject(requestedFilename,picked._projectPath||requestedFilename);
     } catch (err: any) {
       alert(uiText("加载失败: ", "Loading failed: ") + (err.message||String(err)));
     } finally {useUrdfSession.setState({saving:false});}
   };
 
+  const openRequested=useRef(handleLoad);
+  openRequested.current=handleLoad;
   useEffect(()=>{
-    useUrdfSession.setState({commands:{save:handleSave,open:()=>void handleLoad(undefined,true)}});
+    if(!isTauri)return;
+    let stopped=false;
+    const open=()=>{if(!stopped)void openRequested.current(undefined,true)};
+    const listener=listen('jve-open-requested',open);
+    void listener.then(open).catch(()=>{});
+    return ()=>{stopped=true;void listener.then(stop=>stop()).catch(()=>{})};
+  },[]);
+  useEffect(()=>{
+    useUrdfSession.setState({commands:{save:handleSave,open:()=>void handleLoad()}});
+    const shortcut=(event:KeyboardEvent)=>{
+      if(!(event.ctrlKey||event.metaKey)||event.defaultPrevented||event.altKey||useUrdfSession.getState().editor)return;
+      const key=event.key.toLowerCase();
+      if(key==='s'){event.preventDefault();void projectAction(event.shiftKey?'as':'save')}
+      if(key==='o'){event.preventDefault();void handleLoad()}
+    };
+    window.addEventListener('keydown',shortcut);
+    return ()=>window.removeEventListener('keydown',shortcut);
   });
 
   const handleCopyXml = () => {
@@ -1322,6 +1405,10 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
     // reference tree before replacing the current canvas.
     const checked = ready === undefined && isTauri ? await openCheckedEditorModel(model) : ready ?? null;
     const data = await readEditorModel(model, checked);
+    const mechanism=await resolveStructure(model,data,checked).catch(e=>{
+      if(checked?.workshopFiles)throw e;
+      onLog?.('机械结构未载入 '+String(e));return reportMissing(data,e,checked?.environment);
+    });
     await beforeApply?.();
     const previous = useFlowStore.getState();
     const monitoring = useSignalMonitorStore.getState().project;
@@ -1331,6 +1418,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
       // The directory is the model identity even if the fdm_config name differs.
       modelStorage.setItem('jsbsim-remote-model', model);
       loadProject({ ...data, editorLayout: layoutForLoad(data, model) });
+      applyResolved(mechanism);
       const snapshot = projectFingerprint(useFlowStore.getState());
       modelStorage.removeItem('jsbsim-import-assets');
       modelStorage.removeItem('jsbsim-import-directory');
@@ -1379,6 +1467,8 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
       };
       const pendingLocalChanges = async () => {
         const changes = [...await resolvePendingModelPaths()];
+        const mechanism=useUrdfSession.getState();
+        if(mechanism.draft?.dirty||mechanism.configDirty)changes.push('Bullet / URDF');
         const baseline = appliedCheck.current;
         if (baseline?.model === currentModel && baseline.baseline === startProject.xmlEditBaseline && baseline.layout !== startLayout) {
           changes.push(editorLayoutPath(currentModel));
@@ -1453,8 +1543,13 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
       throw Error('正在加载或保存模型，请稍后重试。');
     const shared = fleetSlotIds(instanceSlots).filter(other => other !== id && instanceSlots[other] === model);
     if (shared.length) throw Error('该副本还绑定到实例 ' + shared.join('、') + '，请选择其他空槽。');
+    const saved=useUrdfSession.getState().saved;
+    const original=saved?.model===model?saved.workshopFiles:undefined;
+    const changed=original?Array.from(new Set([...Object.keys(original),...Object.keys(files)]))
+      .filter(path=>path!=='assembly.json'&&files[path]!==original[path]):[];
+    const diff=changed.length?'\n相对上次生成的文件，以下内容有变化。\n'+changed.join('\n'):'';
     if (previous && !confirm(previous === model
-      ? `重新生成实例 ${id} 的 ${model}？将更新上次生成的副本。`
+      ? `重新生成实例 ${id} 的 ${model}？将更新上次生成的副本。${diff}`
       : `实例 ${id} 已绑定 ${previous}。改为 ${model} 并清除该实例的初始位置和网络覆盖设置？原模型文件会保留。`)) return false;
     const context = pullContext.current;
     const success = await handleSelectInstance(id, model, async () => {
@@ -1496,6 +1591,54 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   const handleSyncRemoteModel = (model: string) => runModelSync(model);
   const handleForceSyncRemoteModel = (model: string) => runModelSync(model, true);
   const instanceControl = useEditorInstanceControl(onLog);
+  const phaseOneHost = {
+    workspace, selected: workspace === 'scene' ? sceneInstance : activeInstance, slots: instanceSlots,
+    initial: initialOverrides, network: networkOverrides,
+    select: workspace === 'scene' ? onSelectSceneInstance : onSelectInstance,
+    assign: onAssignInstanceModel, updateInitial: onInitialOverridesChange, updateNetwork: onNetworkOverridesChange,
+    run: instanceControl.run,
+    busy: loading || !!syncReview || !!pullReview || syncInFlight.current || !!fleetControls?.busy ||
+      Object.values(instanceControl.commands).some(command => !!command.action),
+    dirty: !!mcpConfigDirty,
+  };
+  const phaseOneHostRef = useRef(phaseOneHost);
+  phaseOneHostRef.current = phaseOneHost;
+  useUpperMcp(onMcpLoadScene, async (action, sessionId) => {
+    const id = '03';
+    const model = instanceSlots[id];
+    const state = useFlightTestStore.getState();
+    const context = state.context;
+    if (model !== 'F210' || sessionIsActive(state) || state.rcSourceSwitching ||
+        !context || context.disabled || context.instance !== 3 || !context.bidirectional ||
+        !context.link?.alive || context.link.transport.sessionId !== sessionId) {
+      throw Error('请确认上位机的 F210 03 编组及已连接的 PX4 工具箱');
+    }
+    const before = await invoke<EditorSimInstance['snapshot']>('sim_instance_snapshot', { instanceId: id });
+    const active = before?.state === 'running' || before?.state === 'paused';
+    if (active && ((before.age_ms ?? Infinity) > 3000 || before.model !== model)) {
+      throw Error('03 上报的运行模型或数据年龄不符合 F210 HIL');
+    }
+    if (action === 'hold') {
+      if (before?.state !== 'running') throw Error('F210 实例尚未运行');
+      await invoke('flight_test_f210_ground_hold', { options: rcSourceOptions(context) });
+      return { instance_id: id, mode: 'AUTO.LOITER' };
+    }
+    if ((action === 'start' && before?.state === 'running') ||
+        (action === 'stop' && before?.state === 'stopped' && (before.age_ms ?? Infinity) <= 3000)) {
+      return { instance_id: id, state: before.state };
+    }
+    if ((action === 'start' && before && before.state !== 'stopped') ||
+        (action === 'stop' && !active)) {
+      throw Error('03 实例状态未确认，请检查上位机当前状态');
+    }
+    const ran = await instanceControl.run({
+      id, model, snapshot: before,
+      initial: initialOverrides?.[id],
+      network: fleetNetwork(networkOverrides?.[id]),
+    }, action);
+    if (!ran) throw Error('03 实例操作未确认，请查询状态和上位机运行日志');
+    return { instance_id: id, state: action === 'start' ? 'running' : 'stopped' };
+  }, phaseOneHandler(() => phaseOneHostRef.current), onMcpOpenScene, onWorkshopMcp);
   const simulationId = workspace === 'scene' ? sceneInstance : workspace === 'editor' ? activeInstance : undefined;
   const configurationInstance = simulationId ?? activeInstance;
   const flightControllerBindings = Object.fromEntries(fleetSlotIds(instanceSlots).flatMap(id => {
@@ -1619,7 +1762,12 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
     ]},
   ];
   const newProject = () => {
+    if((jve||hasLoadedModel)&&!confirm(tr('新建工程将清空当前工作区，继续？','Clear the current workspace?')))return;
+    setProject(undefined,true);
+    setManager(false);
     clearAll();
+    setAircraft({name:'New Aircraft',version:'2.0',release:'PRODUCTION'});
+    for(const key of ['jsbsim-reference-files','jsbsim-import-directory','jsbsim-import-assets','jsbsim-remote-model'])modelStorage.removeItem(key);
     modelStorage.removeItem('jsbsim-project');
     modelStorage.removeItem('jsbsim-raw-xml');
     Object.keys(localStorage).filter(k => k.startsWith('jsbsim-remote-baseline:')).forEach(k => modelStorage.removeItem(k));
@@ -1627,9 +1775,13 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   const commands: Record<CommandCategory, MenuGroup[][]> = {
     file: [[
       {label:tr('工程','Project'), items:[
-        {icon:'open', label:tr('打开工程','Open Project'), run:() => void handleLoad(undefined,!hasLoadedModel)},
-        {icon:'open', label:tr('浏览工程文件','Browse project files'), run:() => void handleLoad(undefined,true)},
-        {icon:'save', label:tr('保存工程','Save Project'), run:handleSave},
+        {icon:'open', label:tr('打开工程','Open Project'), run:() => void handleLoad()},
+        {icon:'open', label:tr('浏览工程文件','Browse project files'), run:() => void handleLoad()},
+        {icon:'cube', label:tr('工程管理器','Project Manager'),run:()=>void projectAction('manage')},
+        {icon:'save', label:tr('保存工程','Save Project'),shortcut:'Ctrl+S',run:handleSave},
+        {icon:'save', label:tr('工程另存为','Save Project As'),shortcut:'Ctrl+Shift+S',run:()=>void projectAction('as')},
+        {icon:'download', label:tr('打包工程','Package Project'),run:()=>void projectAction('manage')},
+        {icon:'open', label:tr('解包工程','Unpack Project'),run:()=>void projectAction('unpack')},
         {icon:'new', label:tr('新建工程','New Project'), run:newProject},
         {icon:'wizard', label:tr('创建向导','New Wizard'), run:() => setShowWizard(true)},
         {icon:'close', label:tr('关闭模型','Close Model'), disabled:!hasLoadedModel,
@@ -1650,7 +1802,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
         {icon:'cube', label:tr('URDF 可视化编辑器','URDF Visual Editor'), run:() => useUrdfSession.setState({editor:'file'})},
       ]},
       ...(recentProjects.length ? [{label:tr('最近打开','Recent projects'), items:recentProjects.map(project => ({
-        icon:'history' as const, label:project.filename, detail:project.path, title:project.path, run:() => void handleLoad(project.filename),
+        icon:'history' as const, label:project.filename, detail:project.path, title:project.path, run:() => void handleLoad(/\.jve(proj)?$/.test(project.filename)?project.path:project.filename),
       }))}] : []),
     ]],
     edit: [[
@@ -1693,6 +1845,10 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
 
   return (
     <>
+      {manager&&<ProjectManager project={jve} busy={projectBusy} onClose={()=>setManager(false)}
+        onOpen={()=>handleLoad()} onActivate={activateModel} onSave={projectAction}
+        onAdd={mode=>{setManager(false);onSelectWorkspace?.('editor');if(mode==='library')setShowLibrary(true);else void beginModelImport(mode==='directory');}}
+        onWorkspace={id=>{setManager(false);onSelectWorkspace?.(id)}}/>}
       <div className="toolbar-shell">
       <div ref={toolbarRef} className={`toolbar editor-toolbar ${workspace === 'scene' ? 'toolbar-scene' : workspace === 'workshop' ? 'toolbar-workshop' : ''}`} style={{ '--toolbar-background': toolbarBackground(toolbarAppearance) } as CSSProperties} data-tauri-drag-region onPointerDown={event => { void startWindowDrag(event); }}>
         <div className="toolbar-content" data-tauri-drag-region>
@@ -1874,9 +2030,9 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
         onPull={async model => { await handlePullModel(model); }} onClose={() => setPullInitialModel(null)} />}
 
       {visiblePendingPaths.length > 0 && <ModelSyncBar key={syncModel} paths={visiblePendingPaths}
-        initialUpload={needsInitialUpload} busy={loading || !!syncReview || !!pullReview}
+        packageModel={packageModel} initialUpload={needsInitialUpload} busy={loading || projectBusy || !!syncReview || !!pullReview}
         canDiscard={!!editBaseline && (modifiedXmlFiles.length > 0 || environmentPending.length > 0)}
-        onSave={() => void handleSaveToSimulator()} onDiscard={handleDiscardLocalChanges} />}
+        onSave={packageModel ? handleSave : () => void handleSaveToSimulator()} onDiscard={handleDiscardLocalChanges} />}
       {(syncError || pendingPreparation.revision === pendingRevision && pendingPreparation.error) &&
         <div className="model-sync-error" role="alert">{syncError || pendingPreparation.error}</div>}
       {pullReview && <XmlSourceBrowser documents={pullReview.documents} comparisonDirection="pull"
@@ -2050,7 +2206,11 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
               data.xmlFiles = data.xmlFiles.map((file: any) => file.category === 'main' ? { ...file, userModel: copy } : file);
               modelStorage.removeItem(remoteBaselineKey(modelName));
             }
+            const mechanism=await resolveStructure(modelName,data,null,copy?'user-model://'+copy.key:undefined)
+              .catch(e=>{onLog?.(String(e));return reportMissing(data,e,copy?.config);});
+            if(signal.aborted)return;
             loadProject({ ...data, editorLayout: layoutForLoad(data, modelName) });
+            applyResolved(mechanism);
             if (data.sourceXml) modelStorage.setItem('jsbsim-raw-xml', data.sourceXml);
             if (data.referenceFiles) modelStorage.setItem('jsbsim-reference-files', JSON.stringify(data.referenceFiles));
             if (copy) {

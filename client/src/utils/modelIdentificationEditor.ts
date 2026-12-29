@@ -1,7 +1,7 @@
 import { uiText } from '../i18n';
 import { useFlowStore } from '../store/flowStore';
 import { useSignalMonitorStore } from '../store/signalMonitorStore';
-import { cachedEditBaseline, readRemoteBaseline } from './modelChanges';
+import { cachedEditBaseline, editBaselineFor } from './modelChanges';
 import { planIdentificationChange, type Identification, type IdentificationChangePreview } from './modelIdentificationApply';
 import { modelStorage } from './modelStorage';
 import { prepareModelXml } from './modelXmlSync';
@@ -53,7 +53,7 @@ export async function editIdentificationModel(request: IdentificationEditRequest
   const main = snapshot.xmlFiles.find(file => file.category === 'main');
   if (!main) throw Error(uiText("请先在主窗口加载完整的 MorphQuad2 模型。", "Please load the complete MorphQuad2 model first in the main window."));
   const model = main.path.match(/^aircraft\/([^/]+)\//)?.[1] || snapshot.aircraft.name;
-  const baseline = readRemoteBaseline(model) || snapshot.xmlEditBaseline || snapshot;
+  const baseline = editBaselineFor(model, snapshot.xmlEditBaseline) || snapshot;
   const files = await prepareModelXml(snapshot, baseline, model, { generateXml, generateSubfile });
   checkRevision(snapshot);
   const { overview, content } = planIdentificationChange(files, request.result);

@@ -12,7 +12,7 @@ try {
   await build({stdin:{contents:`export * from './client/src/sim/sceneXcd20';export * from './client/src/sim/sceneXcd20Visual';export * from './client/src/sim/sceneRotors';export * from './client/src/sim/flightSceneState';export * from './client/src/sim/sceneSignals';export{Vector3}from'three';`,resolveDir:fileURLToPath(new URL('..',import.meta.url))},outfile:output,bundle:true,platform:'node',format:'cjs',logLevel:'silent'});
   const {isXcd20,XCD20_GEOMETRY:g,XCD20_ROTORS:r,createXcd20Model,rotorCount,rotorLabel,rotorReading,decodeScenePose,sceneSignalKeys,Vector3}=createRequire(import.meta.url)(output);
   for(const name of ['XCD20','xcd20','XCD20_usb','XCD20.xml'])assert(isXcd20(name)&&rotorCount(name)===8);
-  assert(!isXcd20('XCD200'));assert.equal(rotorCount('F450'),4);assert.equal(rotorCount('MorphQuad'),8);assert.equal(rotorCount('voliro_t'),5);
+  assert(!isXcd20('XCD200'));assert.equal(rotorCount('F450'),4);assert.equal(rotorCount('MorphQuad'),8);assert.equal(rotorCount('voliro_t'),6);
   assert.equal(g.rotorRadius*2,.381);assert.equal(g.blades,3);assert.deepEqual(g.batteryDimensionsBody,[.2,.15,.08]);
   const near=(a,b)=>assert(Math.abs(a-b)<1e-9,`${a} != ${b}`);
   near(Math.hypot(r[0].x-r[2].x,r[0].z-r[2].z),.7);

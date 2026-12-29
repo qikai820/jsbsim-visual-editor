@@ -12,6 +12,8 @@ export interface ModelProject {
   propulsionSourceProjection?: boolean;
   /** Local workshop snapshots have no corresponding simulator baseline. */
   localWorkshop?: boolean;
+  /** A .jve snapshot owns its XML sources, even if a simulator model shares its name. */
+  fromPackage?: boolean;
 }
 
 // The propulsion battery is serialized from aircraft.battery; its canvas card has no XML fields.
@@ -120,11 +122,16 @@ export function readRemoteBaseline(model: string): ModelProject | null {
   } catch { return null; }
 }
 
+export function editBaselineFor(model: string, loaded: ModelProject | null): ModelProject | null {
+  return loaded?.fromPackage ? loaded : readRemoteBaseline(model) || loaded;
+}
+
 /** Keep comparison state without duplicating complete XML sources or layouts
  * in localStorage. The live project's originalXml owns the verified bytes.
  */
 export function compactModelBaseline(project: ModelProject): ModelProject {
   return {
+    ...(project.fromPackage && { fromPackage: true }),
     aircraft: project.aircraft,
     nodes: project.nodes.map(node => ({ id: node.id, type: node.type,
       data: { label: node.data.label, componentType: node.data.componentType,
@@ -160,6 +167,7 @@ export function restoreModelBaseline(current: ModelProject, baseline: ModelProje
 }
 
 export function cachedEditBaseline(project: ModelProject, baseline: ModelProject | null): ModelProject | undefined {
+  if (baseline?.fromPackage) return compactModelBaseline(baseline);
   const model = project.xmlFiles?.find(file => file.category === 'main')?.path.match(/^aircraft\/([^/]+)\//)?.[1]
     || modelStorage.getItem('jsbsim-remote-model') || project.aircraft.name;
   return baseline && !readRemoteBaseline(model) ? compactModelBaseline(baseline) : undefined;

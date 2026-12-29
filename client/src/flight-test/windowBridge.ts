@@ -1,3 +1,4 @@
+import type { HilScope } from './hilScope';
 import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { runOwnerLog, setRemoteLogHandler, type LogRequest } from './mcpLogs';
 import type { Px4Connection } from '../px4/connection';
@@ -7,15 +8,17 @@ import { runOwnerNsh, setRemoteNshHandler, type NshRequest, type NshResult } fro
 import { runOwnerPx4VoiceParameter, setRemotePx4VoiceParameters, type Px4VoiceParameterRequest, type Px4VoiceParameterResult } from '../px4/voiceParameters';
 import { editIdentificationModel, type IdentificationEditRequest, type IdentificationEditResponse } from '../utils/modelIdentificationEditor';
 
+import { runToolboxConnection, setRemoteToolboxConnection, type ToolboxConnectionCommand, type ToolboxConnectionResult } from './toolboxConnection';
+
 export const TOOLBOX_WINDOW = 'px4-toolbox';
 const EVENT = 'px4-toolbox-bridge';
 type ContextSummary = { instance: number; disabled: boolean; bidirectional: boolean; link: { alive: boolean; hilEnabled: boolean | undefined; armed: boolean | undefined; target: { system: number; component: number }; transport: { sessionId: number | null }; expectedHost?: string; uid: string; version: string } | null };
-export type SessionMirror = Pick<SessionState, 'snapshot'|'starting'|'stopping'|'error'|'statusError'|'runInstance'|'runOrigin'|'rcSource'|'rcSourceSwitching'|'rcSourceError'|'rcSourceStatusError'> & Partial<Pick<SessionState,'workspace'|'runDocument'|'runProgress'|'timingHistory'|'allocatorAb'>> & { context: ContextSummary | null };
+export type SessionMirror = Pick<SessionState, 'toolboxTransportEnabled'|'snapshot'|'starting'|'stopping'|'error'|'statusError'|'runInstance'|'runOrigin'|'rcSource'|'rcSourceSwitching'|'rcSourceError'|'rcSourceStatusError'> & Partial<Pick<SessionState,'workspace'|'runDocument'|'runProgress'|'timingHistory'|'allocatorAb'>> & { context: ContextSummary | null };
 export type ToolboxInstances = { instance: string; instanceIds: string[] };
-type WindowView = ToolboxInstances & { visible: boolean; display: SessionState['display']; testingRequest: number };
-type ToolboxCommand = { action: 'start'; dryRun: boolean; source?: string; origin?: 'ui' | 'mcp' } |
-  { action: 'stop' } | { action: 'select-rc-source'; source: RcSource };
-type ToolboxResult = TestSnapshot | RcSourceStatus | undefined;
+type WindowView = ToolboxInstances & { visible: boolean; autoAttach: boolean; display: SessionState['display']; testingRequest: number };
+type ToolboxCommand = { action: 'start'; dryRun: boolean; source?: string; origin?: 'ui' | 'mcp'; expected?: HilScope } |
+  { action: 'stop' } | { action: 'select-rc-source'; source: RcSource } | ToolboxConnectionCommand;
+type ToolboxResult = TestSnapshot | RcSourceStatus | ToolboxConnectionResult | undefined;
 type Message = {kind:'log-command';id:string;deadline:number;request:LogRequest}|{kind:'log-result';id:string;result?:unknown;error?:string}|{ kind: 'ready'|'hidden'|'scene' } | { kind: 'view'; view: WindowView } | { kind: 'state'; state: SessionMirror } |
   { kind: 'voice-open' } |
   { kind: 'voice-parameter-command'; id: string; deadline: number; request: Px4VoiceParameterRequest } |
@@ -29,7 +32,7 @@ type Message = {kind:'log-command';id:string;deadline:number;request:LogRequest}
 
 export function sessionMirror(): SessionMirror {
   const s = useFlightTestStore.getState(), c = s.context;
-  return { snapshot:s.snapshot, starting:s.starting, stopping:s.stopping, error:s.error, statusError:s.statusError,
+  return { toolboxTransportEnabled:s.toolboxTransportEnabled, snapshot:s.snapshot, starting:s.starting, stopping:s.stopping, error:s.error, statusError:s.statusError,
     rcSource:s.rcSource,rcSourceSwitching:s.rcSourceSwitching,rcSourceError:s.rcSourceError,rcSourceStatusError:s.rcSourceStatusError,
     workspace:s.workspace, runDocument:s.runDocument, runInstance:s.runInstance, runOrigin:s.runOrigin, allocatorAb:s.allocatorAb,
     runProgress:s.runProgress, timingHistory:s.timingHistory,
@@ -45,7 +48,7 @@ function applyMirror(s: SessionMirror) {
 const send = (label: string, message: Message) => emitTo(label, EVENT, message);
 export function sendToolboxView(instances: ToolboxInstances) {
   const s = useFlightTestStore.getState();
-  return send(TOOLBOX_WINDOW, { kind:'view', view:{...instances, visible:s.toolboxVisible, display:s.display, testingRequest:s.toolboxTestingRequest} });
+  return send(TOOLBOX_WINDOW, { kind:'view', view:{...instances, visible:s.toolboxVisible, autoAttach:s.toolboxAutoAttach, display:s.display, testingRequest:s.toolboxTestingRequest} });
 }
 
 export async function installToolboxHost(onReady: () => void, onScene: () => void, onVoice: () => void, instances: () => ToolboxInstances) {
@@ -91,10 +94,15 @@ export async function installToolboxHost(onReady: () => void, onScene: () => voi
     if(disposed)return;
     if(m.kind==='ready'||m.kind==='state') {
       setRemoteNshHandler(nsh);setRemoteLogHandler(log);
+      if (m.kind === 'state' && m.state.context) setRemoteToolboxConnection(async request => {
+        const result = await command(request);
+        if (!result || !('connected' in result) || !('instanceId' in result)) throw Error('工具箱未返回连接结果');
+        return result as ToolboxConnectionResult;
+      });
       setRemotePx4VoiceParameters(voiceParameter);
       setRemoteTestController({
-        start: async (dryRun, source, origin) => {
-          const result = await command({ action: 'start', dryRun, source, origin });
+        start: async (dryRun, source, origin, expected) => {
+          const result = await command({ action: 'start', dryRun, source, origin, expected });
           if (!result || !('id' in result)) throw Error('工具箱未返回测试状态');
           return result;
         },
@@ -144,9 +152,9 @@ export async function installToolboxHost(onReady: () => void, onScene: () => voi
     }
   });
   const sync=()=>{void sendToolboxView(instances()).catch(()=>{});};
-  const stopSession=useFlightTestStore.subscribe((s,p)=>{if(s.toolboxVisible!==p.toolboxVisible||s.toolboxTestingRequest!==p.toolboxTestingRequest||s.display!==p.display)sync();});
+  const stopSession=useFlightTestStore.subscribe((s,p)=>{if(s.toolboxAutoAttach!==p.toolboxAutoAttach||s.toolboxVisible!==p.toolboxVisible||s.toolboxTestingRequest!==p.toolboxTestingRequest||s.display!==p.display)sync();});
   return()=>{
-    disposed=true;unlisten();stopSession();setRemoteTestController(null);setRemoteNshHandler(null);setRemoteLogHandler(null);setRemotePx4VoiceParameters();
+    disposed=true;unlisten();stopSession();setRemoteToolboxConnection();setRemoteTestController(null);setRemoteNshHandler(null);setRemoteLogHandler(null);setRemotePx4VoiceParameters();
     for(const requests of [logPending,pending,nshPending,voicePending]){
       for(const item of requests.values()){clearTimeout(item.timer);item.reject(Error('工具箱会话已关闭'));}
       requests.clear();
@@ -191,12 +199,14 @@ export async function installToolboxOwner(onView:(view:WindowView)=>void) {
         if(!Number.isFinite(m.deadline)||Date.now()>=m.deadline)throw Error('操作请求已过期，未执行，请先查询当前状态');
         if(m.action==='start'){
           if(typeof m.dryRun!=='boolean')throw Error('测试请求无效');
-          result=m.source===undefined?await startFlightTest(m.dryRun):await startSuppliedTest(m.source,m.dryRun,m.origin??'mcp');
+          result=m.source===undefined?await startFlightTest(m.dryRun):await startSuppliedTest(m.source,m.dryRun,m.origin??'mcp',m.expected);
         }else if(m.action==='stop'){
           await stopFlightTest();const state=useFlightTestStore.getState();if(state.error)throw Error(state.error);
         }else if(m.action==='select-rc-source'){
           if(m.source!==0&&m.source!==1)throw Error('遥控器来源请求无效');
           result=await selectRcSource(m.source);
+        }else if(m.action==='connect-px4'||m.action==='disconnect-px4'||m.action==='reboot-px4'){
+          result=await runToolboxConnection(m);
         }else throw Error('工具箱操作请求无效');
       }catch(e){error=String(e);}
       await send('main',{kind:'result',id:m.id,state:sessionMirror(),result,error}).catch(()=>{});

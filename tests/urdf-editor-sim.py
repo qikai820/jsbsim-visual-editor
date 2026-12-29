@@ -9,7 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 editor = Path(__file__).resolve().parents[1]
-rt = editor.parent / 'jsbsim_realtime'
+rt = Path(os.environ.get('JSBSIM_REALTIME_ROOT', editor.parent / 'jsbsim_realtime')).resolve()
 export = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(rt / 'simulation/w6'))
 from run import prepare as prepare_w6

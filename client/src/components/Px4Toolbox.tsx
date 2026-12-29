@@ -1,3 +1,4 @@
+import { installToolboxConnection } from '../flight-test/toolboxConnection';
 import { getLanguage, uiText, useLanguage } from '../i18n';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -63,7 +64,7 @@ function flightControlTarget(link: Px4Connection | null, source: string): string
     link.uid, link.bootGeneration, link.heartbeatGeneration]);
 }
 
-export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpenVoice, nativeWindow = false, windowControls, onWindowDrag, onWindowMaximize, defaultInstance, instanceIds = ['01'] }: { onClose: () => void; visible?: boolean; onShowScene?: () => void; onOpenVoice?: () => void; nativeWindow?: boolean; windowControls?:ReactNode; onWindowDrag?:(event:PointerEvent<HTMLElement>)=>void; onWindowMaximize?:()=>void; defaultInstance?: string; instanceIds?: string[] }) {
+export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpenVoice, nativeWindow = false, windowControls, onWindowDrag, onWindowMaximize, defaultInstance, autoAttach = true, instanceIds = ['01'] }: { onClose: () => void; visible?: boolean; onShowScene?: () => void; onOpenVoice?: () => void; nativeWindow?: boolean; windowControls?:ReactNode; onWindowDrag?:(event:PointerEvent<HTMLElement>)=>void; onWindowMaximize?:()=>void; defaultInstance?: string; autoAttach?: boolean; instanceIds?: string[] }) {
   const panelRef = useRef<HTMLElement>(null);
   const connectionRef = useRef<HTMLDivElement>(null);
   const connectionTrigger = useRef<HTMLButtonElement>(null);
@@ -110,6 +111,13 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     const current = defaultInstance ?? useSignalMonitorStore.getState().instance;
     return FLEET_INSTANCE_IDS.includes(current) ? current : '01';
   });
+  const [transportEnabled, setTransportEnabled] = useState(autoAttach);
+  const connectionChanging = useRef(false);
+  const attachedInstance = useRef<string>();
+  useLayoutEffect(() => {
+    useFlightTestStore.setState({ toolboxTransportEnabled: transportEnabled });
+    return () => useFlightTestStore.setState({ toolboxTransportEnabled: false });
+  }, [transportEnabled]);
   const sourceSwitching = useFlightTestStore(s=>s.rcSourceSwitching);
   const testRunning = useFlightTestStore(sessionIsActive), runInstance = useFlightTestStore(s => s.runInstance);
   const testingRequest = useFlightTestStore(s => s.toolboxTestingRequest);
@@ -120,7 +128,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
   const [source] = simulatorPx4Sources([], routeConfig, router.snapshot?.state !== 'stopped', instance, router.snapshot?.fleet_ports);
   const instanceChoices = [...new Set([...instanceIds, instance])].sort();
   const routerReady=!!router.snapshot||!!router.error;
-  const nextSourceIdentity = JSON.stringify([routerReady, router.snapshot?.simulator, instance,
+  const nextSourceIdentity = JSON.stringify([transportEnabled, routerReady, router.snapshot?.simulator, instance,
     source.key, source.id, source.port, source.enabled, source.bidirectional, source.fingerprint]);
   const sourceLease = useRef(nextSourceIdentity);
   // Selecting another aircraft only changes the view during a run. Rebuilding
@@ -276,7 +284,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
     metadataAbort.current?.abort(); setParameters([]); setSelectedParam(''); setExpected(null); setParameterComplete(false); setCatalog(bundled.current);
     if (!currentLogRoute.current.usbHost) { setLogs([]); setLogExpected(null); setSelectedLogs([]); setSelectedLog(''); setSummary(undefined); ++summaryGeneration.current; setSummaryBusy(false); }
     const attach = async () => {
-      if (disposed || opening || !routerReady) return;
+      if (disposed || opening || !routerReady || !transportEnabled) return;
       // Fast Refresh can preserve a connection created before heartbeat state was added.
       // Recreate incompatible instances instead of leaving the mode action disabled forever.
       const compatible = owned instanceof Px4Connection && (!owned.lastHeartbeat || typeof owned.heartbeatMode === 'number');
@@ -299,6 +307,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
         const host = router.snapshot?.simulator ?? await invoke<string|null>('simulator_network_target_get').catch(()=>null);
         if (disposed) return;
         const connection = new Px4Connection({system:0,component:0},host||undefined), nextShell = new Px4Shell(connection); let initialized = false;
+        attachedInstance.current = instance;
         owned = connection; terminal = nextShell; linkRef.current = connection; shellRef.current = nextShell;
         unsubscribeMessages = connection.subscribe(frame => px4Messages.receive(frame));
         connection.onChange = () => {
@@ -326,7 +335,7 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
       px4Messages.resetAssembly();
       if (operation.current !== independentLogOperation.current) operation.current?.abort();
       metadataAbort.current?.abort();
-      if (linkRef.current === owned) { linkRef.current = null; shellRef.current = null; }
+      if (linkRef.current === owned) { linkRef.current = null; shellRef.current = null; attachedInstance.current = undefined; }
       const pending = attaching;
       retiringConnection.current = previousConnection.then(async () => {
         await pending;
@@ -335,6 +344,78 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
       });
     };
   }, [sourceIdentity, Px4Connection, Px4Shell, px4Messages]);
+  const changeToolboxConnection = async (request: import('../flight-test/toolboxConnection').ToolboxConnectionCommand) => {
+    const state = useFlightTestStore.getState();
+    const current = linkRef.current;
+    const sameInstance = attachedInstance.current === request.instanceId;
+    const sameHost = current?.expectedHost === request.simulator;
+    if (connectionChanging.current || router.busy || firmwareBusyRef.current || sessionIsActive(state) ||
+        state.rcSourceSwitching || (operation.current && !operation.current.signal.aborted)) {
+      throw Error('PX4_BUSY: 工具箱正执行另一项操作');
+    }
+    if (request.action === 'reboot-px4') {
+      if (!sameInstance || !sameHost || !current?.alive || !current.hilEnabled || current.armed !== false ||
+          current.transport.sessionId !== request.sessionId || !request.hardwareUid || current.uid !== request.hardwareUid) {
+        throw Error('PX4_SESSION_CHANGED: 重启前无法确认原飞控');
+      }
+      rebootOperation.current = true;
+      try {
+        return await runExclusive('reboot', async signal => {
+          await rebootFlightController({
+            getLink: () => linkRef.current, signal, allowArmed: false, requireBootReset: true,
+            progress: setControllerProgress,
+          });
+          return { instanceId: request.instanceId, simulator: request.simulator,
+            sessionId: linkRef.current?.transport.sessionId ?? null, connected: !!linkRef.current?.alive };
+        });
+      } finally {
+        rebootOperation.current = false;
+        setControllerProgress('');
+      }
+    }
+    const connect = request.action === 'connect-px4';
+    if (!connect && (!sameInstance || !sameHost || current?.transport.sessionId !== request.sessionId)) {
+      throw Error('PX4_SESSION_CHANGED: 工具箱目标已变化');
+    }
+    if (current?.lastHeartbeat && current.armed !== false && (!connect || !sameInstance || !sameHost)) {
+      throw Error('PX4_ARMED: 当前飞控未确认上锁');
+    }
+    connectionChanging.current = true;
+    try {
+      if (connect) {
+        const route = await invoke<import('../px4/router').RouterSnapshot>('px4_router_read');
+        if (route.simulator !== request.simulator) throw Error('SIMULATOR_CHANGED: 转发服务目标已变化');
+        if (route.state === 'stopped') {
+          if (!request.startRouter) throw Error('ROUTER_STOPPED: 可使用 startRouter=true 启动已配置的转发服务');
+          await router.control('start', request.simulator);
+        }
+        setSelectedInstance(request.instanceId);
+        setTransportEnabled(true);
+      } else {
+        setTransportEnabled(false);
+      }
+      const deadline = performance.now() + (request.timeoutMs ?? 10_000);
+      do {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        const link = linkRef.current;
+        const sessionId = link?.transport.sessionId;
+        if (connect && link?.alive && sessionId && attachedInstance.current === request.instanceId &&
+            link.expectedHost === request.simulator) {
+          return { instanceId: request.instanceId, simulator: request.simulator, sessionId, connected: true };
+        }
+        if (!connect && !link) {
+          await retiringConnection.current;
+          return { instanceId: request.instanceId, simulator: request.simulator, sessionId: null, connected: false };
+        }
+      } while (mounted.current && performance.now() < deadline);
+      throw Error('PX4_TIMEOUT: 工具箱连接状态未确认，请查询实例状态和转发配置');
+    } finally {
+      connectionChanging.current = false;
+    }
+  };
+  const linkOperation = useRef(changeToolboxConnection);
+  linkOperation.current = changeToolboxConnection;
+  useLayoutEffect(() => installToolboxConnection(request => linkOperation.current(request)), []);
   useEffect(()=>{
     if(visible&&tab==='nsh'&&alive&&source.bidirectional&&shell&&!shell.active&&!busy)void shell.open().catch(e=>{if(mounted.current)setError(String(e));});
   },[visible,tab,alive,shell,source.bidirectional,busy]);
@@ -803,12 +884,13 @@ export default function Px4Toolbox({ onClose, visible = true, onShowScene, onOpe
           <h2>{uiText('PX4 工具箱', 'PX4 Toolbox')}</h2>
           <select aria-label={uiText('PX4 工具箱实例', 'PX4 Toolbox instance')} value={instance} disabled={!!busy || router.busy}
             onChange={event => {
-              if (busy || operation.current && !operation.current.signal.aborted) return;
-              setError(''); setMessage(''); setSelectedInstance(event.target.value);
+              if (busy || connectionChanging.current || operation.current && !operation.current.signal.aborted) return;
+              setError(''); setMessage(''); setSelectedInstance(event.target.value); setTransportEnabled(true);
             }}>
             {instanceChoices.map(id => <option key={id} value={id}>{uiText('实例 {0}', 'Instance {0}', id)}</option>)}
           </select>
         </div>
+        {!transportEnabled && <button type="button" onClick={() => setTransportEnabled(true)}>{uiText('连接 PX4', 'Connect PX4')}</button>}
         <div className="px4-title-connection" ref={connectionRef}>
           <div className="px4-title-status">
             <span className={`px4-status ${alive && !controllerRestarting ? 'connected' : ''}`} aria-live="polite"

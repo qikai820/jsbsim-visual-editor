@@ -4,16 +4,24 @@ import { useFlowStore } from '../store/flowStore';
 import { modelStorage } from '../utils/modelStorage';
 import { isTauri } from '../utils/tauriApi';
 import { uiText as tr, useLanguage } from '../i18n';
+import { readBinding } from './binding';
 import { restoreStructure, useUrdfSession, type Source } from './session';
 
 export default function OpenStructure() {
-  const file=useFlowStore(s=>s.aircraft.urdf?.file);
   const model=useFlowStore(s=>s.aircraft.name);
+  const savedBinding=useUrdfSession(s=>s.saved?.model===model?s.saved.json:undefined);
+  const missing=useUrdfSession(s=>s.unresolved?.model===model?s.unresolved:undefined);
+  const xml=useFlowStore(s=>s.aircraft.urdf);
+  let binding=savedBinding;
+  if(missing?.config&&!xml){
+    try{binding=readBinding(undefined,missing.config);}catch{/* Display the original diagnostic below. */}
+  }
+  const file=xml?.file??binding?.file;
   const {language}=useLanguage();
   const picker=useRef<HTMLInputElement>(null);
   const [busy,setBusy]=useState(false);
   const [error,fail]=useState('');
-  if (!file) return null;
+  if (!file) return missing?<span role="alert">{missing.error}</span>:null;
 
   async function open(local?:File) {
     const saved=useUrdfSession.getState().saved;
@@ -35,16 +43,21 @@ export default function OpenStructure() {
       const issue=validate(parseUrdf(source.xml),{});
       if (issue) throw Error(issue);
       const state=useFlowStore.getState();
-      if (state.aircraft.name!==model || state.aircraft.urdf?.file!==file || useUrdfSession.getState().editor)
+      if (state.aircraft.name!==model || (state.aircraft.urdf?.file??binding?.file)!==file || useUrdfSession.getState().editor)
         throw Error(tr('当前模型已切换','The current model changed'));
       state.setEditingSubFile(null);
-      useUrdfSession.setState({editor:'file',initialSource:source,joined:{file,model},layout:undefined,layoutDirty:false});
+      if(missing){
+        readBinding(xml,missing.config);
+        restoreStructure({model,source,layout:[],config:missing.config,json:xml?undefined:binding});
+      }
+      else useUrdfSession.setState({editor:'file',initialSource:source,joined:{file,model},layout:undefined,layoutDirty:false});
     } catch(e) {
       if (source?.id) void invoke('urdf_release',{id:source.id});
       fail(String(e));
     } finally { setBusy(false); }
   }
   return <>
+    {missing&&<span role="alert" title={missing.error}>Bullet · {tr('未载入','Unavailable')} {file}</span>}
     <button type="button" data-action="expand-urdf" title={file} disabled={busy}
       onClick={()=>void open()}>{tr('展开 URDF','Expand URDF')}</button>
     <input ref={picker} type="file" accept=".urdf" hidden onChange={e=>{

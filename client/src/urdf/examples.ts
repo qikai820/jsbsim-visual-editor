@@ -12,7 +12,13 @@ export type Rig = 'w6' | 'arm' | 'generic';
 
 // Workshop meshes belong to individual links. Keep matching meshes even if
 // the user deletes a branch, moves its parent or adds a primitive to the rig.
+export function fixedW6(robot:Robot) {
+  return /^WorkshopW6(?:_\d\d)?$/.test(robot.name) && robot.root==='Body' &&
+    ['L_Wheel','R_Wheel'].every(id=>robot.incoming.get(id)?.parent===robot.root);
+}
+
 export function visualKind(robot:Robot):Rig {
+  if(fixedW6(robot))return 'w6';
   for (const kind of ['w6','arm'] as const) {
     if (robot.root===reference[kind].root && robot.name===reference[kind].name) return kind;
   }

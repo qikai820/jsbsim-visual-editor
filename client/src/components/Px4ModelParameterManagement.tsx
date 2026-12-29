@@ -1,3 +1,5 @@
+import {originalFiles} from '../project/state';
+import {captureProfile,rememberProfiles} from '../project/controllerBridge';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { uiText } from '../i18n';
 import { aborted, type Px4Connection } from '../px4/connection';
@@ -65,6 +67,8 @@ export default function Px4ModelParameterManagement(props: Props) {
   const refreshedFor = useRef('');
   const [model, setModel] = useState('');
   const [board, setBoard] = useState<ModelParameterSets>();
+  const inputSource = useRef<{name:string;text:string}>();
+  useEffect(()=>{if(board)rememberProfiles(board.document)},[board]);
   const [profileId, setProfileId] = useState('');
   const [comparison, setComparison] = useState<Comparison>();
   const [comparisonFilter, setComparisonFilter] = useState<(typeof comparisonFilters)[number]>('all');
@@ -323,7 +327,9 @@ export default function Px4ModelParameterManagement(props: Props) {
     setChosen(new Set());
     void perform(async () => {
       if (file.size > MAX_PARAMETER_FILE_BYTES) throw Error(uiText('参数文件超过 2 MiB', 'The parameter file exceeds 2 MiB.'));
-      const parameters = parseParameterFile(await file.text());
+      const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
+      const parameters = parseParameterFile(text);
+      inputSource.current={name:file.name,text};
       setDraftParameters(parameters);
       setChosen(new Set(parameters.map(parameter => parameter.name)));
       setDraftName(name => name || Array.from(file.name.replace(/\.params$/i, '')).slice(0, 64).join(''));
@@ -360,7 +366,27 @@ export default function Px4ModelParameterManagement(props: Props) {
       }
       await saveDocument({ ...document, defaultId: document.defaultId || item.id, profiles: [...document.profiles, item] },
         uiText('添加 PX4 参数集「{0}」', 'Add PX4 parameter set “{0}”', name), item.id);
+      if(draftSource==='file'&&inputSource.current){
+        originalFiles.set(item.id,inputSource.current);
+        rememberProfiles({...document,defaultId:document.defaultId || item.id,profiles:[...document.profiles,item]});
+      }
       setDialog(undefined);
+    });
+  }
+
+  function captureToProject(){
+    if(!model||!connection)return;
+    const name=prompt(uiText('工程参数集名称','Project profile name'),'PX4 '+new Date().toISOString().slice(0,19))?.trim();
+    if(!name)return;
+    void perform(async()=>{
+      await requireModelMatch();
+      const values=await readController();
+      requireLink(connection,currentLink);
+      const id=crypto.randomUUID();
+      const item:ParameterProfile={id,name,source:'controller',updatedAtMs:Date.now(),
+        parameters:values.filter(p=>[1,2,3,4,5,6,9].includes(p.type)).map(({name,type,value})=>({name,type,value:normalizeParameterValue(value,type)}))};
+      await captureProfile({model,profile:item,firmware:connection.version,target:[connection.target.system,connection.target.component]});
+      setNotice(uiText('已收录到本地工程，请保存工程。','Captured locally. Save the project to persist.'));
     });
   }
 
@@ -471,6 +497,7 @@ export default function Px4ModelParameterManagement(props: Props) {
       <div className="px4-model-params-buttons">
         <button type="button" title={uiText('重新加载模型参数集', 'Reload model parameter sets')} disabled={locked || loading}
           onClick={() => { setReload(value => value + 1); setImportResults([]); setNotice(''); }}>{uiText('重新加载', 'Reload')}</button>
+        {model && <button type="button" disabled={locked || !canRead || mismatch} onClick={captureToProject}>{uiText('读取到工程','Capture to project')}</button>}
         {board && board.document.profiles.length > 1 && <button type="button" disabled={locked || !writable || profileId === board.document.defaultId} onClick={setDefault}>{uiText('设为默认', 'Set as default')}</button>}
         <button type="button" disabled={locked || !board || !writable} onClick={openAdd}>{uiText('添加参数集', 'Add parameter set')}</button>
       </div>

@@ -120,6 +120,13 @@ assert.deepEqual(articulated.w6.joints, jointSamples);
 assert.deepEqual(articulated.w6.wheels, [jointSamples[4], jointSamples[9]]);
 near(articulated.w6.legMm, 240, .001);
 assert.equal(sceneMonitorPlan({ model: 'W6PX4', instance: '06' }).reserved.length, 10);
+const slotPose = decodeScenePose({
+  model: 'WorkshopW6_06', instance_id:'06',pos:[0,0,.36],att:[0,0,0],t:1,
+  properties: {'robot/joint-count':10,...Object.fromEntries(jointKeys.map((key,i)=>[key,jointSamples[i]]))},
+  scene_property_age_ms: {'robot/joint-count':5,...Object.fromEntries(jointKeys.map(key=>[key,5]))},
+},100);
+assert.deepEqual(slotPose.w6,articulated.w6);
+assert.ok(sceneMonitorPlan({model:'WorkshopW6_06',instance:'06'}).keys.includes('robot/joint[9]/position'));
 const robot = createRobot();
 try {
   assert.equal(robot.cad.size, 80);

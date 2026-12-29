@@ -108,17 +108,37 @@ pub(crate) fn install(
     Ok(manifest)
 }
 
-fn selection_ref(manifest: &Manifest, spawn: Option<Spawn>) -> Result<String, String> {
+fn saved_spawn(manifest: &Manifest, previous: &[u8]) -> Option<Spawn> {
+    let fields: Vec<_> = std::str::from_utf8(previous).ok()?.split_whitespace().collect();
+    let ["JSBSCENEREF1", id, bundle, revision, latitude, longitude, elevation, yaw] =
+        fields.as_slice() else { return None };
+    if *id != manifest.key.id || *bundle != manifest.key.bundle ||
+        revision.parse::<u32>().ok()? != manifest.revision {
+        return None;
+    }
+    Some(Spawn {
+        latitude: latitude.parse().ok()?,
+        longitude: longitude.parse().ok()?,
+        elevation: elevation.parse().ok()?,
+        yaw: yaw.parse().ok()?,
+    })
+}
+
+fn selection_ref(manifest: &Manifest, spawn: Option<Spawn>, fallback_spawn: Option<Spawn>, previous: Option<&[u8]>) -> Result<String, String> {
     let SceneKey { id, bundle } = &manifest.key;
     let mut reference = format!("JSBSCENEREF1 {id} {bundle} {}", manifest.revision);
-    if let Some(Spawn { latitude, longitude, elevation, yaw }) = spawn {
-        if !latitude.is_finite() || latitude.abs() > 90. || !longitude.is_finite()
-            || longitude.abs() > 180. || !(-1000. ..=100000.).contains(&elevation)
-            || !yaw.is_finite() || yaw.abs() > 360. {
-            return Err("场景出生点无效".into());
-        }
-        reference.push_str(&format!(" {latitude:.10} {longitude:.10} {elevation:.5} {yaw:.5}"));
+    // Custom catalog entries can have no spawn picker. Selecting the same
+    // installed package again must keep the coordinates already on the board.
+    let Spawn { latitude, longitude, elevation, yaw } = spawn
+        .or_else(|| saved_spawn(manifest, previous?))
+        .or(fallback_spawn)
+        .ok_or("场景缺少出生点，请在场景编辑器中设置后重试")?;
+    if !latitude.is_finite() || latitude.abs() > 90. || !longitude.is_finite()
+        || longitude.abs() > 180. || !(-1000. ..=100000.).contains(&elevation)
+        || !yaw.is_finite() || yaw.abs() > 360. {
+        return Err("场景出生点无效".into());
     }
+    reference.push_str(&format!(" {latitude:.10} {longitude:.10} {elevation:.5} {yaw:.5}"));
     reference.push('\n');
     Ok(reference)
 }
@@ -157,7 +177,7 @@ fn verify_running_scene(report: &Value, manifest: &Manifest) -> Result<(), Strin
 }
 
 pub(crate) fn select(client: &SimClient, model: &str, key: &SceneKey, spawn: Option<Spawn>,
-                     reload_primary: bool) -> Result<Value, String> {
+                     fallback_spawn: Option<Spawn>, reload_primary: bool) -> Result<Value, String> {
     if model.is_empty() || model.len() >= 64 || !model.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
         return Err("请选择有效的主实例机型".into());
     }
@@ -170,7 +190,7 @@ pub(crate) fn select(client: &SimClient, model: &str, key: &SceneKey, spawn: Opt
         Some(bytes) => Some(bytes),
         None => read_optional(&format!("{path}.bak"), 255)?,
     };
-    let reference = selection_ref(&manifest, spawn)?;
+    let reference = selection_ref(&manifest, spawn, fallback_spawn, previous.as_deref())?;
     let was_running = reload_primary && current_model_state(client, model)?;
     let write = |bytes| ftp_sync::upload_scene_library_file(SELECTIONS, &name, bytes,
         &|peer| client.scene_upload_stopped(peer), |_| {});
@@ -201,4 +221,30 @@ pub(crate) fn select(client: &SimClient, model: &str, key: &SceneKey, spawn: Opt
         Ok(serde_json::json!({"running": true, "manifest": manifest, "report": report}))
     };
     activate().or_else(restore)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_package_keeps_saved_spawn_without_an_explicit_replacement() {
+        let manifest = Manifest {
+            key: SceneKey { id: "test".into(), bundle: "ab".repeat(12) },
+            version: 1, revision: 7, collision_sha256: String::new(), camera_sha256: String::new(),
+        };
+        let spawn = Spawn { latitude: 34.0718902, longitude: 108.99726267, elevation: 582.59399, yaw: 0. };
+        let original = selection_ref(&manifest, Some(spawn), None, None).unwrap();
+        let previous = Some(original.as_bytes());
+        assert_eq!(selection_ref(&manifest, None, None, previous).unwrap(), original);
+
+        let replacement = Spawn { latitude: 34.073, longitude: 108.997, elevation: 583., yaw: 90. };
+        let updated = selection_ref(&manifest, Some(replacement), None, previous).unwrap();
+        assert!(updated.ends_with(" 34.0730000000 108.9970000000 583.00000 90.00000\n"));
+        let next = Manifest { revision: 8, ..manifest };
+        assert!(selection_ref(&next, None, None, previous).is_err());
+        let origin = Spawn { latitude: 34.0718902, longitude: 108.99726267, elevation: 582.57, yaw: 0. };
+        let switched = selection_ref(&next, None, Some(origin), previous).unwrap();
+        assert!(switched.ends_with(" 34.0718902000 108.9972626700 582.57000 0.00000\n"));
+    }
 }

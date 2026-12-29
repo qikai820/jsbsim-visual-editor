@@ -20,6 +20,7 @@ struct Session {
     worker: std::thread::JoinHandle<()>,
     started: Instant,
     sequence: u64,
+    scope: Option<(std::net::Ipv4Addr, u8)>,
 }
 #[derive(Default)]
 struct Inner { session: Option<Session>, stopping: bool }
@@ -35,6 +36,9 @@ fn line(writer: &mut impl Write, value: &Value) -> std::io::Result<()> {
 impl Recorder {
     pub fn status(&self) -> Status { self.status.lock().unwrap().clone() }
     pub fn start(&self, directory: &Path) -> Result<Status, String> {
+        self.start_scoped(directory, None)
+    }
+    pub fn start_scoped(&self, directory: &Path, scope: Option<(std::net::Ipv4Addr, u8)>) -> Result<Status, String> {
         // Reap a failed writer before allowing another recording.
         if !self.status().recording { self.stop(); }
         let mut inner = self.inner.lock().unwrap();
@@ -47,7 +51,7 @@ impl Recorder {
         let mut writer = BufWriter::new(file);
         line(&mut writer, &json!({"type":"header","format":"jsbsim-telemetry","version":1,
             "started_unix_us":unix_us(),"timestamp_unit":"microseconds",
-            "source":"accepted JSON objects at desktop telemetry receiver"})).and_then(|_| writer.flush())
+            "scope":scope,"source":"accepted JSON objects at desktop telemetry receiver"})).and_then(|_| writer.flush())
             .map_err(|e| format!("无法写入记录文件: {e}"))?;
         *self.status.lock().unwrap() = Status { recording:true, path:Some(path.to_string_lossy().into_owned()), ..Status::default() };
         let (sender, receiver) = mpsc::sync_channel::<Value>(4096);
@@ -81,12 +85,17 @@ impl Recorder {
             status.error = Some(e.to_string());
             e.to_string()
         })?;
-        inner.session = Some(Session { sender, worker, started:Instant::now(), sequence:0 });
+        inner.session = Some(Session { sender, worker, started:Instant::now(), sequence:0, scope });
         Ok(self.status())
     }
     pub fn record(&self, peer: &str, payload: &Value) {
         let mut inner = self.inner.lock().unwrap();
         if let Some(session) = inner.session.as_mut() {
+            if let Some((host, id)) = session.scope {
+                let matches_peer = peer.parse::<std::net::SocketAddr>().is_ok_and(|v| v.ip() == std::net::IpAddr::V4(host));
+                let instance = payload["instance_id"].as_u64().or_else(|| payload["instance_id"].as_str().and_then(|v|v.parse().ok()));
+                if !matches_peer || instance != Some(u64::from(id)) { return; }
+            }
             if !self.status.lock().unwrap().recording { return; }
             session.sequence += 1;
             let packet = json!({"type":"telemetry","sequence":session.sequence,
@@ -96,9 +105,15 @@ impl Recorder {
         }
     }
     pub fn stop(&self) -> Status {
+        self.stop_matching(None).unwrap_or_else(|_| self.status())
+    }
+    pub fn stop_matching(&self, expected: Option<&str>) -> Result<Status, String> {
         let session = {
             let mut inner = self.inner.lock().unwrap();
-            if inner.stopping { return self.status(); }
+            if inner.stopping { return Err("遥测记录正在保存".into()); }
+            if let Some(path) = expected {
+                if self.status().path.as_deref() != Some(path) { return Err("遥测记录路径已变化".into()); }
+            }
             let session = inner.session.take();
             inner.stopping = session.is_some();
             session
@@ -112,7 +127,7 @@ impl Recorder {
             }
             self.inner.lock().unwrap().stopping = false;
         }
-        self.status()
+        Ok(self.status())
     }
 }
 

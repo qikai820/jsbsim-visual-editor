@@ -5,7 +5,7 @@ import {mainXmlPath,type ModelProject} from '../utils/modelChanges';
 import {generateXml,generateSubfile,isTauri} from '../utils/tauriApi';
 import {prepareModelXml} from '../utils/modelXmlSync';
 import {parseXmlDocument} from '../utils/xmlDelta';
-import {parseUrdf,validate} from './model';
+import {readBinding,validateSource as checkSource,validView} from './binding';
 import {useUrdfSession,type Embedded,type Layout,type Source,type XmlSet} from './session';
 
 const invalid=()=>Error(tr('工程的 XML、URDF 引用或布局不一致','Inconsistent project XML, URDF binding or layout'));
@@ -13,12 +13,12 @@ const localName=(name:string)=>typeof name==='string' && /^[\w.-]+\.urdf$/i.test
 const same=(a:Record<string,string>,b:Record<string,string>)=>
   Object.keys(a).length===Object.keys(b).length && Object.entries(a).every(([k,v])=>b[k]===v);
 
-function checkXml(files:XmlSet,aircraft:ModelProject['aircraft']) {
+function checkXml(files:XmlSet,aircraft:ModelProject['aircraft'],json=false) {
   if (!files.main?.xml || !Array.isArray(files.references)) throw invalid();
   const main=parseXmlDocument(files.main.xml).documentElement;
   const tags=Array.from(main.children).filter(c=>c.tagName==='urdf');
-  if (main.tagName!=='fdm_config'||tags.length!==1||!aircraft.urdf||
-    !same(Object.fromEntries(Array.from(tags[0].attributes,a=>[a.name,a.value])),aircraft.urdf)) throw invalid();
+  if (main.tagName!=='fdm_config'||(json ? (tags.length!==0||!!aircraft.urdf) : (tags.length!==1||!aircraft.urdf||
+    !same(Object.fromEntries(Array.from(tags[0].attributes,a=>[a.name,a.value])),aircraft.urdf)))) throw invalid();
   const names=new Set([files.main.name]);
   for (const ref of files.references) {
     if (typeof ref.name!=='string'||names.has(ref.name)||!ref.xml) throw invalid();
@@ -29,7 +29,7 @@ function checkXml(files:XmlSet,aircraft:ModelProject['aircraft']) {
 
 // Preserve source-only sections and imported siblings even when a particular
 // XML file has no editable card (e.g. Mass.xml or initGrnd.xml).
-export async function projectXml(current:ModelProject,baseline:ModelProject,model:string):Promise<XmlSet> {
+export async function projectXml(current:ModelProject,baseline:ModelProject,model:string,json=false):Promise<XmlSet> {
   const main=mainXmlPath(current,model);
   const prefix=main.slice(0,main.lastIndexOf('/')+1);
   const refs=new Map<string,string>();
@@ -57,23 +57,10 @@ export async function projectXml(current:ModelProject,baseline:ModelProject,mode
     refs.set(local && refs.has(local)?local:name,doc.content);
   }
   const files={main:{name:main.slice(prefix.length),xml:mainXml},references:Array.from(refs,([name,xml])=>({name,xml}))};
-  checkXml(files,current.aircraft);
+  checkXml(files,current.aircraft,json);
   return files;
 }
 
-function checkSource(source:Source,layout:Layout,file:string):Source {
-  if (!source || !localName(file)||source.name!==file || typeof source.xml!=='string' ||
-    new TextEncoder().encode(source.xml).length>4194304 || !Array.isArray(layout)) throw invalid();
-  const robot=parseUrdf(source.xml);
-  const issue=validate(robot,{});
-  if (issue) throw Error(issue);
-  const ids=new Set([...robot.links.keys(),...robot.loops.map(l=>l.id)]);
-  for (const item of layout) {
-    if (!item || !ids.delete(item.id) || !Number.isFinite(item.position?.x) || !Number.isFinite(item.position?.y)) throw invalid();
-  }
-  // Disk handles and original paths are never reactivated by a project.
-  return {name:source.name,xml:source.xml,additions:source.additions,trial:source.trial};
-}
 
 export function embeddedFrom(data:any):Embedded {
   const {aircraft,nodes,edges}=data.project;
@@ -84,16 +71,23 @@ export function embeddedFrom(data:any):Embedded {
       !Number.isFinite(node.position?.x) || !Number.isFinite(node.position?.y)) throw invalid();
     ids.add(node.id);
   }
-  checkXml(data.files,aircraft);
+  const config=data.files.dynamicsConfig;
+  if(config!==undefined && typeof config!=='string') throw invalid();
+  const binding=readBinding(aircraft.urdf,config);
+  if(!binding) throw invalid();
+  checkXml(data.files,aircraft,!aircraft.urdf);
   const layout:Layout=data.layout.urdf;
-  const source=checkSource(data.files.urdf,layout,aircraft.urdf.file);
-  return {model:aircraft.name,source,layout,settings:data.simulation,opened:data._projectPath};
+  const source=checkSource(data.files.urdf,layout,binding.file);
+  return {model:aircraft.name,source,layout,config,json:aircraft.urdf?undefined:binding,view:validView(data.layout.physics),settings:data.simulation,opened:data._projectPath};
 }
 
 export async function captureStructure(current:ModelProject):Promise<Embedded|null> {
-  const {name:model,urdf:{file}}=current.aircraft;
+  const {name:model,urdf}=current.aircraft;
+  const json=useUrdfSession.getState().saved?.json;
+  const file=urdf?.file??json?.file;
+  if(!file)throw invalid();
   const {draft,saved,layout=[],settings}=useUrdfSession.getState();
-  if (draft) {
+  if (draft && useUrdfSession.getState().joined) {
     if (draft.error) throw Error(draft.error);
     return {model,source:checkSource(draft.source,layout,file),layout,settings};
   }

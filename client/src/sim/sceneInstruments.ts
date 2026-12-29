@@ -1,12 +1,12 @@
 import { uiText } from '../i18n';
 import { canonicalMonitorProperty } from './monitorIdentity';
-import { propertyAgeMs, STALE_MS, type ScenePose } from './flightSceneState';
+import { DEFAULT_THIRD_PERSON_CAMERA, propertyAgeMs, STALE_MS, type ScenePose, type ThirdPersonCamera } from './flightSceneState';
 import { rotorReading } from './sceneRotors';
 import { windReading } from './sceneWind';
 
 export type SceneValue = { source: string; label: string; unit: string; precision: number; path: string; scale: number; offset: number };
 export type SceneValueLayout = { rows: number; columns: number; cells: (SceneValue | null)[]; overflow: SceneValue[] };
-export type SceneDisplay = { version: 1; values: SceneValueLayout; numbers: boolean; hud: boolean; minimap: boolean; trend: boolean; pinned: boolean; noseUp: boolean };
+export type SceneDisplay = { version: 1; values: SceneValueLayout; numbers: boolean; hud: boolean; minimap: boolean; trend: boolean; pinned: boolean; noseUp: boolean; thirdPerson: ThirdPersonCamera };
 export type ValueReading = { text: string; stale: boolean; status: string; sampleAt: number | null };
 export const SCENE_DISPLAY_KEY = 'jsbsim-flight-scene-display-v1';
 export const MAX_VALUE_ROWS = 6, MAX_VALUE_COLUMNS = 8;
@@ -35,7 +35,7 @@ export function newSceneValue(source: string): SceneValue {
 }
 export function defaultSceneDisplay(): SceneDisplay {
   return { version: 1, values: { rows: 2, columns: 5, cells: SCENE_VALUE_SOURCES.slice(0, 10).map(item => newSceneValue(item.id)), overflow: [] },
-    numbers: true, hud: true, minimap: false, trend: false, pinned: false, noseUp: false };
+    numbers: true, hud: true, minimap: false, trend: false, pinned: false, noseUp: false, thirdPerson: { ...DEFAULT_THIRD_PERSON_CAMERA } };
 }
 const bounded = (v: unknown, fallback: number, min: number, max: number) => typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, Math.trunc(v))) : fallback;
 export function sceneCustomPath(path: string): string {
@@ -64,6 +64,10 @@ export function decodeSceneDisplay(value: unknown): SceneDisplay {
   const overflow = Array.isArray(input?.overflow) ? input.overflow.slice(0, 128).map(cell).filter((item): item is SceneValue => item !== null) : [];
   const result = { ...defaults, values: resizeSceneValues({ rows, columns, cells, overflow }, rows, columns) };
   for (const key of ['numbers', 'hud', 'minimap', 'trend', 'pinned', 'noseUp'] as const) if (typeof raw[key] === 'boolean') result[key] = raw[key];
+  for (const key of ['back', 'right', 'up', 'yaw', 'pitch', 'roll'] as const) {
+    const setting = raw.thirdPerson?.[key];
+    if (typeof setting === 'number' && Number.isFinite(setting) && Math.abs(setting) <= 1e7) result.thirdPerson[key] = setting;
+  }
   return result;
 }
 export function loadSceneDisplay(): SceneDisplay {

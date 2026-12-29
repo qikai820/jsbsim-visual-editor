@@ -11,6 +11,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const work = await mkdtemp(path.join(tmpdir(), 'model-xml-sync-'));
 const bridgeSource = fileURLToPath(new URL('support/model-sync-backend.rs', import.meta.url));
 await writeFile(path.join(work, 'Cargo.toml'), `[package]\nname="model-sync-backend"\nversion="0.0.0"\nedition="2021"\n[[bin]]\nname="model-sync-backend"\npath=${JSON.stringify(bridgeSource)}\n[dependencies]\nserde_json="1"\nserde={version="1",features=["derive"]}\nquick-xml={version="0.41",features=["serialize","overlapped-lists","escape-html"]}\n`);
+// Use the same cached crate versions as the editor when building offline.
+await writeFile(path.join(work, 'Cargo.lock'), await readFile(path.join(root, 'src-tauri/Cargo.lock')));
 const build = spawnSync('cargo', ['build', '--offline', '--quiet', '--manifest-path', path.join(work, 'Cargo.toml')], { cwd: root, encoding: 'utf8' });
 assert.equal(build.status, 0, build.stderr);
 const backend = (command, args) => {
@@ -120,6 +122,17 @@ try {
     }
     window.__TAURI_INTERNALS__ = { metadata: { currentWindow:{label:'main'}, currentWebview:{label:'main'} }, transformCallback:()=>1,
       invoke: async (command, args) => {
+        if (command === 'jve_requested') return null;
+        if (command === 'jve_collect') return args.files;
+        if (command === 'jve_save') return '/test/remote-export.jve';
+        if (command === 'model_editor_layout_read') return window.__files['aircraft/'+args.model+'/editor.layout.json'] ?? null;
+        if (command === 'model_editor_layout_save') {
+          const path = 'aircraft/'+args.model+'/editor.layout.json';
+          if ((window.__files[path] ?? null) !== args.expected) throw Error('layout changed');
+          window.__writes.push({path,content:args.content});
+          window.__files[path] = args.content;
+          return addRevision(args.note, 'saved');
+        }
         if (command === 'model_versions_capture') {
           if (window.__failArchive || (window.__failSavedArchive && args.phase === 'saved')) throw new Error('SD archive unavailable');
           return addRevision(args.note, args.phase);
@@ -371,8 +384,8 @@ try {
   assert.match(await evaluate(`document.querySelector('.model-sync-bar').textContent`), /需要保存到仿真机/);
   atWorkspaceTop('hud', await dockLayout());
   await evaluate(`document.querySelector('[data-menu-trigger=file]').click()`);
-  await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find(button=>button.textContent.trim()==='保存工程').click()`);
-  await until(`window.__alerts.some(message=>message.includes('工程已保存'))`);
+  await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find(button=>button.textContent.trim().startsWith('保存工程')).click()`);
+  await until(`window.__alerts.some(message=>message.includes('工程已写入 /test/remote-export.jve'))`);
   assert.ok(await evaluate(`Boolean(document.querySelector('.model-sync-bar'))`),'Saving a local project does not mark the simulator as saved');
   // Discard has its own confirmation and never uploads or reloads the model.
   assert.ok(await evaluate(`(()=>{const button=document.querySelector('.model-sync-save'),r=button.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===button})()`),'The floating HUD must not cover the save action');
@@ -420,8 +433,9 @@ try {
   await send('Page.captureScreenshot', { format:'png' }).then(async result => { await writeFile('/tmp/jsbsim-model-sync-review.png', Buffer.from(result.data,'base64')); });
   await evaluate(`document.querySelector('.model-sync-review-footer .primary').click()`);
   await until(`!document.querySelector('.model-sync-bar') && !document.querySelector('.model-sync-review-footer')`);
-  assert.equal(await evaluate(`window.__writes.length`), 4);
-  const written = await evaluate(`window.__writes`);
+  const written = await evaluate(`window.__writes.filter(file=>file.path.endsWith('.xml'))`);
+  assert.equal(written.length, 4);
+  assert.deepEqual(await evaluate(`window.__writes.filter(f=>!f.path.endsWith('.xml')).map(f=>f.path)`), ['aircraft/test/editor.layout.json']);
   for (const file of written) assert.equal(file.content, docs[file.path], `preview and upload agree for ${file.path}`);
   assert.equal(await evaluate('window.__versions.find(v=>v.phase==="saved").number'), 1);
   assert.equal(await evaluate('window.__versions.find(v=>v.phase==="before").number'), null);

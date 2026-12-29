@@ -137,6 +137,21 @@ window.addEventListener('message', event => {
   if (type === 'workshop.hide') active?.stop?.();
   if (!hosted) return;
   if (type === 'workshop.requestToolbar') toolbar();
+  if (type === 'workshop.links') {
+    mapping.bind(event.data.project, event.data.links);
+    return;
+  }
+  if (type === 'workshop.locate' && !dialogOpen()) {
+    const {project,id}=event.data;
+    if (!isProject(project) || typeof id!=='string') return;
+    void openProject(project).then(() => {
+      if (active && state.project === project) {
+        showTree(true);
+        active.locate(id);
+      }
+    });
+    return;
+  }
   if (type !== 'workshop.command' || dialogOpen()) return;
   if (isProject(command?.project)) openProject(command.project);
   else if (!active) return;

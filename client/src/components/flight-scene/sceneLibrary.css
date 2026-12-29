@@ -20,18 +20,21 @@
 .scene-library-menu > header { display: flex; align-items: center; justify-content: space-between; }
 .scene-library-menu > header > strong { font-size: 14px; }
 .scene-library-menu > header > span, .scene-library-menu small { color: var(--theme-muted, #607489); }
-.scene-library-list { display: grid; gap: 5px; }
-.scene-library-menu button, .scene-library-menu select, .scene-library-menu input:not([type=checkbox]) {
+.scene-library-menu > :not(.scene-library-list) { flex-shrink: 0; }
+.scene-library-list { display: grid; align-content: start; gap: 5px; min-height: 0; overflow: auto; }
+.scene-library-menu button, .scene-library-menu select, .scene-library-menu input:not([type=checkbox]), .scene-library-options > summary {
   border: 1px solid var(--theme-line-soft, #d7e0eb); border-radius: 5px;
   padding: 5px 8px; color: inherit; background: var(--theme-raised, #f3f6fa); font: inherit;
 }
-.scene-library-menu button { cursor: pointer; }
+.scene-library-menu button, .scene-library-options > summary { cursor: pointer; }
+.scene-library-options > summary { width: fit-content; }
 .scene-library-menu button:disabled { opacity: .58; cursor: default; }
 .scene-library-menu .scene-library-entry { display: flex; align-items: center; gap: 10px; width: 100%; text-align: start; }
 .scene-library-entry > img { width: 72px; aspect-ratio: 16/9; object-fit: cover; border-radius: 3px; }
 .scene-library-entry > span { display: flex; flex-direction: column; gap: 3px; }
 .scene-library-menu button[aria-pressed=true] { border-color: var(--theme-info, #4484ba); background: var(--theme-info-bg, #edf6ff); }
-.scene-library-settings, .scene-library-board { display: grid; gap: 7px; padding-top: 8px; border-top: 1px solid var(--theme-line-soft, #d7e0eb); }
+.scene-library-settings, .scene-library-board { display: grid; gap: 7px; padding-top: 8px; }
+.scene-library-board { border-top: 1px solid var(--theme-line-soft, #d7e0eb); }
 .scene-library-settings label { display: flex; align-items: center; gap: 7px; }
 .scene-library-actions, .scene-library-management { display: flex; flex-wrap: wrap; gap: 6px; }
 .scene-library-management { margin: 5px 0; }

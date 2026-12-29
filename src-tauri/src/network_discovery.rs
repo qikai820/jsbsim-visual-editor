@@ -225,6 +225,21 @@ pub fn discover(preferred: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
         .find(|address| simulator_ftp(*address))
 }
 
+pub fn verified_neighbors() -> Vec<Ipv4Addr> {
+    let table = std::fs::read_to_string("/proc/net/arp").unwrap_or_default();
+    let mut addresses = candidates(&table);
+    if let Some(known) = crate::transport::network_host_override() {
+        if !addresses.contains(&known) { addresses.insert(0, known); }
+    }
+    addresses.truncate(32);
+    std::thread::scope(|scope| {
+        let probes: Vec<_> = addresses.into_iter()
+            .map(|host| scope.spawn(move || simulator_ftp(host).then_some(host)))
+            .collect();
+        probes.into_iter().filter_map(|probe| probe.join().ok().flatten()).collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -91,13 +91,13 @@ try {
   const originalChannels = structuredClone(voliroChannels);
   const voliroGroups = groupVoliroSharedFunctions(voliroChannels, true);
   assert.deepEqual(voliroGroups.map(group => [group.label, group.count]), [
-    ['本级', 14], ['机身', 11], ['横杆', 48], ['尾管', 30], ['电机', 46], ['起落架', 54],
+    ['本级', 14], ['机身', 11], ['横杆', 48], ['尾管', 30], ['电机', 52], ['起落架', 54],
   ]);
   assert.ok(voliroGroups[0].sections[0].functions.some(fn => fn.label === 'mz-nm'));
   assert.deepEqual(voliroGroups[1].sections.map(section => section.station), ['fuselage', 'gps_and_electronics']);
-  assert.ok(voliroGroups[4].sections.some(section => section.station === 'tail_motor'));
+  assert.ok(voliroGroups[4].sections.some(section => section.station === 'tail_motor_lower'));
   const commonFunctions = voliroGroups.flatMap(group => group.sections.flatMap(section => section.functions));
-  assert.equal(new Set(commonFunctions.map(fn => fn.index)).size, 203);
+  assert.equal(new Set(commonFunctions.map(fn => fn.index)).size, 209);
   for (const fn of commonFunctions) assert.equal(voliroChannels[0].items[fn.index].name, fn.name);
   assert.deepEqual(voliroChannels, originalChannels);
   const lift = aeroAxisChannels(channels, 'LIFT');

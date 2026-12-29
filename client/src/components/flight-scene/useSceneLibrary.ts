@@ -16,6 +16,14 @@ type Options = { active: boolean; live: boolean; externalLoad: boolean; model: s
   onLoaded: (document: SceneDocument, view: SceneView, entry: SceneEntry) => void };
 
 const defaultView = (entry: SceneEntry): SceneView => ({ mode: entry.roof ? 'free' : 'follow', roofHidden: !!entry.roof, spawn: 0 });
+const originSpawn = { name: '场景原点', east: 0, south: 0, height: 0, yaw: 0 };
+const entrySpawns = (entry: SceneEntry, document: SceneDocument) => document.spawns ?? entry.spawns ?? [];
+function sceneView(entry: SceneEntry, document: SceneDocument, model: string, prefs: ReturnType<typeof readScenePreferences>, identity?: SceneKey) {
+  const { spawn: legacySpawn, ...view } = prefs.views[entry.id] ?? defaultView(entry);
+  const remembered = identity && prefs.modelSpawns?.[model]?.[entry.id]?.[identity.bundle];
+  const index = remembered ?? document.defaultSpawn ?? legacySpawn;
+  return { ...view, spawn: entrySpawns(entry, document)[index] ? index : document.defaultSpawn ?? 0 };
+}
 const asFile = (document: SceneDocument) => new File([JSON.stringify(document)], 'library.scene.json', { type: 'application/json' });
 const read = (id: string) => sceneDocumentStore<SceneDocument | undefined>('readonly', store => store.get(id));
 const write = (id: string, document: SceneDocument) => sceneDocumentStore('readwrite', store => store.put(document, id));
@@ -47,7 +55,9 @@ export function useSceneLibrary(editor: SceneEditor, options: Options) {
   const boardAttempt = useRef('');
   const saved = useRef(new WeakSet<SceneDocument>());
   const catalog = [...BUILTIN_SCENES, ...prefs.entries];
-  const remembers = entry ? prefs.views[entry.id] ?? defaultView(entry) : defaultView(BUILTIN_SCENES[0]);
+  const spawns = entry ? entrySpawns(entry, editor.document) : [];
+  const remembers = entry ? sceneView(entry, editor.document, options.model, prefs,
+    key?.document === editor.document && key.value.id === entry.id ? key.value : undefined) : defaultView(BUILTIN_SCENES[0]);
 
   function changePrefs(update: (value: typeof prefs) => typeof prefs) {
     const next = update(current.current.prefs);
@@ -56,19 +66,28 @@ export function useSceneLibrary(editor: SceneEditor, options: Options) {
     setPrefs(next);
   }
 
-  async function act(operation: () => Promise<void>) {
-    if (locked.current || current.current.editor.busy) return;
+  async function act<T>(operation: () => Promise<T>, propagate = false) {
+    if (locked.current || current.current.editor.busy) {
+      if (propagate) throw Error('场景库正在处理另一项操作');
+      return;
+    }
     locked.current = true;
     setBusy(true); setMessage(''); setError('');
-    try { await operation(); }
-    catch (reason) { setMessage(''); setError(String(reason)); }
+    try { return await operation(); }
+    catch (reason) { setMessage(''); setError(String(reason)); if (propagate) throw reason; }
     finally { locked.current = false; setBusy(false); }
   }
 
   async function saveCurrent() {
     const { entry, editor } = current.current;
     if (!entry || saved.current.has(editor.document)) return;
-    await write(entry.id, editor.document);
+    const document = editor.document.spawns === undefined && entry.spawns?.length
+      ? { ...editor.document, spawns: entry.spawns } : editor.document;
+    await write(entry.id, document);
+    if (!entry.file && document.spawns !== entry.spawns) {
+      changePrefs(value => ({ ...value, entries: value.entries.map(item =>
+        item.id === entry.id ? { ...item, spawns: document.spawns } : item) }));
+    }
     saved.current.add(editor.document);
   }
 
@@ -85,10 +104,13 @@ export function useSceneLibrary(editor: SceneEditor, options: Options) {
         if (!target.file) throw error;
         return undefined;
       });
-      if (!cached) return bundled();
-      if (target.id !== 'warehouse') return asFile(cached);
-      return asFile(await upgradeWarehouseEquipment(cached, async () =>
-        validateSceneDocument(JSON.parse(await (await bundled()).text()))));
+      if (!cached && !target.spawns?.length) return bundled();
+      const bundledDocument = async () => validateSceneDocument(JSON.parse(await (await bundled()).text()));
+      const document = cached && target.id === 'warehouse'
+        ? await upgradeWarehouseEquipment(cached, bundledDocument)
+        : cached ?? await bundledDocument();
+      return asFile(document.spawns === undefined && target.spawns?.length
+        ? { ...document, spawns: target.spawns } : document);
     }, document => {
       setEntry(target);
       options.onLoaded(document, prefs.views[target.id] ?? defaultView(target), target);
@@ -175,8 +197,13 @@ export function useSceneLibrary(editor: SceneEditor, options: Options) {
 
   function synchronize(activate: boolean) {
     if (!entry || !identity || !board?.supported || !options.live || (activate && !canSync)) return;
-    void act(async () => {
+    void act(() => syncBundle(entry, identity, editor, options, remembers, activate));
+  }
+
+  async function syncBundle(target: SceneEntry, identity: SceneKey, editor: SceneEditor, options: Options,
+    remembers: SceneView, activate: boolean, guard?: () => Promise<void>) {
       const { model } = options;
+      await guard?.();
       // The deployed bundle and the saved preview must reopen with the same datum.
       await saveCurrent();
       const manifest = await invoke<SceneManifest | null>('scene_library_lookup', { key: identity });
@@ -191,21 +218,55 @@ export function useSceneLibrary(editor: SceneEditor, options: Options) {
         };
         await invoke<SceneManifest>('scene_library_install', { key: identity, collision: exported.collision, visual, onProgress });
       }
-      setInstalled(items => ({ ...items, [entry.id]: identity.bundle }));
+      setInstalled(items => ({ ...items, [target.id]: identity.bundle }));
       if (!activate) { setMessage(uiText('仿真机已安装此场景', 'Scene installed on simulator')); return; }
       setMessage(uiText('等待仿真机加载场景', 'Waiting for simulator to load scene'));
-      const point = entry.spawns?.[remembers.spawn];
-      const spawn = point ? geographicSpawn(point, editor.document.georeference!) : undefined;
-      const result = await invoke<StartResult>('scene_library_select', { model, key: identity, spawn, instanceId: Number(options.instanceId) });
+      const point = entrySpawns(target, editor.document)[remembers.spawn];
+      const origin = editor.document.georeference!;
+      const spawn = point ? geographicSpawn(point, origin) : undefined;
+      const fallbackSpawn = geographicSpawn(originSpawn, origin);
+      await guard?.();
+      const result = await invoke<StartResult>('scene_library_select', { model, key: identity, spawn, fallbackSpawn, instanceId: Number(options.instanceId) });
       followBoard.current = true;
       setQueued({ model, key: identity, spawn: remembers.spawn, instanceId: options.instanceId, generation: report?.request_id });
+      rememberSpawn(model, identity, remembers.spawn);
       setMessage(result.running ? uiText('场景已同步', 'Scene synchronized') : uiText('场景已选定，下次启动生效', 'Scene selected for the next start'));
       if (result.report) setBoard(value => value && ({ ...value, state: 'running', report: result.report }));
-      if (result.running && entry.roof && remembers.mode === 'free') {
-        options.onLoaded(editor.document, { ...remembers, mode: 'follow' }, entry);
+      if (result.running && target.roof && remembers.mode === 'free') {
+        options.onLoaded(editor.document, { ...remembers, mode: 'follow' }, target);
         remember({ mode: 'follow' });
       }
-    });
+      return { ...result, requiresRestart: !result.running };
+  }
+
+  async function syncFromMcp(id: string, spawn: number | undefined, instanceId: string, guard: () => Promise<void>) {
+    const target = catalog.find(item => item.id === id);
+    if (!target) throw Error('未找到指定场景 ID');
+    return act(async () => {
+      await guard();
+      await saveCurrent();
+      followBoard.current = false;
+      if (current.current.entry?.id !== target.id) await open(target);
+      const deadline = performance.now() + 3000;
+      while ((current.current.entry?.id !== target.id || current.current.options.instanceId !== instanceId ||
+          !current.current.options.model) && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      const selected = current.current;
+      if (selected.entry?.id !== target.id || selected.options.instanceId !== instanceId || !selected.options.model ||
+          !selected.editor.document.georeference) throw Error('场景或目标机型未就绪');
+      const board = await invoke<SceneBoard>('scene_library_status', { instanceId: Number(instanceId) });
+      if (!board.connected || !board.supported) throw Error('仿真机没有可用的场景同步服务');
+      const identity = await sceneBundleKey(target.id, selected.editor.document);
+      const points = entrySpawns(target, selected.editor.document);
+      if (spawn !== undefined && !(points[spawn] || spawn === 0 && !points.length)) throw Error('无效的场景出生点编号');
+      const view = sceneView(target, selected.editor.document, selected.options.model, selected.prefs, identity);
+      return syncBundle(target, identity, selected.editor, selected.options, { ...view, spawn: spawn ?? view.spawn }, true, async () => {
+        if (current.current.options.instanceId !== instanceId || current.current.options.model !== selected.options.model ||
+            current.current.editor.document !== selected.editor.document) throw Error('场景工作区或模型在同步期间改变');
+        await guard();
+      });
+    }, true);
   }
 
   async function register(document: SceneDocument, source?: SceneEntry) {
@@ -213,6 +274,14 @@ export function useSceneLibrary(editor: SceneEditor, options: Options) {
     await write(target.id, document);
     changePrefs(value => ({ ...value, entries: [...value.entries, target] }));
     return target;
+  }
+
+  // A project owns its scene. Do not overwrite a scene-library entry or
+  // follow the board when restoring an offline project.
+  function adoptProject() {
+    initialLoad.current = true;
+    followBoard.current = false;
+    setEntry(undefined);
   }
 
   function adopted(document: SceneDocument) {
@@ -258,17 +327,30 @@ export function useSceneLibrary(editor: SceneEditor, options: Options) {
     }
   });
 
+  function rememberSpawn(model: string, identity: SceneKey, index: number) {
+    changePrefs(value => {
+      const modelSpawns = value.modelSpawns ?? {};
+      const scenes = modelSpawns[model] ?? {};
+      return { ...value, modelSpawns: { ...modelSpawns, [model]: {
+        ...scenes, [identity.id]: { ...scenes[identity.id], [identity.bundle]: index },
+      } } };
+    });
+  }
+
   const remember = (view: Partial<SceneView>) => {
     if (!entry) return;
-    try { changePrefs(value => ({ ...value, views: { ...value.views, [entry.id]: { ...remembers, ...view } } })); }
+    try {
+      changePrefs(value => ({ ...value, views: { ...value.views, [entry.id]: { ...remembers, ...view } } }));
+      if (view.spawn !== undefined && identity && options.model) rememberSpawn(options.model, identity, view.spawn);
+    }
     catch (reason) { setError(String(reason)); }
   };
 
-  return { entry, catalog, defaultId: prefs.defaultId, remember, view: remembers, preview, adopted, importFile, saveCurrent,
+  return { entry, spawns, catalog, defaultId: prefs.defaultId, remember, view: remembers, preview, adoptProject, adopted, importFile, saveCurrent,
     busy, error, message, board, canSync, canInstall: !!board?.supported && !!identity && !!editor.document.georeference,
     matches: matches && !unavailable, unavailable, pendingActivation, canHotSwitch: !auxiliary,
     installed: !!identity && installed[identity.id] === identity.bundle,
-    synchronize, create, remove, rename,
+    synchronize, syncFromMcp, create, remove, rename,
     save: () => void act(async () => { await saveCurrent(); setMessage(uiText('布局已保存到场景库', 'Layout saved to scene library')); }),
     setDefault: (target: SceneEntry) => void act(async () => changePrefs(value => ({ ...value, defaultId: target.id }))),
   };

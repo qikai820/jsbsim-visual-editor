@@ -12,8 +12,9 @@ export type EditorSimInstance = {
   model?: string;
   snapshot?: InstanceSnapshot | null;
   initial?: FleetInitialPose;
-  network?: FleetNetworkOverrides[string];
+  network?: FleetNetworkOverrides[string] | { usbPort: number };
   modelDefaults?: boolean;
+  expectedHil?: { simulator: string; sessionId: number; hardwareUid: string };
 };
 
 const expectedStates = {
@@ -43,6 +44,7 @@ export function useEditorInstanceControl(onLog?: JsbsimLogSink) {
         ? baseline?.tree_generation : undefined;
       const result = await simInstanceControl({
         instanceId: id,
+        expectedHil: instance.expectedHil,
         action: start ? 'start' : action,
         ...(start ? instance.modelDefaults ? { model, network: { modelPorts: true } } : { model, initial, network } : {}),
       });
@@ -59,7 +61,7 @@ export function useEditorInstanceControl(onLog?: JsbsimLogSink) {
             }
             throw new Error(report.error || uiText('仿真实例故障', 'Simulation instance fault'));
           }
-          const reusedFdm = previousGeneration != null && report.tree_generation === previousGeneration;
+          const reusedFdm = previousGeneration != null && (report.tree_generation == null || report.tree_generation === previousGeneration);
           if (report.state === expectedStates[action] && matchesModel && !reusedFdm) {
             started = start;
             return true;
