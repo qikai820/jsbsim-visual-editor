@@ -167,16 +167,17 @@ export function targets(a: Assembly) {
 }
 export const jointKeys = Array.from({ length: 5 }, (_, i) => 'robot/joint[' + i + ']/position');
 export const geometryKeys = ['workshop/upper-mm', 'workshop/prop-in'];
-export const isW6PX4 = (model: string) => /^W6PX4$/i.test(model);
-export const isWorkshopW6 = (model: string) => isW6PX4(model) || /^WorkshopW6(?:_\d{2})?$/i.test(model);
-export const isWorkshopQuad = (model: string) => /^WorkshopQuad(?:_\d{2})?$/i.test(model);
-export const isWorkshopArm = (model: string) => /^WorkshopArm(?:_\d{2})?$/i.test(model);
+const sourceModel = (name: string) => /^JVE_(.+)_[a-f0-9]{12}$/i.exec(name)?.[1] ?? name;
+export const isW6PX4 = (model: string) => /^W6PX4$/i.test(sourceModel(model));
+export const isWorkshopW6 = (model: string) => isW6PX4(model) || /^WorkshopW6(?:_\d{2})?$/i.test(sourceModel(model));
+export const isWorkshopQuad = (model: string) => /^WorkshopQuad(?:_\d{2})?$/i.test(sourceModel(model));
+export const isWorkshopArm = (model: string) => /^WorkshopArm(?:_\d{2})?$/i.test(sourceModel(model));
 export const isWorkshop = (model: string) => isWorkshopQuad(model) || isWorkshopArm(model);
 export const modelName = (a: WorkshopAssembly) =>
   projectModel('kind' in a ? a.kind : a.standalone ? 'arm' : 'quad');
 
 // Mass and coordinates in the workshop frame, kg and mm. The chassis
-// includes avionics but excludes the tubes, landing gear and attached Bullet links.
+// includes avionics but excludes the tubes, landing gear and attached MuJoCo links.
 // Remove the mass already included in the original 783 g baseline.
 const coreMass =
   0.783 -

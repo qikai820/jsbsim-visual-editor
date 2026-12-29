@@ -148,7 +148,7 @@ export default function UrdfFlightScene({request,back}:{request:Request;back:()=
         {row(tr('系统质量','System mass'),fmt(f?.mass,3),'kg')}
         {row('CG X / Y / Z',f?f.cg.map(mm).join(' / '):'—','mm')}
         <Trend list={live} keys={[s=>s.cg[0]*1000,s=>s.cg[2]*1000]}/>
-        <h3>{tr('接触反作用力','Reaction forces')} <small>Bullet</small></h3>
+        <h3>{tr('接触反作用力','Reaction forces')} <small>MuJoCo</small></h3>
         {row(tr('地面支撑 ↑','Surface ↑'),fmt(f?.surface),'N')}
         {arm?<>{row(tr('安装点反力 Z','Mount Fz'),fmt(f?.reaction),'N')}
           {row(tr('夹紧力 / 载荷力 ↓','Grip / load ↓'),fmt(f?.grip)+' / '+fmt(f?.load),'N')}
@@ -161,6 +161,6 @@ export default function UrdfFlightScene({request,back}:{request:Request;back:()=
           {tr('横滚 / 俯仰','Roll / pitch')}　CG X / Z　{arm?tr('载荷 / 桌面','Load / table'):tr('地面支撑','Surface')}</p>
       </aside>
     </main>
-    <footer title={meta.folder}>JSBSim + Bullet　·　Δt 2 ms / {request.binding.substeps} {tr('子步','substeps')}　·　{meta.folder}</footer>
+    <footer title={meta.folder}>JSBSim + MuJoCo　·　Δt 2 ms / {request.binding.substeps} {tr('子步','substeps')}　·　{meta.folder}</footer>
   </section>;
 }

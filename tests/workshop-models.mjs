@@ -1,4 +1,4 @@
-// Run from the editor root after building the sibling pc-bullet runtime.
+// Run from the editor root after building the sibling pc-mujoco runtime.
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { buildSync } from 'esbuild';
 
 const temp = mkdtempSync(join(tmpdir(), 'workshop-models-'));
 const pc = resolve('../jsbsim_realtime');
-const binary = process.env.WORKSHOP_RUNTIME || join(pc, 'build/pc-bullet/bin/jsbsim_realtime');
+const binary = process.env.WORKSHOP_RUNTIME || join(pc, 'build/pc-mujoco/bin/jsbsim_realtime');
 try {
   const outfile = join(temp, 'models.cjs');
   buildSync({

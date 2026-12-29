@@ -7,6 +7,7 @@ import { readFleetUsbDevice, readHilEndpoints, readHilEndpointsFromNodes, type H
 import { ftpDownloadModel, ftpDownloadSimConfig, isTauri } from '../utils/tauriApi';
 
 export interface FleetOverrideProps {
+  localHil?: 'bundled' | 'custom';
   initialOverrides: FleetInitialOverrides;
   onInitialOverridesChange: (update: (current: FleetInitialOverrides) => FleetInitialOverrides) => void;
   networkOverrides: FleetNetworkOverrides;
@@ -66,10 +67,15 @@ function instanceModelEndpoints(endpoints: HilEndpoints, id: string): HilEndpoin
 
 export function useFleetInstanceOverrides({
   instanceId, model, initialOverrides, onInitialOverridesChange, networkOverrides, onNetworkOverridesChange,
-  loadInitial = true, loadHil = true, allowUsb = false,
+  loadInitial = true, loadHil = true, allowUsb: fleetUsb = false, localHil,
 }: FleetOverrideProps & {
   instanceId: string; model: string; loadInitial?: boolean; loadHil?: boolean; allowUsb?: boolean;
 }) {
+  const desktop = !!localHil && instanceId === '01';
+  const allowUsb = desktop || fleetUsb;
+  const defaultLink = localHil === 'bundled'
+    ? uiText("软件飞控 · PX4 SITL", "Software controller · PX4 SITL")
+    : uiText("使用本地配置的 HIL 目标", "Use local HIL target");
   const identity = instanceId + ':' + model;
   const initialPath = `config/models/${model.replace(/[^a-zA-Z0-9_.-]/g, '_')}.json`;
   const initialOverride = initialOverrides[instanceId];
@@ -131,7 +137,7 @@ export function useFleetInstanceOverrides({
     void ftpDownloadModel(model).then(result => {
       if (!active) return;
       const usbDevice = readFleetUsbDevice(result.xml);
-      const remote = readHilEndpoints(result.xml, !!usbDevice);
+      const remote = readHilEndpoints(result.xml, !!usbDevice, desktop);
       if (usbDevice && !Object.values(remote).some(Boolean)) {
         setHilSource({ identity, display: null, usbDevice });
         return;
@@ -150,7 +156,7 @@ export function useFleetInstanceOverrides({
       if (active) setHilSource({ identity, display: null, error: uiText("读取 {0} 的模型 XML 失败：{1}", "Failed to read model XML for {0}: {1}", model, String(error)) });
     }).finally(() => { if (active) setHilReading(false); });
     return () => { active = false; setHilReading(false); };
-  }, [loadHil, model, identity, instanceId, hilRevision]);
+  }, [loadHil, model, identity, instanceId, hilRevision, desktop]);
 
   const initialBase = initialSource?.identity === identity ? initialSource : undefined;
   const hilBase = hilSource?.identity === identity ? hilSource : undefined;
@@ -204,7 +210,7 @@ export function useFleetInstanceOverrides({
     }
     const value = hilEdit ? (hilEdit.enabled ? normalizeFleetNetworkOverrides({ [instanceId]: hilEdit.values })[instanceId] : undefined)
       : networkOverride;
-    if (hilEdit?.enabled && !value) {
+    if (hilEdit?.enabled && (!value || (desktop && !endpointKeys.every(key => value[key]?.ip)))) {
       setHilError(uiText("请检查 IP 和端口；端口须为 1～65535。", "Check IP and port. Ports must be within 1–65535."));
       return;
     }
@@ -216,7 +222,9 @@ export function useFleetInstanceOverrides({
       return next;
     });
     setHilEdit(undefined); setUsbEdit(undefined);
-    setHilMessage(allowUsb && usbPort != null
+    setHilMessage(desktop
+      ? uiText("实例 {0} 的飞控接口已保存，下次启动或重新运行生效。", "Controller for instance {0} saved. Applies on start or restart.", instanceId)
+      : allowUsb && usbPort != null
       ? uiText("已保存实例 {0} 的 USB 端口 /dev/ttyACM{1}，下次多机启动生效。", "Saved /dev/ttyACM{1} for instance {0} on the next fleet start.", instanceId, usbPort)
       : value
       ? uiText("实例 {0} 的 HIL 端口已保存，下次启动生效。", "HIL ports saved for instance {0}. They apply on the next start.", instanceId)
@@ -235,7 +243,7 @@ export function useFleetInstanceOverrides({
         ? { ...initialValues, altitudeM: String(terrainAltitudeM) } : initialValues;
       changeInitial(enabled, values);
     },
-    allowUsb, usbPort, modelSerialDevice, networkOverrides,
+    allowUsb, usbPort, modelSerialDevice, networkOverrides, desktop, defaultLink,
     changeUsb: (port: number | null) => {
       if (port != null) setHilEdit(undefined);
       setUsbEdit(port);
@@ -244,6 +252,7 @@ export function useFleetInstanceOverrides({
     initialStatus: sourceLabel(initialEdited, initialEnabled),
     hilStatus: hilEdited ? uiText("有未保存修改", "Unsaved changes")
       : allowUsb && usbPort != null ? `USB · /dev/ttyACM${usbPort}`
+      : desktop ? (hilEnabled ? uiText("实例 UDP 配置", "Instance UDP settings") : defaultLink)
       : modelSerialDevice ? uiText("继承模型串口 · {0}", "Inherited model serial port · {0}", modelSerialDevice)
       : hilEnabled ? uiText("实例独立配置", "Instance-specific settings") : uiText("继承模型端口", "Inherited model ports"),
     reloadInitial: () => { setInitialEdit(undefined); setInitialRevision(value => value + 1); },
@@ -319,23 +328,27 @@ export function FleetHilOverrideFields({ editor }: { editor: Editor }) {
       <strong>{uiText("模型 HIL 串口", "Model HIL serial port")}</strong> <code>{editor.modelSerialDevice}</code>
       <p className="multi-sim-hil-note">{uiText("在多机仿真中可以为实例指定 USB 飞控端口。", "Use the fleet workspace to assign a USB flight controller port to this instance.")}</p>
     </div>}
-    {editor.allowUsb && (editor.hilBase?.usbDevice || editor.networkOverrides[instanceId]?.usbPort != null) &&
+    {editor.allowUsb && (editor.hilBase?.usbDevice || editor.networkOverrides[instanceId]?.usbPort != null ||
+      (editor.desktop && hilDraft?.input && hilDraft.sensor)) &&
       <div className="multi-sim-usb">
         <label>{uiText("USB 飞控端口", "USB flight controller")}
           <select aria-label={uiText("实例 {0} USB 端口", "Instance {0} USB port", instanceId)}
             disabled={hilLoading} value={editor.usbPort ?? ''}
             onChange={event => editor.changeUsb(event.target.value === '' ? null : Number(event.target.value))}>
             <option value="">{hilEnabled ? uiText("使用下方网口配置", "Use UDP settings below")
+              : editor.desktop ? editor.defaultLink
               : uiText("继承模型设置", "Use model settings") + (editor.hilBase?.usbDevice ? ` · ${editor.hilBase.usbDevice}` : '')}</option>
             {Array.from({ length: 32 }, (_, port) => {
               const owner = Object.keys(editor.networkOverrides).find(id => id !== instanceId && editor.networkOverrides[id]?.usbPort === port);
-              return <option key={port} value={port} disabled={!!owner || !editor.hilBase?.usbDevice}>
+              return <option key={port} value={port} disabled={!!owner || (!editor.desktop && !editor.hilBase?.usbDevice)}>
                 /dev/ttyACM{port}{owner ? uiText(" · 实例 {0} 已选", " · assigned to {0}", owner) : ''}
               </option>;
             })}
           </select>
         </label>
-        <p className="multi-sim-hil-note">{uiText("仅多机仿真生效。指定端口后，执行器、传感器和 GPS 共用该 USB 设备，保留模型波特率。", "Fleet only. Actuators, sensors and GPS share this USB device at the model baud rate.")}</p>
+        <p className="multi-sim-hil-note">{editor.desktop
+          ? uiText("选择电脑上的 USB 飞控，或留空并勾选独立 HIL 端口使用 UDP。两项都不选时使用{0}。", "Select a USB controller or enable instance HIL ports for UDP. Default: {0}.", editor.defaultLink)
+          : uiText("仅多机仿真生效。指定端口后，执行器、传感器和 GPS 共用该 USB 设备，保留模型波特率。", "Fleet only. Actuators, sensors and GPS share this USB device at the model baud rate.")}</p>
         {editor.usbPort != null && usbConflict(editor.networkOverrides, instanceId, editor.usbPort) &&
           <p className="multi-sim-error" role="alert">{usbConflict(editor.networkOverrides, instanceId, editor.usbPort)}</p>}
       </div>}

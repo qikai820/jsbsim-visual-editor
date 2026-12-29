@@ -57,7 +57,7 @@ export default function OpenStructure() {
     } finally { setBusy(false); }
   }
   return <>
-    {missing&&<span role="alert" title={missing.error}>Bullet · {tr('未载入','Unavailable')} {file}</span>}
+    {missing&&<span role="alert" title={missing.error}>MuJoCo · {tr('未载入','Unavailable')} {file}</span>}
     <button type="button" data-action="expand-urdf" title={file} disabled={busy}
       onClick={()=>void open()}>{tr('展开 URDF','Expand URDF')}</button>
     <input ref={picker} type="file" accept=".urdf" hidden onChange={e=>{

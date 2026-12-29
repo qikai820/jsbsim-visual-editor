@@ -1,4 +1,4 @@
-//! Desktop-only project I/O. No transport, simulator or controller operations.
+//! Project I/O is local. Only explicit runtime commands can publish to a simulator.
 use crate::{dialog_language::DialogLanguage, px4_files::choose, run_blocking};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,9 @@ use std::{
 };
 use tauri::Manager;
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
+
+mod mjcf;
+pub mod runtime;
 
 type Result<T> = std::result::Result<T, String>;
 const MAX: u64 = 512 * 1024 * 1024;
@@ -233,7 +236,7 @@ fn read_folder(root: &Path) -> Result<Files> {
 }
 fn revision(path: &Path) -> Result<String> {
     let mut file = regular(path)?;
-    if file.metadata().map_err(err)?.len() > MAX + 32 * 1024 * 1024 {
+    if file.metadata().map_err(err)?.len() > mjcf::MAX_FILE {
         return Err("工程包太大".into());
     }
     let mut hash = Sha256::new();
@@ -295,12 +298,27 @@ pub async fn jve_requested(
     run_blocking(move || open(&app, path).map(Some)).await
 }
 
+fn legacy(file: &mut File) -> Result<bool> {
+    let mut magic = [0; 4];
+    file.read_exact(&mut magic).map_err(err)?;
+    file.rewind().map_err(err)?;
+    Ok(magic == *b"PK\x03\x04")
+}
+
+fn read_project(mut file: File) -> Result<Files> {
+    if legacy(&mut file)? {
+        read_zip(file)
+    } else {
+        mjcf::read(file)
+    }
+}
+
 pub fn open(app: &tauri::AppHandle, path: PathBuf) -> Result<Value> {
     let files = if path.file_name() == Some(INDEX.as_ref()) {
         read_folder(path.parent().ok_or("工程目录无效")?)?
     } else {
         let tag = revision(&path)?;
-        let files = read_zip(regular(&path)?)?;
+        let files = read_project(regular(&path)?)?;
         if revision(&path)? != tag {
             return Err("打开期间工程发生变化".into());
         }
@@ -314,12 +332,25 @@ pub fn open(app: &tauri::AppHandle, path: PathBuf) -> Result<Value> {
     let _ = remember(app, &path);
     Ok(json!({"format":"jve-project","_projectPath":path,"entries":files}))
 }
-fn save_file(path: &Path, files: &Files, expected: Option<&str>, unpack: bool) -> Result<PathBuf> {
+fn save_file(
+    path: &Path,
+    files: &Files,
+    expected: Option<&str>,
+    unpack: bool,
+    native: Option<&str>,
+) -> Result<PathBuf> {
     let parent = path.parent().ok_or("工程路径无效")?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(err)?;
-    write_zip(temp.as_file_mut(), files)?;
+    if let Some(native) = native {
+        mjcf::write(temp.as_file_mut(), files, native)?;
+    } else {
+        write_zip(temp.as_file_mut(), files)?;
+    }
     temp.as_file_mut().sync_all().map_err(err)?;
-    let verified = read_zip(temp.reopen().map_err(err)?)?;
+    let verified = read_project(temp.reopen().map_err(err)?)?;
+    if &verified != files {
+        return Err("重新读取的工程内容与保存前不一致".into());
+    }
     if unpack {
         let folder = path.with_extension("");
         if folder.exists() {
@@ -366,6 +397,7 @@ pub async fn jve_save(
     opened: Option<String>,
     entries: Files,
     unpack: bool,
+    mjcf: Option<String>,
 ) -> Result<Option<String>> {
     let app = window.app_handle().clone();
     let ext = if unpack { "jveproj" } else { "jve" };
@@ -409,7 +441,14 @@ pub async fn jve_save(
         } else {
             None
         };
-        let saved = save_file(&path, &entries, expected.as_deref(), unpack)?;
+        // Keep an old ZIP in its original format on Ctrl+S. Save As always
+        // uses MJCF, even if the chosen destination used to be a ZIP.
+        let native = if unpack || (overwrite && legacy(&mut regular(&path)?)?) {
+            None
+        } else {
+            Some(mjcf.as_deref().ok_or("缺少 MJCF 主模型")?)
+        };
+        let saved = save_file(&path, &entries, expected.as_deref(), unpack, native)?;
         if !unpack {
             opened.insert(path.clone(), revision(&path)?);
         }
@@ -672,18 +711,50 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("联合仿真.jve");
         let files = test_files();
-        save_file(&path, &files, None, false).unwrap();
+        save_file(&path, &files, None, false, None).unwrap();
         assert_eq!(read_zip(regular(&path).unwrap()).unwrap(), files);
         let tag = revision(&path).unwrap();
         fs::write(&path, b"other editor").unwrap();
-        assert!(save_file(&path, &files, Some(&tag), false).is_err());
+        assert!(save_file(&path, &files, Some(&tag), false, None).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"other editor");
-        let index = save_file(&root.path().join("portable.jveproj"), &files, None, true).unwrap();
+        let index = save_file(&root.path().join("portable.jveproj"), &files, None, true, None).unwrap();
         let dir = index.parent().unwrap();
         assert_eq!(read_folder(dir).unwrap(), files);
         fs::write(dir.join("models/Test/visual/assets/机体.glb"), [0; 4]).unwrap();
         assert!(read_folder(dir).is_err());
-        assert!(save_file(&root.path().join("portable.jveproj"), &files, None, true).is_err());
+        assert!(save_file(&root.path().join("portable.jveproj"), &files, None, true, None).is_err());
+    }
+    #[test]
+    fn mjcf_project_round_trip() {
+        let mut files = test_files();
+        files.insert(INDEX.into(), Entry::Text(
+            r#"{"format":"jve-project","version":1,"active":"Test","models":["Test"]}"#.into()
+        ));
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("轮腿.jve");
+        let xml = r#"<mujoco model="Test"><!-- keep --><custom><text name="other" data="42"/></custom><worldbody/></mujoco>"#;
+        save_file(&path, &files, None, false, Some(xml)).unwrap();
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(raw.starts_with("<mujoco ") && raw.ends_with("</mujoco>"));
+        assert_eq!(read_project(regular(&path).unwrap()).unwrap(), files);
+        let external = raw.replace("<!-- keep -->", "<!-- edited -->");
+        let revised = mjcf::read(external.as_bytes()).unwrap();
+        assert_eq!(revised["models/Test/mjcf/model.xml"], Entry::Text(xml.replace("keep", "edited")));
+        let tag = revision(&path).unwrap();
+        fs::write(&path, &external).unwrap();
+        assert!(save_file(&path, &files, Some(&tag), false, Some(xml)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), external);
+        for bad in [
+            raw.replace(r#""version":1"#, r#""version":9"#),
+            raw.replace(r#"name="jve.archive" data=""#, r#"name="jve.archive" data="AAAA"#),
+            raw.replace("</mujoco>", r#"<custom><text name="jve.archive" data="QQ=="/></custom></mujoco>"#),
+            raw.replace(r#""active":"Test""#, r#""active":"Fake""#),
+            raw.replace("<mujoco ", "<!DOCTYPE mujoco><mujoco "),
+        ] {
+            assert!(mjcf::read(bad.as_bytes()).is_err());
+        }
+        assert!(mjcf::write(Vec::new(), &files, &raw).is_err());
+        assert!(mjcf::write(Vec::new(), &files, "<fdm_config/>").is_err());
     }
     #[test]
     fn rejects_path_conflicts_tampering_and_overflow() {
@@ -835,8 +906,9 @@ mod tests {
             ).unwrap();
             let path = out.join(format!("{model}.jve"));
             let revision = path.exists().then(|| revision(&path).unwrap());
-            save_file(&path, &files, revision.as_deref(), false).unwrap();
-            let reopened = read_zip(regular(&path).unwrap()).unwrap();
+            let native = fs::read_to_string(out.join(format!("{model}.xml"))).unwrap();
+            save_file(&path, &files, revision.as_deref(), false, Some(&native)).unwrap();
+            let reopened = read_project(regular(&path).unwrap()).unwrap();
             assert_eq!(files, reopened);
             let prefix = format!("models/{model}/jsbsim/");
             let run: Files = reopened.into_iter().filter_map(|(name, value)| {
@@ -855,6 +927,7 @@ mod tests {
         let files: Files =
             serde_json::from_slice(&fs::read(out.join("browser.json")).unwrap()).unwrap();
         let path = out.join("multi.jve");
+        let native = fs::read_to_string(out.join("browser.xml")).unwrap();
         save_file(
             &path,
             &files,
@@ -865,13 +938,14 @@ mod tests {
             }
             .as_deref(),
             false,
+            Some(&native),
         )
         .unwrap();
-        let reopened = read_zip(regular(&path).unwrap()).unwrap();
+        let reopened = read_project(regular(&path).unwrap()).unwrap();
         assert_eq!(files, reopened);
         for model in ["F450_PX4", "MorphQuad"] {
             let prefix = format!("models/{model}/jsbsim/");
-            let run: Files = read_zip(regular(&path).unwrap())
+            let run: Files = read_project(regular(&path).unwrap())
                 .unwrap()
                 .into_iter()
                 .filter_map(|(name, value)| {

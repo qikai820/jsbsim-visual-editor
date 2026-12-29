@@ -54,7 +54,7 @@ async function wire(from,to) {
 try {
   await until(el('.aircraft-canvas'));
   for (const [name,file,backend,count,part] of [
-    ['W6PX4','w6.urdf','bullet',21,'L_Wheel'],
+    ['W6PX4','w6.urdf','mujoco',21,'L_Wheel'],
     ['F450_PX4','arm.urdf','combined',4,'front']
   ]) {
     const xml=await readFile('examples/urdf/'+file,'utf8');

@@ -165,7 +165,7 @@ function SolverCard({data}:NodeProps) {
     <Handle type="target" id="top" position={Position.Top} isConnectable={false}/>
     <Handle type="target" id="model" position={Position.Left} isConnectable={false}/>
     <Handle type="source" id="state" position={Position.Right} isConnectable={false}/>
-    <b>{b?.backend==='combined'?'JSBSim + Bullet':'Bullet'}</b><small>{json?'JSON':'XML'} · {String(data.file)}</small>
+    <b>{b?.backend==='combined'?'JSBSim + MuJoCo':'MuJoCo'}</b><small>{json?'JSON':'XML'} · {String(data.file)}</small>
     <span>{dt?dt*1000+' ms · ':''}{tr('{0} 子步','{0} substeps',b?.substeps??2)} · {b?.backend==='combined'?tr('挂载','Mounted'):b?.fixed_base==='true'?tr('固定基座','Fixed'):tr('自由基座','Free')}</span>
     <Handle type="source" id="bottom" position={Position.Bottom} isConnectable={false}/>
   </div>;
@@ -173,12 +173,12 @@ function SolverCard({data}:NodeProps) {
 function SummaryCard({data}:NodeProps){
   const config=useUrdfSession(s=>s.config);
   const rate=config?JSON.parse(config).mcap?.rateHz:undefined;
-  return data.outputs?<div className="ue-fold ue-outputs" data-action="bullet-status">
+  return data.outputs?<div className="ue-fold ue-outputs" data-action="mujoco-status">
     <Handle id="input" type="target" position={Position.Left} isConnectable={false}/>
     <strong>{tr('状态输出','State outputs')}</strong>
     <span>{tr('基座位置 · 接触数','Base · Contacts')}</span>
     <span>{rate?'MCAP · '+rate+' Hz':tr('监视信号','Monitor')}</span>
-  </div>:<div className="ue-fold ue-airframe" data-action="bullet-aircraft">
+  </div>:<div className="ue-fold ue-airframe" data-action="mujoco-aircraft">
     <strong>JSBSim</strong><span>{tr('机身 · 飞行控制','Airframe · FCS')}</span>
     <span>{tr('展开模型','Show aircraft')} ＋</span>
     <Handle id="output" type="source" position={Position.Right} isConnectable={false}/>
@@ -189,9 +189,9 @@ function FoldCard({data}:NodeProps){
     <strong>{tr('固定连接','Fixed links')} · {String(data.count)}</strong><span>{tr('展开零件清单','Show parts')} ＋</span></div>
 }
 const jointTypes = {urdfJoint:SmoothStepEdge,urdfArm:ArmEdge};
-const linkTypes = {urdfLink:Card,bulletSolver:SolverCard,bulletSummary:SummaryCard,bulletGroup:FoldCard,bulletSignal:SignalCard};
+const linkTypes = {urdfLink:Card,mujocoSolver:SolverCard,mujocoSummary:SummaryCard,mujocoGroup:FoldCard,mujocoSignal:SignalCard};
 const key=(name:string)=>'urdf:'+name;
-const solver='bullet:solver',fixed='bullet:fixed';
+const solver='mujoco:solver',fixed='mujoco:fixed';
 
 function origin() {
   const visible=useFlowStore.getState().nodes.filter(n=>!n.hidden);
@@ -217,7 +217,7 @@ export function JoinedGraph({children,select,mutate,revision,file,signals,setSig
   const scriptPath='scripts/'+saved?.model+'.xml';
   const runtimeScript=useJve(s=>s.project?.models.find(m=>m.name===saved?.model)?.runtime[scriptPath]);
   const script=typeof runtimeScript==='string'?runtimeScript:saved?.workshopFiles?.[scriptPath];
-  const compact=json?.backend==='bullet';
+  const compact=json?.backend==='mujoco';
   const hideAircraft=signals||!(view?.aircraft??!compact);
   const leaves=useMemo(()=>robot.joints.filter(j=>j.parent===robot.root&&j.type==='fixed'&&
     !robot.joints.some(c=>c.parent===j.child)&&!robot.loops.some(l=>l.a===j.child||l.b===j.child)).map(j=>j.child),[robot]);
@@ -248,17 +248,17 @@ export function JoinedGraph({children,select,mutate,revision,file,signals,setSig
       id,source,target,sourceHandle:handle,targetHandle:'top',type:'urdfJoint',
       style:{stroke:source===anchor?'#768ea6':'#148974',strokeWidth:2.4},reconnectable:false,deletable:false,selectable:false});
     if(fold){
-      links.push({id:fixed,position:{x:cx+(flat?-92:418),y:root.position.y+(flat?302:100)},data:{count:leaves.length},type:'bulletGroup',draggable:false,
+      links.push({id:fixed,position:{x:cx+(flat?-92:418),y:root.position.y+(flat?302:100)},data:{count:leaves.length},type:'mujocoGroup',draggable:false,
         width:184,height:70,deletable:false,selectable:false});
-      addEdge('bullet:group',root.id,fixed);
+      addEdge('mujoco:group',root.id,fixed);
     }
-    links.push({id:solver,type:'bulletSolver',position:view?.solver??{x:cx-115,y:start.y},data:{file},width:230,height:90,deletable:false,selectable:false});
-    addEdge('bullet:root',solver,root.id);
+    links.push({id:solver,type:'mujocoSolver',position:view?.solver??{x:cx-115,y:start.y},data:{file},width:230,height:90,deletable:false,selectable:false});
+    addEdge('mujoco:root',solver,root.id);
     if(hideAircraft&&!signals){
       const {x,y}=links.find(n=>n.id===solver)!.position;
       for(const outputs of [false,true]){
-        const id=outputs?'bullet:status':'bullet:aircraft';
-        links.push({id,type:'bulletSummary',data:{outputs},draggable:false,deletable:false,selectable:false,
+        const id=outputs?'mujoco:status':'mujoco:aircraft';
+        links.push({id,type:'mujocoSummary',data:{outputs},draggable:false,deletable:false,selectable:false,
           position:{x:x+(outputs?300:-254),y},width:184,height:90});
         joints.push({id:id+'-ref',source:outputs?solver:id,target:outputs?id:solver,
           sourceHandle:outputs?'state':'output',targetHandle:outputs?'input':'model',type:'urdfJoint',
@@ -280,8 +280,8 @@ export function JoinedGraph({children,select,mutate,revision,file,signals,setSig
     fit:<FitGraph revision={revision*10+Number(fold)+Number(signals)*2+Number(hideAircraft)*4}
       toggle={()=>{setSignals(false);change({aircraft:true});}} hidden={hideAircraft} />,
     select(id){
-      if(id==='bullet:aircraft'){change({aircraft:true});return;}
-      if(id==='bullet:status'){select(robot.root);return;}
+      if(id==='mujoco:aircraft'){change({aircraft:true});return;}
+      if(id==='mujoco:status'){select(robot.root);return;}
       if(id===solver){select(robot.root);openSolver();return;}
       if(id===fixed){change({folded:false});return;}
       const data=nodes.find(n=>n.id===id)?.data;

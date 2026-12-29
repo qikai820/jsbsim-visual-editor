@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 
 const tmp = mkdtempSync(join(tmpdir(), 'workshop-additions-'));
 const dir = join(tmp, 'aviation');
-const runtime = process.env.WORKSHOP_RUNTIME || resolve('../jsbsim_realtime/build/pc-bullet/bin/jsbsim_realtime');
+const runtime = process.env.WORKSHOP_RUNTIME || resolve('../jsbsim_realtime/build/pc-mujoco/bin/jsbsim_realtime');
 try {
   const outfile = join(tmp, 'assembly.cjs');
   buildSync({

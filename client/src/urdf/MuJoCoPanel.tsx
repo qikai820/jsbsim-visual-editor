@@ -18,7 +18,7 @@ type Props = {
   show:(s:Sample|null)=>void; mount:(v:number[])=>void;
 };
 
-export default function BulletPanel({xml,file,robot,blocked,busy,fail,notify,show,mount,trial,additions}:Props) {
+export default function MuJoCoPanel({xml,file,robot,blocked,busy,fail,notify,show,mount,trial,additions}:Props) {
   const aircraft=useFlowStore(s=>s.aircraft);
   const saved=useUrdfSession(s=>s.saved);
   const json=saved?.model===aircraft.name?saved.json:undefined;
@@ -41,11 +41,11 @@ export default function BulletPanel({xml,file,robot,blocked,busy,fail,notify,sho
   const samples=useRef<Sample[]>([]);
   const point=xyz.trim().split(/\s+/).map(Number);
   const okPoint=point.length===3 && point.every(Number.isFinite);
-  const binding:Record<string,string>={file,backend:arm?'combined':'bullet',substeps:steps};
+  const binding:Record<string,string>={file,backend:arm?'combined':'mujoco',substeps:steps};
   if(arm) binding.xyz=xyz.trim();
   else if(fixed) binding.fixed_base='true';
   const config=useUrdfSession(s=>s.config);
-  const same=!!current&&(current.backend??'bullet')===binding.backend&&(current.substeps??'2')===steps&&
+  const same=!!current&&(current.backend==='bullet'?'mujoco':current.backend??'mujoco')===binding.backend&&(current.substeps??'2')===steps&&
     (arm?(current.xyz??'0 0 0.10')===binding.xyz:(current.fixed_base==='true')===fixed);
   const tag='<urdf '+Object.entries(binding).map(([k,v])=>k+'="'+v+'"').join(' ')+'/>';
   const badName=!/^[\w.-]+\.urdf$/.test(file)||file.includes('..');
@@ -94,15 +94,15 @@ export default function BulletPanel({xml,file,robot,blocked,busy,fail,notify,sho
       if(!samples.current.length || JSON.stringify(names)!==JSON.stringify(done.names))
         throw Error(tr('关节通道与模型不一致','Joint channels differ from the document'));
       setResult(done);
-      notify(tr('Bullet 完成 · {0} 步 · {1} 帧','Bullet complete · {0} steps · {1} frames',done.steps,done.frames));
+      notify(tr('MuJoCo 完成 · {0} 步 · {1} 帧','MuJoCo complete · {0} steps · {1} frames',done.steps,done.frames));
     } catch(e) {clear();fail(String(e));}
     finally {setRunning(false);busy(false);}
   }
-  return <div className="ue-bullet">
+  return <div className="ue-mujoco">
     <div className="ue-tools">
       <button type="button" data-action="simulate" className="ue-primary" disabled={running||blocked||!!runIssue||!isTauri}
         title={isTauri?tr('运行当前编辑内容，无需先保存','Run the current in-memory document'):tr('请使用桌面版','Requires desktop editor')}
-        onClick={run}>{running?tr('仿真中…','Running…'):tr('▶ 启动 Bullet','▶ Run Bullet')}</button>
+        onClick={run}>{running?tr('仿真中…','Running…'):tr('▶ 启动 MuJoCo','▶ Run MuJoCo')}</button>
       <span>{!isTauri?tr('仿真需桌面版','Desktop required'):arm?tr('F450_PX4 · 开环伸缩','F450_PX4 · open loop'):
         fixed?tr('固定基座','Fixed base'):tr('自由基座 · 接触测试','Free base · contact')}</span>
       <span className="ue-grow"/>
@@ -147,12 +147,12 @@ export default function BulletPanel({xml,file,robot,blocked,busy,fail,notify,sho
           finally {busy(false);}
         }}>▶ {tr('PX4 闭环','PX4 SITL')}</button>}
       <details className="ue-binding">
-        <summary title={tag}>{json?'JSON · Bullet':'<urdf>'}</summary>
+        <summary title={tag}>{json?'JSON · MuJoCo':'<urdf>'}</summary>
         <div>
           <strong>{json?'JSON · dynamics':tr('机型扩展标签','Aircraft extension')}</strong>
           <label>{tr('仿真配置','Profile')}
             <select disabled={!!json} value={arm?'arm':'free'} onChange={e=>setArm(e.target.value==='arm')}>
-              <option value="free">{tr('独立机器人','Robot')} · bullet</option>
+              <option value="free">{tr('独立机器人','Robot')} · mujoco</option>
               <option value="arm">{tr('机身挂载','Airframe mount')} · combined</option>
             </select>
           </label>
@@ -176,7 +176,7 @@ export default function BulletPanel({xml,file,robot,blocked,busy,fail,notify,sho
     {runIssue && <div role="alert">{runIssue}</div>}
     {result && <div className="ue-tools">
       <span>{tr('结果','Result')} · {(result.dt*1000).toFixed(0)} ms</span>
-      <input aria-label="Bullet" type="range" min={0} max={samples.current.length-1} value={index}
+      <input aria-label="MuJoCo" type="range" min={0} max={samples.current.length-1} value={index}
         onChange={e=>{setIndex(+e.target.value);show(samples.current[+e.target.value]);}}/>
       <button onClick={clear}>{tr('返回预览','Exit result')}</button>
     </div>}

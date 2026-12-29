@@ -4,7 +4,7 @@ import * as T from 'three';
 import { createRobot } from '../workshop/w6/visual';
 import { createF450 } from '../workshop/f450/rig';
 import { visualKind, reference, fixedW6 } from './examples';
-import type { Sample } from './BulletPanel';
+import type { Sample } from './MuJoCoPanel';
 import { forward, numbers, transform, type Changes, type Pose, type Robot } from './model';
 
 // FLU (URDF) → right, up, aft (workshop). CAD vertices are millimetres.
@@ -113,7 +113,7 @@ export function createUrdfRig(robot:Robot, additions?:Additions) {
   function update(frame: Frame) {
     const {selected,edits,pose,leg,transparent} = frame;
     const [roll,pitch,yaw] = frame.sample?.rpy ?? [0,0,0];
-    // Follow the base translation, rotate FRD about the same origin as Bullet.
+    // Follow the base translation, rotate FRD about the same origin as MuJoCo.
     assembly.rotation.set(pitch,-yaw,-roll,'YXZ');
     // Keep the centre of the assembly framed if a free base tumbles.
     const pivot = new T.Vector3(0,arm ? -.13 : w6 ? -.157 : 0,0);

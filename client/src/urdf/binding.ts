@@ -3,7 +3,7 @@ import { parseUrdf, validate } from './model';
 
 export type Binding = Record<string,string>;
 export type Dynamics = {
-  backend:'jsbsim'|'bullet'|'combined';
+  backend:'jsbsim'|'mujoco'|'combined';
   fixed_base?:boolean; substeps?:number; model?:string;
   attachments?:{model:string;type:string;position_m?:number[]}[];
   table_height_m?:number;
@@ -14,9 +14,13 @@ export type View = { folded?:boolean; aircraft?:boolean; mode?:'graph'|'split'|'
 export const safeFile=(file:string)=>typeof file==='string' && /^[\w.-]+\.urdf$/i.test(file)&&!file.includes('..');
 export const configPath=(name:string)=>'config/models/'+name+'.json';
 
+// Old aircraft keep their persisted spelling until explicitly edited.
+export const canonicalBackend=(backend?:string)=>backend==='bullet'?'mujoco':backend;
 export function readBinding(xml?:Binding, raw?:string):Binding|undefined {
   const cfg:Config=raw?JSON.parse(raw):{};
   const d=cfg.dynamics;
+  if(d && String(d.backend)==='bullet') d.backend='mujoco';
+  if(xml?.backend==='bullet') xml={...xml,backend:'mujoco'};
   if(cfg.urdf_world && (!xml || d || ['backend','attachments','substeps','fixed_base','model'].some(k=>k in cfg.urdf_world!)))
     throw Error('urdf_world 只能为 XML 引用的结构设置环境，不能重复指定求解器或挂载。');
   const payload=(d??cfg.urdf_world)?.payload;
@@ -26,13 +30,13 @@ export function readBinding(xml?:Binding, raw?:string):Binding|undefined {
   if (xml && d) throw Error('XML 的 <urdf> 和 JSON 的 dynamics 重复声明，请保留一个来源。');
   if(!xml && (!d || d.backend==='jsbsim')) return;
   if(!xml && d?.backend==='combined' && !d.attachments?.length) return;
-  if(!xml && d?.backend!=='combined' && d?.backend!=='bullet') throw Error('未知动力学后端');
+  if(!xml && d?.backend!=='combined' && d?.backend!=='mujoco') throw Error('未知动力学后端');
   const attachment=d?.attachments?.[0];
   if(d?.backend==='combined' && (d.attachments?.length!==1 || attachment?.type!=='manipulator')) throw Error('仅支持一个机械臂挂点');
   const b:Binding=xml ?? (d?.backend==='combined'
     ? {backend:'combined',file:attachment!.model,xyz:(attachment!.position_m??[0,0,0]).join(' '),substeps:String(d.substeps??2)}
-    : {backend:'bullet',file:d!.model!,substeps:String(d!.substeps??2),...(d!.fixed_base?{fixed_base:'true'}:{})});
-  if(!safeFile(b.file) || !['bullet','combined'].includes(b.backend??'bullet') || !/^[1-8]$/.test(b.substeps??'2')) throw Error('无效的 URDF 文件、后端或子步数');
+    : {backend:'mujoco',file:d!.model!,substeps:String(d!.substeps??2),...(d!.fixed_base?{fixed_base:'true'}:{})});
+  if(!safeFile(b.file) || !['mujoco','combined'].includes(b.backend??'mujoco') || !/^[1-8]$/.test(b.substeps??'2')) throw Error('无效的 URDF 文件、后端或子步数');
   const xyz=b.xyz?.trim().split(/\s+/).map(Number);
   if(xyz && (xyz.length!==3||!xyz.every(Number.isFinite))) throw Error('安装位置需要三个有效数值');
   return b;
@@ -43,7 +47,7 @@ export function readBinding(xml?:Binding, raw?:string):Binding|undefined {
 export function applyBinding(raw:string, b:Binding) {
   const cfg:Config=JSON.parse(raw);
   const d=cfg.dynamics;
-  if(!d || b.backend!==d.backend || readBinding(undefined,raw)?.file!==b.file) throw Error('动力学来源已改变，请重新加载模型。');
+  if(!d || canonicalBackend(b.backend)!==canonicalBackend(d.backend) || readBinding(undefined,raw)?.file!==b.file) throw Error('动力学来源已改变，请重新加载模型。');
   const old=JSON.stringify(cfg);
   if(Number(b.substeps)!==(d.substeps??2)) d.substeps=Number(b.substeps);
   if(d.backend==='combined'){

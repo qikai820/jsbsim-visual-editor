@@ -1,0 +1,8 @@
+# Locally managed named tunnel. Supply a real ID, credential path and hostname.
+tunnel: TUNNEL_UUID
+credentials-file: /etc/cloudflared/TUNNEL_UUID.json
+ingress:
+  - hostname: updates.example.com
+    path: ^/v1/(stable|beta)/(linux-x86_64\.json|tickets/[a-f0-9]{64})$
+    service: http://127.0.0.1:8765
+  - service: http_status:404

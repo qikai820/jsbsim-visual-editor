@@ -1,4 +1,4 @@
-import { slotId, slotModel } from './slots';
+import { assemblySolvers, slotId, slotModel } from './slots';
 import { targetOrigin, workshopOrigin } from './toolbar';
 import type { WorkshopAssembly } from './assembly';
 
@@ -8,6 +8,8 @@ export function slotBinding(current: () => { name: string; assembly: string; rev
   const dialog = document.getElementById('mapping') as HTMLDialogElement;
   const panel = document.getElementById('slotBinding')!;
   const select = document.getElementById('slotTarget') as HTMLSelectElement;
+  const solver = document.getElementById('slotSolver') as HTMLSelectElement;
+  const solverHint = document.getElementById('solverHint')!;
   const button = document.getElementById('bindModel') as HTMLButtonElement;
   const variant = document.getElementById('w6Variant')!;
   const dynamics = document.getElementById('w6Dynamics') as HTMLSelectElement;
@@ -19,10 +21,20 @@ export function slotBinding(current: () => { name: string; assembly: string; rev
   function refresh() {
     const { name, assembly } = current();
     const id = select.value;
+    const modes = assemblySolvers(name);
+    const key = name + '/' + id;
+    if (solver.dataset.target !== key) {
+      solver.dataset.target = key;
+      solver.replaceChildren(...modes.map(mode => new Option(mode.label,mode.value)));
+    }
+    solver.disabled = modes.length < 2;
+    const selected = modes.find(mode => mode.value === solver.value);
+    solverHint.textContent = selected?.hint ?? '';
+    if (name==='WorkshopQuad' && solver.value==='jsbsim') solverHint.textContent += ' 仅运行裸机，保留机械臂文件供编辑。';
     variant.hidden=name!=='WorkshopW6';
     if(variant.hidden)dynamics.value='simple';
     const full=!variant.hidden&&dynamics.value==='full';
-    button.disabled = !assembly || !id || pending !== undefined;
+    button.disabled = !selected || !assembly || !id || pending !== undefined;
     result.textContent = '';
     if (!assembly) hint.textContent = '请先修正装配错误，再生成模型。';
     else if (full&&JSON.parse(assembly).legMm!==240) {
@@ -53,7 +65,7 @@ export function slotBinding(current: () => { name: string; assembly: string; rev
   }
   dialog.addEventListener('cancel', event => { if (pending !== undefined) event.preventDefault(); });
   dialog.addEventListener('close', () => { if (!dialog.open) options(); });
-  select.onchange = dynamics.onchange = refresh;
+  select.onchange = dynamics.onchange = solver.onchange = refresh;
   button.onclick = () => {
     const { assembly, revision } = current();
     const id = select.value;
@@ -64,7 +76,7 @@ export function slotBinding(current: () => { name: string; assembly: string; rev
     result.textContent = '正在生成并加载模型…';
     const draft=JSON.parse(assembly);
     if(draft.kind==='w6'&&dynamics.value==='full')draft.articulated=true;
-    parent.postMessage({ type: 'workshop.bind', id, previous: slots[id], revision, assembly:draft }, targetOrigin);
+    parent.postMessage({ type: 'workshop.bind', id, previous: slots[id], revision, solver:solver.value, assembly:draft }, targetOrigin);
   };
   window.addEventListener('message', event => {
     if (event.source !== parent || !workshopOrigin(event.origin)) return;

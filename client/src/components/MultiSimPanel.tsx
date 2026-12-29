@@ -84,7 +84,7 @@ interface Props extends FleetOverrideProps {
   onPendingChange: (pending: boolean) => void;
 }
 
-export default function MultiSimPanel({ connected, singleTelemetry, onFleetStateChange, selected, onSelect, slots, onSlotsChange, initialOverrides, onInitialOverridesChange, networkOverrides, onNetworkOverridesChange, onOpenLogCenter, onOpenEditor, onPendingChange }: Props) {
+export default function MultiSimPanel({ localHil, connected, singleTelemetry, onFleetStateChange, selected, onSelect, slots, onSlotsChange, initialOverrides, onInitialOverridesChange, networkOverrides, onNetworkOverridesChange, onOpenLogCenter, onOpenEditor, onPendingChange }: Props) {
   const ids = fleetSlotIds(slots);
   const firstId = ids[0] || '01';
   const [copiedSlot, setCopiedSlot] = useState<{ sourceId: string; model: string;
@@ -190,7 +190,7 @@ export default function MultiSimPanel({ connected, singleTelemetry, onFleetState
   const selectedModel = slots[selected] || '';
   useEffect(() => { setGridValues(gridDraft(initialOverrides[firstId])); }, [firstId, initialOverrides[firstId]]);
   const overrides = useFleetInstanceOverrides({
-    instanceId: selected, model: selectedModel, allowUsb: true, initialOverrides, onInitialOverridesChange,
+    instanceId: selected, model: selectedModel, localHil, allowUsb: true, initialOverrides, onInitialOverridesChange,
     networkOverrides, onNetworkOverridesChange,
   });
   const { hilEdited, initialEdited } = overrides;

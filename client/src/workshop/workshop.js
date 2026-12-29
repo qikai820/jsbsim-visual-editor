@@ -2369,7 +2369,7 @@ export function mount({ id, signal, sync: model, mapping, catalog, setView, demo
       ['动力台架', '22.2 V · 65% 单轴静推', o.reference65.thrust_N.toFixed(2) + ' N'],
       ['JSBSim', 'propeller / diameter', o.parameters.jsbsim.diameter_in + ' in'],
       ['JSBSim', 'motor / velocityconstant', o.parameters.jsbsim.velocityconstant_rpm_V + ' rpm/V'],
-      ['Bullet / URDF', '肩轴到肘轴的距离', o.parameters.urdf.offset_m.toFixed(3) + ' m'],
+      ['MuJoCo / URDF', '肩轴到肘轴的距离', o.parameters.urdf.offset_m.toFixed(3) + ' m'],
       ['姿态预览', 'J1 / J2 / J3', q.slice(0, 3).join('° / ') + '°'],
     ];
     if (alone) rows.splice(0, 6);
@@ -2432,7 +2432,7 @@ export function mount({ id, signal, sync: model, mapping, catalog, setView, demo
     html('mapLength', $('lenSelect').innerHTML);
     reflect();
     $('syncHelp').textContent = alone
-      ? '固定底座使用 Bullet 和 URDF。关节、夹爪及各连杆质量见零件对应。'
+      ? '固定底座使用 MuJoCo 和 URDF。关节、夹爪及各连杆质量见零件对应。'
       : '四路动力按 22.2 V 单桨静推数据拟合，低于 50% 油门采用估算，未校准前飞。机体采用对角惯量近似。修改后需重新加载模型。';
     mapping.open(id);
   }

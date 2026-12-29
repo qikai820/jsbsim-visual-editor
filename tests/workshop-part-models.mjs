@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { buildSync } from 'esbuild';
 
 const temp = mkdtempSync(join(tmpdir(), 'workshop-parts-'));
-const runtime = process.env.WORKSHOP_RUNTIME || resolve('../jsbsim_realtime/build/pc-bullet/bin/jsbsim_realtime');
+const runtime = process.env.WORKSHOP_RUNTIME || resolve('../jsbsim_realtime/build/pc-mujoco/bin/jsbsim_realtime');
 try {
   const outfile = join(temp, 'builder.cjs');
   buildSync({
@@ -80,7 +80,7 @@ try {
   api.removePiece(frame, extra);
   assert.ok(!check(assembly, 79).report.bindings.some(p => p.id === 'member-96'));
 
-  // Hold the generated propulsion system stationary without the Bullet submodel.
+  // Hold the generated propulsion system stationary without the MuJoCo submodel.
   // Run every reference point for 2 s and measure the actual JSBSim properties.
   for (const [prop, { bench }] of api.propellers.entries()) {
     const { files, report } = check({ ...assembly, prop }, 79);

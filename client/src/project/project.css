@@ -158,3 +158,14 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
+.jve-runtime {
+  margin: 12px 0;
+  padding: 10px 12px;
+  background: #f1f6fc;
+  border-left: 3px solid #175db4;
+  border-radius: 4px;
+}
+.jve-manager .jve-runtime h4 { margin: 0 0 4px; }
+.jve-runtime .jve-row { margin: 8px 0 4px; flex-wrap: wrap; }
+.jve-runtime [role=status] { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.jve-runtime [role=alert] { color: #a1271e; }

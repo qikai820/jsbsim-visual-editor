@@ -1,4 +1,4 @@
-// Real Rust XML parser + JS editor + native ZIP writer and reader. No simulator.
+// Real Rust XML parser + JS editor + native MJCF project writer and reader. No simulator.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -36,14 +36,25 @@ window.__TAURI_INTERNALS__={
     switch(command){
       case 'plugin:event|listen':return 1;
       case 'sim_list_instances':return [];
+      case 'local_sim_get':return {active:false,config:{},logs:[]};
+      case 'simulator_network_target_get':return '192.0.2.8';
+      case 'jve_run':
+        window.jveArgs=args;
+        return {host:args.host,model:'JVE_'+args.active+'_eecb1452d3d6',compiled:!!window.simTest,report:{steps:500,dt:.002}};
+      case 'sim_instance_snapshot':return window.simTest?.frame ?? null;
+      case 'sim_instance_control':
+        simTest.calls.push(args);
+        simTest.frame={instance_id:args.instanceId,model:args.expectedJve.model,age_ms:1,timestamp:1,
+          state:({start:'running',pause:'paused',resume:'running',stop:'stopped'})[args.action]};
+        return {sent:true};
       case 'sim_list_models':return {models:[]};
-      case 'get_sim_status':case 'sim_status':return {connected:false,state:'stopped'};
+      case 'get_sim_status':case 'sim_status':return {connected:!!window.simTest,state:'stopped'};
       case 'telemetry_record_status':return {recording:false};
       case 'generate_xml':
         window.generated++;
         return {xml:window.mainSource()};
       case 'jve_collect':return {...(args.offline?{}:window.sources[args.model]),...args.files};
-      case 'jve_save':window.package=structuredClone(args.entries);return '/test/multi.jve';
+      case 'jve_save':window.nativeXml=args.mjcf;window.package=structuredClone(args.entries);return '/test/multi.jve';
       case 'pick_project':return {format:'jve-project',entries:structuredClone(window.incoming),_projectPath:'/other/multi.jve'};
       default:return null;
     }
@@ -61,6 +72,17 @@ import {newSceneDocument} from './src/sim/sceneDocument';
 window.checkModes=async()=>{
   const project={...state(),scene:{...newSceneDocument(),name:'local test'},
     extras:{'test.csv':{base64:btoa('step,altitude')}}};
+  const imported='<mujoco model="fixture"><!-- foreign --><custom><text name="vendor" data="original"/></custom><worldbody/></mujoco>';
+  const {nativeModel,checkNative}=await import('./src/project/mjcf');
+  const attached={...project,models:project.models.map((m,i)=>i?m:{...m,mjcf:checkNative(imported)})};
+  const roundtrip=await readPackage(pack(attached),'/test/attached.jve');
+  if (nativeModel(roundtrip.models[0])!==imported) throw Error('MJCF source changed');
+  for(const xml of ['<fdm_config/>','<mujoco><include file="part.xml"/></mujoco>',
+      '<mujoco><custom><text name="jve.project" data="other"/></custom></mujoco>']) {
+    let blocked=false;
+    try {checkNative(xml)} catch {blocked=true}
+    if(!blocked)throw Error('Unexpected MJCF input: '+xml);
+  }
   const archive=pack(project,'archive');
   const recovered=await readPackage(archive,'/test/archive.jve');
   const light=await readPackage(pack(recovered,'light'),'/test/light.jve');
@@ -162,6 +184,11 @@ try {
   for (let i = 0; i < len; i += 200000) text += await ev('serialized.slice(' + i + ',' + (i + 200000) + ')');
   const entries = JSON.parse(text);
   await writeFile(dir + '/browser.json', JSON.stringify(entries));
+  const nativeXml = await ev('nativeXml');
+  assert.match(nativeXml, /<mujoco model="MorphQuad">/);
+  assert.match(nativeXml, /mass="4.56"/);
+  assert.match(nativeXml, /name="jve_thruster_0" pos="0.225 -0.225 0.04"/);
+  await writeFile(dir + '/browser.xml', nativeXml);
   assert.equal(Object.keys(entries).filter((p) => p.endsWith('.params')).length, 8);
   assert.equal(Object.keys(entries).filter((p) => p.endsWith('.glb')).length, 2);
   assert.ok(entries['models/F450_PX4/assembly/assembly.json']);
@@ -203,15 +230,55 @@ try {
   await ev('alerts.length=0;restoreCache()');
   await checkClean();
   await show();
+  await ev("hit('PC 试跑 500 步')");
+  await until("document.querySelector('.jve-runtime [role=status]')?.textContent.includes('500')");
+  assert.equal(await ev('jveArgs.host'), null);
+  assert.equal(await ev('jveArgs.active'), 'MorphQuad');
+  assert.equal(await ev('jveArgs.path'), await ev('state().path'));
   await ev("document.querySelector('.jve-manager aside button').click()");
   await pause();
   await ev("hit('打开模型编辑')");
   await until('model()==="F450_PX4"');
   await checkClean();
   assert.deepEqual(await ev('writes'), []);
+  const w6 = process.env.JVE_W6_ENTRIES;
+  if (w6) {
+    const robot = await readFile(w6, 'utf-8');
+    await ev("reset();window.buffer=''");
+    for (let i = 0; i < robot.length; i += 200000)
+      await ev('buffer+=' + JSON.stringify(robot.slice(i, i + 200000)) + ';true');
+    await ev('window.incoming=JSON.parse(buffer);void openFile()');
+    await until('model()==="WorkshopW6_07" && state()?.active==="WorkshopW6_07"');
+    await pause();
+  }
+  await until("document.querySelector('.sim-primary-action')?.textContent.includes('运行工程')");
+  await ev("document.querySelector('.sim-primary-action').click()");
+  await until("document.querySelector('.jve-runtime')");
+  if (w6) {
+    assert.equal(await ev("document.querySelector('.jve-runtime select').value"),'07');
+    await writeFile(dir + '/w6-manager.png',
+      Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  }
+  await ev("window.simTest={calls:[]}; localStorage.setItem('jsbsim-remote-upload-enabled','true');change(document.querySelector('.jve-runtime select'),'07')");
+  const press = async label => {
+    const selector = "[...document.querySelectorAll('.jve-runtime button')].find(b=>b.innerText.trim()===" + JSON.stringify(label) + "&&!b.matches(':disabled'))";
+    await until(selector);
+    await ev(selector + '.click()');
+  };
+  await press('发布并运行');
+  await until("document.querySelector('.jve-runtime')?.textContent.includes('running')");
+  await press('暂停');
+  await until("document.querySelector('.jve-runtime')?.textContent.includes('paused')");
+  await press('继续');
+  await until("document.querySelector('.jve-runtime')?.textContent.includes('running')");
+  await press('停止');
+  await until("simTest.calls.length===4");
+  assert.deepEqual(await ev('simTest.calls.map(c=>c.action)'), ['start','pause','resume','stop']);
+  assert.equal(await ev("simTest.calls.every(c=>c.instanceId==='07' && c.expectedJve.simulator==='192.0.2.8' && c.expectedJve.model==='JVE_'+state().active+'_eecb1452d3d6')"), true);
+  assert.deepEqual(await ev('simTest.calls[0].network'), {modelPorts:true});
   assert.deepEqual(errors, []);
   console.log(
-    'PASS two models, native ZIP, visuals, profiles, assembly, instance binding, offline switch, light and archive',
+    'PASS two models, MJCF project, visuals, profiles, assembly, instance binding, offline switch, light and archive',
     dir,
   );
 } catch (error) {

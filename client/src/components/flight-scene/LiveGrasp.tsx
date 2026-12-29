@@ -173,7 +173,7 @@ export default function LiveGrasp({trial,onClose}:Props) {
         <Stage state={data?.state} preset={preset} time={data?.t??0} view={view} joints={[0,0,0]}/>
         <div className="f-views">{views.map(v=><button key={v} aria-pressed={view===v} onClick={()=>camera(v)}>{v}</button>)}</div>
         {data && <div className="f-status"><i/>{data.stage}　/　{data.contact}</div>}
-        <div className="f-caption">JSBSim + Bullet　/　500 Hz · 视景 50 Hz　{snap?.state==='live' && '实时遥测'}</div>
+        <div className="f-caption">JSBSim + MuJoCo　/　500 Hz · 视景 50 Hz　{snap?.state==='live' && '实时遥测'}</div>
         {(!data || message || stale) && <div role="status" className="f-notice">{message || status}</div>}
       </div>
       <div className="f-data">

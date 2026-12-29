@@ -538,7 +538,7 @@ export default function GraspScene({
               ? '拖动旋转 · 滚轮缩放 · 右键平移'
               : inspect
                 ? '关节检查 · 静态预览'
-                : 'JSBSim + Bullet　/　MCAP 500 Hz · 视景采样 50 Hz'}
+                : 'JSBSim + MuJoCo　/　MCAP 500 Hz · 视景采样 50 Hz'}
           </div>
         </div>
         <div className="f-data">

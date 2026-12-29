@@ -34,7 +34,7 @@ WEBKIT_DMABUF_RENDERER_DISABLE_GBM=1 ./src-tauri/target/release/jsbsim-visual-ed
 
 安装自装件不会自动添加电气连接、控制通道或传感器观测。除四旋翼原有的圆管碰撞外，新增零件没有独立碰撞体。
 
-在编辑器目录运行 `node tests/workshop-free-ui.mjs` 可验证五个工程的添加、拖动、吸附、拆除、撤销、保存和导出。运行 `node tests/workshop-additions.mjs` 可用本地 PC Bullet 程序验证新增质量和模型加载。
+在编辑器目录运行 `node tests/workshop-free-ui.mjs` 可验证五个工程的添加、拖动、吸附、拆除、撤销、保存和导出。运行 `node tests/workshop-additions.mjs` 可用本地 PC MuJoCo 程序验证新增质量和模型加载。
 
 ## F450_PX4 三滑动关节抓取
 
@@ -43,15 +43,15 @@ WEBKIT_DMABUF_RENDERER_DISABLE_GBM=1 ./src-tauri/target/release/jsbsim-visual-ed
 在 Linux x86-64 桌面版打开「组装车间」，在顶部工程列表选择「F450_PX4」。也可从编辑器仓库运行 [scripts/run-f450-workshop.sh](../scripts/run-f450-workshop.sh) 直接到达该页。独立入口使用单独的应用标识和 XDG 数据目录，关闭常规遥测发现、USB 读取和内置仿真自启，可以和原来的上位机同时运行。
 
 1. 选择挂点、物体质量和收臂时长。默认前移 40 mm、500 g、0.6 s。关节滑块只用于装配检查。
-2. 点右侧「一键启动 PX4 闭环仿真」。桌面版校验当前装配，启动独立的本机 PX4 SITL 与 JSBSim + Bullet，自动进入飞行视景。起飞后飞至工作台上方，伸臂合爪、夹起悬停、开爪释放，随后返航降落。单次约 63 秒。可选自动跟拍、机体、夹爪、全景或自由视角。
+2. 点右侧「一键启动 PX4 闭环仿真」。桌面版校验当前装配，启动独立的本机 PX4 SITL 与 JSBSim + MuJoCo，自动进入飞行视景。起飞后飞至工作台上方，伸臂合爪、夹起悬停、开爪释放，随后返航降落。单次约 63 秒。可选自动跟拍、机体、夹爪、全景或自由视角。
 3. 视景按动力学时间播放当前姿态、关节、箱体、转速、重心和接触力。底部记录双指接触、离台、释放和落台等事件。超过 500 ms 未收到新样本时保留最后姿态并提示。视景按 50 Hz 接收数据，屏幕刷新率受显卡和窗口状态影响。
 4. 「停止仿真并返回车间」只结束本次试飞。正常降落、上锁后会自动生成同一次试飞的记录，点「回看本次试飞」即可慢放。桌面版自动处理装配和记录，无需手动导出或导入。
 
-PX4 通过 Offboard 位置目标执行闭环飞行。伸臂和夹爪按任务时序驱动，接触与抓起由 Bullet 求解。机身、物体和台面的相对位置不是根据阶段名推算的。实时事件来自 MAVLink 与降采样后的物理状态。精确时间、力峰值及飞控验收以原始 MCAP、ULog 为准。
+PX4 通过 Offboard 位置目标执行闭环飞行。伸臂和夹爪按任务时序驱动，接触与抓起由 MuJoCo 求解。机身、物体和台面的相对位置不是根据阶段名推算的。实时事件来自 MAVLink 与降采样后的物理状态。精确时间、力峰值及飞控验收以原始 MCAP、ULog 为准。
 
 ### 环境和诊断
 
-独立入口使用已构建的桌面版，依赖相邻的 `jsbsim_realtime` 仓库、支持 `--scene-fd` 的 `build/pc-bullet/bin/jsbsim_realtime`、PX4 的 `px4_sitl_default` 构建、含 pymavlink、pyulog 和 NumPy 的 Python 3 及系统 liblz4。移动目录时可用 `JSBSIM_REALTIME_ROOT`、`JSBSIM_F450_BINARY`、`PX4_SITL_BUILD`、`JSBSIM_F450_PYTHON` 指定本机绝对路径。当前开发环境的桌面版构建命令如下。
+独立入口使用已构建的桌面版，依赖相邻的 `jsbsim_realtime` 仓库、支持 `--scene-fd` 的 `build/pc-mujoco/bin/jsbsim_realtime`、PX4 的 `px4_sitl_default` 构建、含 pymavlink、pyulog 和 NumPy 的 Python 3 及系统 liblz4。移动目录时可用 `JSBSIM_REALTIME_ROOT`、`JSBSIM_F450_BINARY`、`PX4_SITL_BUILD`、`JSBSIM_F450_PYTHON` 指定本机绝对路径。当前开发环境的桌面版构建命令如下。
 
 ```bash
 source .toolchains/env.sh
@@ -97,9 +97,9 @@ cargo build --offline --release --manifest-path src-tauri/Cargo.toml --bin jsbsi
 |---|---|
 | 四旋翼 M1 左后、M2 左前、M3 右后、M4 右前 | 依次对应 `engine[0..3]`，桨的 sense 为 +1、−1、−1、+1。机型 XML 存放各路安装位置与方向，独立的电机和桨文件提供动力参数。 |
 | 电调、电池 | 各路电调把油门转换为有效占空比。6S 电池按 22.2 V 恒压供电，电调和电池均计入质量。未计算电量消耗及电压跌落。 |
-| 圆管、管夹、板材、连接座、紧固件、其他机身零件 | 质量、重心和对角惯量按装配更新。四旋翼圆管另有 Bullet 圆柱碰撞体。加工孔槽影响净质量，其他小件没有独立碰撞体。 |
+| 圆管、管夹、板材、连接座、紧固件、其他机身零件 | 质量、重心和对角惯量按装配更新。四旋翼圆管另有 MuJoCo 圆柱碰撞体。加工孔槽影响净质量，其他小件没有独立碰撞体。 |
 | 雷达、相机、GNSS 装配模板 | 安装位姿、规格和质量均写入模型。尚未生成观测数据。 |
-| 机械臂和夹爪 | 可查到 URDF 连杆、关节和控制目标。机械臂的质量由 Bullet 计入，避免重复计入 JSBSim 机身。机械臂试验台列出五个预设装配组以及自装零件。 |
+| 机械臂和夹爪 | 可查到 URDF 连杆、关节和控制目标。机械臂的质量由 MuJoCo 计入，避免重复计入 JSBSim 机身。机械臂试验台列出五个预设装配组以及自装零件。 |
 | W6 | 19 组组件对应 URDF 连杆。16 段导线对应快照中的 `harness.routes`，点击条目可在透视图中定位。 |
 | Voliro-T | 前四副共轴桨使用 FCS 外力通道，M5、M6 分别为原生 `engine[0]`、`engine[1]`，对应关系按该机型单独生成。 |
 
@@ -138,7 +138,7 @@ WEBKIT_DMABUF_RENDERER_DISABLE_GBM=1 ./src-tauri/target/release/jsbsim-visual-ed
 - 「模型参数 → 导出模型包」提供 XML、URDF、运行配置、接地检查脚本、装配快照和带完整线束的 GLB。隐藏导线、选中零件和分解视图仅影响视口。快照里的线长是中心线估算值，不含端子和裁线余量。接头与出线位置是示意，载流量、弯曲寿命和机械承载需要单独校核。
 - 绑定实例时选择 **简化 · 双轮** 或 **完整 · W6PX4 五连杆**。默认简化版，已有实例保持原模型。选择完整版时请装齐所有部件并把腿长调到 240 mm。两种模式都保留实例名和既有文件路径。绑定操作会生成本机副本并打开[联合画布](urdf-editor.md)，不会上传仿真机。
 - 完整版使用 XML 的 `<urdf>` 声明，包含十个活动关节、两个五连杆闭环，J4 和 J9 分别控制左右轮扭矩。点 **PX4 闭环** 可在本机验证腿长。独立测试目录使用 W6PX4 控制器名，工程中的实例名不变。
-- 常规导出和简化版使用 JSON 的 `dynamics` 声明。Bullet 模型以髋部中心为原点，在生成时固定当前五连杆姿态。左、右轮独立转动，分别使用 `robot/joint[0]` 和 `robot/joint[1]`。视景根据 `workshop/w6-leg-mm` 和轮角反馈显示整机。质量和惯量为估计值。示例脚本设置零轮速，仅供检查接地，不包含自平衡控制、五连杆闭环动力学和导线电气仿真。
+- 常规导出和简化版使用 JSON 的 `dynamics` 声明。MuJoCo 模型以髋部中心为原点，在生成时固定当前五连杆姿态。左、右轮独立转动，分别使用 `robot/joint[0]` 和 `robot/joint[1]`。视景根据 `workshop/w6-leg-mm` 和轮角反馈显示整机。质量和惯量为估计值。示例脚本设置零轮速，仅供检查接地，不包含自平衡控制、五连杆闭环动力学和导线电气仿真。
 
 车间内置 W6 的 80 个 CAD 节点，运行时无需访问原设计目录。只有替换 CAD 资产时才需用含 `W6.glb` 与 `parts.json` 的目录重新打包。
 
@@ -167,7 +167,7 @@ WEBKIT_DMABUF_RENDERER_DISABLE_GBM=1 ./src-tauri/target/release/jsbsim-visual-ed
 在编辑器目录将 `ROOT` 设为 ZIP 解压目录，使用项目配套的 JSBSim Realtime 运行。示例脚本会让四个前桨低功率旋转、两侧同步倾转到 ±8°、上下尾桨交替出力，最后收回指令。直接加载机型时六个电机均无指令。
 
 ```sh
-../jsbsim_realtime/build/pc-bullet/bin/jsbsim_realtime \
+../jsbsim_realtime/build/pc-mujoco/bin/jsbsim_realtime \
   --root "$ROOT" --script WorkshopVoliroT.xml --steps 600 \
   --no-network --no-realtime --output "$(mktemp -d)"
 ```
@@ -261,7 +261,7 @@ node --experimental-websocket tests/workshop-voliro-ui.mjs
 
 加工页可导出板材 DXF，或导出含管材孔位 CSV 与外壁展开 DXF 的 ZIP。图纸单位为 mm，板材圆孔用圆实体，外形与长槽按折线离散。展开图横轴为距 A 端的距离，纵轴为外壁弧长，零度线在中间，跨 ±180° 的孔槽分到两边。双侧孔在表内是一行，在图中对应两处开口。图纸用于核对设计尺寸，不含刀补、公差或机床指令。
 
-加工数据随装配模型保存在 `assembly.json`。板材参数位于 `assembly.frame.plates` 或自由装配件的 `plate`。圆管共用原有 `spec`，另存 `machining`。圆管悬臂试算仍按完整截面进行。Bullet 保留机体与圆管简化碰撞，独立板无单独碰撞体，孔槽不参与碰撞。几何检查不验证结构强度、疲劳或装配干涉。
+加工数据随装配模型保存在 `assembly.json`。板材参数位于 `assembly.frame.plates` 或自由装配件的 `plate`。圆管共用原有 `spec`，另存 `machining`。圆管悬臂试算仍按完整截面进行。MuJoCo 保留机体与圆管简化碰撞，独立板无单独碰撞体，孔槽不参与碰撞。几何检查不验证结构强度、疲劳或装配干涉。
 
 ## 机身标准件
 
@@ -297,7 +297,7 @@ node --experimental-websocket tests/workshop-voliro-ui.mjs
 3. 在「连接」中选择目标，点击「吸附起点」「吸附中心」或「吸附末端」。每件可连接一个上游零件，下游数量不限。选择「独立安装」可保持当前世界姿态并解除连接。删除上游零件时下游会原地解除连接。禁止循环连接。
 4. 搭建斜撑时，将圆管吸附到另一根管子的末端，或把旋转支点设为起点，再拖旋转环。切换支点保持圆管原位，之后按选定支点调节角度和长度。「复制」产生可独立编辑的新件。
 
-当前支持 512 个自由装配零件（含传感器），其中圆管最多 256 根。单管试算采用 20 mm 的固定夹持长度，跨长 ℓ = L − 20 mm，仅用于比较截面。质量、重心和对角惯量按实际管件和夹具重新计算。未换装的中心板和其余机身组件按原机身预算估算。Bullet 使用各圆管实际朝向的外圆柱参与刚体碰撞，管夹不做独立碰撞。连接关系用于刚性定位，未模拟连接件受力、材料破坏、减震或柔性变形。
+当前支持 512 个自由装配零件（含传感器），其中圆管最多 256 根。单管试算采用 20 mm 的固定夹持长度，跨长 ℓ = L − 20 mm，仅用于比较截面。质量、重心和对角惯量按实际管件和夹具重新计算。未换装的中心板和其余机身组件按原机身预算估算。MuJoCo 使用各圆管实际朝向的外圆柱参与刚体碰撞，管夹不做独立碰撞。连接关系用于刚性定位，未模拟连接件受力、材料破坏、减震或柔性变形。
 
 ## 感知与定位
 
@@ -317,19 +317,19 @@ node --experimental-websocket tests/workshop-voliro-ui.mjs
 
 装配编辑结束后自动生成模型，车间保留最近一套装配。桌面端使用当前启用的受管 PC 模型库，或应用数据目录下的 `workshop/models`。实际写入路径和错误见「模型参数」。浏览器仅支持本地预览和导出。自动更新仅覆盖仍与上次生成结果一致的文件，保留手工修改。不会写入设备、切换正在运行的模型或发送飞控指令。
 
-四旋翼带臂使用 `WorkshopQuad`，固定底座使用 `WorkshopArm`。重新加载相应机型后，JSBSim 读取机型、动力和控制目标，Bullet 读取运行配置和 URDF。正式飞行视景使用同一套三维构件以及已加载模型的安装参数、旋翼转速和五个关节反馈。未重载时，旧仿真仍显示原装配。实时通道传递装配版本号，视景按版本匹配本机最近 16 份结构快照。异机运行或旧快照已被淘汰时，视景会提示缺少匹配版本并显示参考机架。完整参数保存在模型包的 assembly.json 中。
+四旋翼带臂使用 `WorkshopQuad`，固定底座使用 `WorkshopArm`。重新加载相应机型后，JSBSim 读取机型、动力和控制目标，MuJoCo 读取运行配置和 URDF。正式飞行视景使用同一套三维构件以及已加载模型的安装参数、旋翼转速和五个关节反馈。未重载时，旧仿真仍显示原装配。实时通道传递装配版本号，视景按版本匹配本机最近 16 份结构快照。异机运行或旧快照已被淘汰时，视景会提示缺少匹配版本并显示参考机架。完整参数保存在模型包的 assembly.json 中。
 
 将 ZIP 解压到独立目录，或使用「模型参数」中显示的模型库作为 ROOT。以下示例在编辑器仓库执行，输出目录必须在模型库之外。
 
 ```sh
-../jsbsim_realtime/build/pc-bullet/bin/jsbsim_realtime \
+../jsbsim_realtime/build/pc-mujoco/bin/jsbsim_realtime \
   --root "$ROOT" --script WorkshopQuad.xml --steps 190 \
   --no-network --no-realtime --output "$(mktemp -d)"
 ```
 
 WorkshopQuad 在碰撞检测前把机械臂和夹爪初始化到保存的姿态。对于能覆盖四个支点的水平双滑橇，生成器会在 0.765 m 工作台上放置四个 0.43 m 高的支座，滑橇底面初始高于支座 1 mm。支座参与碰撞，机身可自由离架。自定义结构若不匹配支点，仍从原来的 1.32 m 高度启动。更改滑橇、机械臂或挂载后应检查干涉与支撑条件。
 
-示例脚本以 2 ms 步长运行 0.4 s。垂直四桨按含机械臂的整机重心分配各电机油门，以四桨在 65% 油门的总静推力为目标，按装配后的力臂分配推力，再从各自的静态曲线反算油门，超出范围时限幅。桨轴倾斜、布局退化或无法分配非负推力时回退到等油门。直接启动模型没有脚本油门。两种模式都没有姿态反馈控制，不能用于证明闭环悬停或物理抓取成功。机身采用平行轴定理重算对角惯量，忽略惯性积，连杆使用简化碰撞体和估算质量。机械臂由 Bullet 单独计入。
+示例脚本以 2 ms 步长运行 0.4 s。垂直四桨按含机械臂的整机重心分配各电机油门，以四桨在 65% 油门的总静推力为目标，按装配后的力臂分配推力，再从各自的静态曲线反算油门，超出范围时限幅。桨轴倾斜、布局退化或无法分配非负推力时回退到等油门。直接启动模型没有脚本油门。两种模式都没有姿态反馈控制，不能用于证明闭环悬停或物理抓取成功。机身采用平行轴定理重算对角惯量，忽略惯性积，连杆使用简化碰撞体和估算质量。机械臂由 MuJoCo 单独计入。
 
 飞行视景中的离地高度默认采用实时地面高程。经纬度原点附近的装配模型在本地坐标中显示，保留场景文件的地理基准。在「设置 → 参考地面与场景原点」可手工指定地面海拔，清空后恢复自动读取。
 
@@ -342,7 +342,7 @@ node tests/workshop-slot-models.mjs
 node --experimental-websocket tests/workshop-slots-ui.mjs
 node --experimental-websocket tests/workshop-ui.mjs
 node tests/flight-scene-native.mjs
-ctest --test-dir ../jsbsim_realtime/build/pc-bullet -R Robot --output-on-failure
+ctest --test-dir ../jsbsim_realtime/build/pc-mujoco -R Robot --output-on-failure
 ```
 
-模型回归需要启用 Bullet 的 PC 构建。UI 回归使用独立浏览器配置及模拟的桌面写入接口。运行时模型包和手工修改保护另由桌面程序及 Rust 测试覆盖。
+模型回归需要启用 MuJoCo 的 PC 构建。UI 回归使用独立浏览器配置及模拟的桌面写入接口。运行时模型包和手工修改保护另由桌面程序及 Rust 测试覆盖。

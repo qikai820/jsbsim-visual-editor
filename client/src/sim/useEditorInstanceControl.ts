@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { JsbsimLogSink } from '../components/JsbsimConsole';
 import { uiText } from '../i18n';
 import { INSTANCE_FRESH_MS } from '../utils/fleetInstanceStatus';
-import { simInstanceControl, simInstanceSnapshot, type SimInstanceSummary } from '../utils/tauriApi';
+import { simInstanceControl, simInstanceSnapshot, type SimInstanceSummary, type JveGuard } from '../utils/tauriApi';
 import type { FleetInitialPose, FleetNetworkOverrides } from '../utils/fleetModelGroups';
 
 type InstanceSnapshot = SimInstanceSummary & { tree_generation?: number; capture_monotonic_us?: number };
@@ -14,6 +14,7 @@ export type EditorSimInstance = {
   initial?: FleetInitialPose;
   network?: FleetNetworkOverrides[string] | { usbPort: number };
   modelDefaults?: boolean;
+  expectedJve?: JveGuard;
   expectedHil?: { simulator: string; sessionId: number; hardwareUid: string };
 };
 
@@ -45,6 +46,7 @@ export function useEditorInstanceControl(onLog?: JsbsimLogSink) {
       const result = await simInstanceControl({
         instanceId: id,
         expectedHil: instance.expectedHil,
+        expectedJve: instance.expectedJve,
         action: start ? 'start' : action,
         ...(start ? instance.modelDefaults ? { model, network: { modelPorts: true } } : { model, initial, network } : {}),
       });

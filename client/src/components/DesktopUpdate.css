@@ -1,0 +1,22 @@
+.jve-update {
+  position: fixed; right: 20px; bottom: 26px; z-index: 1200; width: min(390px, calc(100vw - 40px));
+  box-sizing: border-box; padding: 17px 18px; max-height: calc(100vh - 60px); overflow: auto;
+  background: var(--theme-surface, #fff); color: var(--theme-text, #1b3047);
+  border: 1px solid var(--theme-line, #cedbe9); box-shadow: 0 12px 38px #0e25452b;
+  border-radius: 12px; font-size: 13px; line-height: 1.55; user-select: text;
+}
+.jve-update header, .jve-update footer, .jve-update label, .jve-update-size { display:flex; align-items:center; gap:8px; }
+.jve-update header { font-size: 16px; margin-bottom: 4px; }
+.jve-update header svg, .jve-update-size b { color: var(--theme-info, #1764b8); }
+.jve-update button { cursor: pointer; color: inherit; background: transparent; border: 1px solid var(--theme-line, #cedbe9); border-radius: 6px; padding: 6px 10px; font: inherit; }
+.jve-update header button { margin-left: auto; font-size: 20px; padding: 0 5px; border: 0; }
+.jve-update button:hover { background: var(--theme-selected, #edf5ff); }
+.jve-update button.primary { color: white; background: var(--theme-action, #1764b8); border-color: transparent; }
+.jve-update p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 25vh; overflow:auto; margin: 12px 0; }
+.jve-update p[role=alert] { color: var(--theme-error, #b33434); }
+.jve-update small { font-size: 12px; color: var(--theme-muted, #576c83); }
+.jve-update-size { padding: 10px 0 6px; }
+.jve-update-size small { margin-left: auto; }
+.jve-update progress { display: block; width: 100%; margin-top: 5px; }
+.jve-update footer { border-top: 1px solid var(--theme-line, #e0e7ef); padding-top: 12px; margin-top: 14px; flex-wrap: wrap; }
+.jve-update label { margin-right: auto; gap: 4px; cursor: pointer; }

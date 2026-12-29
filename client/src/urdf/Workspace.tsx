@@ -9,7 +9,7 @@ import { uiText as tr } from '../i18n';
 import { MenuIcon } from '../components/ToolbarMenu';
 import { identify, legPose, visualKind, fixedW6 } from './examples';
 import { closureError, forward, value, type Changes, type Field, type Pose, type Robot, type Mutation } from './model';
-import BulletPanel, {type Sample} from './BulletPanel';
+import MuJoCoPanel, {type Sample} from './MuJoCoPanel';
 import Topology from './Topology';
 import Graph, {JoinedGraph} from './Graph';
 import Viewport from './Viewport';
@@ -34,7 +34,7 @@ export default function Workspace({main,robot,edits,xml,invalid,edit,finish,sele
   const openSolver=()=>{const e=host.current?.querySelector<HTMLDetailsElement>('.ue-binding');if(e)e.open=true;};
   const mode=main?(view?.mode??'split'):'split';
   const change=(patch:Partial<View>)=>useUrdfSession.setState({view:{...view,...patch},layoutDirty:true});
-  const hideAircraft=!(view?.aircraft??(json?.backend!=='bullet'));
+  const hideAircraft=!(view?.aircraft??(json?.backend!=='mujoco'));
   const fixed=robot.joints.filter(j=>j.type==='fixed'&&j.parent===robot.root&&!robot.joints.some(c=>c.parent===j.child)
     && !robot.loops.some(l=>l.a===j.child||l.b===j.child));
   const folded=view?.folded??(fixed.length>5&&fixed.length+robot.channel===robot.joints.length);
@@ -143,7 +143,7 @@ export default function Workspace({main,robot,edits,xml,invalid,edit,finish,sele
         </div>
         {source && <pre className="ue-source" tabIndex={0}>{xml}</pre>}
       </div>
-      <BulletPanel xml={xml} robot={robot} {...actions} show={show} mount={mount}/>
+      <MuJoCoPanel xml={xml} robot={robot} {...actions} show={show} mount={mount}/>
     </section>
     <section className="ue-render">
       <div className="ue-bar">
@@ -164,7 +164,7 @@ export default function Workspace({main,robot,edits,xml,invalid,edit,finish,sele
         {current && <span>XYZ {current.elements.slice(12,15).map(n=>Math.round(n*1000)).join('  ')} mm</span>}
       </div>
       {sample ? <div className="ue-live">
-        <strong>Bullet · {sample.t.toFixed(3)} s</strong>
+        <strong>MuJoCo · {sample.t.toFixed(3)} s</strong>
         <span>{tr('总质量','Mass')} {sample.mass.toFixed(4)} kg</span>
         <span>{tr('接触点','Contacts')} {sample.contacts}</span>
         <span>{tr('俯仰','Pitch')} {(sample.rpy[1]*180/Math.PI).toFixed(2)}°</span>

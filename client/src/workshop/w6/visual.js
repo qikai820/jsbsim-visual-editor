@@ -115,7 +115,7 @@ export function createRobot() {
       rearRod: part('RearRod'), motor: part('WheelMotor'), wheel: part('Wheel'),
     };
   });
-  // The ten Bullet revolute joints are ordered front hip, front knee,
+  // The ten MuJoCo revolute joints are ordered front hip, front knee,
   // rear hip, rear knee and wheel on the left, followed by the right.
   function setArticulatedPose(joints, legMm) {
     const wireLength = Math.round(legMm);

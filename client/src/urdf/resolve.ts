@@ -34,7 +34,7 @@ export function reportMissing(data:any,error:unknown,raw?:string|null){
   if(!data.aircraft?.urdf&&raw){
     try{
       const d=JSON.parse(raw).dynamics;
-      if(d&&['bullet','combined'].includes(d.backend))json=d;
+      if(d&&['mujoco','bullet','combined'].includes(d.backend))json=d;
     }catch{/* A malformed config is reported in the model log. */}
   }
   if(!json&&!data.aircraft?.urdf)return;

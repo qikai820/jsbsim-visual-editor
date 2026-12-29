@@ -49,6 +49,7 @@ pub fn simulator_selection() -> SimulatorSelection {
 }
 
 pub fn known_network_host() -> Option<Ipv4Addr> {
+    if crate::sim_backend::active() { return Some(Ipv4Addr::LOCALHOST); }
     match simulator_selection() {
         SimulatorSelection::Network(host) => Some(host),
         SimulatorSelection::Disconnected => None,

@@ -142,7 +142,7 @@ try {
     await click("document.querySelector('[data-action=sitl]')");
     await until("window.sitlRequest && document.querySelector('.urdf-flight [data-action=back]')");
     const request=await ev('window.sitlRequest');
-    assert.equal(request.binding.backend,project==='w6'?'bullet':'combined');
+    assert.equal(request.binding.backend,project==='w6'?'mujoco':'combined');
     if(project==='f450') {
       const mass=await ev("new DOMParser().parseFromString(window.sitlRequest.xml,'application/xml').querySelector('link[name=mount] mass').getAttribute('value')");
       assert.ok(Math.abs(Number(mass)-.075)<1e-8);

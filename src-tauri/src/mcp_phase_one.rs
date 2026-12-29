@@ -80,7 +80,7 @@ pub fn simulator_status(app: &tauri::AppHandle) -> Result<Value, String> {
             SimulatorSelection::Network(_) => "network",
             SimulatorSelection::Disconnected => "disconnected",
         },
-        "external": crate::external_sim_mode(),
+        "external": crate::external_sim_mode() && !crate::local_sim::active(),
     }))
 }
 

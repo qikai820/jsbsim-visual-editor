@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useState, useEffect, useRef, useCallback, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { uiText, useLanguage } from '../i18n';
 import {
@@ -66,6 +66,7 @@ export interface SceneRuntimeStatus {
 }
 
 interface SimMenuProps {
+  onProjectRun?: () => void;
   inFlightScene?: boolean;
   scenePx4StatusHost?: HTMLDivElement | null;
   onSceneRuntimeChange?: (status: SceneRuntimeStatus | null) => void;
@@ -402,7 +403,7 @@ function formatNetworkRate(bytesPerSecond: number): string {
   return `${(bytesPerSecond / 1024).toFixed(1)} KiB/s`;
 }
 
-export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onSceneRuntimeChange, statusOnly = false, flightControllerInstance, flightControllerBindings = {}, selectedInstance, onOpenInstanceHil, instanceCommand, onInstanceCommand, checkingStartupInstance, startupInstanceSync, loading: parentLoading = false, messageControl, onLog, fleetControls, onOpenRemoteModel, onSyncRemoteModel, selectedModelFromLibrary = '' }: SimMenuProps) {
+export default function SimMenu({ onProjectRun, inFlightScene = false, scenePx4StatusHost, onSceneRuntimeChange, statusOnly = false, flightControllerInstance, flightControllerBindings = {}, selectedInstance, onOpenInstanceHil, instanceCommand, onInstanceCommand, checkingStartupInstance, startupInstanceSync, loading: parentLoading = false, messageControl, onLog, fleetControls, onOpenRemoteModel, onSyncRemoteModel, selectedModelFromLibrary = '' }: SimMenuProps) {
   const { isZh } = useLanguage();
   const tr = (zh: string, en: string) => isZh ? zh : en;
   const scopedInstance = selectedInstance && selectedInstance.id !== '01' ? selectedInstance : undefined;
@@ -618,7 +619,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
     let cancelled = false;
     const file = path.split('/').pop() || path;
     void ftpDownloadScript(file).then(script => {
-      if (cancelled) return;
+      if (cancelled || builtinSelected.current) return;
       const value = parseScriptEditorValue(file, script.xml);
       scriptSourceRef.current = { path: path.startsWith('scripts/') ? path : `scripts/${file}`, xml: script.xml };
       localStorage.setItem(scriptEditorCacheKey(path), JSON.stringify(value));
@@ -640,23 +641,28 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
         const state = await getLocalSimulator();
         if (disposed || !state?.active || !state.activeConfig?.bundled) return;
         setBuiltinSession(true);
+        const model = state.defaultModel, file = state.defaultScript;
+        if (!state.ready || !model || !file || builtinCanvasLoaded.current) return;
+        // An existing canvas or an explicit library selection owns the start target.
+        const canvas = useFlowStore.getState();
+        const existing = selectedInstance?.model || lastLibraryModelRef.current || canvas.xmlFiles.find(f => f.category === 'main')?.path.split('/')[1];
+        const target = existing || model;
+        const script = target === model ? file : '';
         if (!builtinSelected.current) {
           builtinSelected.current = true;
-          setSelectedTest('F450_PX4_lan.xml'); setSelectedModel('F450_PX4');
-          setPreparedTarget({ script: 'F450_PX4_lan.xml', model: 'F450_PX4' });
-          setScriptEditor({ name: 'F450_PX4_lan.xml', aircraft: 'F450_PX4', initialize: 'initGrnd', start: '0', end: '3600', dt: '0.004', events: [] });
+          setSelectedTest(script);
+          setSelectedModel(target);
+          setPreparedTarget({script, model:target});
+          if (!script) setScriptEditor({ name:'', aircraft:'', initialize:'', start:'', end:'', dt:'', events:[] });
         }
-        if (state.ready && !builtinCanvasLoaded.current) {
-          builtinCanvasLoaded.current = true;
-          const script = await ftpDownloadScript('F450_PX4_lan.xml');
-          if (disposed) return;
-          setScriptEditor(parseScriptEditorValue('F450_PX4_lan.xml', script.xml));
-          scriptSourceRef.current = { path: 'scripts/F450_PX4_lan.xml', xml: script.xml };
-          // A fresh canvas can follow the preset. Existing user work is retained.
-          if (!useFlowStore.getState().nodes.length && onOpenRemoteModel) {
-            await onOpenRemoteModel('F450_PX4');
-          }
+        if (script) {
+          const source = await ftpDownloadScript(file);
+          if (disposed || lastLibraryModelRef.current && lastLibraryModelRef.current !== model) return;
+          setScriptEditor(parseScriptEditorValue(file, source.xml));
+          scriptSourceRef.current = { path: 'scripts/' + file, xml: source.xml };
+          if (!useFlowStore.getState().nodes.length && onOpenRemoteModel) await onOpenRemoteModel(model);
         }
+        builtinCanvasLoaded.current = true;
       } catch (error) { if (!disposed) appendLog(uiText("内置模型界面准备：{0}", "Internal model interface preparation: {0}", String(error))); }
       finally { polling = false; }
     };
@@ -975,7 +981,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
   const launchScript = !modelDefaultsActive && usesPrimaryRuntime && (!boundTarget || (launchModel && scriptModel === launchModel))
     ? savedScript : undefined;
   const instanceLaunchTarget = scopedInstance ??
-    (external && selectedInstance?.id === '01' && selectedInstance.network && !launchScript &&
+    (external && !localRuntime && selectedInstance?.id === '01' && selectedInstance.network && !launchScript &&
       launchModel !== 'F450_PX4' ? selectedInstance : undefined);
   const visibleModel = boundTarget ? selectedInstance.model || '' : selectedModel;
   const activeName = launchScript || launchModel || (!scopedInstance && (currentScript || currentModel)) || '';
@@ -1028,7 +1034,9 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
       }
       await options?.verifySimulator?.();
       localLifecycleControlUntilRef.current = Date.now() + 35000;
-      const res = await simStart({ script, model: script ? modelToSync : model });
+      const network = localRuntime && selectedInstance?.id === '01' ? selectedInstance.network : undefined;
+      const res = await simStart({ script, model: script ? modelToSync : model, ...(network ? { network } : {}) });
+      if (localRuntime && !script) setSelectedTest('');
       setPreparedTarget({ script: script || '', model: modelToSync || '' });
       saveSimulationTarget(script || '', modelToSync || '');
       setRunning(true);
@@ -1051,7 +1059,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
       launchInProgressRef.current = false;
       setLoading(false);
     }
-  }, [launchScript, launchModel, scriptModel, savedScript, scriptEditor.aircraft, onSyncRemoteModel, appendLog]);
+  }, [launchScript, launchModel, scriptModel, savedScript, scriptEditor.aircraft, onSyncRemoteModel, appendLog, localRuntime, selectedInstance]);
 
   async function synchronizeStartupInstance(choice: 'simulator' | 'desktop') {
     if (!startupInstanceSync || startupActionInFlight.current || runBusy) return;
@@ -1066,7 +1074,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
         if (!desktop.model || !onSyncRemoteModel) return;
         await prepareDesktop();
         const launchesScript = scriptModel === desktop.model && !!savedScript;
-        if (desktop.id === '01' && (!external || !desktop.network || launchesScript || desktop.model === 'F450_PX4')) {
+        if (desktop.id === '01' && (localRuntime || !external || !desktop.network || launchesScript || desktop.model === 'F450_PX4')) {
           await handleRunSelected({ model: desktop.model, verifySimulator });
         } else if (!await onInstanceCommand?.(desktop, 'start', async () => {
           await onSyncRemoteModel(desktop.model);
@@ -1366,8 +1374,9 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
   // The board can accept START even when an idle slot has no current telemetry.
   const waitingForConnection = !instanceCanControl && (isRunning || !!launchModel);
   const awaitingInstanceSync = startupBlocked && (!isRunning || (isPaused && !stopWithStaleState));
-  const primaryActionDisabled = runBusy || waitingForConnection || awaitingInstanceSync;
-  const startWithModelDefaults = !!selectedInstance && !!launchModel && !launchScript;
+  const openProject = !isRunning && !stopWithStaleState ? onProjectRun : undefined;
+  const primaryActionDisabled = runBusy || (!openProject && (waitingForConnection || awaitingInstanceSync));
+  const startWithModelDefaults = !localRuntime && !!selectedInstance && !!launchModel && !launchScript;
   const connectionDescription = selectedInstance
     ? uiText('实例 {0} · {1}，仿真机{2}，仿真目标 {3}', 'Instance {0} · {1}. Simulator {2}. Target {3}',
         selectedInstance.id, statusText, connectionLabel, statusTarget || uiText('未选择', 'unselected'))
@@ -1398,6 +1407,8 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
   const networkRange = fitChartRange(networkValues.map(value => value / networkUnitBytes),
     { minSpan: networkUnitBytes === 1024 ? .04 : .004, limits: [0, Infinity], empty: { min: 0, max: .4 } });
   const visibleCores = cpuCores.flatMap((_, core) => hiddenPerformanceSeries[`cpu-${core}`] ? [] : [core]);
+  // The existing theme defines the first two cores. Desktop CPUs can have many more.
+  const coreColor = (index: number) => index < 2 ? undefined : `hsl(${(index * 137.5) % 360}deg 62% 43%)`;
   const cpuRange = fitChartRange(cpuVisibleHistory.flatMap(sample => visibleCores.map(core => sample.values[core] ?? null)),
     { minSpan: 1, limits: [0, 100], empty: { min: 0, max: 5 } });
   const showFdmMean = !fdmLoading && !hiddenPerformanceSeries['fdm-mean'];
@@ -1507,6 +1518,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
 
   const handlePrimaryAction = () => {
     if (primaryActionDisabled) return;
+    if (openProject) return openProject();
     if (scopedInstance) {
       if (isRunning) runInstanceAction(isPaused && !stopWithStaleState ? 'resume' : 'stop');
       else if (startWithModelDefaults) void runInstanceAction('start', true);
@@ -1613,6 +1625,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
           </div>
           <div className="sim-performance-legend">
             {cpuCores.map((value, core) => <button key={core} type="button" className={`sim-performance-series core-${core}`}
+              style={{ '--series-color': coreColor(core) } as CSSProperties}
               aria-label={uiText("CPU{0} 曲线", "CPU {0} Curve", core)} aria-pressed={!hiddenPerformanceSeries[`cpu-${core}`]}
               title={uiText("{0} CPU{1} 曲线", "{0} CPU {1} Curve", hiddenPerformanceSeries[`cpu-${core}`] ? uiText("显示", "Show") : uiText("隐藏", "Hide"), core)}
               onClick={() => togglePerformanceSeries(`cpu-${core}`)}>
@@ -1660,7 +1673,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
                 <text x="324" y={y + 3}>{fdmTickLabels[step]}</text>
               </g>;
             })}
-            {visibleCores.map(core => <polyline key={core} points={cpuChartPoints(core)} className={`sim-performance-line core-${core}`} />)}
+            {visibleCores.map(core => <polyline key={core} points={cpuChartPoints(core)} stroke={coreColor(core)} className={`sim-performance-line core-${core}`} />)}
             {showFdmMean && <polyline points={fdmChartPoints('value')} className="sim-performance-line fdm-mean" />}
             {showFdmPeak && <polyline points={fdmChartPoints('peak')} className="sim-performance-line fdm-peak" />}
             {fdmTimeoutY != null && <>
@@ -1770,7 +1783,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
           className="sim-primary-action"
           onClick={handlePrimaryAction}
           disabled={primaryActionDisabled}
-          title={(inFlightScene ? uiText('实例 {0} · ', 'Instance {0} · ', selectedInstance?.id ?? '01') : '') + (awaitingInstanceSync
+          title={openProject ? tr('选择工程试跑或发布到仿真机', 'Test or publish the saved project') : (inFlightScene ? uiText('实例 {0} · ', 'Instance {0} · ', selectedInstance?.id ?? '01') : '') + (awaitingInstanceSync
             ? checkingStartupInstance ? tr('正在核对仿真实例', 'Checking simulator instances') : tr('请先同步实例', 'Sync instances first') : waitingForConnection
             ? tr('等待仿真机连接', 'Waiting for simulator connection') : stopWithStaleState
             ? tr('实例遥测未更新，发送停止请求', 'Instance telemetry is stale. Send a stop request.') : isRunning
@@ -1781,6 +1794,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
           {startupChoice === 'desktop' ? tr('⏳ 同步中', '⏳ Syncing') :
            displayPhase === 'starting' || displayPhase === 'loading' ? tr('⏳ 加载中', '⏳ Loading') :
            displayPhase === 'stopping' ? tr('⏳ 停止中', '⏳ Stopping') : stopWithStaleState ? tr('发送停止', 'Send Stop') :
+           openProject ? tr('▶ 运行工程', '▶ Run Project') :
            isRunning ? (isPaused ? tr('▶ 继续', '▶ Resume') : tr('⏹ 停止', '⏹ Stop')) : tr('▶ 开始', '▶ Start')}
         </button>
         <button
@@ -1966,6 +1980,7 @@ export default function SimMenu({ inFlightScene = false, scenePx4StatusHost, onS
             {isRunning && (
               <>
                 <button className="sim-menu-item" onClick={() => scopedInstance ? runInstanceAction('restart', instanceCommand?.modelDefaults)
+                  : localRuntime ? void handleRunSelected({ restart: true })
                   : modelDefaultsActive ? void handleRunSelected({ modelDefaults: true, restart: true })
                     : instanceLaunchTarget ? runInstanceAction('restart') : void handleRestart()}
                   disabled={startupBlocked || runBusy || (instanceLaunchTarget ? !instanceCanControl || !canUseInstanceState || !launchModel : external && !connected)}>

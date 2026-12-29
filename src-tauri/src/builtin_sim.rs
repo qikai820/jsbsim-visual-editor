@@ -6,7 +6,7 @@ use std::{fs, path::{Component, Path, PathBuf}};
 #[serde(rename_all="camelCase")]
 struct Manifest {
     schema:u32, id:String, target:String, name:String, model:String, script:String,
-    airframe:u32, python:String, px4_commands:Vec<String>,
+    features:serde_json::Value, airframe:u32, python:String, px4_commands:Vec<String>,
     hil_host:String, px4_hil_port:u16, model_hil_port:u16,
 }
 #[derive(Serialize)]
@@ -16,7 +16,7 @@ pub struct Status { pub available:bool, pub name:String, pub version:Option<Stri
 pub struct Prepared {
     pub project:PathBuf, pub work:PathBuf, pub native:PathBuf, pub python:PathBuf,
     pub python_home:PathBuf, pub libraries:PathBuf, pub px4:PathBuf,
-    pub model:String, pub script:String,
+    pub model:String, pub script:String, pub airframe:u32,
 }
 fn manifest(root:&Path)->Result<Manifest,String> {
     let raw=fs::read(root.join("manifest.json")).map_err(|_|"安装包未包含内置仿真组件，请使用包含仿真的安装包或选择自定义运行程序".to_string())?;
@@ -24,8 +24,23 @@ fn manifest(root:&Path)->Result<Manifest,String> {
     if value.schema!=1 || value.target!="x86_64-linux" || value.id.is_empty() || value.id.len()>64 || !value.id.bytes().all(|c|c.is_ascii_hexdigit()) {
         return Err("内置仿真版本或平台不受支持".into());
     }
-    if value.model!="F450_PX4" || value.script!="F450_PX4_lan.xml" || value.airframe!=3010 || value.hil_host!="127.0.0.1" || value.px4_hil_port!=14561 || value.model_hil_port!=14560 {
+    let safe = |name: &str| !name.is_empty() && !name.starts_with('.') && !name.contains("..")
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b));
+    if !safe(&value.model) || !safe(&value.script) || !value.script.ends_with(".xml")
+        || value.airframe == 0 || value.hil_host!="127.0.0.1" || value.px4_hil_port!=14561 || value.model_hil_port!=14560 {
         return Err("内置仿真预设不匹配".into());
+    }
+    if value.features["desktop"] != 1 || value.features["mid360"] != true || value.features["scene_library"] != 1
+        || value.features["hil_interfaces"] != 1 || !value.px4_commands.iter().any(|s|s=="px4-simulator_mavlink") {
+        return Err("请更新内置仿真包，缺少本地传感器、场景或飞控接口支持".into());
+    }
+    let model_xml = format!("project/data/aviation/aircraft/{0}/{0}.xml", value.model);
+    let script_xml = format!("project/data/aviation/scripts/{}", value.script);
+    let prefix = format!("{}_", value.airframe);
+    let frames = root.join("px4/etc/init.d-posix/airframes");
+    if !fs::read_dir(frames).map_err(|e|e.to_string())?.flatten()
+        .any(|entry| entry.file_name().to_string_lossy().starts_with(&prefix) && entry.path().is_file()) {
+        return Err("内置 PX4 缺少默认机架".into());
     }
     if Path::new(&value.python).components().any(|c|!matches!(c,Component::Normal(_))) || !value.python.starts_with("python/bin/") {
         return Err("内置 Python 路径无效".into());
@@ -33,20 +48,29 @@ fn manifest(root:&Path)->Result<Manifest,String> {
     if !value.px4_commands.iter().all(|name|name.starts_with("px4-")&&name.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'_'||c==b'-')) {
         return Err("内置飞控命令清单无效".into());
     }
-    for name in ["bin/jsbsim_realtime","px4/bin/px4","px4/bin/px4-alias.sh","px4/etc/init.d-posix/rcS","px4/etc/init.d-posix/airframes/3010_jsbsim_quadrotor_x","project/boards/pc/x86_64/services/supervisor.py","project/data/aviation/aircraft/F450_PX4/F450_PX4.xml","project/data/aviation/scripts/F450_PX4_lan.xml",&value.python] {
+    for name in ["bin/jsbsim_realtime","px4/bin/px4","px4/bin/px4-alias.sh","px4/etc/init.d-posix/rcS","project/boards/pc/x86_64/services/supervisor.py",&model_xml,&script_xml,&value.python] {
         if !root.join(name).is_file() { return Err(format!("内置仿真组件缺失：{name}")); }
     }
     Ok(value)
 }
 pub fn locate(resource:&Path)->PathBuf {
+    // A portable installation keeps assets beside the running binary, even
+    // when Tauri resolves resource_dir to a system package location.
+    if std::env::var_os("JVE_MANAGED_ROOT").is_some() {
+        if let Ok(exe)=std::env::current_exe() {
+            if let Some(dir)=exe.parent() { return dir.join("builtin-simulation"); }
+        }
+    }
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/builtin-simulation");
+    if cfg!(debug_assertions) && source.join("manifest.json").is_file() { return source; }
     let packaged=resource.join("builtin-simulation");
     if packaged.join("manifest.json").is_file() { return packaged; }
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/builtin-simulation")
+    source
 }
 pub fn status(root:&Path)->Status {
     match manifest(root) {
         Ok(m)=>Status{available:cfg!(all(target_os="linux",target_arch="x86_64")),name:m.name,version:Some(m.id),error:if cfg!(all(target_os="linux",target_arch="x86_64")){None}else{Some("内置仿真目前支持 x86-64 Linux".into())}},
-        Err(error)=>Status{available:false,name:"F450 四旋翼仿真".into(),version:None,error:Some(error)},
+        Err(error)=>Status{available:false,name:"JSBSim Realtime".into(),version:None,error:Some(error)},
     }
 }
 fn copy_tree(source:&Path,target:&Path)->Result<(),String> {
@@ -90,14 +114,14 @@ pub fn prepare(root:&Path,data:&Path)->Result<Prepared,String> {
     }
     // Work, model edits and logs are stable across application/package upgrades.
     let work=home.join("workspace");fs::create_dir_all(&work).map_err(|e|e.to_string())?;
-    Ok(Prepared{project:installed.join("project"),work,native:installed.join("bin/jsbsim_realtime"),python:installed.join(&m.python),python_home:installed.join("python"),libraries:installed.join("lib"),px4:installed.join("px4"),model:m.model,script:m.script})
+    Ok(Prepared{project:installed.join("project"),work,native:installed.join("bin/jsbsim_realtime"),python:installed.join(&m.python),python_home:installed.join("python"),libraries:installed.join("lib"),px4:installed.join("px4"),model:m.model,script:m.script,airframe:m.airframe})
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     fn fixture(root:&Path,id:&str) {
-        let m=serde_json::json!({"schema":1,"id":id,"target":"x86_64-linux","name":"F450","model":"F450_PX4","script":"F450_PX4_lan.xml","airframe":3010,"python":"python/bin/python3","px4Commands":["px4-param"],"hilHost":"127.0.0.1","px4HilPort":14561,"modelHilPort":14560});
+        let m=serde_json::json!({"schema":1,"features":{"desktop":1,"mid360":true,"scene_library":1,"hil_interfaces":1},"id":id,"target":"x86_64-linux","name":"F450","model":"F450_PX4","script":"F450_PX4_lan.xml","airframe":3010,"python":"python/bin/python3","px4Commands":["px4-param","px4-simulator_mavlink"],"hilHost":"127.0.0.1","px4HilPort":14561,"modelHilPort":14560});
         fs::create_dir_all(root).unwrap();fs::write(root.join("manifest.json"),m.to_string()).unwrap();
         for file in ["bin/jsbsim_realtime","px4/bin/px4","px4/bin/px4-alias.sh","px4/etc/init.d-posix/rcS","px4/etc/init.d-posix/airframes/3010_jsbsim_quadrotor_x","project/boards/pc/x86_64/services/supervisor.py","project/data/aviation/aircraft/F450_PX4/F450_PX4.xml","project/data/aviation/scripts/F450_PX4_lan.xml","python/bin/python3"] {
             let p=root.join(file);fs::create_dir_all(p.parent().unwrap()).unwrap();fs::write(p,"fixture").unwrap();

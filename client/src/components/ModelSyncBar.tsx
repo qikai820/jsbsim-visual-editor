@@ -57,7 +57,7 @@ export default function ModelSyncBar({ paths, initialUpload, packageModel, busy,
       <header>
         <span className="model-discard-mark"><SyncIcon kind="undo" /></span>
         <div><h2 id="model-discard-title">{uiText("取消本地更改？", "Cancel Local Changes?")}</h2><p>{uiText("恢复模型的上次版本", "Restore last version of the model")}</p></div>
-        <button type="button" className="model-discard-close" aria-label={uiText("关闭取消本地更改弹窗", "Close cancel local change bullet windows")} onClick={() => dialog.current?.close()}>×</button>
+        <button type="button" className="model-discard-close" aria-label={uiText("关闭取消本地更改弹窗", "Close cancel local change mujoco windows")} onClick={() => dialog.current?.close()}>×</button>
       </header>
       <div className="model-discard-body">
         <p id="model-discard-description">{discardDescription}</p>

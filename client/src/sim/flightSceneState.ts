@@ -44,7 +44,7 @@ type SceneAircraft = { latest: ScenePose; samples: ScenePose[]; trail: ScenePose
   platformTimeline: ScenePlatformTimeline;
   platformWorld: (PlatformFrame & { anchor: SceneOrigin; offset: Vector3; quaternion: Quaternion })[];
   renderedPlatform?: { anchor: SceneOrigin; offset: Vector3; quaternion: Quaternion; sampleAt: number; time: number } };
-// Bullet positions share a local NED origin for the entire run.
+// MuJoCo positions share a local NED origin for the entire run.
 type HoverArmTrack = { anchor: SceneOrigin; base: Vector3; frames: HoverArmReading[] };
 export const SCENE_COLORS = ['#3b82f6', '#12b9b1', '#e7a43a', '#a77beb', '#ee718b', '#63a878', '#6f91c6', '#bf946d'];
 export const STALE_MS = 2000;

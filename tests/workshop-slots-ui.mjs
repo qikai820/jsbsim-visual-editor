@@ -83,6 +83,9 @@ try {
   await ev("pick('01')");
   assert.ok(await ev("!$('slotHint').textContent.includes('仅能运行实例 01')"));
   await ev("pick('03')");
+  assert.equal(await ev("$('slotSolver').value"),"combined");
+  await ev("$('slotSolver').value='jsbsim'; $('slotSolver').dispatchEvent(new Event('change'))");
+  assert.ok(await ev("$('solverHint').innerText.includes('裸机')"));
   await shot('parameters');
   await ev("pick('02'); $('bindModel').click()");
   await until("$('slotResult').textContent.includes('已取消')");
@@ -116,8 +119,11 @@ try {
   await until("$('mapping').open && $('bindModel').disabled");
   await ev("$('mapClose').click(); $('vt-all').click(); $('vt-generate').click()");
   await until("$('mapping').open && !$('bindModel').disabled");
+  assert.equal(await ev("$('slotSolver').value"),"jsbsim");
+  await ev("$('slotSolver').value='combined'; $('slotSolver').dispatchEvent(new Event('change'))");
   await ev("$('bindModel').click()");
   await editor('05','WorkshopVoliroT_05');
+  assert.equal(await ev("JSON.parse(bundles.WorkshopVoliroT_05['config/models/WorkshopVoliroT_05.json']).dynamics.backend"),'combined');
   assert.ok(await ev("bundles.WorkshopVoliroT_05['aircraft/WorkshopVoliroT_05/TailPropulsion.xml'].includes('WorkshopVoliroT_05Motor')"));
   await ev('window.managed=true');
   await workshop();

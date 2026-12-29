@@ -1,6 +1,7 @@
 import { targetOrigin } from './toolbar';
 import type { PartBinding } from './modelParts';
 import type { WorkshopAssembly } from './assembly';
+import type { WorkshopSolver } from './slots';
 import { compileAssembly } from './compile';
 import { normalizePartQuery } from './parts/catalog';
 
@@ -72,7 +73,7 @@ export function partMap(current: () => WorkshopAssembly, locate: (id: string) =>
     try {
       const draft=current();
       const full='kind' in draft && draft.kind==='w6' && (el('w6Dynamics') as HTMLSelectElement).value==='full';
-      rows = JSON.parse(compileAssembly(full?{...draft,articulated:true}:draft, id || undefined)['assembly.json']).bindings;
+      rows = JSON.parse(compileAssembly(full?{...draft,articulated:true}:draft, id || undefined, (el('slotSolver') as HTMLSelectElement)?.value as WorkshopSolver || undefined)['assembly.json']).bindings;
       status = id ? '实例 ' + id + ' 预览，导出使用草稿名' : '当前草稿';
     } catch (e) {
       rows = [];
@@ -95,6 +96,7 @@ export function partMap(current: () => WorkshopAssembly, locate: (id: string) =>
   el('mapParts').onclick = () => toggle(true);
   search.oninput = role.onchange = render;
   slot.addEventListener('change', refresh);
+  el('slotSolver').addEventListener('change',refresh);
   el('w6Dynamics').addEventListener('change',refresh);
   slot.addEventListener('workshop-options', refresh);
   dialog.addEventListener('close', () => {

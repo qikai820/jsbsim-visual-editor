@@ -12,6 +12,47 @@
 
 旧版 v3、v4 `*.project.json` 可直接打开。第一次保存会创建 `.jve`，保留原文件。旧工程仍引用本机目录时，按提示重新选取源目录。独立 URDF 编辑器保留原来的保存方式。
 
+## 在 MuJoCo 中打开工程
+
+新建和另存的工程使用 **.jve** 扩展名。文件正文是标准 MJCF XML，根元素为 `<mujoco>`。官方 MuJoCo 加载当前编辑机型的机械结构。JVE 从同一文件恢复全部机型、JSBSim 源文件、视景、画布、装配、参数集和实例绑定。旧版 ZIP 工程可以直接打开。原路径保存保留旧格式，使用 **Ctrl+Shift+S** 另存即可迁移。
+
+在「文件 → 工程管理器」选中机型，找到「MuJoCo 模型」一栏。
+
+- **自动生成** 使用现有模型生成结构预览。URDF 转换覆盖刚体树、对角惯量、盒体、球体、圆柱体、关节、位置与速度传感器、驱动和闭链锚点。位置和速度执行器使用 MuJoCo 默认增益。JSBSim 飞机使用可解析的空机质量和对角惯量，标出重心、推进器和起落架接触点。缺少可用惯量时仅生成固定参考系。
+- **选择单文件 MJCF** 为此机型指定独立的官方模型。请先展开 include，并将外部资源转换成内联数据。导入时检查 XML 结构和保留字段，完整物理校验由 MuJoCo 编译器完成。原始默认值、注释、非 JVE 的 custom 字段等随源文件保存。要将此机型用作整个工程的 MuJoCo 入口，请先点「打开模型编辑」，再保存工程。
+- **恢复自动生成** 解除当前机型的独立 MJCF 绑定。**导出纯 MJCF** 保存所选机型的 `.xml`，去除 JVE 的工程数据，适合只接受 XML 扩展名的工具。
+- 在其他工具修改外层 MJCF 后，只要两个 JVE 扩展字段完整，重新打开时编辑器会将改动后的模型作为独立 MJCF 保存。它与 JSBSim 和 URDF 的编辑结果分别维护。
+
+直接在官方 MuJoCo 中加载只会运行标准 MJCF 部分。原有的飞行气动力、推进、舵机算法、飞控通信和多实例调度仍由 JVE 对应的仿真运行程序提供。使用下面的工程运行入口时，无外部输入输出的独立 MuJoCo 模型直接采用外层 MJCF。
+
+本机使用 MuJoCo 4.2.0 可通过显式 XML 加载器打开 `.jve`。按扩展名分派的 `MjSpec.from_file` 无法直接识别该后缀，编辑时可用 `MjSpec.from_string`。
+
+```python
+from pathlib import Path
+import mujoco
+
+path = Path("WorkshopW6_07.jve")
+model = mujoco.MjModel.from_xml_path(str(path))
+data = mujoco.MjData(model)
+mujoco.mj_step(model, data)
+spec = mujoco.MjSpec.from_string(path.read_text(encoding="utf-8"))
+```
+
+## 用 W6 运行已保存的工程
+
+1. 用 **Ctrl+O** 打开新版 `.jve`，选中 W6 后选择「打开模型编辑」。如果改过关节、动力学或当前机型，先保存。旧版 ZIP 需要另存为新版。运行使用磁盘内容，外部修改文件后请重新打开。
+2. 空闲状态下点击「运行工程」，或进入「文件 → 工程管理器」。**PC 试跑 500 步** 使用独立的临时目录，移除试跑副本的外部输入输出节点，不占用当前仿真实例。W6 默认每步 2 ms，500 步对应 1 秒仿真时间。试跑完成后显示关节数和总质量。
+3. 持续运行时，先选择目标仿真机。开启本机仿真后使用 01 号实例。通过网口连接板端后，在本地配置开启「允许写入仿真机模型」，选取没有飞控连接的空闲实例 02 至 32，例如 07。点击 **发布并运行**，核对机型、地址和实例号。上位机会先做 PC 试跑，逐个上传并回读，最后发布入口 XML。
+4. 独立 MuJoCo 启动后可在工程管理器暂停、继续、停止。在飞行视景选择对应实例，即可按 W6 轮足关节渲染。工程运行不改写原有实例绑定，不下发飞控参数。带外部 I/O 的模型、JSBSim 或联合动力学模型会保留原动力学配置，发布后在实例面板按提示选择生成的机型并配置接口。
+
+### 运行数据和边界
+
+- 工程运行目录采用 `JVE_机型_摘要` 命名。发布内容包含机型 XML、URDF、仿真配置、关联 XML 和可选同名脚本。独立 MuJoCo 还包含上位机编译的 `model.mjb`。板端不需要 Python、XML 编译器或整份工程归档。编辑器画布、飞控参数、外部视景文件不随此次运行发布。
+- 独立 MuJoCo 使用同版本的官方 4.2.0 编译器和双精度运行库。URDF 定义公开关节通道顺序。动力学使用主 MJCF 的初始位姿、几何、惯量、驱动和接触参数。每个可动关节按名称匹配，主动关节须各有一个直接关节执行器，被动关节无执行器。闭链使用 site 对的 connect 约束。MJB 缺失、通道不匹配或 MJCF 步长与外步长除以子步数不一致会使运行失败。
+- 当前支持一棵机器人刚体树及静态地面几何，最多 64 个刚体（含世界）、64 个自由度和 512 个几何体，编译模型最大 8 MiB。外部资源、插件、独立载荷世界和任意多机器人 MJCF 未接入此入口。原生模型的世界与地面来自 MJCF。不要将机体倾倒的无控制器测试当作 W6 自平衡验收。
+- 板端可在仿真机控制台执行 `jsbsim --mujoco-status 07`。运行时 `jve=1` 表示已加载编译模型，其他字段给出活动步数、总质量、关节数、接触数和闭链误差。未升级的固件会拒绝 `mjb` 属性。
+- 打包 Linux 上位机时，使用带 MuJoCo 的 PC 构建，在打包环境安装 `mujoco==4.2.0`，或给 `scripts/package_builtin_simulation.py` 传入 `--mujoco-library /path/to/libmujoco.so.4.2.0`。运行时使用内置 Python 和共享库。板端构建启用 `--mujoco`。
+
 ## 每个机型带哪些文件
 
 - **模型**。收录当前主 XML、关联 XML、发动机、螺旋桨、系统、初始条件、URDF 和相关资源，以及能从原数据树找到的同名脚本和机型配置。已加入工程的机型各有独立目录，共用同名文件的不同版本不会相互覆盖。只收录本工程中的机型。打开工程后使用包内副本。
@@ -36,7 +77,14 @@
 
 ## 格式和校验
 
-`.jve` 是 ZIP 容器，根索引版本为 1。下图列出主要路径，各机型按可用资源保存对应项。
+`.jve` 在标准 `<custom>` 中保留两个 `<text>` 名称，使用 [MuJoCo 官方自定义数据机制](https://mujoco.readthedocs.io/en/stable/XMLreference.html#custom-text)。
+
+| 名称 | 内容 |
+| --- | --- |
+| `jve.project` | CDATA 包含 JSON，记录版本 1、当前机型、机型列表、主模型与资源包的 SHA-256。主模型摘要用于识别外部编辑。 |
+| `jve.archive` | data 属性包含 Base64 编码的 ZIP 快照。解码后校验包摘要、内部清单及机型索引。 |
+
+官方 MuJoCo 会将自定义文本载入内存。只需要物理模型时建议导出纯 MJCF。主模型上限为 32 MiB。内嵌快照沿用原有的版本 1 根索引，目录结构如下。
 
 ```text
 project.jveproj
@@ -44,6 +92,7 @@ manifest.json
 models/<机型>/
   model.json
   editor/canvas.json
+  mjcf/model.xml              # 可选的独立模型
   assembly/assembly.json
   assembly/draft.json
   jsbsim/
@@ -74,5 +123,14 @@ archive/
 
 ```sh
 cargo test --offline --manifest-path src-tauri/Cargo.toml --bin jsbsim-visual-editor jve::tests
-node --experimental-websocket tests/jve-project-ui.mjs
+export JVE_TEST_SOURCES="$(mktemp -d)"
+node --experimental-websocket tests/jve-project-ui.mjs "$JVE_TEST_SOURCES"
+# 在安装了 MuJoCo 4.2.0 的 Python 环境中验证官方加载与回存
+python3 tests/jve-mjcf.py "$JVE_TEST_SOURCES/multi.jve"
+```
+
+使用 240 mm 的十关节 `WorkshopW6_07.jve` 验证编译和执行。测试将本机零输入和左轮 0.6 N·m 两条轨迹与官方求解器比较，并校验只改外层质量、缺失 MJB 两种情况。该脚本只执行本机回归。
+
+```bash
+python3 tests/jve-runtime.py /path/to/WorkshopW6_07.jve
 ```

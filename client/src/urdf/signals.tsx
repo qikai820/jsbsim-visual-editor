@@ -58,7 +58,7 @@ export function wireSignal(robot:Robot,c:Connection,edits:Changes){
     const name='fcs/jve-drive-'+result.to.index;
     if(result.items.some(e=>signal(e.item)===name))throw Error('已有同名驱动 '+name);
     const item:ChannelItem={name,type:'pure_gain',componentProps:{input:{value:src},gain:{value:'1'},output:{value:target}}};
-    channels.push({name:'Bullet · '+result.to.name,items:[item]});
+    channels.push({name:'MuJoCo · '+result.to.name,items:[item]});
     updateNodeParams(owner.id,{channels:JSON.stringify(channels)});
   }else if(result.input&&result.from){
     const {owner,item,channels}=result.input;
@@ -122,7 +122,7 @@ export function signalGraph(robot:Robot,owners:Owner[],edits:Changes,script?:str
   const items=entries(owners,true).filter(e=>!!e.item.name);
   const routes:{target:string;targetHandle:string;input:string}[]=[];
   const add=(id:string,x:number,y:number,data:Record<string,unknown>,height=84)=>{
-    nodes.push({id,data,type:'bulletSignal',position:{x,y},width:228,height,draggable:false,deletable:false,selectable:false});
+    nodes.push({id,data,type:'mujocoSignal',position:{x,y},width:228,height,draggable:false,deletable:false,selectable:false});
   };
   active.forEach((j,i)=>{
     add(jointId(j),476,i*174,{title:j.name,joint:j,driven:!j.drive||value(j.drive,edits)!=='passive'},132);
@@ -174,7 +174,7 @@ export function addGain(){
   let i=1;
   const used=entries(nodes);
   while(used.some(e=>signal(e.item)==='fcs/jve-gain-'+i))i++;
-  channels.push({name:'Bullet gain '+i,items:[{name:'fcs/jve-gain-'+i,type:'pure_gain',componentProps:{input:{value:'0'},gain:{value:'1'}}}]});
+  channels.push({name:'MuJoCo gain '+i,items:[{name:'fcs/jve-gain-'+i,type:'pure_gain',componentProps:{input:{value:'0'},gain:{value:'1'}}}]});
   updateNodeParams(owner.id,{channels:JSON.stringify(channels)});
 }
 

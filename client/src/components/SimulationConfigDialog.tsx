@@ -1,3 +1,4 @@
+import { parseXmlDocument } from '../utils/xmlDelta';
 import { readRemoteBaseline } from '../utils/modelChanges';
 import { useFlowStore } from '../store/flowStore';
 import FloatInput from './FloatInput';
@@ -7,7 +8,7 @@ import { withoutAutomaticRuntimeTuning } from '../sim/runtimeTuningOrigin';
 import { environmentEdits, environmentFields, projectModelNames } from '../sim/runtimeParameters';
 import { submitRuntimeEdits, useRuntimeTuningStore, refreshRuntimeSnapshot, runtimeTuningNotice } from '../store/runtimeTuningStore';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { firmwareRollback, firmwareInfo, type FirmwareInfo, firmwareApply, firmwareReboot, firmwareStage, firmwareStageFile, selectFirmwareFile, isTauri, saveUserModelFiles, ftpDownloadSimConfig, ftpUploadSimConfig, MODEL_COMMIT_NOTE_LIMIT, simInstanceSnapshot, ftpGetSimulatorVersion, listenFirmwareProgress, getPlotJugglerRate, setPlotJugglerRate, readSimulatorNetwork, setSimulatorNetwork, SimulatorVersion, type FirmwareSelection, type SimulatorNetworkInterface } from '../utils/tauriApi';
+import { firmwareRollback, firmwareInfo, type FirmwareInfo, firmwareApply, firmwareReboot, firmwareStage, firmwareStageFile, selectFirmwareFile, isTauri, saveUserModelFiles, ftpDownloadModel, listRemoteXmlParent, ftpDownloadSimConfig, ftpUploadSimConfig, MODEL_COMMIT_NOTE_LIMIT, simInstanceSnapshot, ftpGetSimulatorVersion, listenFirmwareProgress, getPlotJugglerRate, setPlotJugglerRate, readSimulatorNetwork, setSimulatorNetwork, SimulatorVersion, type FirmwareSelection, type SimulatorNetworkInterface } from '../utils/tauriApi';
 import { useLanguage } from '../i18n';
 import { useSimSocket } from '../sim/useSimSocket';
 import { fleetSlotIds, modelGeocentricToGpsLatitude } from '../utils/fleetModelGroups';
@@ -15,13 +16,14 @@ import { cacheLocalText, tryStoreLocalText } from '../utils/browserCache';
 import { FleetHilOverrideFields, FleetInitialOverrideFields, useFleetInstanceOverrides, type FleetOverrideProps } from './FleetInstanceOverrides';
 import { FleetInstancePowerFields, useFleetInstancePower } from './FleetInstancePower';
 import './MultiSimPanel.css';
+import './SixDof.css';
 
 const systemPages = { 系统设置: ['仿真机网口', 'Simulator Ethernet'], 全局默认: ['全局默认', 'Global Defaults'],
   固件升级: ['固件与版本', 'Firmware & Versions'], 本机转发: ['PlotJuggler 转发', 'PlotJuggler Forwarding'] } as const;
 const overridePages = { 初始覆盖: ['初始位置与姿态', 'Initial Position & Attitude'],
   HIL覆盖: ['HIL 输入与输出', 'HIL Input & Output'], 供电: ['供电', 'Power Supply'] } as const;
 const modelPages = { 初始状态: ['模型初始状态', 'Model Initial State'], 运行与时间: ['运行与时间', 'Runtime & Time'],
-  数值积分: ['数值积分', 'Integration'], 环境模型: ['环境模型', 'Environment'],
+  数值积分: ['六自由度模型', '6-DOF Model'], 环境模型: ['环境模型', 'Environment'],
   MCAP日志: ['MCAP 日志', 'MCAP Logging'], 性能与安全: ['性能与安全', 'Performance & Safety'] } as const;
 type SystemPage = keyof typeof systemPages;
 type InstancePage = keyof typeof overridePages | keyof typeof modelPages;
@@ -110,7 +112,7 @@ function SelectField({ label, value, onChange, children }: any) {
 }
 type Vector3 = [number, number, number];
 type DynamicsConfig = {
-  backend: 'jsbsim' | 'bullet' | 'combined';
+  backend: 'jsbsim' | 'mujoco' | 'combined';
   model?: string;
   substeps?: number;
   fixed_base?: boolean;
@@ -121,19 +123,30 @@ type DynamicsConfig = {
   payload?: {mass_kg: number; size_m?: Vector3; position_m?: Vector3};
 };
 
-function dynamicsError(d: DynamicsConfig | undefined, model: string, zh: boolean) {
+// Normalize for display and validation only. Unrelated saves preserve the source.
+function solverView(value?: DynamicsConfig): DynamicsConfig | undefined {
+  if (!value) return;
+  const d = {...value};
+  if (String(d.backend) === 'bullet') d.backend = 'mujoco';
+  if (d.physics === 'bullet') d.physics = 'mujoco';
+  return d;
+}
+function dynamicsError(raw: DynamicsConfig | undefined, model: string, zh: boolean) {
+  const d = solverView(raw);
   if (d === undefined || d?.backend === 'jsbsim') return;
   const combined = d?.backend === 'combined';
   const mount = d?.attachments?.[0];
-  if (!combined && d?.backend !== 'bullet')
+  if (!combined && d?.backend !== 'mujoco')
     return zh ? '请选择动力学后端。' : 'Choose a dynamics backend.';
   if (combined && ((d.attachments !== undefined && (!Array.isArray(d.attachments) ||
     d.attachments.length > 1 || (d.attachments.length === 1 && mount?.type !== 'manipulator'))) ||
-    (d.aircraft !== undefined && d.aircraft !== model) || (d.physics !== undefined && d.physics !== 'bullet')))
-    return zh ? '组合模式需使用当前机型和 Bullet，最多挂载一个机械臂。' : 'Combined mode supports the current aircraft, Bullet and up to one manipulator.';
+    (d.aircraft !== undefined && d.aircraft !== model) || (d.physics !== undefined && d.physics !== 'mujoco')))
+    return zh ? '组合模式需使用当前机型和 MuJoCo，最多挂载一个机械臂。' : 'Combined mode supports the current aircraft, MuJoCo and up to one manipulator.';
   const file = (combined ? mount?.model : d.model) ?? '';
   if ((!combined || mount) && (!/^[A-Za-z0-9_.-]+\.urdf$/.test(file) || file.includes('..')))
     return zh ? '请输入机型目录内的 URDF 文件名，例如 arm.urdf。' : 'Enter a local URDF filename such as arm.urdf.';
+  if (combined && mount && isWholeRobot(model, mount.model))
+    return zh ? 'W6 的整机 URDF 已包含机身质量，不能再次作为机械臂挂载。' : 'The full W6 URDF includes the chassis mass and cannot serve as an arm attachment.';
   const steps = d.substeps ?? 2;
   if (!Number.isInteger(steps) || steps < 1 || steps > 8)
     return zh ? '物理子步数须为 1 至 8 的整数。' : 'Physics substeps must be an integer from 1 to 8.';
@@ -144,65 +157,103 @@ function dynamicsError(d: DynamicsConfig | undefined, model: string, zh: boolean
     return zh ? '请检查安装位置、载荷质量、尺寸和桌面高度。' : 'Check the mount, payload mass and size, and table height.';
 }
 
-function DynamicsFields({ value, model, isZh, onChange }: {
-  value?: DynamicsConfig; model: string; isZh: boolean; onChange: (value: DynamicsConfig) => void;
+// JSON uses three profiles for two integrators. Both MuJoCo profiles
+// advance the full state in MuJoCo. Only combined takes loads from JSBSim.
+function isWholeRobot(model: string, file?: string) {
+  return /^WorkshopW6(?:_\d\d)?$/i.test(model) && file?.toLowerCase() === 'w6.urdf';
+}
+
+function DynamicsFields({ value, model, isZh, onChange, original }: {
+  value?: DynamicsConfig; original?: DynamicsConfig; model: string; isZh: boolean;
+  onChange: (value?: DynamicsConfig) => void;
 }) {
   const tr = (zh: string, en: string) => isZh ? zh : en;
-  const d = value ?? { backend: 'jsbsim' };
+  const d = solverView(value) ?? { backend: 'jsbsim' };
   const combined = d.backend === 'combined';
+  const selected = combined || d.backend === 'mujoco' ? 'mujoco' : 'jsbsim';
   const attachment = d.attachments?.[0];
   const armDraft = useRef({ type: 'manipulator', model: 'arm.urdf', position_m: [0, 0, .1] as Vector3 });
   const offset = attachment?.position_m ?? [0, 0, 0];
   const update = (change: Partial<DynamicsConfig>) => onChange({ ...d, ...change });
+  const drafts = useRef<Partial<Record<DynamicsConfig['backend'],DynamicsConfig>>>({});
+  const lastMuJoCo = useRef<'combined'|'mujoco'>(d.backend === 'mujoco' || (d.backend === 'jsbsim' && d.model && !d.aircraft) ? 'mujoco' : 'combined');
   const choose = (backend: DynamicsConfig['backend']) => {
-    if (backend === 'combined') update({backend, aircraft: model, physics: 'bullet',
-      attachments: d.attachments ?? []});
-    else if (backend === 'bullet') update({backend, model: d.model ?? 'rover.urdf'});
-    else update({backend});
+    if (backend === d.backend) return;
+    drafts.current[d.backend] = value ?? d;
+    if (backend !== 'jsbsim') lastMuJoCo.current = backend;
+    if (backend === 'jsbsim') {
+      // Returning to an implicit default must not manufacture a config edit.
+      // For an existing robot keep its definition dormant and reversible.
+      onChange(original && {...original, backend});
+      return;
+    }
+    const saved = drafts.current[backend];
+    if (saved) { onChange(saved); return; }
+    if (backend === 'combined') update({backend, aircraft: model, physics: 'mujoco', attachments: d.attachments ?? []});
+    else update({backend, model: d.model ?? ''});
   };
+  const group = useId();
   return <>
-    <div className="sim-config-grid">
-      <SelectField label={tr('动力学后端', 'Dynamics backend')} value={d.backend} onChange={choose}>
-        <option value="jsbsim">JSBSim</option>
-        <option value="bullet">{tr('Bullet 小车或机械臂', 'Bullet rover or arm')}</option>
-        <option value="combined">{tr('JSBSim + Bullet 联合动力学', 'JSBSim + Bullet combined')}</option>
+    <fieldset className="sim-solver-choice">
+      <legend>{tr('六自由度求解器','6-DOF solver')}</legend>
+      <div>
+        {(['jsbsim','mujoco'] as const).map(solver => <label key={solver} className={selected === solver ? 'chosen' : ''}>
+          <input type="radio" name={group} value={solver} checked={selected === solver}
+            onChange={() => choose(solver === 'jsbsim' ? 'jsbsim' : lastMuJoCo.current)} />
+          <span><b>{solver === 'jsbsim' ? 'JSBSim' : 'MuJoCo'}</b>
+            <small>{solver === 'jsbsim' ? tr('机体运动与起落架接地','Aircraft motion and landing gear')
+              : tr('刚体运动、关节与碰撞','Rigid bodies, joints and collisions')}</small>
+          </span>
+        </label>)}
+      </div>
+    </fieldset>
+    {selected === 'jsbsim' && !!(original?.model || original?.attachments?.length) && <p className="sim-solver-warning" role="status">
+      {tr('切换到 JSBSim 后，URDF 关节和碰撞将停用。无 HIL 通道的机器人将无法按独立 MuJoCo 模式启动。','JSBSim disables URDF joints and collisions. A robot with no HIL channels loses its standalone MuJoCo startup.')}
+    </p>}
+    {selected === 'mujoco' && <div className="sim-config-grid">
+      <SelectField label={tr('MuJoCo 工作模式', 'MuJoCo mode')} value={d.backend} onChange={choose}>
+        <option value="mujoco">{tr('独立机器人 · URDF', 'Standalone robot · URDF')}</option>
+        <option value="combined">{tr('联合仿真 · JSBSim 气动与推进', 'Combined · JSBSim flight loads')}</option>
       </SelectField>
-      {(combined || d.backend === 'bullet') && <>
-        <NumberField label={tr('每步物理子步数', 'Physics substeps')} value={d.substeps ?? 2} min={1} max={8}
-          onChange={(substeps: number) => update({substeps})} />
-        {combined && <label className="sim-config-check">
-          <input type="checkbox" checked={!!attachment} onChange={e => {
-            if (attachment) armDraft.current = {...attachment, position_m: offset};
-            update({attachments: e.target.checked ? [armDraft.current] : []});
-          }} />{tr('挂载机械臂', 'Attach manipulator')}
-        </label>}
-        {(!combined || attachment) && <label className="sim-config-field"><span>{tr('URDF 文件名', 'URDF filename')}</span>
-          <div><input value={(combined ? attachment?.model : d.model) ?? ''} onChange={e => {
-            const file = e.target.value;
-            update(combined && attachment ? {attachments: [{...attachment, model: file}]} : {model: file});
-          }} /></div>
-        </label>}
-        {combined && attachment && [tr('安装位置 X 向前', 'Mount X forward'),tr('安装位置 Y 向右', 'Mount Y right'),tr('安装位置 Z 向下', 'Mount Z down')].map((label, i) =>
-          <NumberField key={i} label={label} value={offset[i]} unit="m" step={.01} commit
-            onChange={(v: number) => {
-              const position: Vector3 = [...offset];
-              position[i] = v;
-              update({attachments: [{...attachment, position_m: position}]});
-            }} />)}
-        {!combined && <label className="sim-config-check"><input type="checkbox" checked={d.fixed_base ?? false}
-              onChange={e => update({fixed_base: e.target.checked})} />{tr('固定基座', 'Fixed base')}</label>}
-        <NumberField label={tr('桌面高度，0 为地面', 'Table height, 0 for ground')} unit="m" min={0} step={.01}
-          value={d.table_height_m ?? 0} onChange={(table_height_m: number) => update({table_height_m})} />
-        <NumberField label={tr('抓取物质量，0 为空载', 'Payload mass, 0 for unloaded')} unit="g" min={0} step={50}
-          value={(d.payload?.mass_kg ?? 0)*1000}
-          onChange={(grams: number) => update({payload: {...d.payload, mass_kg: grams/1000}})} />
-      </>}
-    </div>
-    {d.backend !== 'jsbsim' && <p style={{marginTop: 14}}>{combined && !attachment ? tr(
-      '裸机使用机型 XML 的质量和惯量，无需 URDF。仿真机需启用 Bullet。请从空中启动，当前接地使用简化碰撞体。',
-      'Bare aircraft use mass and inertia from the aircraft XML. Enable Bullet and start airborne. Ground contacts use simplified geometry.') : tr(
-      '仿真机需启用 Bullet。将 URDF 放入机型目录，按桌面高度设置初始离地高度。安装位置相对裸机重心。',
-      'Enable Bullet on the simulator and place the URDF in the aircraft folder. Adjust the starting height for the table. Mount offsets are relative to the bare aircraft CG.')}</p>}
+      <NumberField label={tr('每步物理子步数', 'Physics substeps')} value={d.substeps ?? 2} min={1} max={8}
+        onChange={(substeps: number) => update({substeps})} />
+      {combined && <label className="sim-config-check">
+        <input type="checkbox" checked={!!attachment} onChange={e => {
+          if (attachment) armDraft.current = {...attachment, position_m: offset};
+          update({attachments: e.target.checked ? [armDraft.current] : []});
+        }} />{tr('挂载机械臂', 'Attach manipulator')}
+      </label>}
+      {(!combined || attachment) && <label className="sim-config-field"><span>{tr('URDF 文件名', 'URDF filename')}</span>
+        <div><input placeholder={tr('机型目录内的 .urdf 文件','Local .urdf filename')} value={(combined ? attachment?.model : d.model) ?? ''} onChange={e => {
+          const file = e.target.value;
+          update(combined && attachment ? {attachments: [{...attachment, model: file}]} : {model: file});
+        }} /></div>
+      </label>}
+      {combined && attachment && [tr('安装位置 X 向前', 'Mount X forward'),tr('安装位置 Y 向右', 'Mount Y right'),tr('安装位置 Z 向下', 'Mount Z down')].map((label, i) =>
+        <NumberField key={i} label={label} value={offset[i]} unit="m" step={.01} commit
+          onChange={(v: number) => {
+            const position: Vector3 = [...offset];
+            position[i] = v;
+            update({attachments: [{...attachment, position_m: position}]});
+          }} />)}
+      {!combined && <label className="sim-config-check"><input type="checkbox" checked={d.fixed_base ?? false}
+            onChange={e => update({fixed_base: e.target.checked})} />{tr('固定基座', 'Fixed base')}</label>}
+      <NumberField label={tr('桌面高度，0 为地面', 'Table height, 0 for ground')} unit="m" min={0} step={.01}
+        value={d.table_height_m ?? 0} onChange={(table_height_m: number) => update({table_height_m})} />
+      <NumberField label={tr('抓取物质量，0 为空载', 'Payload mass, 0 for unloaded')} unit="g" min={0} step={50}
+        value={(d.payload?.mass_kg ?? 0)*1000}
+        onChange={(grams: number) => update({payload: {...d.payload, mass_kg: grams/1000}})} />
+    </div>}
+    {combined && isWholeRobot(model, d.model) && <p className="sim-solver-warning" role="status">
+      {tr('联合模式使用 XML 的裸机质量。W6 整机应选独立机器人模式，才能保留左右轮关节。','Combined mode uses the bare aircraft mass from XML. Select standalone robot to keep both W6 wheel joints.')}
+    </p>}
+    {selected === 'mujoco' && <p style={{marginTop: 14}}>{!combined ? tr(
+      'MuJoCo 从整机 URDF 读取质量、惯量与关节。机型目录须包含所选文件，仿真机须启用 MuJoCo。',
+      'MuJoCo reads mass, inertia and joints from the complete robot URDF. The model directory must contain the file and the simulator must support MuJoCo.') : !attachment ? tr(
+      '裸机使用机型 XML 的质量和惯量，无需 URDF。仿真机需启用 MuJoCo。请从空中启动，当前接地使用简化碰撞体。',
+      'Bare aircraft use mass and inertia from the aircraft XML. Enable MuJoCo and start airborne. Ground contacts use simplified geometry.') : tr(
+      '仿真机需启用 MuJoCo。将 URDF 放入机型目录，按桌面高度设置初始离地高度。安装位置相对裸机重心。',
+      'Enable MuJoCo on the simulator and place the URDF in the aircraft folder. Adjust the starting height for the table. Mount offsets are relative to the bare aircraft CG.')}</p>}
   </>;
 }
 
@@ -235,8 +286,9 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
   const safeModel = (model || 'default').replace(/[^a-zA-Z0-9_.-]/g, '_');
   const variableCacheKey = `jsbsim-mcap-variables:${safeModel}`;
   const path = `config/models/${safeModel}.json`;
-  const copy = useFlowStore(state => state.xmlFiles.find(file =>
-    file.category === 'main' && file.path === `aircraft/${safeModel}/${safeModel}.xml`)?.userModel);
+  const mainFile = useFlowStore(state => state.xmlFiles.find(file =>
+    file.category === 'main' && file.path === `aircraft/${safeModel}/${safeModel}.xml`));
+  const copy = mainFile?.userModel;
   const localOnly = !!copy && !readRemoteBaseline(safeModel);
   const [scope, setScope] = useState<'system' | 'instance'>(model ? 'instance' : 'system');
   const [systemPage, setSystemPage] = useState<SystemPage>('系统设置');
@@ -268,6 +320,10 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
     networkChanges.every(draft => networkKeys.every(key => draft[key].trim()));
   const [config, setConfig] = useState<any>(defaults);
   const [baseline, setBaseline] = useState('');
+  const rawConfig = useRef<Record<string, unknown>>({});
+  const [solverSource, setSolverSource] = useState<{model: string; xml?: {backend: string; file: string}; failed?: boolean}>();
+  const [loadError, setLoadError] = useState('');
+  const [loadRetry, setLoadRetry] = useState(0);
   const [loadedModelPath, setLoadedModelPath] = useState('');
   const [switchingInstance, setSwitchingInstance] = useState(false);
   const [status, setStatus] = useState(tr('正在读取仿真机配置…', 'Reading simulator configuration…'));
@@ -310,6 +366,9 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
   });
   const serialized = useMemo(() => JSON.stringify(config, null, 2), [config]);
   const modelReady = !!model && loadedModelPath === path && !switchingInstance;
+  const originalConfig = useMemo(() => baseline ? JSON.parse(baseline) : defaults, [baseline]);
+  const dynamicsChanged = JSON.stringify(config.dynamics) !== JSON.stringify(originalConfig.dynamics);
+  const source = solverSource?.model === model ? solverSource : undefined;
   const modelEdited = modelReady && serialized !== (baseline || JSON.stringify(defaults, null, 2));
   const overrideEdited = initialPage ? overrides.initialEdited : hilPage ? overrides.hilEdited : power.edited;
   const operationInProgress = saving || firmwareUpdating || globalDefaultsSaving || plotRateSaving ||
@@ -444,28 +503,58 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
       return projectModelNames(project).includes(model) ? project.nodes.find(node => node.data.componentType === 'environment')?.data.params.wind_profile : undefined;
     };
     setLoadedModelPath('');
+    rawConfig.current = {};
+    setSolverSource(undefined);
+    setLoadError('');
     setCommitNote('');
     setVariableFilter('');
     setStatus(tr('正在读取仿真机配置…', 'Reading simulator configuration…'));
     if (!model) return;
-    const request = localOnly ? Promise.resolve({ content: copy.config || '{}' }) : ftpDownloadSimConfig(path);
+    const request = localOnly ? Promise.resolve({ content: copy.config || '{}' }) :
+      ftpDownloadSimConfig(path).catch(async (error) => {
+        // Missing overrides inherit defaults. A failed read of an existing
+        // robot must never offer to overwrite its backend with defaults.
+        const parent = await listRemoteXmlParent('config/models');
+        if (parent.exists && parent.files.some(file => file.toLowerCase() === (safeModel + '.json').toLowerCase()))
+          throw error;
+        return {content: '{}'};
+      });
     request.then(result => {
       if (!active) return;
-      const loaded = merge(JSON.parse(result.content));
+      const parsed = JSON.parse(result.content);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(path);
+      rawConfig.current = parsed;
+      const loaded = merge(parsed);
       setBaseline(JSON.stringify(loaded, null, 2));
       const profile = draft();
       setConfig(profile ? { ...loaded, environment: { ...loaded.environment, windProfile: profile } } : loaded);
       setLoadedModelPath(path);
       setStatus(localOnly ? tr('已读取本机用户模型配置', 'Loaded local user model settings') : tr('已从仿真机读取', 'Loaded from simulator'));
-    }).catch(() => {
+    }).catch(error => {
       if (!active) return;
-      const profile = draft();
-      setConfig(profile ? { ...defaults, environment: { ...defaults.environment, windProfile: profile } } : defaults);
-      setBaseline(''); setLoadedModelPath(path);
-      setStatus(tr('未找到模型配置，当前使用默认值', 'No model configuration found; using defaults'));
+      const message = tr('无法读取模型配置，已保留原文件。', 'Cannot load model settings. The original file is unchanged.');
+      setLoadError(message + ' ' + String(error));
+      setStatus(message);
     });
     return () => { active = false; };
-  }, [path, model, localOnly, copy?.key]);
+  }, [path, model, localOnly, copy?.key, loadRetry]);
+
+  // The firmware rejects simultaneous <urdf> and JSON dynamics declarations.
+  // Inspect the actual model selected in this dialog, not another canvas.
+  useEffect(() => {
+    if (!modelReady || tab !== '数值积分' || source) return;
+    let active = true;
+    const read = localOnly ? Promise.resolve(mainFile?.currentXml ?? '') : ftpDownloadModel(model).then(r => r.xml);
+    read.then(xml => {
+      if (!active) return;
+      const root = parseXmlDocument(xml).documentElement;
+      if (root.tagName !== 'fdm_config') throw new Error('Unexpected model root');
+      const binding = Array.from(root.children).find(c => c.tagName === 'urdf');
+      setSolverSource({model, xml: binding ? {file: binding.getAttribute('file') ?? '',
+        backend: binding.getAttribute('backend') ?? 'mujoco'} : undefined});
+    }).catch(() => { if (active) setSolverSource({model, failed:true}); });
+    return () => { active = false; };
+  }, [modelReady, tab, source, model, localOnly, mainFile?.currentXml]);
 
   useEffect(() => {
     let active = true;
@@ -731,6 +820,10 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
 
   const save = async () => {
     if (!modelEdited || saving) return;
+    if (dynamicsChanged && config.dynamics && (!source || source.failed || source.xml || config.urdf_world)) {
+      setStatus(tr('请先在六自由度模型页核对 XML 的 URDF 引用。','Check the XML URDF binding on the 6-DOF Model page first.'));
+      return;
+    }
     const dynamicsIssue = dynamicsError(config.dynamics, model, isZh);
     if (dynamicsIssue) { setStatus(dynamicsIssue); return; }
     if (config.environment.windProfile) {
@@ -751,23 +844,29 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
         'Write threshold must be at least 0.0625 MiB and leave at least 0.0625 MiB of buffer space.'));
       return;
     }
-    const changedGroups = Object.keys(defaults).filter(key => key !== 'version' && JSON.stringify((config as any)[key]) !== JSON.stringify((baseline ? JSON.parse(baseline) : defaults as any)[key]));
+    const changedGroups = [...Object.keys(defaults), 'dynamics', 'urdf_world'].filter(key => key !== 'version' &&
+      JSON.stringify(config[key]) !== JSON.stringify(originalConfig[key]));
+    // Solver-only saves must not turn inherited runtime, environment or MCAP
+    // defaults into model overrides.
+    const content = dynamicsChanged && changedGroups.length === 1
+      ? JSON.stringify({...rawConfig.current, dynamics: config.dynamics}, null, 2) : serialized;
     if (localOnly) {
       if (!window.confirm(tr('保存到本机用户模型？配置将在模型同步时一并写入仿真机。', 'Save locally and include these settings in the next model sync?'))) return;
     } else if (!window.confirm(isZh
-      ? `保存 ${safeModel} 的共享模型配置？\n/mnt/sdcard/jsbsim/${path}\n\n变更分组：${changedGroups.join('、') || '无'}\n同模型实例下次加载时使用这份配置。环境参数也可实时应用。`
-      : `Save the shared configuration for ${safeModel}?\n/mnt/sdcard/jsbsim/${path}\n\nChanged groups: ${changedGroups.join(', ') || 'None'}\nInstances of this model use these settings on the next load. Environment settings also support live updates.`)) return;
+      ? `保存 ${safeModel} 的共享模型配置？\n${path}\n\n变更分组：${changedGroups.join('、') || '无'}\n同模型实例下次加载时使用这份配置。环境参数也可实时应用。`
+      : `Save the shared configuration for ${safeModel}?\n${path}\n\nChanged groups: ${changedGroups.join(', ') || 'None'}\nInstances of this model use these settings on the next load. Environment settings also support live updates.`)) return;
     setSaving(true);
-    setStatus(tr('正在写入仿真机SD卡并回读校验…', 'Writing to simulator SD card and verifying…'));
+    setStatus(tr('正在写入仿真机模型库并回读校验…', 'Writing to the simulator library and verifying…'));
     try {
-      const revision = localOnly ? null : (await ftpUploadSimConfig(path, serialized, false, commitNote.trim())).revision;
+      const revision = localOnly ? null : (await ftpUploadSimConfig(path, content, false, commitNote.trim())).revision;
       if (copy) {
         const state = useFlowStore.getState();
         const name = state.aircraft.name;
-        await saveUserModelFiles(copy.key, safeModel, name, { [path]: serialized });
+        await saveUserModelFiles(copy.key, safeModel, name, { [path]: content });
         useFlowStore.setState(current => ({ xmlFiles: current.xmlFiles.map(file =>
-          file.userModel?.key === copy.key ? { ...file, userModel: { ...file.userModel, config: serialized } } : file) }));
+          file.userModel?.key === copy.key ? { ...file, userModel: { ...file.userModel, config: content } } : file) }));
       }
+      rawConfig.current = JSON.parse(content);
       setBaseline(serialized);
       if (localOnly) {
         setStatus(tr('已保存到本机用户模型，等待同步到仿真机', 'Saved locally, pending simulator sync'));
@@ -883,8 +982,10 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
             {initialPage ? <FleetInitialOverrideFields editor={overrides} /> : hilPage ? <FleetHilOverrideFields editor={overrides} />
               : <FleetInstancePowerFields power={power} />}
           </section>}
-          {modelPage && model && <div className="sim-config-path">{localOnly ? tr('本机用户模型', 'Local user model') : tr('SD 卡路径', 'SD card path') + ' · /mnt/sdcard/jsbsim/'}{localOnly ? ' · ' : ''}{path}</div>}
-          {modelPage && model && !modelReady && <p>{tr('正在读取模型配置…', 'Reading model configuration…')}</p>}
+          {modelPage && model && <div className="sim-config-path">{localOnly ? tr('本机用户模型', 'Local user model') : tr('仿真机模型库', 'Simulator library')} · {path}</div>}
+          {modelPage && model && !modelReady && (loadError ?
+            <div role="alert">{loadError} <button type="button" onClick={() => setLoadRetry(n => n+1)}>{tr('重试','Retry')}</button></div> :
+            <p>{tr('正在读取模型配置…', 'Reading model configuration…')}</p>)}
           {tab === '系统设置' && <section className="sim-config-network">
             <div className="sim-config-network-head">
               <h3>{tr('仿真机网口', 'Simulator Ethernet')}</h3>
@@ -949,12 +1050,24 @@ export default function SimulationConfigDialog({ model, instanceId, slots, initi
             <p>{tr('0 为逐包发送；1～200 Hz 为上位机转发上限。本机设置立即生效，无需保存到仿真机。', '0 sends every packet; 1–200 Hz caps forwarding from this computer. Applies immediately and does not require saving to the simulator.')}</p>
             {plotRateStatus && <small role="status">{plotRateStatus}</small>}
           </div></section>}
-          {modelReady && tab === '数值积分' && <section><h3>{tr('数值积分','Numerical Integration')}</h3><p>{tr('修改后需重新加载模型。','Reload the model to apply changes.')}</p>
-            <DynamicsFields key={model} model={model} isZh={isZh} value={config.dynamics}
-              onChange={dynamics => setConfig((current: any) => ({...current, dynamics}))} />
-            {(!config.dynamics || config.dynamics.backend === 'jsbsim') && <div className="sim-config-grid">
+          {modelReady && tab === '数值积分' && <section><h3>{tr(...modelPages.数值积分)}</h3>
+            <p>{tr('同一机型的所有实例在下次加载时使用所选求解器。切换求解器不会改变仿真步长。','All instances of this model use the selected solver on the next load. The time step stays unchanged.')}</p>
+            {!source ? <p>{tr('正在核对模型 XML…','Checking model XML…')}</p> :
+              source.failed ? <div role="alert">{tr('无法核对模型 XML。','Unable to check the model XML.')}
+                <button type="button" onClick={() => setSolverSource(undefined)}>{tr('重试','Retry')}</button></div> :
+              (source.xml && config.dynamics) || (!source.xml && config.urdf_world) ?
+                <p className="sim-solver-warning" role="alert">{tr('XML 和 JSON 的动力学声明不一致。请检查 <urdf>、dynamics 和 urdf_world。','Conflicting solver sources. Check <urdf>, dynamics and urdf_world.')}</p> :
+              source.xml ? <div className="sim-config-readonly">
+                <strong>MuJoCo · {source.xml.backend === 'combined' ? tr('联合仿真','Combined') : tr('独立机器人','Standalone robot')} · {source.xml.file}</strong>
+                <p>{tr('此模型通过 XML 的 <urdf> 声明动力学。请在画布的 MuJoCo 节点修改或解除引用，避免重复写入 JSON。','The XML <urdf> binding owns this solver. Change or remove it on the MuJoCo canvas node to avoid a second JSON declaration.')}</p>
+              </div> : <>
+              <DynamicsFields key={model} model={model} isZh={isZh} value={config.dynamics} original={originalConfig.dynamics}
+                onChange={dynamics => setConfig((current: any) => ({...current, dynamics}))} />
+              {(!config.dynamics || config.dynamics.backend === 'jsbsim') && <><h4>{tr('数值积分','Numerical Integration')}</h4><div className="sim-config-grid">
             {([['rotationalRate',tr('旋转角速度','Rotational rate')],['translationalRate',tr('平移速度','Translational rate')],['rotationalPosition',tr('旋转姿态','Rotational position')],['translationalPosition',tr('平移位置','Translational position')]] as const).map(([key,label]) => <SelectField key={key} label={label} value={String(config.integrators[key])} onChange={(v:any)=>set('integrators',key,Number(v))}>{integratorOptions(isZh)}</SelectField>)}
-          </div>}</section>}
+              </div></>}
+            </>}
+          </section>}
           {tab === '全局默认' && <section><h3>{tr(...systemPages.全局默认)}</h3>
             <p>{tr('模型缺少对应字段时使用全局默认。启动位置也可由实例覆盖指定。', 'Global defaults fill missing model settings. Instance overrides can set the starting position.')}</p>
             {globalDefaults && <div className="sim-config-grid">{([

@@ -30,7 +30,7 @@ window.__TAURI_INTERNALS__={
         r['aircraft/'+a.model+'/assembly.json']=r['assembly.json'];
         delete r['assembly.json'];return r;
       }
-      case 'jve_save':window.files=a.entries;return a.filename+'.jve';
+      case 'jve_save':window.nativeXml=a.mjcf;window.files=a.entries;return a.filename+'.jve';
       case 'load_project':case 'pick_project':return {format:'jve-project',entries:structuredClone(files),_projectPath:'test.jve'};
       case 'urdf_sitl_start':window.launch=structuredClone(a.request);return {cancelled:true};
       case 'ftp_upload_file':case 'sim_start':case 'sim_instance_control':alerts.push(k);throw Error(k);
@@ -100,7 +100,7 @@ try{
   await until(find('.ue-solver'));await settle();
   assert.equal(await ev('structure.getState().draft.dirty'),false);
   if(name==='WorkshopQuad_03'){
-    assert.ok(await ev(find('.ue-solver')+'.innerText.includes("JSBSim + Bullet")'));
+    assert.ok(await ev(find('.ue-solver')+'.innerText.includes("JSBSim + MuJoCo")'));
     await shot('combined');
     await hit('.ue-solver');await until(find('.ue-world'));
     await ev('change(".ue-world [name=mass_kg]","0.13");document.querySelector(".ue-world").requestSubmit()');
@@ -121,6 +121,10 @@ try{
     if(path!=='assembly.json')assert.equal(entries['models/'+alias+'/jsbsim/'+path],xml,path+' changed on open');
   }
   await writeFile(out+'/'+alias+'.entries.json',JSON.stringify(entries));
+  const nativeXml = await ev('nativeXml');
+  assert.match(nativeXml, /<mujoco model="WorkshopW6_/);
+  assert.equal((nativeXml.match(/<connect /g) || []).length, alias === 'WorkshopW6_07' ? 2 : 0);
+  await writeFile(out+'/'+alias+'.xml',nativeXml);
   await ev('window.files=undefined');
   if(name==='WorkshopW6_07'){
     assert.equal(await ev('document.querySelectorAll(".ue-node").length'),21);
@@ -138,8 +142,8 @@ try{
   assert.equal(await ev('document.querySelectorAll(".ue-node").length'),3);
   assert.equal(await ev('document.querySelector("[data-action=sitl]")'),null);
   assert.equal(await ev('structure.getState().layout.length'),19);
-  await hit('[data-action=bullet-status]');await until(find('[data-action=state-outputs]'));
-  assert.ok(await ev(find('[data-action=bullet-aircraft]')+'!=null'));
+  await hit('[data-action=mujoco-status]');await until(find('[data-action=state-outputs]'));
+  assert.ok(await ev(find('[data-action=mujoco-aircraft]')+'!=null'));
   await hit('.ue-node[data-id=L_Wheel]');await shot('WorkshopW6_04');
   await hit('[data-action=follow]');
   await until('structure.getState().liveInstance');

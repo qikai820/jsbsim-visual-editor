@@ -99,7 +99,7 @@ export default forwardRef<WorkshopHostHandle, {
         if (!bindingRef.current || !Object.prototype.hasOwnProperty.call(slots, id) || slots[id] !== previous)
           throw Error('实例已更改，请重新选择。');
         const model = slotModel(modelName(assembly), id);
-        const success = await bindingRef.current(id, previous, model, compileAssembly(assembly, id));
+        const success = await bindingRef.current(id, previous, model, compileAssembly(assembly, id, event.data.solver));
         reply({ success });
       } catch (error) {
         reply({ error: String(error) });

@@ -21,6 +21,7 @@ import {
 } from './state';
 import { compileDraft, restoreDraft, workshopDraft, workshopModel, includeModel } from './capture';
 import { readPackage } from './archive';
+import { ProjectRuntime } from './ProjectRuntime';
 import './project.css';
 
 type Props = {
@@ -468,6 +469,31 @@ export function ProjectManager({ project, busy, onClose, onOpen, onSave, onActiv
                   </summary>
                   <pre>{Object.keys(model.runtime).sort().join('\n')}</pre>
                 </details>
+                <h4>{tr('MuJoCo 模型', 'MuJoCo model')} · MJCF</h4>
+                <div className="jve-row">
+                  <span>{model.mjcf ? tr('使用独立 MJCF', 'Attached MJCF') : tr('从机型生成 MJCF', 'Generated MJCF')}</span>
+                  <Upload
+                    label={tr('选择单文件 MJCF', 'Attach standalone MJCF')}
+                    accept=".xml"
+                    onFiles={([file]) => run(async () => {
+                      if (file.size > 32 * 1024 * 1024) throw Error('MJCF 主模型超过 32 MiB');
+                      const { checkNative } = await import('./mjcf');
+                      change({ mjcf: checkNative(await file.text()) });
+                    })}
+                  />
+                  {model.mjcf && (
+                    <button onClick={() => change({ mjcf: undefined })}>{tr('恢复自动生成', 'Use generated model')}</button>
+                  )}
+                  <button onClick={() => run(async () => {
+                    const { nativeModel } = await import('./mjcf');
+                    download(model.name + '.xml', nativeModel(model));
+                  })}>{tr('导出纯 MJCF', 'Export plain MJCF')}</button>
+                </div>
+                <small>{tr(
+                  '独立 MuJoCo 使用主 MJCF 求解，URDF 提供关节通道。联合模型和带外设的机型沿用工程中的 JSBSim 动力学配置。',
+                  'Standalone MuJoCo uses the main MJCF with URDF channel names. Combined models and models with external I/O retain the project dynamics configuration.',
+                )}</small>
+                {project.active === model.name && <ProjectRuntime key={(project.path ?? '') + model.name} project={project} run={run} />}
                 <h4>{tr('装配与三维视景', 'Assembly and visuals')}</h4>
                 <div className="jve-row">
                   <span>{model.assembly ? 'assembly.json' : tr('无装配源文件', 'No assembly source')}</span>

@@ -2,7 +2,7 @@ import type { Binding, View } from './binding';
 import { create } from 'zustand';
 import type { Piece } from '../workshop/construction';
 import type { Trial } from '../workshop/f450/assembly';
-import type { Sample } from './BulletPanel';
+import type { Sample } from './MuJoCoPanel';
 
 export type Additions = {items:Piece[]; origin:number[]};
 export type Source = {name:string; xml:string; path?:string; id?:string; additions?:Additions; trial?:Trial};

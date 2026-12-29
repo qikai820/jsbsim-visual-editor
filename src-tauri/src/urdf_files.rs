@@ -236,16 +236,16 @@ pub async fn urdf_simulate(
     }
     crate::run_blocking(move || {
         static RUN: Mutex<()> = Mutex::new(());
-        let _guard = RUN.try_lock().map_err(|_| "Bullet 仿真正在运行")?;
+        let _guard = RUN.try_lock().map_err(|_| "MuJoCo 仿真正在运行")?;
         let root = std::env::var_os("JSBSIM_REALTIME_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../jsbsim_realtime"))
             .canonicalize()
             .map_err(|e| format!("JSBSIM_REALTIME_ROOT · {e}"))?;
         let script = root.join("simulation/urdf_preview.py");
-        if !script.is_file() || !root.join("build/pc-bullet/bin/jsbsim_realtime").is_file() {
+        if !script.is_file() || !root.join("build/pc-mujoco/bin/jsbsim_realtime").is_file() {
             return Err(
-                "需要 jsbsim_realtime 的 simulation/urdf_preview.py 和 build/pc-bullet 可执行文件"
+                "需要 jsbsim_realtime 的 simulation/urdf_preview.py 和 build/pc-mujoco 可执行文件"
                     .into(),
             );
         }
@@ -266,7 +266,7 @@ pub async fn urdf_simulate(
             let _ = child.wait();
             return Err(e.to_string());
         }
-        let mut result = Err("Bullet preview failed".to_string());
+        let mut result = Err("MuJoCo preview failed".to_string());
         for line in BufReader::new(child.stdout.take().unwrap())
             .lines()
             .map_while(Result::ok)

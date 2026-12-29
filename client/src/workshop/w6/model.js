@@ -173,7 +173,7 @@ export function compileW6(a, instance) {
     ...Array.from({length:10},(_,i)=>['position','rate','target','effort'].map(k=>'robot/joint['+i+']/'+k)).flat().filter(k=>!keys.includes(k)));
   files[urdf] = robotXml(name, links, full);
   files[base + name + '.xml'] = xml(`<fdm_config name="${name}" release="ALPHA" version="2.0">
-  ${full?'<urdf file="w6.urdf" backend="bullet" substeps="4"/>\n  ':''}<metrics>
+  ${full?'<urdf file="w6.urdf" backend="mujoco" substeps="4"/>\n  ':''}<metrics>
     <wingarea unit="M2">0.05</wingarea><wingspan unit="M">0.4616</wingspan><chord unit="M">0.268</chord>
     ${['AERORP', 'EYEPOINT', 'VRP'].map((k) => '<location name="' + k + '" unit="M"><x>0</x><y>0</y><z>0</z></location>').join('\n    ')}
   </metrics>
@@ -204,7 +204,7 @@ export function compileW6(a, instance) {
       longitudeDeg: 0,
       trim: false,
     },
-    ...(!full&&{dynamics: { backend: 'bullet', model: 'w6.urdf', substeps: 2 }}),
+    ...(!full&&{dynamics: { backend: 'mujoco', model: 'w6.urdf', substeps: 2 }}),
     mcap: { enabled: true, rateHz: full?500:50, selectedVariables: keys },
   });
   files['scripts/' + name + '.xml'] = xml(`<runscript name="W6 ground contact">

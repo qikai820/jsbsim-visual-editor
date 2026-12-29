@@ -201,7 +201,7 @@ function clearPanels(id) {
     .forEach(node => node.remove());
   $('flight').replaceWith(flight.cloneNode(true));
   $('linkdock').replaceWith(dock.cloneNode(true));
-  $('mapping').querySelector('.chip').textContent = 'JSBSim + Bullet';
+  $('mapping').querySelector('.chip').textContent = 'JSBSim + MuJoCo';
   mapNote.textContent = defaultNote;
   $('exportMapping').disabled = false;
   $('exportMapping').onclick = $('review').onclick = $('reset').onclick = $('play').onclick = null;

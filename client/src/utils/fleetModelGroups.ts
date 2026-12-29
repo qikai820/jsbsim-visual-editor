@@ -31,8 +31,8 @@ export interface FleetModelGroup {
 
 export type FleetNetworkOverrides = Record<string, HilEndpoints & { usbPort?: number }>;
 
-// The editor and single-aircraft scene retain their normal UDP settings.
-// Only commands issued by the fleet workspace can select an ACM device.
+// On a board, only the fleet workspace can bind USB. Desktop instance 01
+// shares the same selector between editor, scene and fleet.
 export function instanceNetwork(value: FleetNetworkOverrides[string] | undefined): HilEndpoints | undefined {
   if (!value || !(value.input || value.sensor || value.gps)) return undefined;
   return { input: value.input, sensor: value.sensor, gps: value.gps };

@@ -21,12 +21,28 @@ try {
   const api = createRequire(import.meta.url)(outfile);
   const quad = api.initialAssembly;
   assert.throws(() => api.compileAssembly(quad, '33'));
+  assert.throws(() => api.compileAssembly(api.defaultW6(),'04','combined'),/不兼容/);
+  assert.throws(() => api.compileAssembly(quad,'04','mujoco'),/不兼容/);
   const packages = {};
   const paths = new Set();
-  for (const [id, assembly] of [['03', quad], ['04', {...quad, prop:2}], ['05', {...quad, standalone:true}], ['32', api.defaultVoliro()], ['06', api.defaultW6()], ['07', {...api.defaultW6(),articulated:true}]]) {
+  for (const [id, assembly, solver] of [['03', quad], ['04', {...quad, prop:2}], ['05', {...quad, standalone:true}], ['32', api.defaultVoliro()], ['06', api.defaultW6()], ['07', {...api.defaultW6(),articulated:true}], ['09',quad,'jsbsim'], ['10',api.defaultVoliro(),'combined']]) {
     const base = api.modelName(assembly);
     const model = base + '_' + id;
-    const files = api.compileAssembly(assembly, id);
+    const files = api.compileAssembly(assembly, id, solver);
+    const cfg = JSON.parse(files['config/models/'+model+'.json']);
+    const snapshot = JSON.parse(files['assembly.json']);
+    assert.equal(snapshot.dynamics.dt,cfg.runtime.dt);
+    if (solver) {
+      assert.equal(snapshot.dynamics.backend,solver);
+      assert.equal(cfg.dynamics.backend,solver);
+      assert.equal(cfg.runtime.dt,JSON.parse(api.compileAssembly(assembly,id)['config/models/'+model+'.json']).runtime.dt);
+    }
+    if (id==='09') {
+      assert.ok(files['aircraft/'+model+'/'+model+'.xml'].includes('type="BOGEY"'));
+      assert.ok(!files['scripts/'+model+'.xml'].includes('robot/joint'));
+      assert.equal(snapshot.dynamics.massSource,'airframe');
+    }
+    if (id==='10') assert.equal(cfg.dynamics.aircraft,model);
     assert.ok(files['aircraft/'+model+'/'+model+'.xml'].includes('fdm_config name="'+model+'"'));
     assert.ok(files['scripts/'+model+'.xml'].includes('aircraft="'+model+'"'));
     assert.deepEqual(api.sceneMonitorPlan({model, instance:id}), api.sceneMonitorPlan({model:base, instance:id}));
@@ -52,7 +68,7 @@ try {
   if (process.argv.includes('--json')) {
     process.stdout.write(JSON.stringify(packages));
   } else {
-    const runtime = process.env.WORKSHOP_RUNTIME || resolve('../jsbsim_realtime/build/pc-bullet/bin/jsbsim_realtime');
+    const runtime = process.env.WORKSHOP_RUNTIME || resolve('../jsbsim_realtime/build/pc-mujoco/bin/jsbsim_realtime');
     for (const model of Object.keys(packages)) {
       const logs = mkdtempSync(join(tmpdir(), 'slot-run-'));
       try {

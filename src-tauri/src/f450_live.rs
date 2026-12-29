@@ -188,16 +188,16 @@ fn launch(base: PathBuf, assembly: String) -> Result<Value, String> {
     let script = rt.join("boards/pc/x86_64/tests/f450_px4_grasp.py");
     let binary = env::var_os("JSBSIM_F450_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| rt.join("build/pc-bullet/bin/jsbsim_realtime"));
+        .unwrap_or_else(|| rt.join("build/pc-mujoco/bin/jsbsim_realtime"));
     if !script.is_file() || !binary.is_file() {
-        return Err("缺少 F450 脚本或 PC Bullet 程序，请先构建 build/pc-bullet".into());
+        return Err("缺少 F450 脚本或 PC MuJoCo 程序，请先构建 build/pc-mujoco".into());
     }
     if !Command::new(&binary)
         .arg("--help")
         .output()
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("--scene-fd"))
     {
-        return Err("PC Bullet 程序缺少 --scene-fd 实时输出，请重新编译".into());
+        return Err("PC MuJoCo 程序缺少 --scene-fd 实时输出，请重新编译".into());
     }
     let python = python()?;
     let _exclusive = crate::urdf_sitl::workshop_guard()?;

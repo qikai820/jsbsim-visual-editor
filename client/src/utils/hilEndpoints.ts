@@ -82,11 +82,12 @@ export function readFleetUsbDevice(xml: string): string | null {
   return attribute(input.tag, 'device') || (input.transport === 'AUTO' ? '/dev/ttyACM0' : '/dev/ttyS1');
 }
 
-export function readHilEndpoints(xml: string, allowSerialOnly = false): HilEndpoints {
-  const tags = selectTags(topLevelIo(xml));
+export function readHilEndpoints(xml: string, allowSerialOnly = false, desktop = false): HilEndpoints {
+  const channels = topLevelIo(xml);
+  const tags = selectTags(desktop ? channels.map(t => t.transport === 'SERIAL' ? { ...t, transport: 'UDP' } : t) : channels);
   if (!allowSerialOnly && KEYS.every(key => !tags[key])) throw new Error(uiText("模型 XML 没有可用的网口 HIL Input/Output", "Model XML no gateway available HIL Input/output"));
   return {
-    input: tags.input ? { ip: tags.input.name, port: attribute(tags.input.tag, 'port') } : null,
+    input: tags.input ? { ip: desktop && !isIpv4(tags.input.name) ? '0.0.0.0' : tags.input.name, port: attribute(tags.input.tag, 'port') } : null,
     sensor: tags.sensor ? { ip: attribute(tags.sensor.tag, 'host'), port: attribute(tags.sensor.tag, 'port') } : null,
     gps: tags.gps ? { ip: attribute(tags.gps.tag, 'host'), port: attribute(tags.gps.tag, 'port') } : null,
   };

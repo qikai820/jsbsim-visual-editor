@@ -82,7 +82,7 @@ function Editor({source,workshop,onClose,main,inModel}:Host & {source:Source; wo
   const gap = rest ? Math.max(0,...robot.loops.map(l=>closureError(l,rest,edits))) : 0;
   const outside = identify(robot)!=='generic' && robot.joints.find(j=>
     (j.lower && +value(j.lower,edits)>0) || (j.upper && +value(j.upper,edits)<0));
-  const error = problem || (outside ? tr('{0} 的限位须包含 Bullet 初始零位','{0} limits must include the Bullet zero pose',outside.name) : '') ||
+  const error = problem || (outside ? tr('{0} 的限位须包含 MuJoCo 初始零位','{0} limits must include the MuJoCo zero pose',outside.name) : '') ||
     (gap>=.0001 ? tr('零位闭环间隙 {0} mm，须小于 0.1 mm',
     'Rest loop gap {0} mm must be below 0.1 mm',(gap*1000).toFixed(4)) : '');
   const [busy,setBusy] = useState(false);

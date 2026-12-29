@@ -30,6 +30,7 @@ import J23GuideDialog from './J23GuideDialog';
 import NshConsoleDialog from './NshConsoleDialog';
 import Px4ToolboxWindowHost from './Px4ToolboxWindow';
 import WindowControls from './WindowControls';
+import { useDesktopUpdate } from './DesktopUpdate';
 import ToolbarMenu, { MenuIcon, visibleMenuTrigger, type CommandCategory, type MenuCategory, type MenuGroup, type ToolbarMenuId } from './ToolbarMenu';
 import { hideTestToolbox, openTestToolbox, rcSourceOptions, sessionIsActive, setTestDisplay, useFlightTestStore } from '../flight-test/session';
 import { phaseOneHandler } from '../flight-test/mcpPhaseOne';
@@ -349,7 +350,7 @@ function importCategoryLabel(category: ImportFileCategory | 'main', isZh: boolea
 }
 
 export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, onEditHud, hudVisible = true, onShowLogCenter, fleetControls, workspace = 'editor', onSelectWorkspace, activeInstance = '01', instanceSlots = {}, instanceSnapshot, simConnected = false, editorSwitchRequest,
-  onEditorSwitchHandled, onSelectInstance, onSelectMultiInstance, onAssignInstanceModel, initialOverrides, onInitialOverridesChange, networkOverrides, onNetworkOverridesChange, onLoadFleetGroup, onModelContextChange, onUndo, onRedo, onCopy, onPaste, sceneToolbarRef, workshopToolbarRef, workshopBindingRef, scenePx4StatusHost, sceneInstance, onSelectSceneInstance, onSceneRuntimeChange, onMcpLoadScene, onWorkshopMcp, onMcpOpenScene, mcpConfigDirty }: ToolbarProps) {
+  onEditorSwitchHandled, onSelectInstance, onSelectMultiInstance, onAssignInstanceModel, initialOverrides, onInitialOverridesChange, localHil, networkOverrides, onNetworkOverridesChange, onLoadFleetGroup, onModelContextChange, onUndo, onRedo, onCopy, onPaste, sceneToolbarRef, workshopToolbarRef, workshopBindingRef, scenePx4StatusHost, sceneInstance, onSelectSceneInstance, onSceneRuntimeChange, onMcpLoadScene, onWorkshopMcp, onMcpOpenScene, mcpConfigDirty }: ToolbarProps) {
   const { isZh } = useLanguage();
   const { aircraft, setAircraft, nodes, edges, subFiles, xmlFiles, xmlEditBaseline, loadProject, clearAll } = useFlowStore();
   const hasLoadedModel = nodes.length > 0 || xmlFiles.length > 0;
@@ -404,6 +405,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   const [showWizard, setShowWizard] = useState(false);
   const [showLibrary, setShowLibrary] = useState(false);
   const [activeMenu, setActiveMenu] = useState<ToolbarMenuId | null>(null);
+  const desktopUpdate = useDesktopUpdate(isZh);
   const [appVersion, setAppVersion] = useState(configuredAppVersion);
   useEffect(() => {
     if (!isTauri) return;
@@ -425,7 +427,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   const [showUsbFiles, setShowUsbFiles] = useState(false);
   const [versionsModel, setVersionsModel] = useState<string | null>(null);
   const [pullInitialModel, setPullInitialModel] = useState<string | null>(null);
-  const [simulationConfig, setSimulationConfig] = useState<'parameters' | 'hil' | null>(null);
+  const [simulationConfig, setSimulationConfig] = useState<'parameters' | 'hil' | 'dynamics' | null>(null);
   const [plotJugglerOpening, setPlotJugglerOpening] = useState(false);
   const [showLocalSettings, setShowLocalSettings] = useState(false);
   const [showVoiceAssistant, setShowVoiceAssistant] = useState(false);
@@ -1468,7 +1470,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
       const pendingLocalChanges = async () => {
         const changes = [...await resolvePendingModelPaths()];
         const mechanism=useUrdfSession.getState();
-        if(mechanism.draft?.dirty||mechanism.configDirty)changes.push('Bullet / URDF');
+        if(mechanism.draft?.dirty||mechanism.configDirty)changes.push('MuJoCo / URDF');
         const baseline = appliedCheck.current;
         if (baseline?.model === currentModel && baseline.baseline === startProject.xmlEditBaseline && baseline.layout !== startLayout) {
           changes.push(editorLayoutPath(currentModel));
@@ -1655,7 +1657,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   const managedIdleUsb = useRef(false);
   const idleUsbRequest = useRef(Promise.resolve());
   useEffect(() => {
-    if (!isTauri || !simConnected) return;
+    if (!isTauri || !simConnected || localHil) return;
     const ports = idleUsbPorts.split(',').map(Number);
     if (!managedIdleUsb.current && !ports.some(Boolean)) return;
     managedIdleUsb.current = true;
@@ -1669,13 +1671,14 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
     };
     sync();
     return () => { active = false; clearTimeout(timer); };
-  }, [simConnected, idleUsbPorts]);
+  }, [simConnected, idleUsbPorts, localHil]);
   const simulationInstance: EditorSimInstance | undefined = simulationId ? {
     id: simulationId,
     model: instanceSlots[simulationId],
     snapshot: instanceSnapshot?.instance_id === simulationId ? instanceSnapshot : null,
     initial: initialOverrides?.[simulationId],
-    network: instanceNetwork(networkOverrides?.[simulationId]),
+    network: localHil && simulationId === '01' ? fleetNetwork(networkOverrides?.[simulationId])
+      : instanceNetwork(networkOverrides?.[simulationId]),
   } : undefined;
   const desktopModel = (hasLoadedModel ? loadedModelDirectory || remoteModelDirectory || aircraft.name : '') || instanceSlots[activeInstance] || '';
   const desktopTarget = { id: activeInstance, model: desktopModel };
@@ -1758,6 +1761,8 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
       {icon:'cube', label:tr('模型库','Models'), disabled:loading, run:() => setShowLibrary(true)},
       {icon:'settings', label:tr('仿真配置','Simulation'), disabled:loading,
         title:!instanceSlots[configurationInstance] ? tr('先给当前实例绑定模型','Assign a model to this instance first') : undefined, run:() => setSimulationConfig('parameters')},
+      {icon:'settings', label:tr('六自由度模型','6-DOF Model'), disabled:loading || !instanceSlots[configurationInstance],
+        title:tr('选择当前机型的六自由度求解器','Choose the 6-DOF solver for this model'), run:() => setSimulationConfig('dynamics')},
       {icon:'port', label:tr('本地配置','Local Settings'), run:() => setShowLocalSettings(true)},
     ]},
   ];
@@ -1829,6 +1834,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
       ]},
       {label:tr('助手与帮助','Assistant & help'), items:[
         {icon:'mic', label:tr('大模型语音操作','AI Voice Control'), run:() => setShowVoiceAssistant(true)},
+        ...desktopUpdate.menu,
         {icon:'guide', label:tr('使用说明','User Guide'), run:() => setShowJ23Guide(true)},
       ]},
     ], [
@@ -1845,6 +1851,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
 
   return (
     <>
+      {desktopUpdate.panel}
       {manager&&<ProjectManager project={jve} busy={projectBusy} onClose={()=>setManager(false)}
         onOpen={()=>handleLoad()} onActivate={activateModel} onSave={projectAction}
         onAdd={mode=>{setManager(false);onSelectWorkspace?.('editor');if(mode==='library')setShowLibrary(true);else void beginModelImport(mode==='directory');}}
@@ -1876,7 +1883,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
               </svg>
             </button>
             {activeMenu === 'workspace' && <ToolbarMenu id="workspace" label={tr('工作区','Workspace')}
-              headingDetail={`v${appVersion}`} icon="grid" columns={[workspaceCommands]} onClose={closeMenu}/>}
+              headingDetail={`v${desktopUpdate.version ?? appVersion}`} icon="grid" columns={[workspaceCommands]} onClose={closeMenu}/>}
           </div>
           {(switchingInstance || editorSwitchRequest) && <span role="status">
             {uiText("正在切换到实例 {0}…", "Switching to instance {0}…", switchingInstance || editorSwitchRequest)}
@@ -1953,6 +1960,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
             inFlightScene={workspace === 'scene'} scenePx4StatusHost={scenePx4StatusHost} loading={loading||voiceExecuting} onLog={onLog} messageControl={messageControl}
             onSceneRuntimeChange={onSceneRuntimeChange}
             selectedInstance={simulationInstance} flightControllerBindings={flightControllerBindings}
+            onProjectRun={workspace === 'editor' && packageModel && jve ? () => void projectAction('manage') : undefined}
             checkingStartupInstance={isTauri && workspace === 'editor' && !startupSynchronized && simConnected && !startupInstances}
             startupInstanceSync={simulatorTarget && !matchingStartupTarget ? {
               simulator: simulatorTarget,
@@ -2002,7 +2010,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
         onShowScene={() => { hideTestToolbox(); setTestDisplay('compact'); onSelectWorkspace?.('scene'); }} />
       {showSerialAssistant && <SerialAssistantDialog onClose={() => setShowSerialAssistant(false)} />}
       {simulationConfig && <SimulationConfigDialog instanceId={configurationInstance} model={instanceSlots[configurationInstance] || ''} slots={instanceSlots}
-        allowUsb={workspace === 'multi'} initialInstancePage={simulationConfig === 'hil' ? 'HIL覆盖' : undefined}
+        localHil={localHil} allowUsb={workspace === 'multi'} initialInstancePage={simulationConfig === 'hil' ? 'HIL覆盖' : simulationConfig === 'dynamics' ? '数值积分' : undefined}
         initialOverrides={initialOverrides} onInitialOverridesChange={onInitialOverridesChange}
         networkOverrides={networkOverrides} onNetworkOverridesChange={onNetworkOverridesChange}
         onSelectInstance={async id => {

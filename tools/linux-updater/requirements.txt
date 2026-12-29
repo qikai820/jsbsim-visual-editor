@@ -1,0 +1,4 @@
+# Publisher only. The Linux client uses the system OpenSSL, curl and zstd.
+cryptography>=41
+# Private R2 origin and publisher with --r2
+boto3>=1.36,<2

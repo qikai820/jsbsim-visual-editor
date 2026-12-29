@@ -82,7 +82,7 @@ try {
       invoke:async (command,args)=>{
         if (command === 'sim_status') return {external:true,connected:true,running:false,state:'stopped'};
         if (command === 'ftp_download_sim_config') return {path:args.path,content:args.path==='config/global.json'?window.__global:window.__stored};
-        if (command === 'ftp_download_model') return {model:args.model,xml:'<fdm_config><input type="HIL_ACTUATOR_CONTROLS" name="0.0.0.0" port="14560"/><output type="HIL_SENSOR" host="192.168.144.9" port="14561"/></fdm_config>'};
+        if (command === 'ftp_download_model') return {model:args.model,xml:window.__modelXml || '<fdm_config><input type="HIL_ACTUATOR_CONTROLS" name="0.0.0.0" port="14560"/><output type="HIL_SENSOR" host="192.168.144.9" port="14561"/></fdm_config>'};
         if (command === 'ftp_upload_sim_config' && args.path === 'config/global.json') {
           window.__global=args.content;
           return {path:args.path,saved:true};
@@ -360,18 +360,28 @@ try {
   const usbShot = await send('Page.captureScreenshot', {format:'png'});
   await writeFile('/tmp/jsbsim-usb-debug-config.png', Buffer.from(usbShot.data, 'base64'));
   assert.equal(await evaluate('JSON.parse(window.__stored).dynamics'), undefined, 'old configs stay unchanged');
-  await evaluate(`${configPage('Integration')}.click()`);
-  const backend = `[...document.querySelectorAll('.sim-config-field')].find(el => el.querySelector('span')?.textContent === 'Dynamics backend')?.querySelector('select')`;
+  await evaluate(`${configPage('6-DOF Model')}.click()`);
+  const solver = name => `document.querySelector('.sim-solver-choice input[value="${name}"]')`;
+  const backend = `[...document.querySelectorAll('.sim-config-field')].find(el => el.querySelector('span')?.textContent === 'MuJoCo mode')?.querySelector('select')`;
   const robotField = name => `[...document.querySelectorAll('.sim-config-field')].find(el => el.querySelector('span')?.textContent === ${JSON.stringify(name)})?.querySelector('input')`;
   const file = robotField('URDF filename');
   const mass = robotField('Payload mass, 0 for unloaded');
-  await until(`${backend}.value === 'jsbsim'`);
+  await until(`${solver('jsbsim')}?.checked`);
+  await evaluate(`${solver('mujoco')}.click()`);
+  await until(`${backend}?.value === 'combined'`);
+  await evaluate(`${solver('jsbsim')}.click()`);
+  await until(`${save}.disabled`);
+  await evaluate(`${solver('mujoco')}.click()`);
   const changeBackend = value => evaluate(`(() => {
     const select = ${backend};
     select.value = ${JSON.stringify(value)};
     select.dispatchEvent(new Event('change', {bubbles:true}));
   })()`);
-  await changeBackend('bullet');
+  await changeBackend('mujoco');
+  await until(`${file}.value === ''`);
+  await setValue(file, 'rover.urdf');
+  await evaluate(`${solver('jsbsim')}.click()`);
+  await evaluate(`${solver('mujoco')}.click()`);
   await until(`${file}.value === 'rover.urdf'`);
   await changeBackend('combined');
   const attach = `[...document.querySelectorAll('.sim-config-check')].find(el => el.textContent.includes('Attach manipulator'))?.querySelector('input')`;
@@ -399,6 +409,44 @@ try {
   assert.equal(dynamics.backend,'combined');
   assert.equal(dynamics.payload.mass_kg,.25);
   assert.deepEqual(dynamics.attachments,[{type:'manipulator', model:'vertical.urdf', position_m:[0,0,.1]}]);
+  const reopenSolver = async () => {
+    await evaluate(`document.querySelector('.sim-config-dialog > header > button').click()`);
+    await until(`!document.querySelector('.sim-config-dialog')`);
+    await evaluate(`${workspace}.click()`);
+    await evaluate(`[...document.querySelectorAll('button')].find(el => el.textContent.trim() === '6-DOF Model').click()`);
+    await until(`${configPage('6-DOF Model')}?.getAttribute('aria-current')==='page'`);
+  };
+  const robot = { version:1, runtime:{dt:.002}, custom:{keep:true},
+    dynamics:{backend:'bullet',model:'w6.urdf',substeps:2},mcap:{enabled:true,rateHz:50} };
+  await evaluate(`window.__stored = JSON.stringify(${JSON.stringify(robot)})`);
+  await reopenSolver();
+  await until(`${solver('mujoco')}?.checked && ${backend}.value==='mujoco' && ${file}.value==='w6.urdf'`);
+  await writeFile('/tmp/jsbsim-sixdof-choice.png',Buffer.from((await send('Page.captureScreenshot', {format:'png'})).data, 'base64'));
+  await changeBackend('combined');
+  await changeBackend('mujoco');
+  await until(`${save}.disabled && ${file}.value==='w6.urdf'`);
+  await evaluate(`${solver('jsbsim')}.click()`);
+  await until(`!!document.querySelector('.sim-solver-warning') && !(${backend})`);
+  await evaluate(`${save}.click()`);
+  await until('window.__uploads.length === 6');
+  await evaluate('window.__saveSuccess()');
+  await until(`${save}.disabled && ${save}.textContent === 'Save Model Configuration'`);
+  assert.deepEqual(await evaluate('JSON.parse(window.__stored)'),{...robot,dynamics:{...robot.dynamics, backend:'jsbsim'}});
+  await reopenSolver();
+  await until(`${solver('jsbsim')}?.checked`);
+  await evaluate(`${solver('mujoco')}.click()`);
+  await until(`${backend}.value === 'mujoco' && ${file}.value === 'w6.urdf'`);
+  await evaluate(`${save}.click()`);
+  await until('window.__uploads.length === 7');
+  await evaluate('window.__saveSuccess()');
+  await until(`${save}.disabled && ${save}.textContent === 'Save Model Configuration'`);
+  assert.deepEqual(await evaluate('JSON.parse(window.__stored)'),{...robot,dynamics:{...robot.dynamics,backend:'mujoco'}});
+  await evaluate(`window.__stored='{"version":1}';window.__modelXml='<fdm_config><urdf backend="bullet" file="fixed.urdf"/></fdm_config>'`);
+  await reopenSolver();
+  await until(`document.querySelector('.sim-config-readonly')?.textContent.includes('fixed.urdf')`);
+  assert.equal(await evaluate(`!!${solver('jsbsim')}`),false);
+  assert.equal(await evaluate('window.__uploads.length'),7);
+  console.log('PASS: 6-DOF shortcut, solver round-trip, standalone URDF, sparse config and XML ownership.');
   console.log('PASS: optional dynamics, URDF validation, arm mount and payload conversion.');
   console.log('PASS: MCAP threshold old-config default, bounds, capacity reduction, fractional value, save/retry/reopen; network Save & Apply, display rate and USB debug persistence. Desktop IPC mocked.');
 } finally {

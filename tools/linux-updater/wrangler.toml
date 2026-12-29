@@ -1,0 +1,9 @@
+name = "jsbsim-update"
+main = "worker.mjs"
+compatibility_date = "2026-12-29"
+workers_dev = true
+preview_urls = false
+
+[[r2_buckets]]
+binding = "RELEASES"
+bucket_name = "jsbsim-update-releases"

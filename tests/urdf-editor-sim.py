@@ -1,4 +1,4 @@
-"""Check exported editor fixtures with the sibling JSBSim/Bullet offline benches."""
+"""Check exported editor fixtures with the sibling JSBSim/MuJoCo offline benches."""
 import json
 import math
 import os
@@ -26,7 +26,7 @@ def simulate(work, name, edited):
         steps = 1800
         setup(root, rt / 'data/aviation', 'moving', 0, 2)
         script = 'F450Arm.xml'
-        binary = rt / 'build/pc-bullet/bin/jsbsim_realtime'
+        binary = rt / 'build/pc-mujoco/bin/jsbsim_realtime'
         target = root / 'aircraft/F450_PX4/arm.urdf'
     assert target.read_bytes() == (editor / 'examples/urdf' / target.name).read_bytes()
     if edited:
@@ -62,4 +62,4 @@ for name in ['w6','arm']:
         assert abs(mass-11.819)<1e-5 and abs(new_mass-mass-(.600-1.1875))<1e-5
     else:
         assert abs(peak-.20)<.003 and abs(new_peak-.08)<.003
-print('PASS exported URDF mass and travel limits in JSBSim/Bullet')
+print('PASS exported URDF mass and travel limits in JSBSim/MuJoCo')

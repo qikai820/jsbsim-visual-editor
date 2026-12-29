@@ -128,6 +128,7 @@ export function pack(project: Project, mode: 'full' | 'light' | 'archive' = 'ful
     });
     files[base + 'editor/canvas.json'] = encode(canvas);
     putFiles(files, base + 'jsbsim/', runtime);
+    if (model.mjcf !== undefined) files[base + 'mjcf/model.xml'] = model.mjcf;
     if (assembly) files[base + 'assembly/assembly.json'] = assembly;
     if (model.draft) files[base + 'assembly/draft.json'] = model.draft;
     if (visual) {
@@ -219,6 +220,9 @@ export async function readPackage(entries: Files, path: string): Promise<Project
         };
     }
     const model: Model = { name, runtime, canvas, parameters, controller };
+    if (base + 'mjcf/model.xml' in entries) {
+      model.mjcf = (await import('./mjcf')).checkNative(text(entries, base + 'mjcf/model.xml'));
+    }
     if (entries[base + 'assembly/assembly.json']) {
       model.assembly = text(entries, base + 'assembly/assembly.json');
       JSON.parse(model.assembly);
@@ -281,5 +285,6 @@ export async function writePackage(
   const entries = pack(project, mode);
   const filename = project.name.trim().replace(/[\\/:*?"<>|]/g, '_') || 'Project';
   const opened = !saveAs && !unpack && project.path?.endsWith('.jve') ? project.path : null;
-  return invoke<string | null>('jve_save', { filename, opened, unpack, entries, language: getLanguage() });
+  const mjcf = unpack ? null : (await import('./mjcf')).nativeModel(project.models.find(m => m.name === project.active)!);
+  return invoke<string | null>('jve_save', { filename, opened, unpack, entries, mjcf, language: getLanguage() });
 }

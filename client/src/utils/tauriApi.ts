@@ -77,6 +77,7 @@ export interface LocalSimulatorConfig {
   enabled: boolean; bundled: boolean; projectDirectory: string; buildDirectory: string; hilHost: string; hilPort: number;
 }
 export interface LocalSimulatorStatus {
+  defaultModel?: string | null; defaultScript?: string | null;
   config: LocalSimulatorConfig; activeConfig?: LocalSimulatorConfig | null; active: boolean; restartRequired: boolean; running: boolean; ready: boolean;
   pid: number | null; exitCode: number | null; error: string | null; logs: string[];
   builtin?: { available: boolean; name: string; version: string | null; error: string | null } | null; px4Running?: boolean | null;
@@ -351,7 +352,7 @@ export async function parseDataflow(xml: string, files?: ReferenceFile[]): Promi
 
 // ── JSBSim Simulation Control ───────────────────────────────────────────────
 
-export async function simStart(options: { script?: string; model?: string }): Promise<any> {
+export async function simStart(options: { script?: string; model?: string; network?: import('./hilEndpoints').HilEndpoints | { usbPort: number } }): Promise<any> {
   return call('sim_start', options);
 }
 
@@ -531,7 +532,19 @@ export async function simInstanceFields(paths: string[]): Promise<SimInstanceFie
   return call('sim_instance_fields', { paths });
 }
 
+export type JveGuard = {simulator: string; model: string};
+export type JveRunResult = {
+  model: string; compiled: boolean; host: string | null;
+  report: { steps: number; dt: number; joints?: number; mass_kg?: number; loop_m?: number; pitch_deg?: number };
+};
+export async function runJve(path: string, active: string, host: string | null): Promise<JveRunResult> {
+  if (host && host !== '127.0.0.1' && !isRemoteUploadEnabled())
+    throw Error(uiText('请在本地配置中开启“允许写入仿真机模型”。', 'Enable simulator model writes in Local Settings.'));
+  return call('jve_run', { path, active, host });
+}
+
 export async function simInstanceControl(options: {
+  expectedJve?: JveGuard;
   instanceId: string;
   action: 'start' | 'stop' | 'pause' | 'resume';
   expectedHil?: { simulator: string; sessionId: number; hardwareUid: string };

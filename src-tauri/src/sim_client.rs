@@ -8,9 +8,10 @@
 
 #[path = "sim_client/cbf_pose_relay.rs"]
 mod cbf_pose_relay;
+#[path = "sim_client/local_health.rs"]
+mod local_health;
 
 use serde_json::{json, Value};
-use serde::Deserialize;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::{Arc, Mutex};
@@ -58,29 +59,9 @@ impl SceneUploadGate {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InstanceInitial {
-    pub latitude_deg: f64,
-    pub longitude_deg: f64,
-    pub altitude_m: f64,
-    pub roll_deg: f64,
-    pub pitch_deg: f64,
-    pub yaw_deg: f64,
-}
-#[derive(Clone, Debug, Deserialize)]
-pub struct InstanceNetworkEndpoint { pub ip: String, pub port: String }
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InstanceNetwork {
-    pub input: Option<InstanceNetworkEndpoint>,
-    pub sensor: Option<InstanceNetworkEndpoint>,
-    pub gps: Option<InstanceNetworkEndpoint>,
-    #[serde(default)]
-    pub model_ports: bool,
-    pub usb_port: Option<u8>,
-}
-pub const MAX_SIM_INSTANCES: u8 = 32;
+#[path = "sim_client/instance.rs"]
+mod instance;
+pub use instance::*;
 #[cfg(not(test))]
 const DISCOVERY_PORT: u16 = 5803;
 #[cfg(test)]
@@ -92,87 +73,6 @@ fn model_basename(model: &str) -> &str {
 
 fn lifecycle_packet(command: u8) -> [u8; 5] {
     [b'V', b'C', b'M', b'D', command]
-}
-
-fn instance_command_packet(id: u8, action: u8, model: Option<&str>, host: Option<&str>,
-                           port: Option<u16>, initial: Option<&InstanceInitial>,
-                           network: Option<&InstanceNetwork>) -> std::io::Result<Vec<u8>> {
-    if !(1..=MAX_SIM_INSTANCES).contains(&id) || !(1..=4).contains(&action) {
-        return Err(std::io::Error::other("invalid instance or action"));
-    }
-    let mut packet = vec![b'V', b'C', b'M', b'D', 10, id, action];
-    if action == 1 {
-        let model = model.ok_or_else(|| std::io::Error::other("model is required"))?;
-        if model.is_empty() || model.len() >= 64 || !model.bytes().all(|byte|
-            byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-') {
-            return Err(std::io::Error::other("invalid model name"));
-        }
-        let host = host.unwrap_or("");
-        if !host.is_empty() {
-            host.parse::<std::net::Ipv4Addr>()
-                .map_err(|_| std::io::Error::other("invalid PX4 IPv4 address"))?;
-        }
-        if port == Some(0) { return Err(std::io::Error::other("invalid PX4 UDP port")); }
-        let pose = if let Some(initial) = initial {
-            let values = [initial.latitude_deg, initial.longitude_deg, initial.altitude_m,
-                initial.roll_deg, initial.pitch_deg, initial.yaw_deg];
-            if !values.iter().all(|value| value.is_finite()) ||
-                initial.latitude_deg.abs() > 90.0 || initial.longitude_deg.abs() > 180.0 ||
-                !(-1000.0..=100000.0).contains(&initial.altitude_m) ||
-                [initial.roll_deg, initial.pitch_deg, initial.yaw_deg].iter().any(|value| value.abs() > 360.0) {
-                return Err(std::io::Error::other("invalid initial position or attitude"));
-            }
-            Some(values.map(|value| value.to_string()).join(","))
-        } else { None };
-        packet.extend_from_slice(model.as_bytes());
-        if let Some(network) = network {
-            if let Some(minor) = network.usb_port {
-                if minor >= 32 || network.model_ports || !host.is_empty() || port.is_some() ||
-                    network.input.is_some() || network.sensor.is_some() || network.gps.is_some() {
-                    return Err(std::io::Error::other("invalid fleet USB port or conflicting HIL settings"));
-                }
-                packet.extend_from_slice(format!("|||{}|usb:{minor}", pose.unwrap_or_default()).as_bytes());
-                return Ok(packet);
-            }
-            if network.model_ports {
-                if !host.is_empty() || port.is_some() || pose.is_some() || network.input.is_some()
-                    || network.sensor.is_some() || network.gps.is_some() {
-                    return Err(std::io::Error::other("model defaults cannot include instance overrides"));
-                }
-                packet.extend_from_slice(b"||||model-ports");
-                return Ok(packet);
-            }
-            let mut fields = Vec::with_capacity(6);
-            let mut any = false;
-            for (key, endpoint) in [("input", &network.input), ("sensor", &network.sensor), ("gps", &network.gps)] {
-                if let Some(endpoint) = endpoint {
-                    let ip = endpoint.ip.trim();
-                    if (!ip.is_empty() || key == "input") && ip.parse::<std::net::Ipv4Addr>().is_err() {
-                        return Err(std::io::Error::other(format!("invalid {key} IPv4 address")));
-                    }
-                    let parsed = endpoint.port.parse::<u16>().map_err(|_| std::io::Error::other(format!("invalid {key} port")))?;
-                    if parsed == 0 { return Err(std::io::Error::other(format!("invalid {key} port"))); }
-                    fields.push(ip.to_string()); fields.push(parsed.to_string()); any = true;
-                } else { fields.push(String::new()); fields.push("0".into()); }
-            }
-            if !any { return Err(std::io::Error::other("empty network override")); }
-            packet.extend_from_slice(format!("|{host}|{}|{}|{}", port.map(|value| value.to_string()).unwrap_or_default(),
-                pose.unwrap_or_default(), fields.join(",")).as_bytes());
-        } else {
-            if !host.is_empty() || port.is_some() {
-                packet.push(b'|'); packet.extend_from_slice(host.as_bytes());
-                if let Some(port) = port {
-                    packet.push(b'|'); packet.extend_from_slice(port.to_string().as_bytes());
-                }
-            }
-            if let Some(pose) = pose {
-                if host.is_empty() && port.is_none() { packet.extend_from_slice(b"||"); }
-                else if port.is_none() { packet.push(b'|'); }
-                packet.push(b'|'); packet.extend_from_slice(pose.as_bytes());
-            }
-        }
-    }
-    Ok(packet)
 }
 
 // ── public struct ──────────────────────────────────────────────────────────
@@ -642,6 +542,10 @@ impl SimClient {
     /// * `listen_port` – UDP port to bind for incoming telemetry (default 5801).
     ///   Control frames are sent back to `127.0.0.1:5802`.
     pub fn new(listen_port: u16, cbf_relay_config: Option<&std::path::Path>) -> Self {
+        Self::with_receiver(listen_port, cbf_relay_config, None)
+    }
+
+    pub(crate) fn with_receiver(listen_port: u16, cbf_relay_config: Option<&std::path::Path>, reserved: Option<UdpSocket>) -> Self {
         let pose_relay = cbf_relay_config.and_then(|path| match cbf_pose_relay::PoseRelay::start(path) {
             Ok(relay) => relay,
             Err(error) => {
@@ -664,8 +568,8 @@ impl SimClient {
         // Bind the receiving socket.  0.0.0.0 so the sim can push from any
         // interface; control and discovery probes reuse this same endpoint.
         let listen_host = if listen_port == 0 { "127.0.0.1" } else { "0.0.0.0" };
-        let recv_socket = UdpSocket::bind((listen_host, listen_port))
-            .unwrap_or_else(|e| panic!("SimClient: bind 0.0.0.0:{} failed: {}", listen_port, e));
+        let recv_socket = reserved.unwrap_or_else(|| UdpSocket::bind((listen_host, listen_port))
+            .unwrap_or_else(|e| panic!("SimClient: bind 0.0.0.0:{} failed: {}", listen_port, e)));
         recv_socket
             .set_nonblocking(true)
             .expect("set_nonblocking");
@@ -696,6 +600,7 @@ impl SimClient {
             let telemetry_ctrl_addr = Arc::clone(&ctrl_addr);
             let telemetry_configured_addr = Arc::clone(&configured_ctrl_addr);
             let sock = recv_socket;
+            let host = crate::sim_backend::active().then(local_health::Monitor::start);
             std::thread::Builder::new()
                 .name("sim-client-recv".into())
                 .spawn(move || {
@@ -717,8 +622,11 @@ impl SimClient {
                                     continue;
                                 }
                                 if let Ok(text) = std::str::from_utf8(&buf[..n]) {
-                                    if let Ok(val) = serde_json::from_str::<Value>(text) {
+                                    if let Ok(mut val) = serde_json::from_str::<Value>(text) {
                                         if val.is_object() {
+                                            if let Some(monitor) = &host {
+                                                monitor.enrich(&mut val);
+                                            }
                                             if let Some(relay) = &pose_relay {
                                                 relay.ingest(peer, &val, received);
                                             }
@@ -917,7 +825,7 @@ impl SimClient {
         /* Feed USB telemetry into the same parser as UDP.  Loopback packets
          * are deliberately excluded from UDP peer learning above, so the
          * Ethernet control fallback keeps the configured board address. */
-        {
+        if !crate::sim_backend::active() {
             std::thread::Builder::new()
                 .name("sim-client-usb".into())
                 .spawn(move || {
@@ -947,7 +855,7 @@ impl SimClient {
 
         // Discovery is deliberately separate from telemetry so the editor can
         // find a board without asking the user for its IP address.
-        {
+        if !crate::sim_backend::active() {
             let discovery = UdpSocket::bind(format!("0.0.0.0:{}", DISCOVERY_PORT))
                 .expect("SimClient: discovery bind failed");
             discovery.set_broadcast(true).expect("enable discovery broadcast");
@@ -1487,6 +1395,10 @@ impl SimClient {
     fn send_xml_load(&self, command: u8, payload: &str) -> std::io::Result<u32> {
         let request = crate::load_diagnostics::request_id();
         let packet = crate::load_diagnostics::packet(command, payload, request)?;
+        self.send_correlated_load(&packet, request)
+    }
+
+    pub(crate) fn send_correlated_load(&self, packet: &[u8], request: u32) -> std::io::Result<u32> {
         {
             let mut state = self.inner.lock().unwrap();
             state.active_load_id = Some(request);

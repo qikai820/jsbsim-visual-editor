@@ -2,7 +2,7 @@ import { combineMass } from './additions';
 import { Euler, Quaternion, Vector3 } from 'three';
 import { compileW6 } from './w6/model';
 import { compileVoliro } from './voliro/model';
-import { slotModel } from './slots';
+import { assemblySolvers, slotModel, type WorkshopSolver } from './slots';
 import { sensorDef } from './sensors';
 import { designKeys, designId, layout, robotRPY, zero } from './construction';
 import {
@@ -61,7 +61,7 @@ function arm(a: Assembly, offsets: Vector[], base: ReturnType<typeof combineMass
     return linkXml(id, mass, size, center);
   }
   // Evaluate the same URDF chain in FLU at the saved pose. This is only
-  // used for bench thrust allocation. Bullet owns all the link masses.
+  // used for bench thrust allocation. MuJoCo owns all the link masses.
   const initial = targets(a);
   const orientation = (rpy: Vector) => new Quaternion().setFromEuler(new Euler(...rpy, 'ZYX'));
   const mount = originForMount(offsets[9]);
@@ -160,7 +160,39 @@ function benchThrottle(index: number, disks: ReturnType<typeof propTransforms>, 
   return [u, v, 1 - v, 1 - u].map((fraction) => n(staticThrottle(index, 2 * fraction)));
 }
 
-export function compileAssembly(a: WorkshopAssembly, instance?: string): Record<string, string> {
+export function compileAssembly(a: WorkshopAssembly, instance?: string, solver?: WorkshopSolver): Record<string, string> {
+  const base = modelName(a);
+  const modes = assemblySolvers(base);
+  const mode = modes.find(item => item.value === (solver ?? modes[0]?.value));
+  if (!mode) throw Error('此装配与所选六自由度求解器不兼容');
+  const files = buildAssembly(a, instance, mode.value);
+  // Keep unbound drafts and previously generated models unchanged.
+  if (!instance) return files;
+  const name = slotModel(base,instance);
+  const path = 'config/models/'+name+'.json';
+  const cfg = JSON.parse(files[path]);
+  const xml = files['aircraft/'+name+'/'+name+'.xml'];
+  const binding = /<urdf\s[^>]*>/.exec(xml)?.[0];
+  if (binding && cfg.dynamics) throw Error('XML 与 JSON 重复声明动力学');
+  if (base === 'WorkshopVoliroT' && mode.value === 'combined') {
+    cfg.dynamics = {backend:'combined',aircraft:name,physics:'mujoco',substeps:2,attachments:[]};
+    files[path] = json(cfg);
+  }
+  const backend = binding ? /backend="([^"]+)"/.exec(binding)?.[1] : cfg.dynamics?.backend ?? 'jsbsim';
+  if (mode.value !== backend) throw Error('求解器与生成模型不一致');
+  const snapshot = JSON.parse(files['assembly.json']);
+  snapshot.dynamics = {
+    backend, solver: backend === 'jsbsim' ? 'jsbsim' : 'mujoco',
+    source: binding ? 'xml' : cfg.dynamics ? 'json' : 'default',
+    dt: cfg.runtime.dt,
+    substeps: binding ? Number(/substeps="(\d+)"/.exec(binding)?.[1] ?? 2) : cfg.dynamics?.substeps,
+    massSource: backend === 'mujoco' ? 'urdf' : cfg.dynamics?.attachments?.length ? 'airframe+links' : 'airframe',
+  };
+  files['assembly.json'] = JSON.stringify(snapshot,null,files['assembly.json'].length>150000 ? 0 : 2)+'\n';
+  return files;
+}
+
+function buildAssembly(a: WorkshopAssembly, instance: string | undefined, solver: WorkshopSolver): Record<string, string> {
   if ('kind' in a) return a.kind === 'w6' ? compileW6(a, instance) : compileVoliro(a, instance);
   checkAssembly(a);
   const name = slotModel(modelName(a), instance),
@@ -229,13 +261,17 @@ export function compileAssembly(a: WorkshopAssembly, instance?: string): Record<
           ];
         }),
       ];
-  // JSBSim structural coordinates: aft, right, up. Bullet uses FRD about CG.
-  // The combined backend accepts diagonal body inertia only. Apply the
-  // parallel-axis theorem about the new CG, dropping products of inertia.
+  // JSBSim structural coordinates: aft, right, up. MuJoCo uses FRD about CG.
+  // In FRD the displaced mass has coordinates [forward,right,-up].
+  // JSBSim's default XML cross-term convention stores [-Jxy,Jxz,-Jyz].
+  const products = [0,0,0];
   const moments = inertia(points[0].kg, [0.26, 0.26, 0.15]);
   for (const { kg, pos, intrinsic } of points) {
     if (intrinsic) intrinsic.forEach((value, i) => (moments[i] += value));
     const [right, forward, up] = pos.map((value, i) => (value - cg[i]) / 1000);
+    products[0] += kg*forward*right;
+    products[1] += kg*forward*up;
+    products[2] -= kg*right*up;
     moments[0] += kg * (right ** 2 + up ** 2);
     moments[1] += kg * (forward ** 2 + up ** 2);
     moments[2] += kg * (forward ** 2 + right ** 2);
@@ -249,8 +285,9 @@ export function compileAssembly(a: WorkshopAssembly, instance?: string): Record<
   const manipulator = arm(a, offsets, pedestal);
   const bindings = partBindings(a, name, engine, prop, points, pieces, manipulator.links);
   const disks = propTransforms(offsets, booms, a.frame);
+  const bare = solver === 'jsbsim';
   const totalMass = mass + manipulator.mass;
-  const throttle = benchThrottle(a.prop, disks, (cg[0] * mass - manipulator.moment.y * 1000) / totalMass,
+  const throttle = bare ? benchThrottle(a.prop,disks,cg[0],cg[1]) : benchThrottle(a.prop, disks, (cg[0] * mass - manipulator.moment.y * 1000) / totalMass,
     (cg[1] * mass + manipulator.moment.x * 1000) / totalMass);
   const engines = disks
     .map(
@@ -278,7 +315,16 @@ export function compileAssembly(a: WorkshopAssembly, instance?: string): Record<
   ${propTables(drive)}
 </propeller>`);
   }
-  const z = a.standalone ? 0.018 : stand ? n(table + stand + depths[0] / 1000 + 0.001) : 1.32;
+  // Derive native ground points from the same installed rails as MuJoCo.
+  const supports = bare ? rails.flatMap((rail,side) => rail
+    ? rail.ends.map(([r,f,u]) => [-f/1000,r/1000,(u-rail.tube.diameter/2)/1000])
+    : [-1,1].map(sign => [-cg[1]/1000+.099*sign,cg[0]/1000+(side ? .092 : -.092),cg[2]/1000-.028])) : [];
+  const ground = supports.map(([x,y,z],i) => `<contact type="BOGEY" name="support_${i}">
+    <location unit="M">${location(x,y,z)}</location>
+    <static_friction>0.8</static_friction><dynamic_friction>0.5</dynamic_friction><rolling_friction>0.02</rolling_friction>
+    <spring_coeff unit="N/M">3000</spring_coeff><damping_coeff unit="N/M/SEC">100</damping_coeff>
+  </contact>`).join('\n    ');
+  const z = a.standalone ? 0.018 : bare ? n(cg[2]/1000-Math.min(...supports.map(p=>p[2]))+.001) : stand ? n(table + stand + depths[0] / 1000 + 0.001) : 1.32;
   files[base + name + '.xml'] = xml(`<fdm_config name="${name}" release="ALPHA" version="2.0">
   <metrics><wingarea unit="M2">.04</wingarea><wingspan unit="M">.65</wingspan><chord unit="M">.2</chord>
     ${['AERORP', 'EYEPOINT', 'VRP'].map((k) => `<location name="${k}" unit="M">${location(0, 0, 0)}</location>`).join('\n    ')}
@@ -287,9 +333,9 @@ export function compileAssembly(a: WorkshopAssembly, instance?: string): Record<
     <emptywt unit="KG">${a.standalone ? n(pedestal.mass) : n(mass)}</emptywt>
     <location name="CG" unit="M">${a.standalone ? location(-pedestal.cg[0],-pedestal.cg[1],pedestal.cg[2]) : location(-cg[1] / 1000, cg[0] / 1000, cg[2] / 1000)}</location>
     <ixx unit="KG*M2">${ix}</ixx><iyy unit="KG*M2">${iy}</iyy><izz unit="KG*M2">${iz}</izz>
-    <!-- Diagonal inertia approximation for combined dynamics. -->
+    ${instance && !a.standalone ? ['ixy','ixz','iyz'].map((key,i)=>`<${key} unit="KG*M2">${n(products[i])}</${key}>`).join('') : '<!-- Diagonal inertia approximation for combined dynamics. -->'}
   </mass_balance>
-  <ground_reactions/>
+  ${bare ? `<ground_reactions>${ground}</ground_reactions>` : '<ground_reactions/>'}
   ${
     a.standalone
       ? ''
@@ -397,7 +443,7 @@ export function compileAssembly(a: WorkshopAssembly, instance?: string): Record<
   <vt unit="M/S">0</vt><latitude unit="DEG">0</latitude><longitude unit="DEG">0</longitude>
   <altitude unit="M">${z}</altitude><elevation unit="M">0</elevation><psi unit="DEG">0</psi>
 </initialize>`);
-  const commands = targets(a).map((u, i) => `<set name="robot/joint[${i}]/target" value="${n(u)}"/>`);
+  const commands = bare ? [] : targets(a).map((u, i) => `<set name="robot/joint[${i}]/target" value="${n(u)}"/>`);
   if (!a.standalone)
     throttle.forEach((u, i) => commands.push(`<set name="fcs/throttle-cmd-norm[${i}]" value="${u}"/>`));
   files['scripts/' + name + '.xml'] = xml(`<runscript name="Workshop open-loop bench test">
@@ -408,7 +454,7 @@ export function compileAssembly(a: WorkshopAssembly, instance?: string): Record<
   </event></run>
 </runscript>`);
   const dynamics = a.standalone
-    ? { backend: 'bullet', model: 'arm.urdf', fixed_base: true }
+    ? { backend: 'mujoco', model: 'arm.urdf', fixed_base: true }
     : {
         backend: 'combined',
         aircraft: name,
@@ -428,7 +474,7 @@ export function compileAssembly(a: WorkshopAssembly, instance?: string): Record<
     version: 1,
     runtime: { dt: 0.002 },
     initial: { altitudeM: z, terrainAltitudeM: 0, positionConfigured: true, latitudeDeg: 0, longitudeDeg: 0 },
-    dynamics: { ...dynamics, physics: 'bullet', substeps: 2 },
+    dynamics: bare ? {backend:'jsbsim'} : { ...dynamics, physics: 'mujoco', substeps: 2 },
     mcap: {
       enabled: true,
       rateHz: 50,
@@ -439,7 +485,7 @@ export function compileAssembly(a: WorkshopAssembly, instance?: string): Record<
           ? []
           : [...structureKeys, ...(a.frame ? [] : gearKeys), 'robot/collision/tube-count']),
         ...offsetKeys,
-        ...jointKeys,
+        ...(bare ? [] : jointKeys),
         'robot/joint-count',
         'robot/base/north-m',
         'robot/base/east-m',
@@ -457,7 +503,7 @@ export function compileAssembly(a: WorkshopAssembly, instance?: string): Record<
               'robot/payload/mass-kg',
               'robot/skid-stand-height-m',
             ]),
-      ],
+      ].filter(key=>!bare || !key.startsWith('robot/')),
     },
   });
   // Large assemblies can otherwise spend half the manifest budget on indentation.
@@ -526,7 +572,8 @@ export function compileAssembly(a: WorkshopAssembly, instance?: string): Record<
     estimates: {
       linkInertia: 'uniform boxes',
       inertiaDiagonalKgM2: [ix, iy, iz],
-      productsOfInertiaIgnored: true,
+      productsOfInertiaIgnored: !instance || a.standalone,
+      ...(instance && !a.standalone ? {inertiaCrossTermsKgM2:products.map(n)} : {}),
       chassisMassKg: a.standalone ? 1 : points[0].kg,
       airframeMassKg: a.standalone ? pedestal.mass : mass,
       cgMm: a.standalone ? [-pedestal.cg[1]*1000, pedestal.cg[0]*1000, pedestal.cg[2]*1000] : cg,

@@ -127,6 +127,10 @@ fn gazebo_motor_functions(config: &Config) -> Result<BTreeMap<usize,u16>,String>
 }
 
 fn startup(config: &Config) -> Result<String,String> {
+    startup_for(config, false)
+}
+
+fn startup_for(config: &Config, bundled: bool) -> Result<String,String> {
     let source = fs::read_to_string(Path::new(&config.directory).join("etc/init.d-posix/rcS")).map_err(|e| e.to_string())?;
     let hook = "\t. px4-rc.simulator";
     if !source.contains(hook) { return Err("该 PX4 rcS 结构不受支持：找不到仿真器启动入口".into()); }
@@ -140,6 +144,13 @@ fn startup(config: &Config) -> Result<String,String> {
         let mapping = gazebo_motor_functions(config)?.iter().map(|(channel,function)| format!(
             "\tif param compare PWM_MAIN_FUNC{channel} 0\n\tthen\n\t\tparam set PWM_MAIN_FUNC{channel} {function}\n\tfi\n"
         )).collect::<String>();
+        if bundled {
+            // SITL builds using the lockstep scheduler need simulator_mavlink
+            // to advance their clock from HIL_SENSOR timestamps. A regular
+            // HIL mavlink stream can have a heartbeat but no actuator output.
+            let script = format!("\tparam set SYS_HITL 0\n{mapping}\n\tparam set-default EKF2_GPS_DELAY 10\n\tparam set-default EKF2_MULTI_IMU 3\n\tparam set-default SENS_IMU_MODE 0\n\tsimulator_mavlink start -u {}\n", config.local_port);
+            return Ok(source.replacen(hook, &script, 1));
+        }
         format!("\tparam set SYS_HITL 1\n{mapping}\tmavlink start -x -u {} -o {} -t {} -r 4000000 -m custom\n", config.local_port, config.remote_port, simulator_host(config))
     } else { format!("\tparam set SYS_HITL 0\n{hook}\n") };
     let source = source.replacen(hook, &script, 1);
@@ -170,6 +181,9 @@ pub struct LogLine { sequence: u64, stream: String, text: String }
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot { pub(crate) running: bool, pid: Option<u32>, exit_code: Option<i32>, config: Option<Config>, plan: Option<Plan>, logs: Vec<LogLine>, external: bool }
 impl Snapshot {
+    pub(crate) fn owned_pid(&self) -> Option<u32> {
+        self.pid.filter(|_| self.running && !self.external)
+    }
     pub(crate) fn matches_local_hil(&self, host: &str, port: u16) -> bool {
         self.running && host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback()) &&
             self.config.as_ref().is_some_and(|c| c.mode == "hil-udp" && c.local_port == port &&
@@ -296,16 +310,24 @@ impl Manager {
         let mut result = inner.snapshot.clone(); result.logs = inner.logs.iter().cloned().collect(); Ok(result)
     }
     pub fn start(&self, config: Config, data: &Path) -> Result<Snapshot, String> {
-        self.start_inner(config, data, None)
+        self.start_inner(config, data, None, "")
     }
-    fn start_inner(&self, config: Config, data: &Path, libraries: Option<&Path>) -> Result<Snapshot, String> {
+    fn start_inner(&self, config: Config, data: &Path, libraries: Option<&Path>, parameters: &str) -> Result<Snapshot, String> {
         let detected = self.discover(&config)?;
-        if detected.running && detected.external { return Ok(detected); }
+        if detected.running && detected.external {
+            if libraries.is_some() { return Err("已有外部 PX4 占用本地端口，未接管该进程".into()); }
+            return Ok(detected);
+        }
         let mut inner = self.inner.lock().unwrap(); Self::reap(&mut inner)?;
         if inner.child.is_some() { return Err("已有软件飞控运行，请先停止后更换配置".into()); }
         let mut plan = plan(&config, data)?;
         if let Some(path) = libraries { plan.environment.insert("LD_LIBRARY_PATH".into(), path.to_string_lossy().into()); }
-        let startup = startup(&config)?;
+        let mut startup = startup_for(&config, libraries.is_some())?;
+        if !parameters.is_empty() {
+            let hook = if libraries.is_some() { "param set SYS_HITL 0" } else { "param set SYS_HITL 1" };
+            if !startup.contains(hook) { return Err("内置 PX4 缺少参数加载入口".into()); }
+            startup = startup.replacen(hook, &format!("{parameters}{hook}"), 1);
+        }
         // Fail before spawning when another app owns the selected transport.
         let _udp = if config.mode == "hil-udp" { Some(UdpSocket::bind((Ipv4Addr::UNSPECIFIED, config.local_port)).map_err(|e| format!("HIL UDP {} 不可用：{e}", config.local_port))?) } else { None };
         fs::create_dir_all(&plan.work_directory).map_err(|e| e.to_string())?;
@@ -358,9 +380,9 @@ impl Manager {
         drop(inner); self.stop()
     }
 }
-pub fn start_builtin(directory: &Path, data: &Path, libraries: &Path) -> Result<Snapshot, String> {
-    let config = Config { directory:directory.to_string_lossy().into(),airframe:3010,instance:0,mode:"hil-udp".into(),host:"127.0.0.1".into(),local_port:14561,remote_port:14560,speed:1.0,latitude:34.157,longitude:108.953,altitude:400.0 };
-    global().start_inner(config,data,Some(libraries))
+pub fn start_builtin(directory: &Path, data: &Path, libraries: &Path, airframe: u32, parameters: &str) -> Result<Snapshot, String> {
+    let config = Config { directory:directory.to_string_lossy().into(),airframe,instance:0,mode:"hil-udp".into(),host:"127.0.0.1".into(),local_port:14561,remote_port:14560,speed:1.0,latitude:34.157,longitude:108.953,altitude:400.0 };
+    global().start_inner(config,data,Some(libraries),parameters)
 }
 pub fn global() -> &'static Manager { static VALUE: OnceLock<Manager> = OnceLock::new(); VALUE.get_or_init(Manager::default) }
 
@@ -450,6 +472,10 @@ mod tests {
         let script=startup(&c).unwrap();assert!(script.contains("param set SYS_HITL 1"));assert!(!script.contains(". px4-rc.simulator"));
         assert!(script.lines().any(|line| line == "commander start -h"));
         assert!(script.contains("pwm_out_sim start -m hil"));assert!(!script.contains("pwm_out_sim start -m sim"));
+        let bundled = startup_for(&c,true).unwrap();
+        assert!(bundled.contains(&format!("simulator_mavlink start -u {}",c.local_port)));
+        assert!(bundled.contains("param set SYS_HITL 0") && bundled.contains("pwm_out_sim start -m sim"));
+        assert!(!bundled.contains("commander start -h"));
         c.mode="sitl-tcp".into();
         let tcp=startup(&c).unwrap();assert!(tcp.lines().any(|line| line == "commander start"));assert!(!tcp.contains("commander start -h"));
         assert!(tcp.contains("pwm_out_sim start -m sim"));assert!(!tcp.contains("SIM_GZ_EC_FUNC"));

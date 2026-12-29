@@ -20,7 +20,7 @@ for case, expected, count in [
     src = root/'examples/urdf' if original else out
     name = case+'.urdf'
     model = 'F450_PX4' if arm else 'W6PX4'
-    binding = {'file':name, 'backend':'combined' if arm else 'bullet','substeps':'2' if arm else '4'}
+    binding = {'file':name, 'backend':'combined' if arm else 'mujoco','substeps':'2' if arm else '4'}
     if arm:
         binding['xyz']='0 0 0.10'
     with tempfile.TemporaryDirectory() as d:

@@ -70,6 +70,7 @@ mod f450_live;
 mod w6_live;
 mod local_sim;
 mod builtin_sim;
+mod desktop_update;
 mod workshop;
 mod sim_backend;
 mod voice;
@@ -641,18 +642,46 @@ struct InstanceHilGuard {
     hardware_uid: String,
 }
 
+#[derive(Deserialize)]
+struct JveInstanceGuard {
+    simulator: std::net::Ipv4Addr,
+    model: String,
+}
+
 #[tauri::command]
 async fn sim_instance_control(app: tauri::AppHandle, instance_id: String, action: String,
                         model: Option<String>, host: Option<String>, port: Option<u16>,
                         initial: Option<sim_client::InstanceInitial>,
-                        network: Option<sim_client::InstanceNetwork>, expected_hil: Option<InstanceHilGuard>) -> Result<serde_json::Value, String> {
-    run_blocking(move || sim_instance_control_blocking(app, instance_id, action, model, host, port, initial, network, expected_hil)).await
+                        network: Option<sim_client::InstanceNetwork>, expected_hil: Option<InstanceHilGuard>,
+                        expected_jve: Option<JveInstanceGuard>) -> Result<serde_json::Value, String> {
+    run_blocking(move || sim_instance_control_blocking(app, instance_id, action, model, host, port, initial, network, expected_hil, expected_jve)).await
+}
+
+// Finish the old stream before starting a new lockstep clock on the same
+// UDP port. Otherwise the replacement PX4 may consume the previous epoch.
+fn stop_before_local_reload(client: &sim_client::SimClient) -> Result<(), String> {
+    let frame = client.latest_sim_status();
+    match frame.as_ref().and_then(|f|f["state"].as_str()) {
+        Some("stopped" | "failed") => return Ok(()),
+        Some("running" | "paused") => (),
+        _ if !client.simulation_is_advancing() => return Ok(()),
+        _ => (),
+    }
+    client.request_lifecycle_state("stopped");
+    let sent = client.send_lifecycle_command(2, "stopped", std::time::Duration::from_secs(3));
+    client.clear_lifecycle_request("stopped");
+    sent.map_err(|e|e.to_string())?;
+    if !client.wait_for_lifecycle_state("stopped", std::time::Duration::from_millis(250)) {
+        return Err("本机模型未确认停止，未切换飞控接口".into());
+    }
+    Ok(())
 }
 
 fn sim_instance_control_blocking(app: tauri::AppHandle, instance_id: String, action: String,
                                  model: Option<String>, host: Option<String>, port: Option<u16>,
                                  initial: Option<sim_client::InstanceInitial>,
-                                 network: Option<sim_client::InstanceNetwork>, expected_hil: Option<InstanceHilGuard>) -> Result<serde_json::Value, String> {
+                                 network: Option<sim_client::InstanceNetwork>, expected_hil: Option<InstanceHilGuard>,
+                        expected_jve: Option<JveInstanceGuard>) -> Result<serde_json::Value, String> {
     if !external_sim_mode() { return Err("多机控制需要连接网口半实物仿真机".into()); }
     let id = instance_id.parse::<u8>().map_err(|_| "无效实例编号".to_string())?;
     let command = match action.as_str() {
@@ -664,20 +693,60 @@ fn sim_instance_control_blocking(app: tauri::AppHandle, instance_id: String, act
     if local_sim::active() && id != 1 {
         return Err(format!("电脑端仿真仅支持运行实例 01。实例 {id:02} 可用于绑定和编辑，请选用实例 01 运行模型。"));
     }
-    if command == 1 && network.as_ref().is_some_and(|value| value.usb_port.is_some()) {
+    let local = local_sim::active();
+    let _launch = if local && command == 1 { Some(local_sim::launch_guard()?) } else { None };
+    let state = app.state::<AppState>();
+    let client = state.sim_client.lock().map_err(|error| error.to_string())?.clone();
+    if let Some(expected) = &expected_jve {
+        if expected_hil.is_some() || !expected.model.starts_with("JVE_")
+            || transport::network_host() != Some(expected.simulator) || !client.is_connected()
+            || (command == 1 && model.as_ref() != Some(&expected.model))
+        {
+            return Err("JVE 目标已变更，请重新选择".into());
+        }
+        let snapshot = client.instance_snapshot(id).unwrap_or_default();
+        let fc = client.instance_flight_controller_statuses();
+        let controller = fc.get(&format!("{id:02}"));
+        if command == 1 {
+            if !matches!(snapshot["state"].as_str(), None | Some("stopped" | "failed" | "fault"))
+                || controller.is_some_and(|c| c["armed"] == true || c["heartbeat_alive"] == true ||
+                    c["usb_connected"] == true || c["network_connected"] == true)
+            {
+                return Err("实例已占用或连接了飞控，请选择空闲实例".into());
+            }
+        } else if snapshot["model"] != expected.model || !snapshot["age_ms"].as_u64().is_some_and(|age| age < 3000) {
+            return Err("实例已切换模型或遥测过期".into());
+        }
+    }
+    let network = if local {
+        if expected_hil.is_some() || host.is_some() || port.is_some() {
+            return Err("请通过本地实例的 HIL 输入与输出配置飞控".into());
+        }
+        if command == 1 {
+            // Validate before changing any running software controller.
+            sim_client::instance_command_packet(id, command, model.as_deref(), None, None, initial.as_ref(), network.as_ref())
+                .map_err(|e|e.to_string())?;
+        }
+        let route = network.filter(|n| !n.model_ports);
+        if command == 1 {
+            local_sim::validate_hil(route.as_ref())?;
+            stop_before_local_reload(&client)?;
+            local_sim::prepare_hil(model.as_deref().ok_or("未选择模型")?, route.as_ref())?;
+        }
+        route
+    } else { network };
+    if !local && command == 1 && network.as_ref().is_some_and(|value| value.usb_port.is_some()) {
         let capabilities = nsh_execute_inner("jsbsim --hil-capabilities")?;
         if !capabilities.split_whitespace().any(|field| field == "fleet_usb_port=1") {
             return Err("当前仿真机固件不支持多机 USB 端口分配，请升级固件。".into());
         }
     }
-    if command == 1 && network.as_ref().is_some_and(|value| value.model_ports) {
+    if !local && command == 1 && network.as_ref().is_some_and(|value| value.model_ports) {
         let capabilities = nsh_execute_inner("jsbsim --hil-capabilities")?;
         if !capabilities.split_whitespace().any(|field| field == "fleet_model_ports=1") {
             return Err("当前仿真机固件缺少实例原始端口支持。请升级固件后按模型原配置启动。".into());
         }
     }
-    let state = app.state::<AppState>();
-    let client = state.sim_client.lock().map_err(|error| error.to_string())?.clone();
     let send = |pinned_host| client.send_instance_command(id, command, model.as_deref(),
         host.as_deref(), port, initial.as_ref(), network.as_ref(), pinned_host).map_err(|error| error.to_string());
     if let Some(expected) = expected_hil {
@@ -696,7 +765,7 @@ fn sim_instance_control_blocking(app: tauri::AppHandle, instance_id: String, act
             send(Some(expected.simulator))
         })?;
     } else {
-        send(None)?;
+        send(expected_jve.map(|g|g.simulator))?;
     }
     Ok(serde_json::json!({"instance_id": format!("{id:02}"), "action": action, "sent": true}))
 }
@@ -760,15 +829,19 @@ async fn sim_start(
     app: tauri::AppHandle,
     script: Option<String>,
     model: Option<String>,
+    network: Option<sim_client::InstanceNetwork>,
 ) -> Result<serde_json::Value, String> {
-    run_blocking(move || sim_start_blocking(app, script, model)).await
+    run_blocking(move || sim_start_blocking(app, script, model, network)).await
 }
 
 fn sim_start_blocking(
     app: tauri::AppHandle,
     script: Option<String>,
     model: Option<String>,
+    network: Option<sim_client::InstanceNetwork>,
 ) -> Result<serde_json::Value, String> {
+    if network.is_some() && !local_sim::active() { return Err("本地飞控配置不能发送给外部仿真机".into()); }
+    let _launch = if local_sim::active() { Some(local_sim::launch_guard()?) } else { None };
     if external_sim_mode() {
         let state = app.state::<AppState>();
         /* Model load with persistent startup diagnostics can exceed 30 seconds.
@@ -796,11 +869,27 @@ fn sim_start_blocking(
         // cannot create logs under an old date such as 2022-03-01.
         client.sync_clock_now().map_err(|e| e.to_string())?;
         let script = model_launch::resolve(script.as_deref(), model.as_deref(), ftp_sync::download_path)?;
-        let request_id = if let Some(script_name) = script.as_deref() {
+        let prepare = |name: &str| -> Result<(),String> {
+            if local_sim::active() {
+                local_sim::validate_hil(network.as_ref())?;
+                stop_before_local_reload(&client)?;
+                local_sim::prepare_hil(name, network.as_ref())?;
+            }
+            Ok(())
+        };
+        let request_id = if let Some(route) = network.as_ref() {
+            let name = model.as_deref().ok_or("未选择模型")?;
+            let request = load_diagnostics::request_id();
+            let packet = sim_client::desktop_load_packet(name, script.as_deref(), route, request)?;
+            prepare(name)?;
+            client.send_correlated_load(&packet, request).map_err(|e|e.to_string())?
+        } else if let Some(script_name) = script.as_deref() {
             let model_name = model.as_deref()
                 .ok_or("The selected script has no associated aircraft model")?;
+            prepare(model_name)?;
             client.send_load_script(script_name, model_name).map_err(|e| e.to_string())?
         } else if let Some(model_name) = model.as_deref() {
+            prepare(model_name)?;
             let directory = model_name.rsplit('/').next().unwrap_or(model_name).trim_end_matches(".xml");
             let endpoint = if !local_sim::active() && !directory.is_empty() && directory.len() < 64 &&
                 directory.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-') {
@@ -910,6 +999,11 @@ async fn sim_restart(app: tauri::AppHandle) -> Result<serde_json::Value, String>
     if external_sim_mode() {
         let state = app.state::<AppState>();
         let client = state.sim_client.lock().map_err(|e| e.to_string())?.clone();
+        let _launch = if local_sim::active() { Some(local_sim::launch_guard()?) } else { None };
+        if local_sim::active() {
+            stop_before_local_reload(&client)?;
+            local_sim::restart_owned_controller()?;
+        }
         let request = client.send_restart().map_err(|e| e.to_string())?;
         client.request_lifecycle_state("running");
         let result = client.wait_for_running_model("", request, load_diagnostics::MODEL_LOAD_TIMEOUT);
@@ -1089,7 +1183,11 @@ fn sim_status(app: tauri::AppHandle, instance_id: Option<String>) -> Result<serd
         let cpu_cores = client.cpu_core_loads();
         let health_age_ms = client.health_packet_age_ms();
         let memory = client.memory_usage();
-        let fdm_run_ms = client.fdm_run_ms();
+        // The PC service keeps publishing its last cycle while paused or
+        // stopped. Keep host metrics live without showing a stale FDM cycle.
+        let show_fdm = !local_sim::active() || (connected && remote_state == "running"
+            && health_age_ms.is_some_and(|age| age <= 1500));
+        let fdm_run_ms = show_fdm.then(|| client.fdm_run_ms()).flatten();
         let simulation_dt = client.simulation_dt();
         let flight_controllers = client.instance_flight_controller_statuses();
         let flight_controller_id = instance_id.as_deref().unwrap_or("01").parse::<u8>().ok();
@@ -1116,7 +1214,7 @@ fn sim_status(app: tauri::AppHandle, instance_id: Option<String>) -> Result<serd
             "network": client.network_counters(),
             "mcap": client.mcap_status(),
             "fdmRunMs": fdm_run_ms,
-            "fdmWindow": client.fdm_window_stats(),
+            "fdmWindow": show_fdm.then(|| client.fdm_window_stats()).flatten(),
             "simulationDt": simulation_dt,
             "flightController": flight_controller,
             "flightControllers": flight_controllers,
@@ -1990,6 +2088,18 @@ fn present_px4_toolbox(window: tauri::WebviewWindow) -> Result<(), String> {
 // ── Main ────────────────────────────────────────────────────────────────────
 
 fn main() {
+    // Exercise the embedded WebView/React bundle without starting any real
+    // transport, controller, simulator, MCP endpoint or saved user session.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("JVE_UPDATE_PROBE").is_some() {
+        let mut context = tauri::generate_context!();
+        for window in &mut context.config_mut().app.windows { window.visible = false; }
+        tauri::Builder::default()
+            .invoke_handler(tauri::generate_handler![desktop_update::desktop_update_info])
+            .run(context)
+            .expect("update preflight");
+        return;
+    }
     if std::env::args().any(|argument| argument == "--usb-self-test") {
         match usb_file::ping().and_then(|identity| {
             let entries = usb_file::list("romfs/jsbsim/aircraft")?;
@@ -2079,13 +2189,15 @@ fn main() {
             if let Ok(mut requested) = app.state::<jve::Projects>().requested.lock() {
                 *requested = jve::startup_path();
             }
-            if !isolated {
-                local_sim::initialize(app.handle());
-            }
-            let cbf_relay_config = if isolated { None } else {
+            let receiver = if isolated { None } else { local_sim::initialize(app.handle()) };
+            let cbf_relay_config = if isolated || local_sim::active() { None } else {
                 app.path().app_config_dir().ok().map(|directory| directory.join("cbf-pose-relay.json"))
             };
-            let sim_client = sim_client::SimClient::new(if isolated { 0 } else { 5801 }, cbf_relay_config.as_deref());
+            let sim_client = if let Some(socket) = receiver {
+                sim_client::SimClient::with_receiver(socket.local_addr()?.port(), None, Some(socket))
+            } else {
+                sim_client::SimClient::new(if isolated || local_sim::active() { 0 } else { 5801 }, cbf_relay_config.as_deref())
+            };
             if !isolated {
                 if let Err(error) = mcp::start(app.handle().clone()) {
                     eprintln!("MCP bridge unavailable: {error}");
@@ -2140,6 +2252,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            desktop_update::desktop_update_info,
+            desktop_update::desktop_update,
             workshop::publish_workshop_model,
             workshop::open_workshop_slot,
             f450_live::f450_start,
@@ -2179,6 +2293,7 @@ fn main() {
             jve::jve_requested,
             jve::jve_save,
             jve::jve_collect,
+            jve::runtime::jve_run,
             save_project,
             pick_project,
             get_project_path,

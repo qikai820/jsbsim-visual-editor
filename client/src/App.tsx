@@ -36,7 +36,7 @@ import type { Trial } from './workshop/f450/assembly';
 import { xcd20ObservationKeys } from './flight-test/xcd20Monitor';
 import { sceneMonitorPlan, type SceneMonitorTarget } from './sim/sceneSignals';
 import { useSignalMonitorStore } from './store/signalMonitorStore';
-import { initializeSimulatorTransport, isTauri, listenJsbsimLog, simConsoleRead, simInstanceControl, simInstanceSnapshot, simSyncTime, type SimInstanceSummary } from './utils/tauriApi';
+import { getLocalSimulator, initializeSimulatorTransport, isTauri, listenJsbsimLog, simConsoleRead, simGetStatus, simInstanceControl, simInstanceSnapshot, simSyncTime, type SimInstanceSummary } from './utils/tauriApi';
 import { networkLogUpdate } from './sim/nshLog';
 import { systemCanvasChannels, splitSystemCanvasChannels } from './utils/systemSignalCanvas';
 import { extractOutputSignal, type ChannelItem } from './utils/signalGraph';
@@ -192,11 +192,13 @@ function savedInitialOverrides(): FleetInitialOverrides {
   try { return normalizeFleetInitialOverrides(JSON.parse(modelStorage.getItem(INITIAL_OVERRIDE_KEY) || '{}')); }
   catch { return {}; }
 }
-function savedNetworkOverrides(): FleetNetworkOverrides {
-  try { return normalizeFleetNetworkOverrides(JSON.parse(modelStorage.getItem(NETWORK_OVERRIDE_KEY) || '{}')); }
+function savedNetworkOverrides(key: string): FleetNetworkOverrides {
+  try { return normalizeFleetNetworkOverrides(JSON.parse(modelStorage.getItem(key) || '{}')); }
   catch { return {}; }
 }
-function AppContent() {
+function AppContent({ localHil }: { localHil?: 'bundled' | 'custom' }) {
+  // A board's /dev/ttyACM0 and the computer's /dev/ttyACM0 are different devices.
+  const networkKey = localHil ? NETWORK_OVERRIDE_KEY + '-pc-' + localHil : NETWORK_OVERRIDE_KEY;
   const { isZh } = useLanguage();
   useEffect(installDialogDragging, []);
   const selectedNodeId = useFlowStore(state => state.selectedNodeId);
@@ -284,7 +286,7 @@ function AppContent() {
   const statusInstance = workspace === 'scene' ? sceneInstance : activeInstance;
   const scopedStatusEnabled = workspace !== 'multi' && statusInstance !== '01';
   const [initialOverrides, setInitialOverrides] = useState(savedInitialOverrides);
-  const [networkOverrides, setNetworkOverrides] = useState(savedNetworkOverrides);
+  const [networkOverrides, setNetworkOverrides] = useState(() => savedNetworkOverrides(networkKey));
   const [editorSwitchRequest, setEditorSwitchRequest] = useState<string | null>(null);
   const [editorBinding, setEditorBinding] = useState(instanceSlots[activeInstance]);
   // A fleet edit can rebind the same instance while the editor is hidden.
@@ -378,7 +380,7 @@ function AppContent() {
   useEffect(() => { modelStorage.setItem(FLEET_SLOT_BINDINGS_KEY, JSON.stringify(instanceSlots)); }, [instanceSlots]);
   useEffect(() => { modelStorage.setItem(EDITOR_INSTANCE_KEY, activeInstance); }, [activeInstance]);
   useEffect(() => { modelStorage.setItem(INITIAL_OVERRIDE_KEY, JSON.stringify(initialOverrides)); }, [initialOverrides]);
-  useEffect(() => { modelStorage.setItem(NETWORK_OVERRIDE_KEY, JSON.stringify(networkOverrides)); }, [networkOverrides]);
+  useEffect(() => { modelStorage.setItem(networkKey, JSON.stringify(networkOverrides)); }, [networkKey, networkOverrides]);
   useEffect(() => { modelStorage.setItem('jsbsim-palette-collapsed', String(paletteCollapsed)); }, [paletteCollapsed]);
   useEffect(() => { modelStorage.setItem('jsbsim-palette-width', String(paletteWidth)); }, [paletteWidth]);
   useEffect(() => { modelStorage.setItem('jsbsim-hud-position', JSON.stringify(hudPos)); }, [hudPos]);
@@ -639,7 +641,7 @@ function AppContent() {
         const data = JSON.parse(saved);
         if (data && data.nodes && data.nodes.length > 0) {
           useFlowStore.getState().loadProject({ ...data, preserveLayout: true });
-          void import('./urdf/resolve').then(m=>m.restoreSlotCache()).catch(e=>console.warn('[Bullet]',e));
+          void import('./urdf/resolve').then(m=>m.restoreSlotCache()).catch(e=>console.warn('[MuJoCo]',e));
         }
       }
     } catch (e) {
@@ -876,7 +878,7 @@ function AppContent() {
   </ReactFlowProvider>;
   return (
     <div className="app">
-      <Toolbar onShow3D={handleShow3D} sceneToolbarRef={setSceneToolbarHost} scenePx4StatusHost={scenePx4StatusHost}
+      <Toolbar localHil={localHil} onShow3D={handleShow3D} sceneToolbarRef={setSceneToolbarHost} scenePx4StatusHost={scenePx4StatusHost}
         onMcpOpenScene={id => {
           if (editorSwitchRequest || (workspace === 'multi' && multiConfigEdited)) throw Error('当前工作区有未保存配置');
           setSceneInstance(id);
@@ -968,7 +970,7 @@ function AppContent() {
             slots={instanceSlots} bindingRef={workshopBinding} />
         </Suspense>}
         {workspace === 'scene' || workspace === 'workshop' ? null : workspace === 'multi' ? (
-          <MultiSimPanel connected={connected} singleTelemetry={telemetry} onFleetStateChange={setFleetState}
+          <MultiSimPanel localHil={localHil} connected={connected} singleTelemetry={telemetry} onFleetStateChange={setFleetState}
             selected={multiSelectedInstance} onSelect={setMultiSelectedInstance}
             slots={instanceSlots} onSlotsChange={change => {
               const next = normalizeFleetSlots(typeof change === 'function' ? change(instanceSlots) : change);
@@ -1128,10 +1130,27 @@ function AppContent() {
 }
 
 export default function App() {
+  // The backend is immutable for this session. Resolve it before restoring
+  // or writing any instance endpoints, including during React StrictMode.
+  const [target, setTarget] = useState<'board' | 'bundled' | 'custom' | null>(isTauri ? null : 'board');
+  useEffect(() => {
+    if (!isTauri) return;
+    let mounted = true;
+    void getLocalSimulator().then(s => {
+      if (mounted) setTarget(s?.active ? (s.activeConfig?.bundled ? 'bundled' : 'custom') : 'board');
+    }).catch(async () => {
+      // A failed settings read must not restore a board's USB/UDP targets
+      // into a running desktop session.
+      const status = await simGetStatus().catch(() => undefined);
+      if (mounted) setTarget(status?.local ? 'custom' : 'board');
+    });
+    return () => { mounted = false; };
+  }, []);
+  if (!target) return null;
   return (
     <GlobalErrorBoundary>
       <ReactFlowProvider>
-        <AppContent />
+        <AppContent localHil={target === 'board' ? undefined : target} />
         <XmlDiagnosticDialog />
       </ReactFlowProvider>
     </GlobalErrorBoundary>

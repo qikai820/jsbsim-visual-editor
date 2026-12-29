@@ -555,7 +555,7 @@ function ConnectedScene({ onClose, active = true, slots = EMPTY_SLOTS, liveInsta
         <div className="scene-viewport-caption">◉ {viewCaption} <span>{selected} · {selectedModel || uiText("等待数据", "Waiting for data")}</span></div>
         {w6Live && <div className="scene-stale" role="status">
           {w6Error || (w6Run === 'finished' ? uiText('W6 已完成 20 秒 UDP 回环仿真', 'W6 UDP loopback run complete')
-            : uiText('W6 · JSBSim/Bullet · PX4 UDP 回环', 'W6 · JSBSim/Bullet · PX4 UDP loopback'))}
+            : uiText('W6 · JSBSim/MuJoCo · PX4 UDP 回环', 'W6 · JSBSim/MuJoCo · PX4 UDP loopback'))}
         </div>}
         <div className="scene-viewport-tools"><span>N ↑</span><button title={uiText("重新定位相机", "Reposition camera")} aria-label={uiText("重新定位相机", "Reposition camera")} onClick={() => setCameraVersion(v => v + 1)}>◎</button></div>
         <SceneFlightTestPanel hidden={!testVisible} selected={selected} model={selectedModel} onSelectInstance={setSelected} />

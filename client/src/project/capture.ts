@@ -232,7 +232,7 @@ export async function captureModel(
     copy.files.originalMain = canvas.files.main.xml;
   copy.files.main = { name: name + '.xml', xml: files[prefix + name + '.xml'] };
   if (!copy.files.main.xml) throw Error('无法生成主模型 ' + name);
-  return { name, canvas: copy, runtime: files, assembly, draft, visual, ...params };
+  return { name, canvas: copy, runtime: files, mjcf: previous?.mjcf, assembly, draft, visual, ...params };
 }
 export function includeModel(
   current: Project | undefined,

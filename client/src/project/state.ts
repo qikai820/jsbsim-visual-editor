@@ -29,6 +29,7 @@ export type Model = {
   // local asset path or writable user-model key across the package boundary.
   canvas: any;
   runtime: Files;
+  mjcf?: string; // Optional, verbatim native model for standalone MuJoCo.
   assembly?: string;
   draft?: string;
   parameters: ModelParameterDocument;

@@ -321,7 +321,7 @@ pub async fn publish_workshop_model(
         } else if model == "WorkshopVoliroT" {
             "本地模型库，需使用支持可逆尾桨的运行程序"
         } else {
-            "本地模型库，需使用支持 Bullet 的运行程序"
+            "本地模型库，需使用支持 MuJoCo 的运行程序"
         };
         Ok(format!("{model} 已同步至{dest} · {}", path.display()))
     })
@@ -357,7 +357,7 @@ mod tests {
         );
         let packages: BTreeMap<String, Files> = serde_json::from_slice(&output.stdout).unwrap();
         let root = tempfile::tempdir().unwrap();
-        assert_eq!(packages.len(), 6);
+        assert_eq!(packages.len(), 8);
         for (model, files) in &packages {
             let graph = slot_graph(model, files, false).unwrap();
             assert_eq!(graph["data"]["model"], *model);
