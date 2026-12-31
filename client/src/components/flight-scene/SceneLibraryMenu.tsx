@@ -64,7 +64,12 @@ export default function SceneLibraryMenu({ library, disabled }: {
           <button type="button" className="scene-library-entry" aria-pressed={entry?.id === item.id} disabled={locked}
             onClick={() => library.preview(item)}>
             {item.thumbnail && <img src={SCENE_LIBRARY_ASSETS + item.thumbnail} alt="" />}
-            <span><strong>{item.name}</strong>{library.defaultId === item.id && <small>{uiText('默认', 'Default')}</small>}</span>
+            <span>
+              <strong>{item.name}</strong>
+              {(item.file || library.defaultId === item.id) && <small>
+                {[item.file && uiText('内置', 'Built-in'), library.defaultId === item.id && uiText('默认', 'Default')].filter(Boolean).join(' · ')}
+              </small>}
+            </span>
           </button>
           {manage && <div className="scene-library-management">
             {!item.file && <input aria-label={uiText('重命名 {0}', 'Rename {0}', item.name)} key={item.name} defaultValue={item.name}

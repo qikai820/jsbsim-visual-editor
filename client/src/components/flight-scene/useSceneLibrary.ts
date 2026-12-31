@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { uiText } from '../../i18n';
 import { newSceneDocument, validateSceneDocument, type SceneDocument } from '../../sim/sceneDocument';
 import {
-  AIRFIELD_BUNDLE, AIRFIELD_REVISION, BUILTIN_SCENES, SCENE_LIBRARY_ASSETS, geographicSpawn, newSceneEntry,
+  AIRFIELD_BUNDLE, AIRFIELD_REVISION, BUILTIN_SCENES, DEFAULT_SCENE, SCENE_LIBRARY_ASSETS, geographicSpawn, newSceneEntry,
   readScenePreferences, sceneBundleKey, sceneDocumentStore, upgradeWarehouseEquipment, writeScenePreferences,
   type SceneBoard, type SceneEntry, type SceneKey, type SceneManifest, type SceneView,
 } from '../../sim/sceneLibrary';
@@ -57,7 +57,7 @@ export function useSceneLibrary(editor: SceneEditor, options: Options) {
   const catalog = [...BUILTIN_SCENES, ...prefs.entries];
   const spawns = entry ? entrySpawns(entry, editor.document) : [];
   const remembers = entry ? sceneView(entry, editor.document, options.model, prefs,
-    key?.document === editor.document && key.value.id === entry.id ? key.value : undefined) : defaultView(BUILTIN_SCENES[0]);
+    key?.document === editor.document && key.value.id === entry.id ? key.value : undefined) : defaultView(DEFAULT_SCENE);
 
   function changePrefs(update: (value: typeof prefs) => typeof prefs) {
     const next = update(current.current.prefs);
@@ -132,7 +132,7 @@ export function useSceneLibrary(editor: SceneEditor, options: Options) {
     queueMicrotask(() => {
       if (disposed || initialLoad.current || locked.current || current.current.editor.busy) return;
       initialLoad.current = true;
-      const target = catalog.find(item => item.id === prefs.defaultId) ?? BUILTIN_SCENES[0];
+      const target = catalog.find(item => item.id === prefs.defaultId) ?? DEFAULT_SCENE;
       void act(() => open(target));
     });
     return () => { disposed = true; };
@@ -314,9 +314,9 @@ export function useSceneLibrary(editor: SceneEditor, options: Options) {
 
   const remove = (target: SceneEntry) => void act(async () => {
     if (target.file) return;
-    if (target.id === entry?.id) await open(BUILTIN_SCENES[0]);
+    if (target.id === entry?.id) await open(DEFAULT_SCENE);
     await sceneDocumentStore('readwrite', store => store.delete(target.id));
-    changePrefs(value => ({ defaultId: value.defaultId === target.id ? 'airfield' : value.defaultId,
+    changePrefs(value => ({ ...value, defaultId: value.defaultId === target.id ? DEFAULT_SCENE.id : value.defaultId,
       entries: value.entries.filter(item => item.id !== target.id), views: value.views }));
   });
   const rename = (target: SceneEntry, name: string) => void act(async () => {
@@ -352,6 +352,6 @@ export function useSceneLibrary(editor: SceneEditor, options: Options) {
     installed: !!identity && installed[identity.id] === identity.bundle,
     synchronize, syncFromMcp, create, remove, rename,
     save: () => void act(async () => { await saveCurrent(); setMessage(uiText('布局已保存到场景库', 'Layout saved to scene library')); }),
-    setDefault: (target: SceneEntry) => void act(async () => changePrefs(value => ({ ...value, defaultId: target.id }))),
+    setDefault: (target: SceneEntry) => void act(async () => changePrefs(value => ({ ...value, defaultId: target.id, defaultChosen: true }))),
   };
 }

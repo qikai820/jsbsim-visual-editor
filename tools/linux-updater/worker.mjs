@@ -12,6 +12,31 @@ function authorized(request, secret) {
   return actual.length === expected.length && crypto.subtle.timingSafeEqual(actual, expected);
 }
 
+// KV deployments use immutable, content-addressed 8 MiB parts. Only the
+// signed channel index changes when a fully uploaded release is promoted.
+const partSize = 8 * 1024 * 1024;
+async function streamParts(kv, key, size, offset, writable) {
+  try {
+    for (let index = Math.floor(offset / partSize); index * partSize < size; index++) {
+      const part = key + '/' + index;
+      const skip = Math.max(0, offset - index * partSize);
+      if (skip) {
+        const bytes = await kv.get(part, 'arrayBuffer');
+        if (!bytes || bytes.byteLength !== Math.min(partSize, size - index * partSize)) throw Error('Invalid part');
+        const writer = writable.getWriter();
+        try { await writer.write(new Uint8Array(bytes, skip)); } finally { writer.releaseLock(); }
+      } else {
+        const body = await kv.get(part, 'stream');
+        if (!body) throw Error('Missing part');
+        await body.pipeTo(writable, { preventClose: true });
+      }
+    }
+    await writable.close();
+  } catch (error) {
+    await writable.abort(error).catch(() => {});
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -22,14 +47,23 @@ export default {
     if (!authorized(request, env.JVE_UPDATE_TOKEN)) {
       return response(401, { "WWW-Authenticate": "Bearer" });
     }
-    if (!env.RELEASES) return response(503);
+    if (!env.RELEASES && !env.RELEASE_KV) return response(503);
 
     const [, channel, endpoint] = match;
-    const feed = await env.RELEASES.get(`jve/${channel}.json`);
-    if (!feed) return response(404);
-    if (feed.size > 128 * 1024) {
-      await feed.body.cancel();
-      return response(503);
+    const feedKey = `jve/${channel}.json`;
+    let feed;
+    if (env.RELEASE_KV) {
+      const bytes = await env.RELEASE_KV.get(feedKey, 'arrayBuffer');
+      if (!bytes) return response(404);
+      if (bytes.byteLength > 128 * 1024) return response(503);
+      feed = new Response(bytes);
+    } else {
+      feed = await env.RELEASES.get(feedKey);
+      if (!feed) return response(404);
+      if (feed.size > 128 * 1024) {
+        await feed.body.cancel();
+        return response(503);
+      }
     }
     if (endpoint === "linux-x86_64.json") {
       return new Response(feed.body, {
@@ -64,13 +98,7 @@ export default {
     if ((range !== null && !offsetMatch) || offset >= size) {
       return response(416, { "Content-Range": `bytes */${size}` });
     }
-    const r2Key = `jve/${digest}`;
-    const object = await env.RELEASES.get(r2Key, offset ? { range: { offset } } : undefined);
-    if (!object) return response(404);
-    if (object.size !== size) {
-      await object.body.cancel();
-      return response(503);
-    }
+    const key = `jve/${digest}`;
     const headers = {
       ...noCache,
       "Content-Type": "application/octet-stream",
@@ -80,7 +108,17 @@ export default {
     // A fixed-length stream lets Workers emit Content-Length and keeps bundle
     // bytes out of the Worker's memory. curl uses the length when resuming.
     const { readable, writable } = new FixedLengthStream(size - offset);
-    object.body.pipeTo(writable).catch(() => {});
+    if (env.RELEASE_KV) {
+      void streamParts(env.RELEASE_KV, key, size, offset, writable);
+    } else {
+      const object = await env.RELEASES.get(key, offset ? { range: { offset } } : undefined);
+      if (!object) return response(404);
+      if (object.size !== size) {
+        await object.body.cancel();
+        return response(503);
+      }
+      object.body.pipeTo(writable).catch(() => {});
+    }
     return new Response(readable, { status: range === null ? 200 : 206, headers });
   },
 };

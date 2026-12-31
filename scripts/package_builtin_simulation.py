@@ -12,12 +12,39 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+from zipfile import ZipFile
 
 EDITOR = Path(__file__).resolve().parents[1]
 
 def copy(source, target):
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, target, follow_symlinks=True)
+
+def install_default_scene(aviation):
+    # Exported by tests/scene-library-ui.mjs from the actual flight scene.
+    scene = 'pucheng-two-blades-slam'
+    doc = EDITOR/'client/public/scenery/scene-library'/f'{scene}.scene.json'
+    with ZipFile(EDITOR/'packaging'/f'{scene}.zip') as archive:
+        if hashlib.sha256(doc.read_bytes()).hexdigest() != archive.read('source.sha256').decode():
+            raise ValueError('Pucheng scene changed: regenerate the sensor archive with tests/scene-library-ui.mjs')
+        manifest = json.loads(archive.read('manifest.json'))
+        point = json.loads(archive.read('spawn.json'))
+        bundle, revision = manifest['bundle'], manifest['revision']
+        if manifest['id'] != scene or not re.fullmatch('[a-f0-9]{24}', bundle):
+            raise ValueError('Unexpected default scene manifest')
+        target = aviation/'scenes'/scene/bundle
+        target.mkdir(parents=True, exist_ok=True)
+        for file, key in [('scene.collision', 'collisionSha256'), (f'{revision:08x}.glb', 'cameraSha256')]:
+            data = archive.read(file)
+            if hashlib.sha256(data).hexdigest() != manifest[key]:
+                raise ValueError(f'Invalid default scene asset: {file}')
+            (target/file).write_bytes(data)
+        (target/'manifest.json').write_bytes(archive.read('manifest.json'))
+        selected = aviation/'scenes/selected'
+        selected.mkdir(parents=True, exist_ok=True)
+        (selected/'F210.ref').write_text(
+            f"JSBSCENEREF1 {scene} {bundle} {revision} {point['latitude']:.10f} "
+            f"{point['longitude']:.10f} {point['elevation']:.5f} {point['yaw']:.5f}\n")
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -47,7 +74,11 @@ def main():
     native = (physics if with_mujoco else args.project/'build/x86_64')/'bin/jsbsim_realtime'
     if not with_mujoco:
         print('Warning: workshop simulation requires a PC build with JSBSIM_ENABLE_MUJOCO=ON')
-    for required in (native, args.px4_build/'bin/px4', args.px4_build/'etc/init.d-posix/rcS'):
+    aviation = args.project/'data/aviation'
+    f210 = aviation/'aircraft/F210'
+    for required in (native, args.px4_build/'bin/px4', args.px4_build/'etc/init.d-posix/rcS',
+                     aviation/'scripts/F210_lan.xml', aviation/'config/models/F210.json',
+                     f210/'F210.xml', f210/'px4.params.json', f210/'mid360.csv'):
         if not required.is_file(): parser.error(f'missing build input: {required}')
     # Refresh the chosen build and verify the actual executable, not only its cache.
     if (native.parents[1]/'CMakeCache.txt').is_file():
@@ -81,7 +112,8 @@ def main():
         shutil.copytree(args.px4_build/'etc', work/'px4/etc', symlinks=False)
         services = args.project/'boards/pc/x86_64/services'
         shutil.copytree(services, work/'project/boards/pc/x86_64/services', ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
-        shutil.copytree(args.project/'data/aviation', work/'project/data/aviation', symlinks=False)
+        shutil.copytree(aviation, work/'project/data/aviation', symlinks=False)
+        install_default_scene(work/'project/data/aviation')
         if previous_px4:
             copy(args.output/'licenses/PX4-LICENSE', work/'licenses/PX4-LICENSE')
         shutil.copytree(args.project/'Tools/sensor_viewer', work/'sensor_viewer', ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
@@ -151,7 +183,7 @@ def main():
             digest.update(file.relative_to(work).as_posix().encode())
             digest.update(file.read_bytes())
         manifest = {'schema':1,'id':digest.hexdigest()[:20],'target':'x86_64-linux','name':'JSBSim Realtime','features':features,
-                    'model':'F450_PX4','script':'F450_PX4_lan.xml','airframe':3010,'python':f'python/bin/{pyver}',
+                    'model':'F210','script':'F210_lan.xml','airframe':4001,'python':f'python/bin/{pyver}',
                     'px4Commands':commands,'hilHost':'127.0.0.1','px4HilPort':14561,'modelHilPort':14560}
         (work/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
         # Validate the embedded interpreter before publishing the payload.

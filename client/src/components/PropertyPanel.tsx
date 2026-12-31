@@ -1,3 +1,4 @@
+import DistributedDragEditor from './DistributedDragEditor';
 import MovingPlatformEditor from './MovingPlatformEditor';
 import WindProfileEditor from './WindProfileEditor';
 import { profileFromEnvironment, windProfileEdits } from '../sim/windProfile';
@@ -414,6 +415,9 @@ export default memo(function PropertyPanel() {
         <button className="ae-open-expr-btn" onClick={() => setFocusedNodeId(node.id)}>
           {tr('打开气动系数数据流', 'Open Aerodynamic Coefficient Diagram')}
         </button>
+        {node.data.params.distributed_drag && <DistributedDragEditor key={node.id}
+          table={node.data.params.distributed_drag}
+          onChange={distributed_drag => updateNodeParams(node.id, {distributed_drag})} />}
         <AeroEditor />
       </div>
     );

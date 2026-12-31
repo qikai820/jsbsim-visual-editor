@@ -65,6 +65,7 @@ import {captureScene, setProject, useJve, type Project} from '../project/state';
 import {readPackage, savedProjectModel, writePackage} from '../project/archive';
 import {captureModel, includeModel, workshopModel} from '../project/capture';
 import {ProjectManager} from '../project/ProjectManager';
+import { ProjectTarget, useProjectRuntime } from '../project/ProjectRuntime';
 import {listenProjectParameters} from '../project/controllerBridge';
 
 interface ToolbarProps extends FleetOverrideProps {
@@ -88,7 +89,8 @@ interface ToolbarProps extends FleetOverrideProps {
   onShowLogCenter?: () => void;
   fleetControls?: FleetControls;
   workspace?: 'editor' | 'multi' | 'scene' | 'workshop';
-  onSelectWorkspace?: (workspace: 'editor' | 'multi' | 'scene' | 'workshop') => void;
+  onSelectWorkspace?: (workspace: 'editor' | 'multi' | 'scene' | 'workshop', canvasLoaded?: boolean) => void;
+  onProjectInstance?: (id?: string) => void;
   activeInstance?: string;
   instanceSlots?: Record<string, string>;
   simConnected?: boolean;
@@ -350,7 +352,7 @@ function importCategoryLabel(category: ImportFileCategory | 'main', isZh: boolea
 }
 
 export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, onEditHud, hudVisible = true, onShowLogCenter, fleetControls, workspace = 'editor', onSelectWorkspace, activeInstance = '01', instanceSlots = {}, instanceSnapshot, simConnected = false, editorSwitchRequest,
-  onEditorSwitchHandled, onSelectInstance, onSelectMultiInstance, onAssignInstanceModel, initialOverrides, onInitialOverridesChange, localHil, networkOverrides, onNetworkOverridesChange, onLoadFleetGroup, onModelContextChange, onUndo, onRedo, onCopy, onPaste, sceneToolbarRef, workshopToolbarRef, workshopBindingRef, scenePx4StatusHost, sceneInstance, onSelectSceneInstance, onSceneRuntimeChange, onMcpLoadScene, onWorkshopMcp, onMcpOpenScene, mcpConfigDirty }: ToolbarProps) {
+  onEditorSwitchHandled, onProjectInstance, onSelectInstance, onSelectMultiInstance, onAssignInstanceModel, initialOverrides, onInitialOverridesChange, localHil, networkOverrides, onNetworkOverridesChange, onLoadFleetGroup, onModelContextChange, onUndo, onRedo, onCopy, onPaste, sceneToolbarRef, workshopToolbarRef, workshopBindingRef, scenePx4StatusHost, sceneInstance, onSelectSceneInstance, onSceneRuntimeChange, onMcpLoadScene, onWorkshopMcp, onMcpOpenScene, mcpConfigDirty }: ToolbarProps) {
   const { isZh } = useLanguage();
   const { aircraft, setAircraft, nodes, edges, subFiles, xmlFiles, xmlEditBaseline, loadProject, clearAll } = useFlowStore();
   const hasLoadedModel = nodes.length > 0 || xmlFiles.length > 0;
@@ -663,6 +665,10 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
       // The XML's fdm_config name can intentionally remain different.
       modelStorage.setItem('jsbsim-remote-model', modelName);
       modelStorage.removeItem(remoteBaselineKey(modelName));
+      setLibrarySimulationModel(modelName);
+      setInstanceCheck(null);
+      onSelectInstance?.(activeInstance);
+      onAssignInstanceModel?.(activeInstance, modelName);
       if (refFiles.length > 0) {
         console.log(`[Import] Associated ${refFiles.length} XML file(s): ${refFiles.map(file => file.name).join(', ')}`);
       }
@@ -748,7 +754,22 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   useEffect(listenProjectParameters,[]);
   const [manager,setManager]=useState(false);
   const [projectBusy,setProjectBusy]=useState(false);
-  const jve=useJve(state=>state.project);
+  const jve = useJve(state => state.project);
+  const runtime = useProjectRuntime(jve, !!localHil);
+  const packageActive = packageModel && jve?.active === syncModel;
+  const projectId = packageActive ? runtime.id : undefined;
+  useEffect(() => { onProjectInstance?.(projectId); }, [projectId, onProjectInstance]);
+  const editorId = projectId || activeInstance;
+  const editorLabel = packageActive ? jve.active : instanceLabel(activeInstance);
+  const quickRun = () => {
+    const session = useUrdfSession.getState();
+    if (session.saving || session.trial || projectBusy || runtime.busy) return;
+    if ((pendingRevision && pendingPreparation.revision !== pendingRevision) || visiblePendingPaths.length || session.draft?.dirty || session.configDirty || session.bindingDraft?.issue) {
+      alert(uiText('当前机型有未保存的修改，请先保存工程。', 'Save your model changes before running the project.'));
+      return;
+    }
+    void runtime.launch('quick');
+  };
   const stageProject = async ():Promise<Project|undefined> => {
       if(!hasLoadedModel){
         if(jve)return jve;
@@ -809,7 +830,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   };
   const projectAction=async(action:'save'|'as'|'manage'|'unpack'|'pack'='save',mode:'full'|'light'|'archive'='full')=>{
     const session=useUrdfSession.getState();
-    if(session.saving||session.trial)return;
+    if(session.saving||session.trial||runtime.busy)return;
     useUrdfSession.setState({saving:true});
     setProjectBusy(true);
     try{
@@ -1326,7 +1347,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
         runtime?(await import('../urdf/binding')).fromRuntime(data.model,content.aircraft,runtime,assembly):undefined;
       loadProject({ ...content, preserveLayout: true });
       restoreStructure(embedded);
-      if (workspace!=='editor') onSelectWorkspace?.('editor');
+      if (workspace!=='editor') onSelectWorkspace?.('editor', true);
       clearImportedSubFiles();
       const original=content.xmlFiles?.find((f:any)=>f.category==='main')?.originalXml;
       modelStorage.setItem('jsbsim-raw-xml', original || data.files?.originalMain || data.files?.main?.xml || '');
@@ -1335,6 +1356,9 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
       if (data.files?.assetSource) modelStorage.setItem('jsbsim-import-directory', data.files.assetSource);
       else modelStorage.removeItem('jsbsim-import-directory');
       if (data.model) modelStorage.setItem('jsbsim-remote-model', data.model);
+      setLibrarySimulationModel(data.model || '');
+      setInstanceCheck(null);
+      appliedCheck.current = null;
       if (data.userSettings) {
         modelStorage.setItem('jsbsim-pinned-properties', JSON.stringify(data.userSettings.pinnedProperties || []));
         modelStorage.setItem('jsbsim-unit-system', data.userSettings.unitSystem || 'imperial');
@@ -1353,7 +1377,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   };
   const handleLoad = async (requestedFilename?: string, requested=false) => {
     const session=useUrdfSession.getState();
-    if (session.saving || session.trial) return;
+    if (session.saving || session.trial || runtime.busy) return;
     useUrdfSession.setState({saving:true});
     try {
       const picked = requested || /\.jve(proj)?$/.test(requestedFilename??'')
@@ -1361,10 +1385,15 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
         : requestedFilename ? await loadProjectApi(requestedFilename) : await pickProject();
       if (!picked || (requested && picked.format !== 'jve-project')) return;
       const project=picked.format==='jve-project'?await readPackage(picked.entries,picked._projectPath):undefined;
-      const data=project?project.models.find(m=>m.name===project.active)!.canvas:picked;
+      const entry = project?.models.find(m => m.name === project.active);
+      const data = entry?.canvas ?? picked;
       if(data.format!=='jsbsim-model-project'||![3,4].includes(data.version))throw Error('不支持的工程格式');
       if((jve||hasLoadedModel||session.draft?.dirty)&&!confirm(uiText('打开工程将替换当前工作区，请确认已保存所需修改。','Replace the current workspace? Save your changes first.')))return;
-      await activateCanvas(data);
+      await activateCanvas(data, entry?.runtime, entry?.assembly);
+      if (!project && data.model) {
+        onSelectInstance?.(activeInstance);
+        onAssignInstanceModel?.(activeInstance, data.model);
+      }
       setStartupSynchronized(true);
       setProject(project,true);
       setManager(false);
@@ -1451,7 +1480,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
     const model = binding ?? instanceSlots[id] ?? '';
     const currentModel = loadedModelDirectory || modelStorage.getItem('jsbsim-remote-model');
     // A startup switch to the simulator also refreshes the model files for that slot.
-    const replacesCanvas = !!workshopFiles || !!verify || !model || model !== currentModel || !hasLoadedModel;
+    const replacesCanvas = packageModel || !!workshopFiles || !!verify || !model || model !== currentModel || !hasLoadedModel;
     instanceSwitchInFlight.current = true;
     setSwitchingInstance(id);
     setLoading(true);
@@ -1587,7 +1616,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   };
   const openInstanceMenu = () => {
     toggleMenu('instance');
-    if (!instanceModels.length && !localWorkshop) loadInstanceModels();
+    if (!instanceModels.length && !localWorkshop && !packageActive) loadInstanceModels();
   };
 
   const handleSyncRemoteModel = (model: string) => runModelSync(model);
@@ -1672,7 +1701,9 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
     sync();
     return () => { active = false; clearTimeout(timer); };
   }, [simConnected, idleUsbPorts, localHil]);
-  const simulationInstance: EditorSimInstance | undefined = simulationId ? {
+  const simulationInstance: EditorSimInstance | undefined = workspace === 'editor' && packageActive ? {
+    id: editorId, model: jve.active, snapshot: runtime.frame ?? null,
+  } : simulationId ? {
     id: simulationId,
     model: instanceSlots[simulationId],
     snapshot: instanceSnapshot?.instance_id === simulationId ? instanceSnapshot : null,
@@ -1852,7 +1883,14 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
   return (
     <>
       {desktopUpdate.panel}
-      {manager&&<ProjectManager project={jve} busy={projectBusy} onClose={()=>setManager(false)}
+      {!manager && workspace === 'editor' && packageActive && (runtime.error || runtime.progress || (runtime.result && !runtime.live)) &&
+        <div className="jve-run-message" role={runtime.error ? 'alert' : 'status'}>
+          {runtime.error || runtime.progress || (runtime.result?.host
+            ? uiText('已发布 {0} · 实例 {1} 尚未运行', 'Published {0} · Instance {1} has not started', runtime.result.model, editorId)
+            : uiText('未连接仿真机，{0} 已在本机试跑 {1} 步', 'Simulator offline. {0} completed {1} steps locally', editorLabel, runtime.result?.report.steps ?? 0))}
+          {!runtime.busy && <button onClick={runtime.clear} aria-label={tr('关闭', 'Close')}>×</button>}
+        </div>}
+      {manager&&<ProjectManager project={jve} runtime={runtime} busy={projectBusy || runtime.busy} onClose={()=>setManager(false)}
         onOpen={()=>handleLoad()} onActivate={activateModel} onSave={projectAction}
         onAdd={mode=>{setManager(false);onSelectWorkspace?.('editor');if(mode==='library')setShowLibrary(true);else void beginModelImport(mode==='directory');}}
         onWorkspace={id=>{setManager(false);onSelectWorkspace?.(id)}}/>}
@@ -1891,23 +1929,33 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
           {workspace === 'scene' && <div className="scene-toolbar-host" ref={sceneToolbarRef} onPointerDown={event => event.stopPropagation()} />}
           {workspace === 'editor' && <div className="file-menu-anchor">
             <button type="button" className={`file-menu-trigger editor-instance-trigger ${activeMenu === 'instance' ? 'active' : ''}`}
-              aria-label={uiText("{0}，编辑实例 {1}", "{0}, editing instance {1}", instanceLabel(activeInstance), activeInstance)} aria-haspopup="menu" data-menu-trigger="instance" aria-expanded={activeMenu === 'instance'} onKeyDown={openWithArrow}
-              title={[isZh ? '切换当前编辑的仿真实例' : 'Switch edited aircraft instance',
+              aria-label={uiText("{0}，编辑实例 {1}", "{0}, editing instance {1}", editorLabel, editorId)} aria-haspopup="menu" data-menu-trigger="instance" aria-expanded={activeMenu === 'instance'} onKeyDown={openWithArrow}
+              title={packageActive ? uiText('当前工程 {0} · 运行实例 {1}', 'Current project model {0} · Run instance {1}', editorLabel, editorId) : [isZh ? '切换当前编辑的仿真实例' : 'Switch edited aircraft instance',
                 instanceCheck && instanceCheck.model === instanceSlots[activeInstance] && instanceCheck.revision?.number ? `v${instanceCheck.revision.number}` : ''].filter(Boolean).join(' · ')}
               data-model-check={localWorkshop ? 'workshop' : instanceCheck?.model === instanceSlots[activeInstance] ? instanceCheck?.status : undefined}
-              data-workshop-slot={isSlotModel(instanceSlots[activeInstance] || '') || undefined}
+              data-workshop-slot={isSlotModel(packageActive ? editorLabel : instanceSlots[activeInstance] || '') || undefined}
+              data-project-instance={projectId}
               onClick={openInstanceMenu}>
-              <span className="editor-instance-model">{instanceLabel(activeInstance)}</span>
+              {packageActive && <small className="jve-instance-number">{runtime.local ? tr('本机 ', 'PC ') : ''}{projectId || '—'}</small>}
+              <span className="editor-instance-model">{editorLabel}</span>
               {localWorkshop && <small>{tr('本地装配', 'Local assembly')}</small>}
               {instanceCheck?.model === instanceSlots[activeInstance] && instanceCheck?.status === 'offline' && <small>{tr('未校验', 'Unverified')}</small>}
               <span className="file-menu-caret" aria-hidden="true">▾</span>
             </button>
             {activeMenu === 'instance' && <ToolbarMenu id="instance" label={tr('切换编辑实例','Edit instance')} icon="fleet" onClose={closeMenu}>
               <div className="editor-instance-dropdown">
+              {packageActive && <>
+                <label className="editor-instance-assign">
+                  <span>{tr('当前工程', 'Project')} · {editorLabel}</span>
+                  <ProjectTarget runtime={runtime} />
+                </label>
+                <div className="file-menu-separator" />
+                <small>{tr('切换到仿真机模型', 'Switch to a simulator model')}</small>
+              </>}
               {fleetSlotIds(instanceSlots).map(id =>
-                <button key={id} type="button" role="menuitem" className={activeInstance === id ? 'editor-instance-selected' : ''}
-                  aria-current={activeInstance === id ? 'true' : undefined} disabled={loading} onClick={() => void handleSelectInstance(id)}>
-                  <strong>{id}</strong><span>{instanceLabel(id)}</span>{activeInstance === id && <b>✓</b>}
+                <button key={id} type="button" role="menuitem" className={!packageActive && activeInstance === id ? 'editor-instance-selected' : ''}
+                  aria-current={!packageActive && activeInstance === id ? 'true' : undefined} disabled={loading || runtime.busy} onClick={() => void handleSelectInstance(id)}>
+                  <strong>{id}</strong><span>{instanceLabel(id)}</span>{!packageActive && activeInstance === id && <b>✓</b>}
                 </button>)}
               <div className="file-menu-separator" />
               <label className="editor-instance-assign">
@@ -1920,7 +1968,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
                   {instanceModels.map(model => <option key={model} value={model}>{model}</option>)}
                 </select>
               </label>
-              {localWorkshop && !instanceModels.length && <button type="button" role="menuitem" disabled={loading} onClick={loadInstanceModels}>
+              {(localWorkshop || packageActive) && !instanceModels.length && <button type="button" role="menuitem" disabled={loading} onClick={loadInstanceModels}>
                 {tr('读取仿真机模型列表', 'Fetch simulator models')}
               </button>}
               {instanceModelsError && <small className="editor-instance-error">{instanceModelsError}</small>}
@@ -1957,10 +2005,10 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
           : workspace === 'workshop' ? <div className="workshop-toolbar-host" ref={workshopToolbarRef} />
           : workspace === 'multi' ? <SimMenu key="fleet" statusOnly flightControllerInstance={activeInstance} flightControllerBindings={flightControllerBindings} onLog={onLog} fleetControls={fleetControls} messageControl={messageControl} />
           : <SimMenu key={simulationId && simulationId !== '01' ? simulationId : 'primary'}
-            inFlightScene={workspace === 'scene'} scenePx4StatusHost={scenePx4StatusHost} loading={loading||voiceExecuting} onLog={onLog} messageControl={messageControl}
+            inFlightScene={workspace === 'scene'} scenePx4StatusHost={scenePx4StatusHost} loading={loading||voiceExecuting||projectBusy} onLog={onLog} messageControl={messageControl}
             onSceneRuntimeChange={onSceneRuntimeChange}
             selectedInstance={simulationInstance} flightControllerBindings={flightControllerBindings}
-            onProjectRun={workspace === 'editor' && packageModel && jve ? () => void projectAction('manage') : undefined}
+            projectRun={workspace === 'editor' && packageActive ? { runtime, start: quickRun } : undefined}
             checkingStartupInstance={isTauri && workspace === 'editor' && !startupSynchronized && simConnected && !startupInstances}
             startupInstanceSync={simulatorTarget && !matchingStartupTarget ? {
               simulator: simulatorTarget,
@@ -1983,7 +2031,7 @@ export default function Toolbar({ onShow3D, jsbsimConsole, onLog, onToggleHud, o
             onInstanceCommand={instanceControl.run}
             onOpenInstanceHil={() => setSimulationConfig('hil')}
             onOpenRemoteModel={selectSimulationModel}
-            onSyncRemoteModel={(simulationId ?? '01') === activeInstance ? handleSyncRemoteModel : undefined}
+            onSyncRemoteModel={!packageActive && (simulationId ?? '01') === activeInstance ? handleSyncRemoteModel : undefined}
             // aircraft.name is the XML's display name (for example
             // "OV10 Bronco"), while the simulator needs the model directory
             // ID ("OV10"). Keep the library selection as the authoritative

@@ -1,3 +1,4 @@
+import { dragParameters } from './distributedDrag';
 import { windProfileEdits, windProfileError, type WindProfile } from './windProfile';
 import type { ExprNode } from '../types';
 import { getChildren } from '../utils/expressionConverter';
@@ -216,6 +217,10 @@ function groups(project: Project): Map<string, Group> {
       result.set(node.id, { shape: String(p.atmosphere_model), edits: environmentEdits(env || {}), environment: true }); continue;
     }
     if (node.data.componentType === 'aero_coefficients') {
+      const drag = dragParameters(p.distributed_drag);
+      if (drag.length) result.set(`${node.id}:distributed_drag`, {
+        shape: JSON.stringify([p.distributed_drag.attrs, p.distributed_drag.children, drag.map(e => e.key)]), edits: drag,
+      });
       try {
         const coefficients = typeof p.coefficients === 'string' ? JSON.parse(p.coefficients) : p.coefficients;
         for (const item of coefficients || []) if (!item.disabled && item.name && item.expression) result.set(`${node.id}:${item.name}`, {

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { unzipSync, zipSync } from 'fflate';
 import { uiBrowser } from './support/ui-browser.mjs';
 
 const output = process.argv[2];
@@ -103,7 +105,8 @@ const ui = await uiBrowser(source, { port: 5197, width: 800, height: 710, setup,
 const entry = name => `[...document.querySelectorAll('.scene-library-entry')].find(element=>element.textContent.includes(${JSON.stringify(name)}))`;
 const rendered = 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))';
 try {
-  await ui.until(`window.sceneObject?.('modern-villa')?.visible`);
+  await ui.until(`window.sceneObject?.('blade-flat')?.visible && window.sceneObject('blade-steep')?.visible`);
+  assert.match(await ui.ev(`${entry('蒲城完整双叶片')}.textContent`), /内置 · 默认/);
   await ui.ev(`document.querySelector('.scene-library').open=true`);
   await ui.click(entry('工业仓库'));
   await ui.until(`window.sceneObject('warehouse-equipment')?.visible && !window.sceneObject('warehouse-roof')?.visible`);
@@ -196,8 +199,26 @@ try {
   assert.equal(queued.fallbackSpawn.elevation, airfieldDocument.altitude);
   await ui.ev(`window.auxScene={...window.auxScene,report:{model:'F450_PX4',request_id:2,load_state:'ready',scene:${JSON.stringify({ ...airfield.key, revision: airfield.revision, camera: 'ready', lidar: 'ready' })}}}`);
   await ui.until(`document.querySelector('.scene-library summary').title==='已同步'`);
+  await ui.ev(`document.querySelector('.scene-library').open=true; document.querySelector('.scene-library-list').scrollTop=0`);
+  const blades = entry('陆上场地 · 蒲城完整双叶片（SLAM 地标）');
+  assert.equal(await ui.ev(`${blades}.querySelector('small').textContent`), '内置 · 默认');
+  await ui.click(blades);
+  await ui.until(`['blade-flat', 'blade-steep', 'inspection-apron', ...Array.from({length:7}, (_, i) => 'slam-house-'+(i+1))]
+    .every(id => window.sceneObject(id)?.visible)`);
+  const pucheng = await ui.ev(`window.exportPackage('pucheng-two-blades-slam',${Boolean(output)})`);
+  assert.equal(pucheng.key.bundle, 'bb2854ba95cee1a7130a85bf');
+  assert.equal(pucheng.revision, 570454143);
+  await ui.until(`!document.querySelector('.scene-library-apply')?.disabled`);
+  await ui.ev(`document.querySelector('.scene-library-apply').click()`);
+  await ui.until(`window.sceneCalls.length===5`);
+  const selected = await ui.ev('window.sceneCalls[4]');
+  assert.deepEqual(selected.key, pucheng.key);
+  assert.equal(selected.spawn.latitude, 34.0718902);
+  assert(Math.abs(selected.spawn.longitude - 108.99726267) < 1e-10);
+  assert.equal(selected.spawn.elevation, 582.569992853234);
+  assert.equal(selected.spawn.yaw, 0);
   if (output) {
-    for (const id of ['airfield', 'warehouse']) {
+    for (const id of ['airfield', 'warehouse', 'pucheng-two-blades-slam']) {
       const path = join(output, `${id}-sensor.zip`);
       let size = 0;
       for (let attempt = 0; !size && attempt < 100; attempt++) {
@@ -206,7 +227,24 @@ try {
       }
       assert(size > 0, `Missing downloaded scene package: ${path}`);
     }
+    // Exercise the same exported geometry and selected spawn in the F210 loopback test.
+    const sceneDir = join(output, pucheng.key.id);
+    await mkdir(sceneDir, { recursive: true });
+    const files = unzipSync(await readFile(sceneDir + '-sensor.zip'));
+    const camera = pucheng.revision.toString(16).padStart(8, '0') + '.glb';
+    const digest = name => createHash('sha256').update(files[name]).digest('hex');
+    for (const name of ['scene.collision', camera]) await writeFile(join(sceneDir, name), files[name]);
+    await writeFile(join(sceneDir, 'manifest.json'), JSON.stringify({
+      ...pucheng.key, version: 1, revision: pucheng.revision,
+      collisionSha256: digest('scene.collision'), cameraSha256: digest(camera),
+    }));
+    await writeFile(join(sceneDir, 'spawn.json'), JSON.stringify(selected.spawn));
+    // The desktop bundle can be built offline without a headless browser.
+    const source = await readFile('client/public/scenery/scene-library/' + pucheng.key.id + '.scene.json');
+    const archive = { ...files, 'source.sha256': Buffer.from(createHash('sha256').update(source).digest('hex')) };
+    for (const name of ['manifest.json', 'spawn.json']) archive[name] = await readFile(join(sceneDir, name));
+    await writeFile(sceneDir + '.zip', zipSync(archive, { level: 6 }));
   }
   assert.deepEqual(ui.errors, []);
-  console.log(JSON.stringify({ airfield, warehouse }));
+  console.log(JSON.stringify({ airfield, warehouse, pucheng }));
 } finally { await ui.close(); }

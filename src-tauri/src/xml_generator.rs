@@ -1890,8 +1890,17 @@ fn build_aerodynamics(groups: &std::collections::HashMap<String, Vec<&Value>>) -
     // Collect (axis, xml_string) pairs
     let mut func_entries: Vec<(String, String)> = vec![];
 
+    let mut declarations = Vec::new();
     for aero in aero_nodes {
         let p = get_params(aero);
+        if let Some(drag) = p.get("distributed_drag").filter(|v| v.is_object()) {
+            declarations.push(component_property_xml("distributed_drag", drag, 1));
+            if let Some(properties) = drag.get("properties").and_then(Value::as_array) {
+                for field in properties {
+                    declarations.push(component_property_xml("property", field, 1));
+                }
+            }
+        }
         let raw_coeffs = p
             .get("coefficients")
             .and_then(|v| v.as_str())
@@ -1958,7 +1967,9 @@ fn build_aerodynamics(groups: &std::collections::HashMap<String, Vec<&Value>>) -
             func_content_parts.push(body_xml);
             let func_content = func_content_parts.join("\n");
 
-            let func_xml = xml_element_raw("function", &[("name", func_name)], Some(&func_content), depth);
+            let mut attrs = vec![("name", func_name)];
+            if c["applyAtCg"] == true { attrs.push(("apply_at_cg", "true")); }
+            let func_xml = xml_element_raw("function", &attrs, Some(&func_content), depth);
             func_entries.push((axis, maybe_disabled(func_xml, c, depth)));
         }
     }
@@ -1970,7 +1981,8 @@ fn build_aerodynamics(groups: &std::collections::HashMap<String, Vec<&Value>>) -
         axis_groups.entry(axis).or_default().push(xml);
     }
 
-    let mut axis_blocks = axis_groups.remove("").unwrap_or_default();
+    let mut axis_blocks = declarations;
+    axis_blocks.extend(axis_groups.remove("").unwrap_or_default());
     for (axis_name, funcs) in &axis_groups {
         axis_blocks.push(xml_element_raw(
             "axis",

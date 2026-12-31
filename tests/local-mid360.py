@@ -47,7 +47,7 @@ def wait(predicate):
     raise AssertionError('timed out waiting for simulation')
 
 
-def upload_scene(directory):
+def upload_scene(directory, spawn):
     manifest = json.loads((directory / 'manifest.json').read_text())
     key, version, rev = manifest['id'], manifest['bundle'], manifest['revision']
     with ftplib.FTP(timeout=10) as ftp:
@@ -55,7 +55,8 @@ def upload_scene(directory):
         ftp.login(os.environ.get('NUTTX_FTP_USER', 'root'), os.environ.get('NUTTX_FTP_PASSWORD', 'abc123'))
         ftp.cwd('/jsbsim/scenes')
         for folder in [key, version]:
-            ftp.mkd(folder)
+            if folder not in ftp.nlst():
+                ftp.mkd(folder)
             ftp.cwd(folder)
         for name, digest in [('scene.collision','collisionSha256'), (f'{rev:08x}.glb','cameraSha256'), ('manifest.json',None)]:
             blob = (directory / name).read_bytes()
@@ -65,18 +66,29 @@ def upload_scene(directory):
         ftp.cwd('/jsbsim/scenes')
         if 'selected' not in ftp.nlst():
             ftp.mkd('selected')
-        ref = f'JSBSCENEREF1 {key} {version} {rev}\n'.encode()
-        ftp.storbinary('STOR selected/F210.ref', io.BytesIO(ref))
+        ref = f'JSBSCENEREF1 {key} {version} {rev}'
+        if spawn:
+            ref += (f" {spawn['latitude']:.10f} {spawn['longitude']:.10f}"
+                    f" {spawn['elevation']:.5f} {spawn['yaw']:.5f}")
+        ftp.storbinary('STOR selected/F210.ref', io.BytesIO((ref + '\n').encode()))
     return rev
 
 
-def measure(request, revision, seconds):
+def measure(request, revision, seconds, spawn=None):
     command(5, b'F210\x00XD' + struct.pack('<I', request))
     report = wait(lambda p: p.get('request_id') == request and p.get('load_state') == 'ready')
     print('scene', report['scene'], flush=True)
     assert report['scene']['revision'] == revision and report['scene']['lidar'] == 'ready'
+    if request == 7001:
+        assert report['scene']['id'] == 'pucheng-two-blades-slam'
+        assert report['scene']['bundle'] == 'bb2854ba95cee1a7130a85bf'
+        assert report['scene']['camera'] == 'ready'
     pose = wait(lambda p: p.get('model') == 'F210' and p.get('timestamp', 0) > .5)
     print('position', [pose[k] for k in ['latitude_deg','longitude_deg','altitude_m','roll_deg','pitch_deg']], flush=True)
+    if spawn:
+        assert abs(pose['latitude_deg'] - spawn['latitude']) < 1e-5
+        assert abs(pose['longitude_deg'] - spawn['longitude']) < 1e-5
+        assert abs(pose['altitude_m'] - spawn['elevation']) < 1
     packet_stamps = []
     decode = sources.unpack_points
 
@@ -152,6 +164,10 @@ def measure(request, revision, seconds):
 if 'JSBSIM_TEST_SCENE' in os.environ:
     seconds = int(os.environ.get('JSBSIM_TEST_SECONDS','10'))
     assert 3 <= seconds <= 120
-    measure(7002,upload_scene(Path(os.environ['JSBSIM_TEST_SCENE'])),seconds)
+    directory = Path(os.environ['JSBSIM_TEST_SCENE'])
+    point = directory / 'spawn.json'
+    spawn = json.loads(point.read_text()) if point.exists() else None
+    measure(7002, upload_scene(directory, spawn), seconds, spawn)
 else:
-    measure(7001,1,3)
+    measure(7001, 570454143, int(os.environ.get('JSBSIM_TEST_SECONDS', '5')),
+            dict(latitude=34.0718902, longitude=108.99726267, elevation=582.569992853234))

@@ -169,3 +169,33 @@
 .jve-runtime .jve-row { margin: 8px 0 4px; flex-wrap: wrap; }
 .jve-runtime [role=status] { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .jve-runtime [role=alert] { color: #a1271e; }
+.editor-instance-trigger .jve-instance-number {
+  color: var(--accent, #147567);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.jve-run-message {
+  position: fixed;
+  top: calc(var(--editor-toolbar-height, 48px) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5000;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  max-width: min(85vw, 660px);
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  padding: 9px 14px;
+  border: 1px solid #bfd7df;
+  border-radius: 8px;
+  background: #f6fcff;
+  box-shadow: 0 4px 14px #10213218;
+  color: #183646;
+  font-size: 14px;
+}
+.jve-run-message[role=alert] { background: #fff5f3; color: #99271e; border-color: #e5c2bb; }
+.jve-run-message button { color: inherit; background: transparent; border: none; font-size: 19px; cursor: pointer; }

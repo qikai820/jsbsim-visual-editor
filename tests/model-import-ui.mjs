@@ -125,6 +125,7 @@ try {
   await evaluate('document.querySelector(".model-import-dialog footer button:last-child").click()');
   await until('document.querySelector(".xml-import-files-dialog")');
   assert.equal(await evaluate('localStorage.getItem("jsbsim-remote-model")'), 'quadrotor_x');
+  assert.equal(await evaluate('document.querySelector(".editor-instance-model").textContent'), 'quadrotor_x');
   const summary = await evaluate('document.querySelector(".xml-import-files-dialog").innerText');
   assert.match(summary, /已关联 2 个初始化/);
   assert.match(summary, /initfile.xml/); assert.match(summary, /reset.xml/);

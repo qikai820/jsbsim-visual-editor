@@ -22,7 +22,15 @@ import {componentParameterKey,expressionParameters}from'./src/sim/runtimeParamet
 import './src/App.css';import './src/components/monitor/monitor.css';
 import {installDialogDragging}from'./src/utils/dialogDragging';installDialogDragging();
 const channels=[{name:'Live',items:[{type:'pure_gain',name:'test/gain',expression:{kind:'value',value:0},componentProps:{input:{value:'test/input'},gain:{value:'2'},clipto_min:{value:'-10'},clipto_max:{value:'10'}}},{type:'constant',name:'test/constant',expression:{kind:'value',value:0},componentProps:{constant:{value:'3'}}},{type:'sensor',name:'test/sensor',componentProps:{input:{value:'test/input'},bias:{value:'1'},gain:{value:'2'},quantization:{value:'',attrs:{bits:'12'},children:[{name:'min',value:'0'},{name:'max',value:'10'}]}}}]}];
-flow.getState().loadProject({aircraft:{name:'test'},nodes:[{id:'mass',type:'aircraftComponent',position:{x:0,y:0},data:{label:'Mass',componentType:'fuselage',params:{emptywt:{value:10,unit:'KG'},cg:{x:0,y:0,z:0,unit:'IN'}}}},{id:'fcs',type:'aircraftComponent',position:{x:0,y:0},data:{label:'FCS',componentType:'flight_control',params:{name:'FCS',channels:JSON.stringify(channels)}}},{id:'inertia',type:'aircraftComponent',position:{x:0,y:0},data:{label:'Inertia',componentType:'inertia',params:{ixx:{value:2.71188,unit:'KG*M2'},iyy:3,izz:4}}}],edges:[]});
+const dragPrefix='aero/voliro_t/body-drag/';
+const stations=['tail_motor_upper','tail_motor_lower'];
+const drag={attrs:{prefix:dragPrefix,version:'1',signature:'abc',tilt:'pitch'},
+  children:stations.map(name=>({name:'station',attrs:{name,x:'-0.4',y:'0',z:'0.05',tilted:'0'}})),
+  properties:['scale',...stations.flatMap(name=>['x','y','z'].map(axis=>name+'/cda-'+axis+'-m2'))]
+    .map(item=>({value:dragPrefix+item,attrs:{value:item==='scale'?'1':'0.00088'}}))};
+flow.getState().loadProject({aircraft:{name:'test'},nodes:[
+{id:'drag',type:'aircraftComponent',position:{x:0,y:0},data:{label:'Aero',componentType:'aero_coefficients',params:{coefficients:'[]',distributed_drag:drag}}},
+{id:'mass',type:'aircraftComponent',position:{x:0,y:0},data:{label:'Mass',componentType:'fuselage',params:{emptywt:{value:10,unit:'KG'},cg:{x:0,y:0,z:0,unit:'IN'}}}},{id:'fcs',type:'aircraftComponent',position:{x:0,y:0},data:{label:'FCS',componentType:'flight_control',params:{name:'FCS',channels:JSON.stringify(channels)}}},{id:'inertia',type:'aircraftComponent',position:{x:0,y:0},data:{label:'Inertia',componentType:'inertia',params:{ixx:{value:2.71188,unit:'KG*M2'},iyy:3,izz:4}}}],edges:[]});
 window.__flow=flow;window.__tuning=tuning;window.__monitor=monitor;window.__record=monitorRecord;
 window.__gainKey=componentParameterKey('test/gain','gain');window.__constantKey=expressionParameters('test/constant',{kind:'value',value:3})[0].key;
 window.__values={[window.__gainKey]:2,[window.__constantKey]:3};
@@ -143,6 +151,19 @@ try {
  await setField('偏置',4);await until(`window.__calls.at(-1).args.edits.some(edit=>edit.value===4)`);
  assert.equal(await evaluate(`window.__calls.at(-1).args.edits[0].key`),await evaluate(`(async()=>(await import('/src/sim/runtimeParameters.ts')).componentParameterKey('test/sensor','bias'))()`));
  await setField('quantization.max',12);await until(`window.__calls.at(-1).args.edits.some(edit=>edit.value===12)`);
+ await evaluate(`window.__flow.getState().setSelectedNode('drag')`);
+ await until("Boolean(document.querySelector('#drag-station'))");
+ await evaluate(`(()=>{const s=document.querySelector('#drag-station');s.value='tail_motor_lower';s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+ for(const [field,value] of [['tail_motor_lower/cda-x-m2',.00089],['scale',.95]]){
+   const key='aero/voliro_t/body-drag/'+field;
+   await until(`Boolean(document.getElementById('${key}'))`);
+   await evaluate(`(()=>{const input=document.getElementById('${key}');input.focus();input.select()})()`);
+   await send('Input.insertText',{text:String(value)});
+   await evaluate('document.activeElement.blur()');
+   await until(`window.__values['${key}']===${value}`);
+   assert.deepEqual(await evaluate('window.__calls.at(-1).args.edits'),[{key,value}]);
+ }
+ console.log('PASS: M6 station and distributed drag scale edits');
  await evaluate('window.__parameters=0');await until('window.__tuning.getState().snapshot.tuning.parameters===0');
  await evaluate(`window.__flow.getState().setSelectedNode('mass')`);await editMass(30);
  await until(`window.__tuning.getState().message.includes('更新仿真机固件')`);

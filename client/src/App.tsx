@@ -274,12 +274,15 @@ function AppContent({ localHil }: { localHil?: 'bundled' | 'custom' }) {
   const [fleetState, setFleetState] = useState({ running: 0, paused: 0 });
   const [instanceSlots, setInstanceSlots] = useState(readFleetSlotBindings);
   const instanceIds = fleetSlotIds(instanceSlots);
-  const [activeInstance, setActiveInstance] = useState(() => {
+  const [fleetEditorInstance, setActiveInstance] = useState(() => {
     const saved = modelStorage.getItem(EDITOR_INSTANCE_KEY);
     if (saved && instanceIds.includes(saved)) return saved;
     const model = modelStorage.getItem('jsbsim-remote-model');
     return instanceIds.find(id => model && instanceSlots[id] === model) ?? instanceIds[0];
   });
+  // A project can focus an instance without rebinding or saving a fleet slot.
+  const [projectInstance, setProjectInstance] = useState<string>();
+  const activeInstance = projectInstance || fleetEditorInstance;
   const [multiSelectedInstance, setMultiSelectedInstance] = useState(activeInstance);
   const [sceneInstance, setSceneInstance] = useState(activeInstance);
   const [sceneRuntime, setSceneRuntime] = useState<SceneRuntimeStatus | null>(null);
@@ -378,7 +381,7 @@ function AppContent({ localHil }: { localHil?: 'bundled' | 'custom' }) {
   const [clipboardError, setClipboardError] = useState('');
 
   useEffect(() => { modelStorage.setItem(FLEET_SLOT_BINDINGS_KEY, JSON.stringify(instanceSlots)); }, [instanceSlots]);
-  useEffect(() => { modelStorage.setItem(EDITOR_INSTANCE_KEY, activeInstance); }, [activeInstance]);
+  useEffect(() => { modelStorage.setItem(EDITOR_INSTANCE_KEY, fleetEditorInstance); }, [fleetEditorInstance]);
   useEffect(() => { modelStorage.setItem(INITIAL_OVERRIDE_KEY, JSON.stringify(initialOverrides)); }, [initialOverrides]);
   useEffect(() => { modelStorage.setItem(networkKey, JSON.stringify(networkOverrides)); }, [networkKey, networkOverrides]);
   useEffect(() => { modelStorage.setItem('jsbsim-palette-collapsed', String(paletteCollapsed)); }, [paletteCollapsed]);
@@ -804,7 +807,7 @@ function AppContent({ localHil }: { localHil?: 'bundled' | 'custom' }) {
     setCanvasRevision(revision => revision + 1);
   };
 
-  const selectWorkspace = (next: typeof workspace) => {
+  const selectWorkspace = (next: typeof workspace, canvasLoaded = false) => {
     if (urdfTrial) return;
     if (next === workspace || editorSwitchRequest) return;
     if (workspace === 'multi' && multiConfigEdited &&
@@ -813,7 +816,7 @@ function AppContent({ localHil }: { localHil?: 'bundled' | 'custom' }) {
     if (workspace === 'editor') setEditorBinding(instanceSlots[activeInstance]);
     const target = workspace === 'multi' ? multiSelectedInstance : workspace === 'scene' ? sceneInstance : activeInstance;
     const instance = instanceIds.includes(target) ? target : instanceIds[0];
-    if (next === 'editor' && workspace !== 'workshop' && (!canResumeEditor || instance !== activeInstance)) {
+    if (next === 'editor' && !canvasLoaded && workspace !== 'workshop' && (!canResumeEditor || instance !== activeInstance)) {
       setEditorSwitchRequest(instance);
       return;
     }
@@ -900,6 +903,7 @@ function AppContent({ localHil }: { localHil?: 'bundled' | 'custom' }) {
           setEditorSwitchRequest(null);
           if (result === 'switched' || (result === 'failed' && canResumeEditor)) setWorkspace('editor');
         }}
+        onProjectInstance={setProjectInstance}
         onSelectInstance={id => { setActiveInstance(id); setMultiSelectedInstance(id); }}
         onSelectMultiInstance={selectMultiInstanceFromToolbar}
         onAssignInstanceModel={(id, model) => {

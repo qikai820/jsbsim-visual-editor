@@ -27,6 +27,7 @@ import { chartTickLabels, fitChartRange } from '../utils/chartRange';
 import { FDM_TIME_UNIT, formatFdmTime, millisecondsToMicroseconds } from '../utils/fdmTime';
 import { MAX_PERFORMANCE_PERIOD_SECONDS, readPerformancePeriod } from '../utils/performanceSettings';
 import { fleetInstanceModel, fleetInstanceStatus, INSTANCE_FRESH_MS, type InstanceModel } from '../utils/fleetInstanceStatus';
+import type { ProjectRunner } from '../project/ProjectRuntime';
 import type { EditorInstanceAction, EditorSimInstance } from '../sim/useEditorInstanceControl';
 
 import StatusHistoryChart, { type BoardHistory, type HistorySelection } from './StatusHistoryChart';
@@ -66,7 +67,7 @@ export interface SceneRuntimeStatus {
 }
 
 interface SimMenuProps {
-  onProjectRun?: () => void;
+  projectRun?: { runtime: ProjectRunner; start: () => void };
   inFlightScene?: boolean;
   scenePx4StatusHost?: HTMLDivElement | null;
   onSceneRuntimeChange?: (status: SceneRuntimeStatus | null) => void;
@@ -403,7 +404,7 @@ function formatNetworkRate(bytesPerSecond: number): string {
   return `${(bytesPerSecond / 1024).toFixed(1)} KiB/s`;
 }
 
-export default function SimMenu({ onProjectRun, inFlightScene = false, scenePx4StatusHost, onSceneRuntimeChange, statusOnly = false, flightControllerInstance, flightControllerBindings = {}, selectedInstance, onOpenInstanceHil, instanceCommand, onInstanceCommand, checkingStartupInstance, startupInstanceSync, loading: parentLoading = false, messageControl, onLog, fleetControls, onOpenRemoteModel, onSyncRemoteModel, selectedModelFromLibrary = '' }: SimMenuProps) {
+export default function SimMenu({ projectRun, inFlightScene = false, scenePx4StatusHost, onSceneRuntimeChange, statusOnly = false, flightControllerInstance, flightControllerBindings = {}, selectedInstance, onOpenInstanceHil, instanceCommand, onInstanceCommand, checkingStartupInstance, startupInstanceSync, loading: parentLoading = false, messageControl, onLog, fleetControls, onOpenRemoteModel, onSyncRemoteModel, selectedModelFromLibrary = '' }: SimMenuProps) {
   const { isZh } = useLanguage();
   const tr = (zh: string, en: string) => isZh ? zh : en;
   const scopedInstance = selectedInstance && selectedInstance.id !== '01' ? selectedInstance : undefined;
@@ -1374,8 +1375,8 @@ export default function SimMenu({ onProjectRun, inFlightScene = false, scenePx4S
   // The board can accept START even when an idle slot has no current telemetry.
   const waitingForConnection = !instanceCanControl && (isRunning || !!launchModel);
   const awaitingInstanceSync = startupBlocked && (!isRunning || (isPaused && !stopWithStaleState));
-  const openProject = !isRunning && !stopWithStaleState ? onProjectRun : undefined;
-  const primaryActionDisabled = runBusy || (!openProject && (waitingForConnection || awaitingInstanceSync));
+  const project = projectRun?.runtime;
+  const primaryActionDisabled = runBusy || (project ? project.busy : waitingForConnection || awaitingInstanceSync);
   const startWithModelDefaults = !localRuntime && !!selectedInstance && !!launchModel && !launchScript;
   const connectionDescription = selectedInstance
     ? uiText('实例 {0} · {1}，仿真机{2}，仿真目标 {3}', 'Instance {0} · {1}. Simulator {2}. Target {3}',
@@ -1518,7 +1519,11 @@ export default function SimMenu({ onProjectRun, inFlightScene = false, scenePx4S
 
   const handlePrimaryAction = () => {
     if (primaryActionDisabled) return;
-    if (openProject) return openProject();
+    if (projectRun) {
+      if (projectRun.runtime.live) void projectRun.runtime.control('stop');
+      else projectRun.start();
+      return;
+    }
     if (scopedInstance) {
       if (isRunning) runInstanceAction(isPaused && !stopWithStaleState ? 'resume' : 'stop');
       else if (startWithModelDefaults) void runInstanceAction('start', true);
@@ -1776,14 +1781,15 @@ export default function SimMenu({ onProjectRun, inFlightScene = false, scenePx4S
         </footer>
       </dialog>}
       {inFlightScene && scenePx4StatusHost && createPortal(<ScenePx4Status controller={flightController} />, scenePx4StatusHost)}
-      {!statusOnly && <div className={`sim-split-trigger ${isRunning && canUseInstanceState ? 'active' : ''}`} role="group"
+      {!statusOnly && <div className={`sim-split-trigger ${(project ? project.live : isRunning && canUseInstanceState) ? 'active' : ''}`} role="group"
         aria-label={selectedInstance ? uiText('实例 {0} 仿真控制', 'Simulation Controls for Instance {0}', selectedInstance.id)
           : tr('主实例 01 仿真控制', 'Simulation Controls for Instance 01')}>
         <button
           className="sim-primary-action"
           onClick={handlePrimaryAction}
           disabled={primaryActionDisabled}
-          title={openProject ? tr('选择工程试跑或发布到仿真机', 'Test or publish the saved project') : (inFlightScene ? uiText('实例 {0} · ', 'Instance {0} · ', selectedInstance?.id ?? '01') : '') + (awaitingInstanceSync
+          title={project ? (project.live ? tr('停止当前工程', 'Stop project') :
+            uiText('运行已保存的 {0} · 实例 {1}，离线时在本机试跑 500 步', 'Run saved {0} · Instance {1}. Offline runs 500 PC steps.', selectedInstance?.model ?? '', project.id)) : (inFlightScene ? uiText('实例 {0} · ', 'Instance {0} · ', selectedInstance?.id ?? '01') : '') + (awaitingInstanceSync
             ? checkingStartupInstance ? tr('正在核对仿真实例', 'Checking simulator instances') : tr('请先同步实例', 'Sync instances first') : waitingForConnection
             ? tr('等待仿真机连接', 'Waiting for simulator connection') : stopWithStaleState
             ? tr('实例遥测未更新，发送停止请求', 'Instance telemetry is stale. Send a stop request.') : isRunning
@@ -1791,10 +1797,10 @@ export default function SimMenu({ onProjectRun, inFlightScene = false, scenePx4S
             : (startWithModelDefaults ? tr('按模型原始位置和端口启动所选实例', 'Start the selected instance with the model position and ports')
               : launchScript || launchModel ? tr('启动当前选择', 'Start Selected Target') : tr('选择脚本或模型', 'Select a Script or Model')))}
         >
-          {startupChoice === 'desktop' ? tr('⏳ 同步中', '⏳ Syncing') :
+          {project ? (project.busy ? tr('处理中…', 'Working…') : project.live ? tr('⏹ 停止', '⏹ Stop') : tr('▶ 运行工程', '▶ Run Project')) :
+           startupChoice === 'desktop' ? tr('⏳ 同步中', '⏳ Syncing') :
            displayPhase === 'starting' || displayPhase === 'loading' ? tr('⏳ 加载中', '⏳ Loading') :
            displayPhase === 'stopping' ? tr('⏳ 停止中', '⏳ Stopping') : stopWithStaleState ? tr('发送停止', 'Send Stop') :
-           openProject ? tr('▶ 运行工程', '▶ Run Project') :
            isRunning ? (isPaused ? tr('▶ 继续', '▶ Resume') : tr('⏹ 停止', '⏹ Stop')) : tr('▶ 开始', '▶ Start')}
         </button>
         <button
@@ -1977,7 +1983,11 @@ export default function SimMenu({ onProjectRun, inFlightScene = false, scenePx4S
 
           <div className="sim-menu-list">
             <div className="sim-menu-section-title">{uiText("🎮 仿真", "♪ The simulations ♪")}</div>
-            {isRunning && (
+            {project?.live && <button type="button" className="sim-menu-item" disabled={primaryActionDisabled}
+              onClick={() => { setOpen(false); void project.control(project.frame?.state === 'paused' ? 'resume' : 'pause'); }}>
+              {project.frame?.state === 'paused' ? tr('▶ 继续', '▶ Resume') : tr('⏸ 暂停', '⏸ Pause')}
+            </button>}
+            {!project && isRunning && (
               <>
                 <button className="sim-menu-item" onClick={() => scopedInstance ? runInstanceAction('restart', instanceCommand?.modelDefaults)
                   : localRuntime ? void handleRunSelected({ restart: true })
@@ -1991,7 +2001,7 @@ export default function SimMenu({ onProjectRun, inFlightScene = false, scenePx4S
                 </button>
               </>
             )}
-            {!isRunning && startWithModelDefaults && instanceLaunchTarget && selectedInstance && (
+            {!project && !isRunning && startWithModelDefaults && instanceLaunchTarget && selectedInstance && (
               <button type="button" className="sim-menu-item" disabled={primaryActionDisabled}
                 onClick={() => { setOpen(false); setSubmenu(null); runInstanceAction('start'); }}>
                 {uiText('按实例 {0} 配置启动', 'Start With Instance {0} Settings', selectedInstance.id)}

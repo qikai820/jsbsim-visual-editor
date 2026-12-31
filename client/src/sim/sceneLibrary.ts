@@ -13,6 +13,12 @@ export type SceneView = { mode: CameraMode; roofHidden: boolean; spawn: number }
 export const AIRFIELD_REVISION = 3868584921;
 export const AIRFIELD_BUNDLE = '78aaee1a152c06a85c9f918e';
 export const SCENE_LIBRARY_ASSETS = `${import.meta.env.BASE_URL}scenery/scene-library/`;
+export const DEFAULT_SCENE: SceneEntry = {
+  id: 'pucheng-two-blades-slam', name: '陆上场地 · 蒲城完整双叶片（SLAM 地标）',
+  file: 'pucheng-two-blades-slam.scene.json', thumbnail: 'pucheng-two-blades-slam.jpg',
+  spawns: [{ name: '巡检起降坪', east: 0, south: 0, height: 0, yaw: 0 }],
+};
+
 export const BUILTIN_SCENES: SceneEntry[] = [
   { id: 'airfield', name: '综合试验场', file: 'airfield.scene.json', thumbnail: 'airfield.png' },
   { id: 'warehouse', name: '工业仓库 · 室内导航', file: 'warehouse.scene.json', thumbnail: 'warehouse.jpg', roof: 'warehouse-roof', spawns: [
@@ -20,19 +26,22 @@ export const BUILTIN_SCENES: SceneEntry[] = [
     { name: '货架通道入口', east: 22, south: 5, height: 0, yaw: 270 },
     { name: '装卸区', east: -39, south: 10, height: 0, yaw: 90 },
   ] },
+  DEFAULT_SCENE,
 ];
 
 const LIBRARY_PREFS = 'jsbsim-scene-library-v1';
-type Preferences = { defaultId: string; entries: SceneEntry[]; views: Record<string, SceneView>;
+type Preferences = { defaultId: string; defaultChosen?: boolean; entries: SceneEntry[]; views: Record<string, SceneView>;
   modelSpawns?: Record<string, Record<string, Record<string, number>>> };
 export function readScenePreferences(): Preferences {
   try {
     const prefs = JSON.parse(localStorage.getItem(LIBRARY_PREFS) ?? 'null') as Preferences | null;
     if (prefs && Array.isArray(prefs.entries) && prefs.views && typeof prefs.defaultId === 'string') {
-      return { ...prefs, entries: prefs.entries.filter(entry => /^custom-[a-f0-9]{24}$/.test(entry.id) && typeof entry.name === 'string') };
+      // Older clients also saved the factory airfield when only the camera changed.
+      const defaultId = prefs.defaultId === 'airfield' && !prefs.defaultChosen ? DEFAULT_SCENE.id : prefs.defaultId;
+      return { ...prefs, defaultId, entries: prefs.entries.filter(entry => /^custom-[a-f0-9]{24}$/.test(entry.id) && typeof entry.name === 'string') };
     }
-  } catch { /* Fall back to the bundled airfield. */ }
-  return { defaultId: 'airfield', entries: [], views: {} };
+  } catch { /* Fall back to the bundled scene. */ }
+  return { defaultId: DEFAULT_SCENE.id, entries: [], views: {} };
 }
 
 export function writeScenePreferences(prefs: Preferences) {

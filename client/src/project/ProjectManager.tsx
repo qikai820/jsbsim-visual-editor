@@ -21,11 +21,12 @@ import {
 } from './state';
 import { compileDraft, restoreDraft, workshopDraft, workshopModel, includeModel } from './capture';
 import { readPackage } from './archive';
-import { ProjectRuntime } from './ProjectRuntime';
+import { ProjectRuntime, type ProjectRunner } from './ProjectRuntime';
 import './project.css';
 
 type Props = {
   project?: Project;
+  runtime: ProjectRunner;
   busy: boolean;
   onClose: () => void;
   onOpen: () => Promise<void>;
@@ -316,7 +317,7 @@ function ProfileEditor({ model, change }: { model: Model; change: (patch: Partia
     </>
   );
 }
-export function ProjectManager({ project, busy, onClose, onOpen, onSave, onActivate, onAdd, onWorkspace }: Props) {
+export function ProjectManager({ project, runtime, busy, onClose, onOpen, onSave, onActivate, onAdd, onWorkspace }: Props) {
   const [selected, select] = useState(project?.active);
   const [instance, setInstance] = useState('01');
   const [mode, setMode] = useState<'full' | 'light' | 'archive'>('full');
@@ -493,7 +494,7 @@ export function ProjectManager({ project, busy, onClose, onOpen, onSave, onActiv
                   '独立 MuJoCo 使用主 MJCF 求解，URDF 提供关节通道。联合模型和带外设的机型沿用工程中的 JSBSim 动力学配置。',
                   'Standalone MuJoCo uses the main MJCF with URDF channel names. Combined models and models with external I/O retain the project dynamics configuration.',
                 )}</small>
-                {project.active === model.name && <ProjectRuntime key={(project.path ?? '') + model.name} project={project} run={run} />}
+                {project.active === model.name && <ProjectRuntime runtime={runtime} />}
                 <h4>{tr('装配与三维视景', 'Assembly and visuals')}</h4>
                 <div className="jve-row">
                   <span>{model.assembly ? 'assembly.json' : tr('无装配源文件', 'No assembly source')}</span>

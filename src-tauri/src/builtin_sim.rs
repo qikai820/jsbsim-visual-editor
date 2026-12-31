@@ -163,8 +163,10 @@ mod tests {
             assert!(result.status.success(),"{}: {}",binary.display(),String::from_utf8_lossy(&result.stderr));
         }
         let m=manifest(&payload).unwrap();
-        assert_eq!(m.model,"F450_PX4");assert!(b.px4.join("bin/px4-commander").is_file());
-        assert!(b.project.join("data/aviation/scripts/F450_PX4_lan.xml").is_file());
+        assert_eq!(m.model,"F210");assert_eq!(m.airframe,4001);
+        assert!(b.px4.join("bin/px4-commander").is_file());
+        assert!(b.project.join("data/aviation/scripts/F210_lan.xml").is_file());
+        assert!(b.project.join("data/aviation/scenes/selected/F210.ref").is_file());
         fs::remove_dir_all(data).unwrap();
     }
 

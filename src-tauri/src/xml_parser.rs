@@ -1326,6 +1326,9 @@ fn parse_aerodynamics(
                     "axis": axis_name,
                     "expression": expr_val
                 }));
+                if get_attr(func, "apply_at_cg") == Some("true") {
+                    coefficients.last_mut().unwrap()["applyAtCg"] = json!(true);
+                }
                 if func.disabled { coefficients.last_mut().unwrap()["disabled"] = json!(true); }
             }
         }
@@ -1360,15 +1363,20 @@ fn parse_aerodynamics(
 
     if !coefficients.is_empty() {
         let id = layout.next_id();
+        let mut params = json!({"coefficients": serde_json::to_string(&coefficients).unwrap_or_default()});
+        if let Some(table) = find_child(aero, "distributed_drag") {
+            let mut drag = component_property(table);
+            drag["properties"] = Value::Array(find_children(aero, "property").into_iter()
+                .map(component_property).collect());
+            params["distributed_drag"] = drag;
+        }
         nodes.push(json!({
             "id": id,
             "type": "aircraftComponent",
             "data": {
                 "label": "Aero Coefficients",
                 "componentType": "aero_coefficients",
-                "params": {
-                    "coefficients": serde_json::to_string(&coefficients).unwrap_or_default()
-                }
+                "params": params
             },
             "position": layout.next_position()
         }));
@@ -2613,4 +2621,27 @@ mod ownership_tests {
         }
     }
 
+}
+
+#[test]
+fn distributed_drag_roundtrip() {
+    let xml = r#"<fdm_config name="drag" version="2.0"><aerodynamics>
+        <distributed_drag version="1" prefix="aero/test/" tilt="pitch" signature="abc">
+          <station name="tail_motor_lower" x="-0.4" y="0" z="0.05" tilted="0"/>
+        </distributed_drag>
+        <property value="0.00088">aero/test/tail_motor_lower/cda-x-m2</property>
+        <axis name="X"><function name="aero/test/fx" apply_at_cg="true">
+          <product><value>2</value><property>aero/test/tail_motor_lower/cda-x-m2</property></product>
+        </function></axis></aerodynamics></fdm_config>"#;
+    let mut project = parse_xml(xml, &HashMap::new()).unwrap();
+    let node = project["nodes"].as_array_mut().unwrap().iter_mut()
+        .find(|n| n["data"]["componentType"] == "aero_coefficients").unwrap();
+    let table = &mut node["data"]["params"]["distributed_drag"];
+    assert_eq!(table["children"][0]["attrs"]["name"], "tail_motor_lower");
+    table["properties"][0]["attrs"]["value"] = json!("0.00089");
+    let output = crate::xml_generator::generate_xml(&project).unwrap();
+    for expected in ["signature=\"abc\"", "name=\"tail_motor_lower\"", "apply_at_cg=\"true\"",
+                     "value=\"0.00089\">aero/test/tail_motor_lower/cda-x-m2"] {
+        assert!(output.contains(expected), "missing {expected} in {output}");
+    }
 }

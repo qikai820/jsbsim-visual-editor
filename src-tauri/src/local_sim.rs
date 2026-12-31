@@ -81,11 +81,20 @@ pub fn mcp_status() -> serde_json::Value {
 fn read_config(path: &Path) -> Result<Config, String> {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("电脑端仿真配置读取失败：{e}")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound =>
+            Ok(Config { enabled: path.ends_with("local-simulator-beta.json"), ..Config::default() }),
         Err(e) => Err(e.to_string()),
     }
 }
-fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> { Ok(app.path().app_config_dir().map_err(|e| e.to_string())?.join("local-simulator.json")) }
+fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    // Keep the beta's first local session separate from a configured hardware session.
+    let file = if std::env::var_os("JVE_BETA_PRESET").is_some() {
+        "local-simulator-beta.json"
+    } else {
+        "local-simulator.json"
+    };
+    Ok(app.path().app_config_dir().map_err(|e| e.to_string())?.join(file))
+}
 fn write_config(path: &Path, config: &Config) -> Result<(), String> {
     let _guard = CONFIG_LOCK.lock().map_err(|e| e.to_string())?;
     config.validate()?;
@@ -95,8 +104,7 @@ fn write_config(path: &Path, config: &Config) -> Result<(), String> {
     fs::rename(temporary, path).map_err(|e| e.to_string())
 }
 
-/// The default model is an example. Other aircraft opt in through their
-/// default PX4 parameter profile. Only a numeric subset is copied into SITL.
+/// Only a numeric subset of each model's PX4 profile is copied into SITL.
 #[derive(Debug, PartialEq, Clone)]
 struct Autopilot {
     model: String,
@@ -109,12 +117,16 @@ fn model_profile(bundle: &crate::builtin_sim::Prepared, model: &str) -> Result<O
         || !model.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)) {
         return Err("无效的本地模型名称".into());
     }
-    if model == bundle.model {
-        return Ok(Some(Autopilot { model: model.into(), airframe: bundle.airframe, parameters: String::new() }));
+    if model == "F450_PX4" {
+        return Ok(Some(Autopilot { model: model.into(), airframe: 3010, parameters: String::new() }));
     }
     let file = bundle.work.join("runtime/jsbsim/aircraft").join(model).join("px4.params.json");
     let bytes = match fs::read(file) {
         Ok(bytes) => bytes,
+        // On first launch the supervisor may still be copying the model library.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && model == bundle.model =>
+            fs::read(bundle.project.join("data/aviation/aircraft").join(model).join("px4.params.json"))
+                .map_err(|e| format!("内置 PX4 默认参数缺失 {e}"))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
@@ -387,7 +399,7 @@ mod tests {
     use super::*;
     // Run separately, because this exercises the real session-wide controller.
     #[test]
-    #[ignore = "requires a packaged Linux runtime, F210 user model and free simulation ports"]
+    #[ignore = "requires a packaged Linux runtime and free simulation ports"]
     fn packaged_f210_local_session() {
         let data = tempfile::tempdir_in("/tmp").unwrap();
         let payload = std::env::var_os("JSBSIM_TEST_PAYLOAD").map(PathBuf::from)
@@ -397,8 +409,8 @@ mod tests {
         let cfg = Config { enabled: true, bundled: true,
             project_directory: b.project.display().to_string(),
             build_directory: b.work.display().to_string(), ..Config::default() };
-        let models = PathBuf::from(std::env::var_os("JSBSIM_TEST_MODELS").expect("set JSBSIM_TEST_MODELS"));
-        USER_MODELS.set(models).unwrap();
+        // A clean installation must be able to start F210 without a desktop snapshot.
+        USER_MODELS.set(data.path().join("user-models-v1")).unwrap();
         assert!(BUNDLED.set(b.clone()).is_ok());
         crate::sim_backend::initialize(true);
         ACTIVE.set(cfg.clone()).unwrap();
@@ -435,6 +447,11 @@ mod tests {
             }
         }
         let _stop = Stop;
+        assert_eq!(b.model, "F210");
+        let profile = model_profile(&b, &b.model).unwrap().unwrap();
+        assert_eq!(profile.airframe, b.airframe);
+        assert!(!profile.parameters.is_empty());
+        assert_eq!(model_profile(&b, "F450_PX4").unwrap().unwrap().airframe, 3010);
         prepare_model(&b.model).unwrap();
         let deadline = Instant::now()+Duration::from_secs(12);
         loop {
@@ -525,6 +542,10 @@ mod tests {
     fn saves_atomically_and_rejects_invalid_enabled_settings() {
         let dir = std::env::temp_dir().join(format!("local-sim-settings-{}", std::process::id()));
         let path = dir.join("settings.json"); let config = Config::default();
+        let beta = dir.join("local-simulator-beta.json");
+        assert!(read_config(&beta).unwrap().enabled);
+        write_config(&beta, &config).unwrap();
+        assert!(!read_config(&beta).unwrap().enabled);
         assert_eq!(read_config(&path).unwrap(), config);
         write_config(&path, &config).unwrap(); assert_eq!(read_config(&path).unwrap(), config);
         let mut invalid = config.clone(); invalid.enabled = true; invalid.bundled = false; invalid.build_directory = "/missing/local-sim".into();

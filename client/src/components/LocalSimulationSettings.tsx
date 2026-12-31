@@ -50,7 +50,7 @@ export default function LocalSimulationSettings({ onActiveChange }: { onActiveCh
         {!status?.builtin?.available && <small>{status?.builtin?.error || (isZh ? '当前安装包未提供内置组件，可使用下方自定义运行程序。' : 'This installation has no bundled runtime; configure a custom runtime below.')}</small>}
       </div>
       <label className="local-settings-path">{isZh ? '运行方式' : 'Runtime source'}<select aria-label={uiText("本机仿真运行方式", "Modified how to run this machine")} value={bundled ? 'bundled' : 'custom'} disabled={busy} onChange={e => setDraft({ ...draft, bundled: e.target.value === 'bundled' })}><option value="bundled">{isZh ? '内置预设 · 无需设置' : 'Built-in preset · no setup'}</option><option value="custom">{isZh ? '自定义 · 目录与连接参数' : 'Custom directories and connection'}</option></select></label>
-      {bundled && <p className="local-simulation-preset-note">{isZh ? '重新打开上位机后默认运行 F450 示例。停止后可选择其他模型，自定义设置会保留。' : 'Reopen the app to run the F450 example. Stop it to select another model. Custom settings are retained.'}</p>}
+      {bundled && <p className="local-simulation-preset-note">{isZh ? '重新打开上位机后默认运行 F210，初始场景为蒲城完整双叶片（SLAM 地标）。停止后可切换模型，自定义设置会保留。' : 'Reopen to run F210 with the Pucheng dual-blade SLAM scene by default. Stop to switch models. Custom settings are retained.'}</p>}
       {!bundled && <details open={draft.enabled || status?.active}>
         <summary>{isZh ? '本机运行配置' : 'Local runtime settings'}</summary>
         <fieldset disabled={busy}>

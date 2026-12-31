@@ -25,7 +25,7 @@ function native(name) {
 native('local_f450_and_morphquad');
 const setup = `
 window.alerts=[];window.alert=m=>alerts.push(m);
-window.confirm=()=>true;window.writes=[];window.generated=0;
+window.confirmations=[];window.confirm=()=>confirmations.shift()??true;window.writes=[];window.generated=0;
 localStorage.setItem('jsbsim-language','zh-CN');
 window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}};
 window.__TAURI_INTERNALS__={
@@ -108,6 +108,7 @@ window.install=(data,files)=>{
   useFlowStore.getState().loadProject(data);
 };
 window.state=()=>useJve.getState().project;
+window.bindCurrent=id=>setProject({...state(),instances:{[id]:{model:state().active}}});
 window.reset=()=>{setProject(undefined);useFlowStore.getState().clearAll();localStorage.clear();window.sources=null;window.package=null;window.alerts=[]};
 window.openFile=()=>useUrdfSession.getState().commands.open();
 window.mainSource=()=>useFlowStore.getState().xmlFiles.find(f=>f.category==='main').originalXml;
@@ -212,6 +213,13 @@ try {
   };
   await checkClean();
   assert.equal(await ev('window.generated'), 0, 'opening the package must not compute an XML delta against a cached simulator revision');
+  assert.equal(await ev('document.querySelector(".editor-instance-model").textContent'), 'MorphQuad');
+  assert.equal(await ev('document.querySelector(".editor-instance-trigger").dataset.projectInstance'), '01');
+  await ev('document.querySelector(".sim-primary-action").click()');
+  await until('document.querySelector(".jve-run-message")?.innerText.includes("500")');
+  assert.equal(await ev('window.jveArgs.active'), 'MorphQuad');
+  assert.equal(await ev('window.jveArgs.host'), null);
+  assert.equal(await ev('!!document.querySelector(".jve-manager")'), false);
   assert.equal(await ev('state().instances["01"].profile===state().models[1].parameters.profiles[1].id'), true);
   assert.equal(
     await ev('Object.values(state().models[0].controller.originals)[0].text.startsWith("# snapshot\\r\\n")'),
@@ -241,6 +249,7 @@ try {
   await until('model()==="F450_PX4"');
   await checkClean();
   assert.deepEqual(await ev('writes'), []);
+  assert.equal(await ev('document.querySelector(".editor-instance-model").textContent'), 'F450_PX4');
   const w6 = process.env.JVE_W6_ENTRIES;
   if (w6) {
     const robot = await readFile(w6, 'utf-8');
@@ -252,26 +261,51 @@ try {
     await pause();
   }
   await until("document.querySelector('.sim-primary-action')?.textContent.includes('运行工程')");
-  await ev("document.querySelector('.sim-primary-action').click()");
-  await until("document.querySelector('.jve-runtime')");
+  // Explicit bindings take priority over a workshop name suffix. Switching the
+  // run target must not replace fleet slots or the project's saved bindings.
+  if (w6) assert.equal(await ev('document.querySelector(".editor-instance-trigger").dataset.projectInstance'), '07');
+  const slots = await ev("localStorage.getItem('jsbsim-multi-model-slots-v1')");
+  await ev("bindCurrent('04')");
+  await until("document.querySelector('.editor-instance-trigger').dataset.projectInstance==='04'");
+  await ev("window.simTest={calls:[],frame:{instance_id:'04',model:'other',state:'running',age_ms:1}};localStorage.setItem('jsbsim-remote-upload-enabled','true')");
+  await ev("window.jveArgs=null;document.querySelector('.sim-primary-action').click()");
+  await until("document.querySelector('.jve-run-message')?.innerText.includes('已占用')");
+  assert.equal(await ev('window.jveArgs'), null);
+  await ev("simTest.frame=null;confirmations.push(false);document.querySelector('.sim-primary-action').click()");
+  await until("!confirmations.length && !document.querySelector('.sim-primary-action').disabled");
+  assert.equal(await ev('window.jveArgs'), null);
+  assert.deepEqual(await ev('simTest.calls'), []);
+  await ev("document.querySelector('.editor-instance-trigger').click()");
+  await until("document.querySelector('.editor-instance-dropdown select')");
+  await ev("change(document.querySelector('.editor-instance-dropdown select'),'07');document.querySelector('.editor-instance-trigger').click()");
+  await until("document.querySelector('.editor-instance-trigger').dataset.projectInstance==='07'");
+  const bindings = await ev('JSON.stringify(state().instances)');
+  await ev("const button=document.querySelector('.sim-primary-action');button.click();button.click()");
+  await until("document.querySelector('.sim-primary-action')?.innerText.includes('停止')");
+  assert.equal(await ev("!!document.querySelector('.jve-manager')"), false);
+  assert.equal(await ev('simTest.calls.length'), 1);
+  assert.equal(await ev('simTest.calls[0].instanceId'), '07');
+  assert.equal(await ev('JSON.stringify(state().instances)'), bindings);
+  assert.equal(await ev("localStorage.getItem('jsbsim-multi-model-slots-v1')"), slots);
+  await show();
+  await until("document.querySelector('.jve-runtime')?.textContent.includes('running')");
   if (w6) {
     assert.equal(await ev("document.querySelector('.jve-runtime select').value"),'07');
     await writeFile(dir + '/w6-manager.png',
       Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   }
-  await ev("window.simTest={calls:[]}; localStorage.setItem('jsbsim-remote-upload-enabled','true');change(document.querySelector('.jve-runtime select'),'07')");
   const press = async label => {
     const selector = "[...document.querySelectorAll('.jve-runtime button')].find(b=>b.innerText.trim()===" + JSON.stringify(label) + "&&!b.matches(':disabled'))";
     await until(selector);
     await ev(selector + '.click()');
   };
-  await press('发布并运行');
-  await until("document.querySelector('.jve-runtime')?.textContent.includes('running')");
   await press('暂停');
   await until("document.querySelector('.jve-runtime')?.textContent.includes('paused')");
   await press('继续');
   await until("document.querySelector('.jve-runtime')?.textContent.includes('running')");
-  await press('停止');
+  await ev("document.querySelector('.jve-manager header button').click()");
+  await until("document.querySelector('.sim-primary-action')?.innerText.includes('停止')");
+  await ev("document.querySelector('.sim-primary-action').click()");
   await until("simTest.calls.length===4");
   assert.deepEqual(await ev('simTest.calls.map(c=>c.action)'), ['start','pause','resume','stop']);
   assert.equal(await ev("simTest.calls.every(c=>c.instanceId==='07' && c.expectedJve.simulator==='192.0.2.8' && c.expectedJve.model==='JVE_'+state().active+'_eecb1452d3d6')"), true);

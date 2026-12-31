@@ -1,6 +1,40 @@
 # JSBSim Linux x86-64 便携版升级
 
-在仓库根目录操作。上位机由 `run-jve.sh` 启动。源码开发、系统 Debian 安装和未接入更新器的旧版保持原来的启动方式。旧客户第一次需安装带启动器及公钥的完整便携目录。
+在仓库根目录操作。上位机由 `run-jve.sh` 启动。原始 Tauri Debian 包、源码开发版和未接入更新器的旧版保持原来的启动方式。Linux Beta 安装包通过启动器接入更新服务。
+
+## Linux Beta 公网发布
+
+Beta 客户端通过 `https://jsbsim-update.jsbsim-editor-jve.workers.dev` 读取签名索引。Worker 使用私有 KV 存放 8 MiB 分块，只对持有访问令牌的客户端提供当前版本及增量包。客户端优先使用环境中的 HTTPS 代理，未配置时支持 GNOME 手动设置的本机 HTTPS 代理。
+
+首次安装使用 Beta Debian 包。首次运行后，用户目录为 `${XDG_DATA_HOME:-$HOME/.local/share}/jsbsim-visual-editor-beta`。通过受控渠道单独配置只读下载令牌，存放在该目录的 `access.token`，权限 0600。也可在首次运行前将其放在 `${XDG_CONFIG_HOME:-$HOME/.config}/jsbsim-visual-editor-beta/access.token`。安装包包含公钥，私钥和令牌不得打包。原有普通 Debian 包需要先安装一次 Beta 包才能接收后续增量更新。
+
+从 Tauri 原始包提取 `usr/bin/jsbsim-visual-editor` 和 `usr/lib/JSBSim Visual Editor/builtin-simulation` 到干净的版本目录。使用下文的 `release.py publish` 准备本地签名发布目录，渠道设为 `beta`，每次使用更大的构建号。命令中的 `PUB` 是该渠道的公钥文件。保持发布串行，避免两个发布机同时更新索引。
+
+```sh
+U=tools/linux-updater
+cargo build --release --manifest-path "$U/Cargo.toml"
+python3 "$U/package_beta_deb.py" "$TAURI_DEB" "$BETA_DEB" --build "$BUILD" \
+  --api https://jsbsim-update.jsbsim-editor-jve.workers.dev --public-key "$PUB"
+# 仅在 Worker 代码或绑定改变时重新部署，保留 JVE_UPDATE_TOKEN
+wrangler deploy --config "$U/wrangler.kv.toml" --keep-vars
+python3 "$U/publish_kv.py" "$FEED" --channel beta --public-key "$PUB"
+```
+
+发布工具验证签名，上传并回读每个分块，最后更新索引。各节点同步可能需要一段时间。通过客户端 `jve-updater check` 核对版本，先用保留的旧安装目录验证下载及下次启动，再交付安装包。KV 仅适合当前小规模 Beta，发布前检查账户配额及历史分块占用。R2 可用后可切换到下文的私有桶方案。
+
+### Cloudflare Pages 入口
+
+客户端网络无法直连 `workers.dev` 时，可以从同一 Cloudflare 账户的 Pages 入口访问更新。Pages 使用服务绑定调用现有的 `jsbsim-update` Worker，两个地址读取同一份签名索引及增量包。访问令牌和下载鉴权由 Worker 管理。
+
+首次部署时，用具备 Pages 写入权限的 Wrangler 登录后，在仓库根目录运行：
+
+```sh
+wrangler pages project create jsbsim-editor-jve-update --production-branch main --force
+cd tools/linux-updater/pages
+wrangler pages deploy ./public --branch main
+```
+
+从目标客户端确认 `https://jsbsim-editor-jve-update.pages.dev/v1/beta/linux-x86_64.json` 在无凭据时返回 HTTP 401。然后将该客户端 `config.json` 的 `api` 设为 `https://jsbsim-editor-jve-update.pages.dev`，运行 `jve-updater check` 验证签名索引。已有渠道、公钥和访问令牌适用于这个地址。如果客户端的 IPv6 连接反复中断，可使用支持 `ipv4Only` 的更新器，并在该客户端的 `config.json` 中设置 `"ipv4Only": true`。此设置仅影响更新请求。
 
 ## 使用与恢复
 

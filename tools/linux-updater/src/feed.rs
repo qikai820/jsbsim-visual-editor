@@ -8,7 +8,8 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use url::Url;
 
@@ -16,6 +17,8 @@ use url::Url;
 pub struct Config {
     api: String,
     channel: String,
+    #[serde(default, rename = "ipv4Only")]
+    ipv4_only: bool,
 }
 #[derive(Deserialize)]
 struct Envelope {
@@ -63,6 +66,37 @@ impl Release {
 
 fn valid_hash(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+// A graphical desktop can use a local proxy without exporting curl variables.
+// Only use the desktop's configured loopback listener, never a guessed port.
+fn desktop_https_proxy() -> Option<String> {
+    if ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+    {
+        return None;
+    }
+    let setting = |schema: &str, key: &str| {
+        let result = Command::new("/usr/bin/gsettings")
+            .args(["get", schema, key])
+            .output()
+            .ok()?;
+        result.status.success().then(|| {
+            String::from_utf8_lossy(&result.stdout)
+                .trim()
+                .trim_matches('\'')
+                .to_string()
+        })
+    };
+    if setting("org.gnome.system.proxy", "mode")? != "manual" {
+        return None;
+    }
+    let schema = "org.gnome.system.proxy.https";
+    let host = setting(schema, "host")?;
+    let port = setting(schema, "port")?.parse::<u16>().ok()?;
+    (matches!(host.as_str(), "127.0.0.1" | "localhost") && port != 0)
+        .then(|| format!("http://127.0.0.1:{port}"))
 }
 
 impl Config {
@@ -127,38 +161,52 @@ impl Config {
         .arg(dest)
         .args(["--config", "-"])
         .stdin(Stdio::piped());
+        if self.ipv4_only {
+            curl.arg("--ipv4");
+        }
         if !direct && self.api.starts_with("http://127.0.0.1") {
             curl.args(["--noproxy", "*"]);
+        } else if let Some(proxy) = desktop_https_proxy() {
+            curl.arg("--proxy").arg(proxy);
         }
         if download {
             curl.args(["--continue-at", "-"]);
         }
-        let mut child = curl.spawn()?;
-        child.stdin.take().unwrap().write_all(cfg.as_bytes())?;
-        if download {
-            while child.try_wait()?.is_none() {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                if let Ok(meta) = dest.metadata() {
-                    emit(json!({"phase":"download","done":meta.len(),"total":limit}));
+        for attempt in 0..4 {
+            let mut child = curl.spawn()?;
+            child.stdin.take().unwrap().write_all(cfg.as_bytes())?;
+            if download {
+                while child.try_wait()?.is_none() {
+                    thread::sleep(Duration::from_millis(200));
+                    if let Ok(meta) = dest.metadata() {
+                        emit(json!({"phase":"download","done":meta.len(),"total":limit}));
+                    }
                 }
             }
+            let status = child.wait()?;
+            if status.success() || (download && dest.metadata().is_ok_and(|m| m.len() == limit)) {
+                // Download callers verify the size and SHA-256 before using this file.
+                if dest.metadata()?.len() > limit {
+                    return Err("下载超出限制".into());
+                }
+                return Ok(());
+            }
+            // Retry transient transport errors. Curl recalculates the Range from the
+            // partial file on each attempt. HTTP, certificate and storage errors stop.
+            let retryable = matches!(status.code(), Some(5 | 6 | 7 | 16 | 18 | 35 | 52 | 55 | 56 | 92))
+                || (!download && status.code() == Some(28));
+            if attempt < 3 && retryable {
+                thread::sleep(Duration::from_millis(400 << attempt));
+                continue;
+            }
+            let kind = if status.code() == Some(33) {
+                std::io::ErrorKind::Unsupported
+            } else {
+                std::io::ErrorKind::ConnectionAborted
+            };
+            return Err(std::io::Error::new(kind, format!("更新请求失败，请检查网络及授权 (curl {status})")).into());
         }
-        let status = child.wait()?;
-        if !status.success() {
-            return Err(std::io::Error::new(
-                if status.code() == Some(33) {
-                    std::io::ErrorKind::Unsupported
-                } else {
-                    std::io::ErrorKind::ConnectionAborted
-                },
-                format!("更新请求失败，请检查网络及授权 (curl {status})"),
-            )
-            .into());
-        }
-        if dest.metadata()?.len() > limit {
-            return Err("下载超出限制".into());
-        }
-        Ok(())
+        unreachable!("final request attempt returns success or an error")
     }
 
     pub fn check(&self, state: &mut State) -> Result<Release> {

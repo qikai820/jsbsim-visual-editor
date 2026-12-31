@@ -191,6 +191,7 @@
         "alphalimits": "angle-range",
         "axis": "$/axis",
         "description": "xs:string",
+        "distributed_drag": "$/aerodynamics/distributed_drag",
         "documentation": "xs:string",
         "function": "model-function",
         "hysteresis_limits": "angle-range",
@@ -208,6 +209,29 @@
         "function": "function"
       },
       "attributes": {}
+    },
+    "$/aerodynamics/distributed_drag": {
+      "text": "string",
+      "children": {
+        "station": "$/aerodynamics/distributed_drag/station"
+      },
+      "attributes": {
+        "prefix": "string",
+        "signature": "string",
+        "tilt": "string",
+        "version": "string"
+      }
+    },
+    "$/aerodynamics/distributed_drag/station": {
+      "text": "string",
+      "children": {},
+      "attributes": {
+        "name": "string",
+        "tilted": "number",
+        "x": "number",
+        "y": "number",
+        "z": "number"
+      }
     },
     "$/aerosurface_scale": {
       "text": "string",

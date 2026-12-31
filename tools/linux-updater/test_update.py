@@ -9,6 +9,7 @@ import subprocess as sp
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import zipfile
 
 import release
@@ -95,6 +96,30 @@ class Updates(unittest.TestCase):
         self.assertEqual(self.state()["current"]["build"], 2)
         self.assertFalse(json.loads(self.call("check"))["available"])
         self.assertEqual((self.root / "started").read_text(), "new\n")
+
+    def test_retry_interrupted_download_preserves_partial_patch(self):
+        meta = self.publish()
+        digest = meta["delta"]["1"]["sha256"]
+        serve_download = server.Updates.local_download
+        ranges = []
+
+        def interrupt_first_download(handler, file):
+            self.assertEqual(file.name, digest)
+            ranges.append(handler.headers.get("Range"))
+            if len(ranges) > 1:
+                return serve_download(handler, file)
+            handler.send_response(200)
+            handler.send_header("Content-Length", str(file.stat().st_size))
+            handler.end_headers()
+            with file.open("rb") as content:
+                handler.wfile.write(content.read(100))
+            handler.close_connection = True
+
+        with patch.object(server.Updates, "local_download", interrupt_first_download):
+            log = self.call("stage", "2")
+        self.assertEqual(ranges, [None, "bytes=100-"])
+        self.assertNotIn("fallback", log)
+        self.assertEqual(release.inventory(self.root / "versions/2"), release.inventory(self.new))
 
     def test_probe_failure(self):
         self.candidate("exit 9", "exit 10")

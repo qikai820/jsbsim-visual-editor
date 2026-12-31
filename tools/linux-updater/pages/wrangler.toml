@@ -1,0 +1,7 @@
+name = "jsbsim-editor-jve-update"
+pages_build_output_dir = "./public"
+compatibility_date = "2026-12-30"
+
+[[services]]
+binding = "UPDATE_SERVICE"
+service = "jsbsim-update"
